@@ -112,8 +112,9 @@ def _unit_view(leaf: str, parents: list[str], rows: list[_Row], unplaced: list[d
     }
 
 
-def _resolve(leaf: str, wanted_parents: list[str] | None) -> dict[str, Any] | None:
-    branches, unplaced = _candidates(directory_repo().members_of_unit(leaf), leaf)
+def _resolve(leaf: str, wanted_parents: list[str] | None, skip: frozenset[str]) -> dict[str, Any] | None:
+    members = [m for m in directory_repo().members_of_unit(leaf) if normalize_email(m.get("email")) not in skip]
+    branches, unplaced = _candidates(members, leaf)
     if wanted_parents is not None:
         rows = branches.get(tuple(wanted_parents))
         return _unit_view(leaf, wanted_parents, rows, []) if rows else None
@@ -127,14 +128,14 @@ def _resolve(leaf: str, wanted_parents: list[str] | None) -> dict[str, Any] | No
     return None
 
 
-def unit(name: str) -> dict[str, Any] | None:
+def unit(name: str, skip: frozenset[str] = frozenset()) -> dict[str, Any] | None:
     literal = (name or "").strip()
     if not literal:
         return None
-    found = _resolve(literal, None)
+    found = _resolve(literal, None, skip)
     if found is not None or PATH_SEPARATOR not in literal:
         return found
     parts = [p.strip() for p in literal.split(PATH_SEPARATOR) if p.strip()]
     if len(parts) < 2:
         return None
-    return _resolve(parts[-1], parts[:-1])
+    return _resolve(parts[-1], parts[:-1], skip)

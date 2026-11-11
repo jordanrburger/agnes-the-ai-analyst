@@ -1,0 +1,201 @@
+---
+title: People
+summary: Find who is who, whom they report to, what they answer for and which agents they run; write your own Job Description; confirm when an agent helped you.
+section: Getting started
+order: 18
+requires: people
+---
+
+[People](/people) is where everyone signed in finds a colleague: where they sit
+in the company, whom they report to, what they answer for, which agents they
+run and how many people those agents helped. It shows what the directory and
+the agents already know. It never changes who may reach what: access still
+comes only through groups.
+
+The directory itself, where people sit and whom they report to, is imported by
+an admin from the system that knows the organization, usually HR. A person the
+import does not know appears as **Not in the directory**: they have a card, but
+no unit and no manager.
+
+## Finding someone
+
+The search box takes any words: a name, a title, a unit, or something a person
+answers for. Case and accents do not matter, and every word has to match. When
+a word matches a line of someone's Job Description, that person comes first and
+the matching line is highlighted on their row.
+
+The views pick who is listed: **Everyone**, **My unit** (the people in your own
+unit) and **Leads** (everyone who is somebody's manager). The Filter narrows
+the list to one unit and the units below it. **Show agents** adds the agents
+you may run or own to the same list, each with the Agent mark, what it does,
+and the person who answers for it.
+
+The whole row opens the person's page. Settled rows carry nothing; a row says
+**Needs you** only for an agent of yours that is waiting for you, and **Needs
+‹first name›** for someone else's.
+
+## A person's page
+
+The header says the title, whom they report to, how many people report to them,
+how many agents they run, and how many people their agents helped in the last
+ninety days. Below it:
+
+- **Answers for**: the lines of their Job Description, with a note and how often
+  each comes up.
+- **Also owns in Agnes**: what the records say they own that you can see, such
+  as a metric they are the owner of or a knowledge domain they decide for. A
+  metric or domain you have no access to is not listed. This is read from those
+  records, not edited here.
+- **Team**: whom they report to and their direct reports. Each opens that
+  person's page.
+- **Agents**: the agents they run that you may use or own, with the agent's
+  one-line job, what it checks with its owner before acting, and, when it sits
+  under another agent, which one. Agents only they can use are counted, not
+  named.
+
+The facts column holds their unit, email, where the directory learned about
+them and when, and the backup for their agents.
+
+**Ask ‹agent›** starts a chat with an agent of theirs that is shared with a
+group you are in. **Report a correction** sends the admins a wrong manager,
+unit or title with the value you think is right; you hear back in your Inbox
+when they apply or decline it. You can send ten reports a day.
+
+## Your Job Description
+
+Open your own card and choose **Edit job description**. The text is yours to
+write: your role, what you own, what people should contact you about and what
+you do not handle. Add **Responsibility** lines, one per thing you answer for,
+with a short note and how often it comes up; search uses them to find you. Up
+to twenty lines of a hundred and twenty characters each.
+
+The same dialog has **Show how many people my agents helped**. Turn it off and
+your card shows no count; the records themselves are unaffected.
+
+## An agent's place
+
+Every agent sits under the person who answers for it, its owner, and that
+person is named wherever the agent appears. An agent has an owner and a
+**Backup**, never a manager, and nobody reports to an agent.
+
+An owner can give an agent a place beyond the default:
+
+- **Under another agent** of the same owner. The agent then follows that
+  agent's unit, and escalation from it runs through the agent above.
+- **A unit** other than the owner's, for an agent that works for another team.
+  Placing it there moves neither accountability nor access: the owner still
+  answers for it, and the unit's people can use it only if the owner also
+  shares it with their group.
+- **A backup**: one of the agent's contacts, who answers for it when the owner
+  cannot, and who is offered first when the owner leaves.
+
+You set these in two ways. On the agent's page, the **Place** section lists
+Unit ("Owner's unit · Controlling", or "… · follows ‹agent›" when it sits under
+another agent), Accountable person, Backup, Under, who answers for it, and the
+agents under it; as the owner you see **Change** next to Unit, Backup and Under,
+each change is applied at once and the toast offers **Undo**. The backup must
+already be one of the agent's Agent Contacts, and Under lists only your other
+ready agents. Or you ask your agent in chat ("put the refund monitor under the
+controlling agent and make Petra its backup"); that change is applied at once
+with Undo, like every other change to an agent's settings, and a change asked
+from a scheduled run or by another agent waits for you to confirm it.
+
+Escalation from an agent goes to its owner, then to the backup, then to the
+owner's manager from the directory.
+
+## Help Records
+
+At the end of a run or a chat in which an agent did something concrete for the
+person it works for, it can record one line saying so. That person gets an
+Inbox item, **‹owner›'s agent says it helped you**, with the line the agent
+wrote and the buttons **Yes**, **No** and a hide mark.
+
+- **Yes** confirms it. The agent owner's card then counts you among the people
+  their agents helped, for ninety days. The line itself is seen only by the two
+  of you.
+- **No** keeps the record between the two of you and counts nothing.
+- Hiding it removes it from both of you.
+
+After you decide, the item says what others now see: "…card now counts you
+among the people their agents helped. Only the two of you see this line.",
+"Nothing is counted." or "Hidden from both of you."
+
+An agent may record at most three Help Records in one session, never for its
+own owner, and never by quoting the conversation: it says in its own words what
+it did.
+
+Help Records are switched on by an admin under **Capabilities** in
+[Instance settings](/admin/server-config), which needs the **People section** on.
+While Capabilities are off, agents cannot record help and cards show no helped
+count.
+
+## From the command line and MCP
+
+The same lookups are commands and tools, so a script or an agent answers "who
+should I ask about this" from them:
+
+```bash
+agnes directory search "refunds"
+agnes directory units
+agnes directory person someone@example.com
+agnes directory job-description show
+agnes directory job-description set --file my-job.md
+agnes directory correction someone@example.com --field manager --proposed lead@example.com
+agnes help-records list
+agnes help-records decide RECORD_ID confirm
+```
+
+The MCP tools are `directory_search`, `directory_units`, `directory_person`,
+`directory_unit`, `directory_job_description`, `directory_job_description_set`,
+`directory_correction_report`, `record_help`, `help_records_list` and
+`help_record_decide`. An agent reads the directory as the person it runs for,
+so it sees exactly what that person would see here.
+
+## For admins: corrections and orphaned agents
+
+The import of the directory and how to keep it current are part of the admin
+guide; start at [Admin guide: setting up your instance](/documentation/admin-guide),
+step "Get your people in". [Admin → Directory](/admin/directory) lists the
+directory sources (each with when it was imported and how many people it
+holds, with and without an account) and, at the top, the two things that need
+an admin:
+
+- **N correction reports · Review.** Review shows each report with the current
+  value and where it came from ("from the hr import", "an admin edit"), the
+  proposed value, the reporter and their note. **Apply** writes the value as an
+  admin edit for that one person, which a later import neither overwrites nor
+  deletes; **Decline** closes the report. The reporter hears back in their Inbox
+  either way. A report about "other" cannot be applied: change it in the source
+  and decline the report.
+- **N agents without an active owner · Transfer.** When a person's account is
+  deactivated, their agents are listed, each with a choice of "Backup · ‹name›"
+  or "Manager · ‹name›", only while that person's account is active; a person's
+  own Chief of Staff is never listed. **Transfer** moves each agent on its own:
+  it keeps its configuration, schedules, memories and the groups it is shared
+  with, its run history moves to the new owner, and from then on it reaches
+  only what the new owner can; its live agent tokens are revoked and its
+  webhooks removed. An agent whose transfer fails stays in the list with the
+  reason, and one with no candidate links to Admin → Agents. When super admin
+  mode is on, only a super admin can transfer.
+
+  The agents that sat under a transferred agent are detached from it: they stay
+  with their owner, keep their own unit and sit directly under their owner from
+  then on, because an agent never sits under another person's agent. For the
+  same reason the transferred agent no longer sits under the agent it sat
+  under; it keeps its own unit.
+
+Two settings in [Instance settings](/admin/server-config) shape what everyone
+sees:
+
+- **Show helped counts on cards** (`capabilities.help_counts`, on by default).
+  Turn it off and no card shows how many people someone helped; the Help
+  Records themselves stay.
+- **Groups left out of the People section** (`people.hidden_groups`, empty by
+  default). Members of these groups, external guests for example, are not
+  listed, not counted in the units and not found by anyone else. Their own card
+  tells them they are left out. The people who report to a hidden person still
+  see them as their manager on their own card.
+
+People is switched on by an admin under **People section** in
+[Instance settings](/admin/server-config); it needs the **Directory** setting on
+and the Postgres app-state backend.

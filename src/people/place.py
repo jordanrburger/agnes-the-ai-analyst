@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+from typing import Any
+
+from src.agent_chat_setup.check_before import check_before_of
+from src.directory import resolve
+from src.directory.units import attributes_unit_path
+from src.people.hidden import hidden_people, is_hidden
+from src.people.trust import trust_words
+from src.repositories import (
+    agent_place_repo,
+    agent_questions_repo,
+    agents_repo,
+    directory_repo,
+    users_repo,
+)
+from src.service_accounts import is_person
+from src.user_identity import normalize_email
+
+_MAX_ROUNDS = 64
+
+
+def person_ref(email: str | None, user_id: str | None, name: str | None) -> dict[str, Any]:
+    return {"email": normalize_email(email), "user_id": user_id, "name": name}
+
+
+def effective_unit(
+    agent_id: str, places: dict[str, dict[str, Any]], owner_units: dict[str, list[str] | None]
+) -> tuple[list[str] | None, str | None]:
+    own = (places.get(agent_id) or {}).get("unit_path")
+    if own:
+        return list(own), "agent"
+    seen = {agent_id}
+    top = agent_id
+    current = (places.get(agent_id) or {}).get("parent_agent_id")
+    for _ in range(len(places) + 1):
+        if not current or current in seen or current not in places:
+            break
+        seen.add(current)
+        top = current
+        path = places[current].get("unit_path")
+        if path:
+            return list(path), "parent"
+        current = places[current].get("parent_agent_id")
+    owner_path = owner_units.get(top) or owner_units.get(agent_id)
+    if owner_path:
+        return list(owner_path), "owner"
+    return None, None
+
+
+def shown_ref(ref: dict[str, Any] | None, hidden: dict[str, str]) -> dict[str, Any] | None:
+    if ref is None or is_hidden(ref, hidden):
+        return None
+    return ref
+
+
+def escalation(
+    owner: dict[str, Any], backup: dict[str, Any] | None, manager: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = [{"role": "owner", "person": owner}]
+    if backup is not None:
+        steps.append({"role": "backup", "person": backup})
+    if manager is not None and normalize_email(manager.get("email")) != normalize_email(owner.get("email")):
+        steps.append({"role": "manager", "person": manager})
+    return steps
+
+
+def visible_agent_ids(user_id: str) -> set[str]:
+    from app.api.agents_builder_shared import _granted_agent_ids
+
+    repo = agents_repo()
+    own = {r["id"]: r for r in repo.list_for_user(user_id)}
+    granted = _granted_agent_ids(user_id)
+    granted_rows = repo.get_by_ids([a for a in granted if a not in own])
+    visible = {aid for aid, r in own.items() if r.get("deleted_at") is None and not r.get("is_default")}
+    for aid, r in granted_rows.items():
+        if r.get("deleted_at") is None and not r.get("is_default"):
+            visible.add(aid)
+    return visible
+
+
+def _places_with_ancestors(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
+    repo = agent_place_repo()
+    places: dict[str, dict[str, Any]] = dict(repo.places(agent_ids))
+    for _ in range(_MAX_ROUNDS):
+        missing = sorted(
+            {
+                p["parent_agent_id"]
+                for p in places.values()
+                if p.get("parent_agent_id") and p["parent_agent_id"] not in places
+            }
+        )
+        if not missing:
+            break
+        found = repo.places(missing)
+        if not found:
+            break
+        places.update(found)
+    return places
+
+
+def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str, dict[str, Any]]:
+    rows = [a for a in agents if a.get("id")]
+    if not rows:
+        return {}
+    ids = [a["id"] for a in rows]
+    places = _places_with_ancestors(ids)
+    children = agent_place_repo().children_of(ids)
+    backups = agent_questions_repo().backups_for(ids)
+    owner_ids = sorted({a["owner_user_id"] for a in rows if a.get("owner_user_id")})
+    owners = users_repo().get_info_by_ids(owner_ids) if owner_ids else {}
+    owner_attrs = resolve.attributes_for_users(
+        [{"id": oid, "email": info.get("email")} for oid, info in owners.items()]
+    )
+    parent_ids = sorted({p["parent_agent_id"] for aid, p in places.items() if aid in ids and p.get("parent_agent_id")})
+    known = {a["id"]: a for a in rows}
+    parent_rows = agents_repo().get_by_ids([p for p in parent_ids if p not in known])
+    parent_names = {
+        **{aid: a.get("name") for aid, a in known.items()},
+        **{k: v.get("name") for k, v in parent_rows.items()},
+    }
+    managers: dict[str, dict[str, Any]] = {}
+    for attrs in owner_attrs.values():
+        email = normalize_email(attrs.get("manager_email"))
+        if email and email not in managers:
+            account = users_repo().get_by_email_ci(email)
+            managers[email] = person_ref(
+                email, account.get("id") if account else None, account.get("name") if account else None
+            )
+    hidden = hidden_people()
+    visible = visible_agent_ids(caller_id) if any(children.get(i) for i in ids) else set()
+    owner_units: dict[str, list[str] | None] = {}
+    for a in rows:
+        attrs = owner_attrs.get(a.get("owner_user_id") or "") or {}
+        owner_units[a["id"]] = attributes_unit_path(attrs)
+    out: dict[str, dict[str, Any]] = {}
+    for a in rows:
+        aid = a["id"]
+        owner_id = a.get("owner_user_id")
+        info = owners.get(owner_id or "") or {}
+        owner = person_ref(info.get("email"), owner_id, info.get("name"))
+        backup_row = backups.get(aid)
+        backup = shown_ref(
+            person_ref(backup_row.get("email"), backup_row.get("user_id"), backup_row.get("name"))
+            if backup_row
+            else None,
+            hidden,
+        )
+        manager_email = normalize_email((owner_attrs.get(owner_id or "") or {}).get("manager_email"))
+        manager = shown_ref(managers.get(manager_email) if manager_email else None, hidden)
+        parent_id = (places.get(aid) or {}).get("parent_agent_id")
+        unit_path, unit_source = effective_unit(aid, places, owner_units)
+        out[aid] = {
+            "owner": owner,
+            "backup": backup,
+            "parent": {"id": parent_id, "name": parent_names.get(parent_id) or ""} if parent_id else None,
+            "unit_path": unit_path,
+            "unit_source": unit_source,
+            "escalation": escalation(owner, backup, manager),
+            "children": [{"id": c["id"], "name": c["name"]} for c in children.get(aid, []) if c["id"] in visible],
+            "trust": trust_words(check_before_of(a.get("system_prompt") or ""), a.get("run_review")),
+        }
+    return out
+
+
+def _place_error(code: str, reason: str | None, message: str) -> Exception:
+    from fastapi import HTTPException
+
+    detail: dict[str, Any] = {"code": code, "message": message}
+    if reason is not None:
+        detail["reason"] = reason
+    return HTTPException(status_code=400, detail=detail)
+
+
+def _validated_parent(agent: dict[str, Any], parent_id: str, owner_id: str) -> None:
+    parent = agents_repo().get_by_id(parent_id)
+    if parent is None or parent.get("deleted_at") is not None:
+        raise _place_error("agent_parent_invalid", "parent_not_found", "There is no agent with that id.")
+    if parent_id == agent["id"]:
+        raise _place_error("agent_parent_invalid", "parent_self", "An agent cannot sit under itself.")
+    if parent.get("owner_user_id") != owner_id:
+        raise _place_error(
+            "agent_parent_invalid",
+            "parent_other_owner",
+            "An agent can only sit under another agent of the same person.",
+        )
+    if agent["id"] in agent_place_repo().ancestors(parent_id):
+        raise _place_error(
+            "agent_parent_invalid", "parent_cycle", "That agent already sits under this one, directly or further down."
+        )
+
+
+def _validated_backup(backup_id: str, owner_id: str) -> None:
+    user = users_repo().get_by_id(backup_id)
+    if user is None:
+        raise _place_error("agent_backup_invalid", "backup_not_found", "There is no account with that id.")
+    if not is_person(user):
+        raise _place_error(
+            "agent_backup_invalid", "backup_not_person", "A backup must be a person, not a service account."
+        )
+    if user.get("deactivated_at") is not None or user.get("active") is False:
+        raise _place_error("agent_backup_invalid", "backup_inactive", "That account is deactivated.")
+    if backup_id == owner_id:
+        raise _place_error("agent_backup_invalid", "backup_is_owner", "The owner cannot be the agent's own backup.")
+
+
+def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: str) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    current_parent = (agent_place_repo().places([agent["id"]]).get(agent["id"]) or {}).get("parent_agent_id")
+    parent_after = current_parent
+    if "parent_agent_id" in requested:
+        parent_id = requested["parent_agent_id"] or None
+        if parent_id is not None:
+            _validated_parent(agent, parent_id, owner_id)
+        values["parent_agent_id"] = parent_id
+        parent_after = parent_id
+        if parent_id is not None:
+            values["unit_path"] = None
+    if "unit_path" in requested:
+        path = [p for p in (requested["unit_path"] or []) if p] or None
+        if path is not None:
+            if parent_after:
+                raise _place_error(
+                    "agent_unit_follows_parent", None, "An agent under another agent follows that agent's unit."
+                )
+            if not directory_repo().unit_path_exists(path):
+                raise _place_error("agent_unit_unknown", None, "The directory has no such unit.")
+        values["unit_path"] = path
+    if "backup_user_id" in requested:
+        backup_id = requested["backup_user_id"] or None
+        if backup_id is not None:
+            _validated_backup(backup_id, owner_id)
+        values["backup_user_id"] = backup_id
+    return values
+
+
+PLACE_KEYS = ("parent_agent_id", "unit_path", "backup_user_id")
+
+
+def place_settings(agent_id: str) -> dict[str, Any]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return dict.fromkeys(PLACE_KEYS)
+    place = agent_place_repo().places([agent_id]).get(agent_id) or {}
+    backup = agent_questions_repo().backups_for([agent_id]).get(agent_id) or {}
+    return {
+        "parent_agent_id": place.get("parent_agent_id"),
+        "unit_path": place.get("unit_path"),
+        "backup_user_id": backup.get("user_id"),
+    }
+
+
+def apply_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str) -> None:
+    from datetime import UTC, datetime
+
+    agent_id = str(agent["id"])
+    if "parent_agent_id" in values or "unit_path" in values:
+        merged = {**place_settings(agent_id), **values}
+        agent_place_repo().set_place(
+            agent_id,
+            parent_agent_id=merged.get("parent_agent_id") or None,
+            unit_path=list(merged.get("unit_path") or []) or None,
+        )
+    if "backup_user_id" in values:
+        agent_questions_repo().set_backup(
+            agent_id, values["backup_user_id"] or None, added_by_user_id=owner_id, now=datetime.now(UTC)
+        )

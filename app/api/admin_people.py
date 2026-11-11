@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from pydantic import BaseModel, Field
+
+from app.api.people_corrections import CorrectionOut
+from app.api.people_gate import require_people
+from app.api.people_models import AgentRefOut, PersonRefOut
+from app.auth.access import require_admin
+from app.services.admin_queue_notify import ADMIN_QUEUE_KIND, outcome_text, refreshes_admin_queue
+from src.audit_helpers import log_safe
+from src.people import corrections
+from src.people.place import person_ref
+from src.repositories import (
+    agent_place_repo,
+    agent_questions_repo,
+    directory_corrections_repo,
+    directory_repo,
+    users_repo,
+)
+from src.user_identity import normalize_email
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/admin/directory", tags=["admin-directory"])
+
+QUEUE_KEY = "directory_corrections"
+
+
+class CorrectionList(BaseModel):
+    items: list[CorrectionOut]
+    open_count: int = Field(description="How many reports wait for a decision.")
+
+
+class CorrectionDecision(BaseModel):
+    """`apply` stores the proposal as an admin edit of that one person; `decline` closes the report without a change."""
+
+    decision: Literal["apply", "decline"]
+
+
+class OrphanCandidate(BaseModel):
+    role: Literal["backup", "manager"]
+    person: PersonRefOut
+
+
+class OrphanAgent(BaseModel):
+    agent: AgentRefOut
+    status: Literal["draft", "ready"]
+    owner: PersonRefOut
+    owner_deactivated_at: datetime
+    candidates: list[OrphanCandidate] = Field(
+        description="Who could take the agent over: its backup, then the former owner's manager, each only while they have an active account."
+    )
+
+
+class OrphanList(BaseModel):
+    items: list[OrphanAgent]
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail={"error": "directory_correction_not_found"})
+
+
+def _decided() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"error": "directory_correction_decided", "message": "this report was already decided"},
+    )
+
+
+@router.get("/corrections", response_model=CorrectionList)
+def list_directory_corrections(
+    state: Literal["open", "all"] = Query(
+        default="open", description="`open` for the reports that wait, `all` for every report."
+    ),
+    _admin: dict = Depends(require_admin),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first. Each shows what the directory has now (`current`) and which source it came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`."""
+    repo = directory_corrections_repo()
+    rows = repo.list("open" if state == "open" else None)
+    attrs = directory_repo().attributes_by_email(sorted({r["about_email"] for r in rows}))
+    return {
+        "items": [corrections.correction_out(r, attrs.get(r["about_email"])) for r in rows],
+        "open_count": repo.open_count(),
+    }
+
+
+def _notify_reporter(row: dict[str, Any], about: dict[str, Any], applied: bool) -> None:
+    from app.notifications import publish_notification
+
+    who = about.get("name") or about.get("email") or row["about_email"]
+    try:
+        publish_notification(
+            row["reporter_user_id"],
+            {
+                "kind": "directory_correction_decided",
+                "title": f"Your correction about {who} was {'applied' if applied else 'declined'}",
+                "body": row["proposed"],
+                "event_key": f"directory_correction:{row['id']}",
+                "url": f"/people/{row['about_email']}",
+                "target_type": "directory_correction",
+                "target_id": row["id"],
+            },
+        )
+    except Exception:
+        logger.warning("directory correction notification dropped for %s", row.get("id"), exc_info=True)
+
+
+def _resolve_queue_item(row: dict[str, Any], admin: dict[str, Any]) -> None:
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications(
+        ADMIN_QUEUE_KIND,
+        QUEUE_KEY,
+        row["id"],
+        outcome_text(QUEUE_KEY, {"state": row["state"], "actor": admin.get("name") or admin.get("email")}),
+        by_user_id=str(admin["id"]),
+    )
+
+
+@router.post("/corrections/{correction_id}/decide", response_model=CorrectionOut)
+@refreshes_admin_queue
+def decide_directory_correction(
+    body: CorrectionDecision,
+    correction_id: str = Path(max_length=64),
+    admin: dict = Depends(require_admin),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Apply or decline one correction report. `apply` writes the proposal as the person's directory row from source `admin`, keeping their other fields: a manager must be an email address, a unit may be a path with ` / ` between the levels. A later import of any source does not overwrite or delete an `admin` row. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`."""
+    repo = directory_corrections_repo()
+    found = repo.get(correction_id)
+    if found is None:
+        raise _not_found()
+    if found["state"] != "open":
+        raise _decided()
+    admin_id = str(admin["id"])
+    applied = body.decision == "apply"
+    if applied:
+        try:
+            corrections.applied_attributes(found["field"], found["proposed"], None)
+        except corrections.CorrectionNotApplicable as exc:
+            raise HTTPException(
+                status_code=409, detail={"error": "correction_not_applicable", "message": str(exc)}
+            ) from exc
+    row = repo.decide(correction_id, state="applied" if applied else "declined", decided_by=admin_id)
+    if row is None:
+        raise _decided()
+    if applied:
+        directory = directory_repo()
+        values = corrections.applied_attributes(row["field"], row["proposed"], directory.get(row["about_email"]))
+        directory.upsert_admin(row["about_email"], **values, imported_by=admin_id)
+    out = corrections.correction_out(row)
+    log_safe(
+        user_id=admin_id,
+        action="directory.correction_decide",
+        resource=f"directory_correction:{correction_id}",
+        params={"decision": body.decision, "field": row["field"]},
+    )
+    _notify_reporter(row, out["about"], applied)
+    _resolve_queue_item(row, admin)
+    return out
+
+
+def _owner_managers(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    emails = sorted({normalize_email(r["owner_email"]) for r in rows if r.get("owner_email")})
+    attrs = directory_repo().attributes_by_email(emails)
+    users = users_repo()
+    managers: dict[str, dict[str, Any]] = {}
+    for email in emails:
+        manager_email = (attrs.get(email) or {}).get("manager_email")
+        if not manager_email or normalize_email(manager_email) == email:
+            continue
+        ref = corrections.active_person_ref(users.get_by_email_ci(manager_email))
+        if ref is not None:
+            managers[email] = ref
+    return managers
+
+
+def _active_backups(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
+    backups = agent_questions_repo().backups_for(agent_ids)
+    users = users_repo()
+    accounts = {uid: users.get_by_id(uid) for uid in sorted({b["user_id"] for b in backups.values()})}
+    active: dict[str, dict[str, Any]] = {}
+    for agent_id, backup in backups.items():
+        ref = corrections.active_person_ref(accounts.get(backup["user_id"]))
+        if ref is not None:
+            active[agent_id] = ref
+    return active
+
+
+@router.get("/orphans", response_model=OrphanList)
+def list_orphaned_agents(
+    _admin: dict = Depends(require_admin),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Agents whose owner was deactivated, oldest deactivation first, each with who could take it over: the agent's backup, then the former owner's manager from the directory, each only while they have an active account. A person's own Chief of Staff is not listed. Transfer each agent with `POST /api/admin/agents/{agent_id}/transfer-ownership` (`agnes admin agents transfer`). While the People section is switched off it answers `409 people_disabled`."""
+    rows = agent_place_repo().orphans()
+    backups = _active_backups([r["id"] for r in rows])
+    managers = _owner_managers(rows)
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        owner_email = normalize_email(r.get("owner_email"))
+        candidates: list[dict[str, Any]] = []
+        if r["id"] in backups:
+            candidates.append({"role": "backup", "person": backups[r["id"]]})
+        manager = managers.get(owner_email)
+        if manager is not None and all(c["person"]["user_id"] != manager["user_id"] for c in candidates):
+            candidates.append({"role": "manager", "person": manager})
+        items.append(
+            {
+                "agent": {"id": r["id"], "name": r["name"]},
+                "status": "ready" if r.get("status") == "ready" else "draft",
+                "owner": person_ref(r.get("owner_email"), r["owner_user_id"], r.get("owner_name")),
+                "owner_deactivated_at": r["owner_deactivated_at"],
+                "candidates": candidates,
+            }
+        )
+    return {"items": items}

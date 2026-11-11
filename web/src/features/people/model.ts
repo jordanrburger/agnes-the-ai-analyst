@@ -1,0 +1,407 @@
+export interface PersonRef {
+  email: string
+  user_id: string | null
+  name: string | null
+}
+
+export interface AgentRef {
+  id: string
+  name: string
+}
+
+export interface Responsibility {
+  text: string
+  note: string | null
+  cadence: string | null
+}
+
+export type EscalationRole = 'owner' | 'backup' | 'manager'
+
+export interface EscalationStep {
+  role: EscalationRole
+  person: PersonRef
+}
+
+export type AlsoOwnsKind = 'metric' | 'decision_domain' | 'curated_domain'
+
+export interface AlsoOwnsItem {
+  kind: AlsoOwnsKind
+  id: string
+  name: string
+  href: string | null
+}
+
+export type AgentStatus = 'draft' | 'ready'
+
+export type AgentNeeds = 'you' | 'owner'
+
+export interface PeopleAgentFacts {
+  description: string | null
+  role: string | null
+  status: AgentStatus
+  trust: string | null
+  needs: AgentNeeds | null
+}
+
+export type PeopleRowKind = 'person' | 'agent'
+
+export interface PeopleSearchRow {
+  kind: PeopleRowKind
+  key: string
+  name: string | null
+  email: string | null
+  user_id: string | null
+  in_directory: boolean
+  title: string | null
+  unit: string | null
+  unit_path: string[] | null
+  manager: PersonRef | null
+  accountable: PersonRef | null
+  under: AgentRef | null
+  responsibilities: Responsibility[]
+  matched_responsibility: number | null
+  agent_count: number
+  agent: PeopleAgentFacts | null
+}
+
+export type PeopleView = 'everyone' | 'my_unit' | 'leads'
+
+export interface PeopleSearchResponse {
+  items: PeopleSearchRow[]
+  total: number
+  limit: number
+  offset: number
+  directory_empty: boolean
+  view_unavailable: 'not_in_directory' | null
+}
+
+export interface UnitNode {
+  name: string
+  unit_path: string[]
+  member_count: number
+  agent_count: number
+  children: UnitNode[]
+}
+
+export interface UnitTree {
+  units: UnitNode[]
+}
+
+export interface PersonAgent {
+  id: string
+  name: string
+  description: string | null
+  role: string | null
+  status: AgentStatus
+  trust: string | null
+  under: string | null
+  unit_path: string[] | null
+  shared_group_count: number
+  mine: boolean
+  needs: AgentNeeds | null
+}
+
+export interface DirectoryPersonCard {
+  email: string
+  user_id: string | null
+  name: string | null
+  in_directory: boolean
+  unit: string | null
+  unit_path: string[] | null
+  manager_email: string | null
+  title: string | null
+  source: string | null
+  updated_at: string | null
+}
+
+export interface DirectoryPerson extends DirectoryPersonCard {
+  manager: DirectoryPersonCard | null
+  reports: DirectoryPersonCard[]
+  job_description: string | null
+  job_description_updated_at: string | null
+  responsibilities: Responsibility[]
+  agents: PersonAgent[]
+  private_agent_count: number
+  helped_count: number | null
+  backup: PersonRef | null
+  escalation: EscalationStep[]
+  also_owns: AlsoOwnsItem[]
+  ask_agent: AgentRef | null
+  is_self: boolean
+}
+
+export interface JobDescriptionIn {
+  text: string
+  responsibilities: Responsibility[]
+  help_counts_hidden: boolean
+}
+
+export interface JobDescriptionOut {
+  user_id: string
+  text: string
+  responsibilities: Responsibility[]
+  help_counts_hidden: boolean
+  updated_at: string | null
+}
+
+export type UnitSource = 'agent' | 'parent' | 'owner'
+
+export interface AgentAccountability {
+  owner: PersonRef
+  backup: PersonRef | null
+  parent: AgentRef | null
+  unit_path: string[] | null
+  unit_source: UnitSource | null
+  escalation: EscalationStep[]
+  children: AgentRef[]
+  trust: string | null
+}
+
+export interface HelpRecordIn {
+  what: string
+  ref: string | null
+  run_id: string | null
+}
+
+export type HelpRecordState = 'recorded' | 'confirmed' | 'declined' | 'hidden'
+
+export interface HelpRecordOut {
+  id: string
+  helper: PersonRef
+  helped: PersonRef
+  agent: AgentRef
+  what: string
+  ref: string | null
+  state: HelpRecordState
+  recorded_at: string
+  decided_at: string | null
+  session_id: string | null
+  run_id: string | null
+  you_are: 'helper' | 'helped'
+}
+
+export interface HelpRecordList {
+  items: HelpRecordOut[]
+  total: number
+}
+
+export interface HelpRecordDecision {
+  decision: 'confirm' | 'decline' | 'hide'
+}
+
+export type CorrectionField = 'manager' | 'unit' | 'title' | 'other'
+
+export interface CorrectionIn {
+  about_email: string
+  field: CorrectionField
+  proposed: string
+  note: string | null
+}
+
+export type CorrectionState = 'open' | 'applied' | 'declined'
+
+export interface CorrectionOut {
+  id: string
+  reporter: PersonRef
+  about: PersonRef
+  field: string
+  current: string | null
+  current_source: string | null
+  proposed: string
+  note: string | null
+  state: CorrectionState
+  decided_by: PersonRef | null
+  decided_at: string | null
+  created_at: string
+}
+
+export interface CorrectionList {
+  items: CorrectionOut[]
+  open_count: number
+}
+
+export interface CorrectionDecision {
+  decision: 'apply' | 'decline'
+}
+
+export interface OrphanCandidate {
+  role: 'backup' | 'manager'
+  person: PersonRef
+}
+
+export interface OrphanAgent {
+  agent: AgentRef
+  status: AgentStatus
+  owner: PersonRef
+  owner_deactivated_at: string
+  candidates: OrphanCandidate[]
+}
+
+export interface OrphanList {
+  items: OrphanAgent[]
+}
+
+export const UNIT_SEPARATOR = ' / '
+
+export const JOB_DESCRIPTION_MAX = 20000
+export const RESPONSIBILITY_MAX = 20
+export const RESPONSIBILITY_TEXT_MAX = 120
+export const RESPONSIBILITY_NOTE_MAX = 200
+export const RESPONSIBILITY_CADENCE_MAX = 40
+
+export function personHref(email: string): string {
+  return `/people/${encodeURIComponent(email)}`
+}
+
+export function agentHref(id: string): string {
+  return `/agents?open=${encodeURIComponent(id)}`
+}
+
+export function askHref(agent: AgentRef): string {
+  return `/chat?agent=${encodeURIComponent(agent.id)}`
+}
+
+export function unitParam(path: readonly string[]): string {
+  return path.join(UNIT_SEPARATOR)
+}
+
+export function unitLabel(path: readonly string[] | null | undefined): string {
+  return path && path.length > 0 ? unitParam(path) : ''
+}
+
+export function unitHref(path: readonly string[]): string {
+  return `/people/units?unit=${encodeURIComponent(unitParam(path))}`
+}
+
+export function unitPathOf(text: string): string[] {
+  return text
+    .split('/')
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+}
+
+export function personName(person: Pick<PersonRef, 'name' | 'email'>): string {
+  return person.name?.trim() || person.email
+}
+
+export function firstName(person: Pick<PersonRef, 'name' | 'email'>): string {
+  const name = person.name?.trim()
+  if (name) return name.split(/\s+/)[0] ?? name
+  return person.email.split('@')[0] ?? person.email
+}
+
+export function escalationLine(steps: readonly EscalationStep[]): string {
+  return steps.map((step) => personName(step.person)).join(', then ')
+}
+
+export function needsWord(needs: AgentNeeds | null, owner: PersonRef | null): string | null {
+  if (needs === 'you') return 'Needs you'
+  if (needs === 'owner') return owner ? `Needs ${firstName(owner)}` : 'Needs owner'
+  return null
+}
+
+export function flattenUnits(units: readonly UnitNode[]): UnitNode[] {
+  return units.flatMap((unit) => [unit, ...flattenUnits(unit.children)])
+}
+
+export function findUnit(units: readonly UnitNode[], param: string): UnitNode | undefined {
+  const wanted = unitParam(unitPathOf(param))
+  return flattenUnits(units).find((unit) => unitParam(unit.unit_path) === wanted)
+}
+
+export function rowName(row: Pick<PeopleSearchRow, 'name' | 'email' | 'key'>): string {
+  return row.name?.trim() || row.email || row.key
+}
+
+export function orderedResponsibilities(
+  row: Pick<PeopleSearchRow, 'responsibilities' | 'matched_responsibility'>,
+  limit = 2,
+): { item: Responsibility; matched: boolean }[] {
+  const matched = row.matched_responsibility
+  const all = row.responsibilities.map((item, index) => ({ item, matched: index === matched }))
+  const first = all.filter((entry) => entry.matched)
+  return [...first, ...all.filter((entry) => !entry.matched)].slice(0, limit)
+}
+
+export type OrgNodeKind = PeopleRowKind
+
+export interface OrgNode {
+  key: string
+  kind: OrgNodeKind
+  row: PeopleSearchRow
+  children: OrgNode[]
+}
+
+const emailKey = (email: string | null | undefined) => (email ?? '').trim().toLowerCase()
+
+export function orgKey(row: Pick<PeopleSearchRow, 'kind' | 'key' | 'email'>): string {
+  return row.kind === 'person' ? `p:${emailKey(row.email ?? row.key)}` : `a:${row.key}`
+}
+
+function parentKey(row: PeopleSearchRow, present: ReadonlySet<string>): string | null {
+  if (row.kind === 'person') {
+    const manager = row.manager ? `p:${emailKey(row.manager.email)}` : null
+    return manager && present.has(manager) ? manager : null
+  }
+  const parent = row.under ? `a:${row.under.id}` : null
+  if (parent && present.has(parent)) return parent
+  const accountable = row.accountable ? `p:${emailKey(row.accountable.email)}` : null
+  return accountable && present.has(accountable) ? accountable : null
+}
+
+function byKindThenName(a: OrgNode, b: OrgNode): number {
+  if (a.kind !== b.kind) return a.kind === 'person' ? -1 : 1
+  return rowName(a.row).localeCompare(rowName(b.row))
+}
+
+export function buildOrgTree(rows: readonly PeopleSearchRow[]): OrgNode[] {
+  const nodes = new Map<string, OrgNode>()
+  for (const row of rows) {
+    const key = orgKey(row)
+    if (!nodes.has(key)) nodes.set(key, { key, kind: row.kind, row, children: [] })
+  }
+  const present = new Set(nodes.keys())
+  const parents = new Map<string, string | null>()
+  for (const node of nodes.values()) parents.set(node.key, parentKey(node.row, present))
+  const loops = (key: string): boolean => {
+    const seen = new Set<string>([key])
+    let at = parents.get(key) ?? null
+    while (at !== null) {
+      if (seen.has(at)) return true
+      seen.add(at)
+      at = parents.get(at) ?? null
+    }
+    return false
+  }
+  for (const key of nodes.keys()) if (loops(key)) parents.set(key, null)
+  const roots: OrgNode[] = []
+  for (const node of nodes.values()) {
+    const parent = parents.get(node.key)
+    const host = parent ? nodes.get(parent) : undefined
+    if (host) host.children.push(node)
+    else roots.push(node)
+  }
+  const sortAll = (list: OrgNode[]) => {
+    list.sort(byKindThenName)
+    for (const node of list) sortAll(node.children)
+  }
+  sortAll(roots)
+  return roots
+}
+
+export type ExpandState = Readonly<Record<string, boolean>>
+
+export function defaultExpanded(kind: OrgNodeKind): boolean {
+  return kind === 'person'
+}
+
+export function isExpanded(state: ExpandState, node: Pick<OrgNode, 'key' | 'kind'>): boolean {
+  return state[node.key] ?? defaultExpanded(node.kind)
+}
+
+export function toggleExpanded(
+  state: ExpandState,
+  node: Pick<OrgNode, 'key' | 'kind'>,
+): ExpandState {
+  return { ...state, [node.key]: !isExpanded(state, node) }
+}

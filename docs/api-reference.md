@@ -1884,8 +1884,16 @@ gets the next free one. Scope rows the old owner authorised are re-attributed
 to the new owner, so the agent reaches only what the new owner can (rows an
 admin granted it directly stay). Its webhooks are removed (they post to addresses the old
 owner chose), live agent PATs are revoked and the new owner
-gets an `agent_transferred` Inbox notice. Answers
-`{agent_id, owner_id, owner_name, slug, previous_owner_id, revoked_tokens, shared_groups}`.
+gets an `agent_transferred` Inbox notice. On Postgres the agents that sat under
+it (`parent_agent_id`) stay with their owner and are detached from it, each
+keeping its own unit, and the agent itself no longer sits under the agent it
+sat under (it keeps its own unit), so a parent never belongs to another owner;
+these place changes are written before the owner changes. The audit params
+carry the children's count as `detached` and the former parent's id as
+`detached_from`. Answers
+`{agent_id, owner_id, owner_name, slug, previous_owner_id, revoked_tokens, shared_groups, detached_agents, detached_from}`
+(`detached_agents` is a list of `{id, name}`, empty when none; `detached_from`
+is the `{id, name}` of the agent it sat under, or `null`).
 `400 default_agent_untransferable` / `system_agent_untransferable` /
 `system_user_cannot_own`, `404 agent_not_found` / `user_not_found`,
 `409 already_owner` / `user_inactive` / `agent_changed`. Audited as
@@ -4944,6 +4952,30 @@ mapping from a customer's own export to these fields is done before the import, 
 - /api/admin/directory/sources
 - /api/admin/directory/sources/{source}
 
+Correction reports and orphaned agents (rollout switch `people`, which needs `directory`; while it is
+off these answer `409 people_disabled`). `GET /corrections?state=open|all` lists the reports people
+made (`POST /api/directory/corrections`), open first then newest, each with `current` and
+`current_source` (what the directory has now and from which source) beside `proposed`, plus
+`open_count`. `POST /corrections/{correction_id}/decide` with `{"decision": "apply"|"decline"}`:
+`apply` writes the proposal as that one person's row from source `admin` (their other fields kept; a
+manager must be an email, a unit may be a path with ` / `), which a later import of any source neither
+overwrites nor deletes; a report about `other` answers `409 correction_not_applicable`;
+`404 directory_correction_not_found`, `409 directory_correction_decided`. The reporter gets an Inbox
+update (`directory_correction_decided`) either way. `GET /orphans` lists agents whose owner was
+deactivated (not a person's own Chief of Staff), oldest first, each with candidates: the agent's
+backup, then the former owner's directory manager, each only while they have an active account;
+transfer each one with `POST /api/admin/agents/{agent_id}/transfer-ownership`. Open reports and
+orphaned agents are Needs-you items in the admin queue. An import named `admin` answers
+`422 directory_source_reserved`. Audited as `directory.corrections_read`,
+`directory.correction_decide` and `directory.orphans_read`. CLI: `agnes admin directory corrections
+[--all]`, `agnes admin directory decide CORRECTION_ID apply|decline`, `agnes admin directory orphans`
+(it prints the `agnes admin agents transfer` command for each candidate). No MCP tool: the directory's
+admin queue stays admin-only.
+
+- /api/admin/directory/corrections
+- /api/admin/directory/corrections/{correction_id}/decide
+- /api/admin/directory/orphans
+
 ### `/api/directory` — Where people sit
 
 Any signed-in person, and through the MCP tools `directory_person` and `directory_unit` any agent
@@ -4962,6 +4994,63 @@ path matches. 404 for an unknown email or unit name, `409 directory_disabled` wh
 
 - /api/directory/person
 - /api/directory/unit
+
+### `/api/directory/people`, `/units` and `/me/job-description` — People
+
+Behind the rollout switch `people` (`features.people`, off by default, and only on while `directory` is
+on); while it is off every route here answers `409 people_disabled`, the MCP tools `directory_search`,
+`directory_units`, `directory_job_description` and `directory_job_description_set` are hidden, and
+`GET /api/directory/person` answers exactly what it answers without it. Postgres app-state only
+(`501 requires_postgres_backend` otherwise). Any signed-in person reads them.
+
+`GET /people?q=&view=everyone|my_unit|leads&unit=&include_agents=&limit=&offset=` finds colleagues: every
+word of `q` must appear in a name, email, title, unit path or Responsibility, case and accents ignored;
+people whose Responsibility matched come first with `matched_responsibility` naming the line. Everyone
+in the directory is listed plus every active account it does not know (`in_directory: false`).
+`view=my_unit` keeps the caller's unit and below (`view_unavailable: not_in_directory` when the
+directory does not know the caller), `view=leads` keeps the people someone reports to, `unit` (a path with
+` / ` between levels) keeps one unit and below. `include_agents=true` adds the agents the caller may run or
+owns (never another person's drafts) with their accountable person, parent agent, unit and trust words.
+An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
+`limit` 1–200 (default 50); `total` counts every match; `directory_empty` is true before any import.
+`GET /units` answers the units as a tree, each with `member_count` (people in it or below) and
+`agent_count` (ready agents whose unit is it or below, counted, never named).
+`GET /me/job-description` answers the caller's Job Description (empty when none);
+`PUT /me/job-description` replaces it (`text` Markdown up to 20,000 characters, up to 20
+`responsibilities` of `{text ≤120, note ≤200, cadence ≤40}`, `help_counts_hidden`), only from a person's
+own credential (an agent run answers `403 sandbox_credential_not_allowed` or `person_credential_required`).
+
+With the switch on, `GET /api/directory/person` also returns `job_description`,
+`job_description_updated_at`, `responsibilities`, `agents` (the person's agents the caller may run,
+drafts only on one's own card), `private_agent_count`, `helped_count` (distinct people with a confirmed
+Help Record in 90 days, `null` when they hid it, while the `capabilities` switch is off or while
+`capabilities.help_counts` is false), `backup`, `escalation` (backup, then manager),
+`also_owns` (metrics, decision domains, curated domains, only those the caller can access: a metric
+whose tables the caller can read, a domain the caller's memory reaches; the others are left out), `ask_agent`, `is_self` and
+`hidden_from_listing`. Members of the groups named in the instance key `people.hidden_groups` (group
+names or ids, default empty, read on every call) are left out of `GET /people` and of the `GET /units`
+counts, and `GET /api/directory/person` about them answers `404 directory_person_not_found` to everyone
+else; their own card carries `hidden_from_listing: true`.
+Audited as `directory.people_read`, `directory.units_read`, `directory.job_description_read` and
+`directory.job_description_update` (counts only). CLI: `agnes directory search`, `agnes directory units`,
+`agnes directory job-description show|set`.
+
+- /api/directory/people
+- /api/directory/units
+- /api/directory/me/job-description
+#### Correction reports
+
+`POST /api/directory/corrections` (rollout switch `people`) reports that the directory has someone's
+place wrong: `{about_email, field: "manager"|"unit"|"title"|"other", proposed (1..200), note?
+(<=500)}`. The person must be in the directory or have an account (`404
+directory_person_not_found`); at most 10 reports per reporter in 24 hours (`429
+correction_rate_limited`); only a person's own credential, never an agent run (`403
+person_credential_required`). Answers `201` with the report, including `current` and
+`current_source`. An admin decides it under `/api/admin/directory/corrections`. Audited as
+`directory.correction_report`. CLI: `agnes directory correction EMAIL --field … --proposed …
+[--note …]`; MCP: `directory_correction_report`.
+
+- /api/directory/corrections
 
 ### `/api/admin/db` — Database state and migration
 
@@ -7307,6 +7396,41 @@ Audited as `cant_answer_report.file`, `data_request.list`, `data_request.read` a
 list|show|resolve`; agents file with the MCP tool `report_cant_answer`, list their person's reports with
 `cant_answer_reports_list`, and an admin works the queue with
 `data_request_list`, `data_request_get` and `data_request_resolve`.
+
+### `/api/v1/help-records` — Help Records
+
+- /api/v1/help-records
+- /api/v1/help-records/{record_id}/decide
+
+A Help Record is one line an agent writes when it did something concrete for the person it runs for.
+The helper is the agent's owner, the helped person is whoever drove the session; the helped person
+confirms, declines or hides it from their Inbox, and a confirmed record counts on the owner's person
+card for 90 days. Only the two of them ever see `what` and `ref`; everyone else, admins included, sees
+counts only. Behind the `capabilities` switch, which needs `people` on (off: `409
+capabilities_disabled`, and the MCP tools are hidden). The helped count on a person's card is null
+while `capabilities` is off or the instance key `capabilities.help_counts` is false. Postgres app-state only: on the
+DuckDB backend every route answers a typed `501 requires_postgres_backend`.
+
+- `POST /api/v1/help-records` (an agent session; a person's own credential answers `403
+  help_agent_required`) takes `what` (1 to 120 characters, trimmed), an optional `ref` (at most 500)
+  and an optional `run_id` (at most 64). The owner driving their own agent answers `409 help_self`.
+  More than 20 records reaching one person in an hour, or a fourth from one session, answer `429
+  help_rate_limited` with `scope` `hour` or `session`: nothing was kept. `201` returns the record and
+  puts a `help_record` item in the helped person's Needs you.
+- `GET /api/v1/help-records?as=all|helper|helped&state=&limit=&offset=` returns `{items, total}`: the
+  records you are a party to, newest first. Each item carries `id`, `helper`, `helped` (`{email,
+  user_id, name}`), `agent` (`{id, name}`), `what`, `ref`, `state` (`recorded`, `confirmed`,
+  `declined`, `hidden`), `recorded_at`, `decided_at`, `session_id`, `run_id` and `you_are` (`helper`
+  or `helped`).
+- `POST /api/v1/help-records/{record_id}/decide` (the person's own credential; an agent run answers
+  `403 person_credential_required`) takes `decision`: `confirm` or `decline`, by the helped person
+  only (`403 help_decide_forbidden`) and only from `recorded` (`409 help_record_decided`), or `hide`,
+  by either party from any state but `hidden`. Someone who is not one of the two gets `404
+  help_record_not_found`. The Inbox item closes as handled.
+
+Audited as `help_record.record`, `help_record.list_read` and `help_record.decide`, never with `what` or
+`ref`. The CLI is `agnes help-records record|list|decide`; the MCP tools are `record_help`,
+`help_records_list` and `help_record_decide`.
 
 ### `/api/chat` — Chat sessions
 
@@ -11746,6 +11870,8 @@ only — mutations and token issuance stay owner-or-admin. For a caller who is n
 
 - /api/v1/agents/{agent_id}/action-tools
 
+While the `people` switch is on (Postgres only), `GET /api/v1/agents/{agent_id}` and every row of `GET /api/v1/agents/index` carry `accountability`: `{owner: {email, user_id, name}, backup, parent: {id, name}, unit_path, unit_source: "agent"|"parent"|"owner", escalation: [{role: "owner"|"backup"|"manager", person}], children: [{id, name}], trust}`. `unit_path` is the agent's own unit, else its parent agent's, else its owner's; `escalation` lists the owner, then the backup, then the owner's manager from the directory, leaving out missing steps; `children` lists only the agents under it the caller may see. The key is absent while the switch is off. An agent's place is set from chat as a Settings Change (`/api/v1/agent-settings-changes`) and from the web through `PUT /api/v1/agents/{agent_id}` (below).
+
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
 Every single-agent read (the list endpoint omits it to stay cheap; the owner's own included) carries the run-start tool snapshot, labelled "Passthrough tools, checked at run start": `tools_label`, `tools_check` (`ok`, `failed` or `not_supported`), `tools_check_message` (set unless `ok`), `tools_checked_at`, `tools_engine`, `tools_unavailable` (tools the agent does not get for this person, each `{tool_id, name, source_id, source_name, reason, detail}`, where `reason` is a code of the effective-toolset resolver such as `no_grant_for_you`, `owner_only` or `source_hidden`, and `detail` is the sentence to show), `tools_limited` (offered but a call may be refused, each `{tool_id, name, source_id, source_name, code, message, remedy}`, for example `credential_missing`, `mutating_not_allowed_for_you` (a tool that changes data, which this person's own groups may not change with) or, on an unattended API run, `approval_required`) and `tools_hidden_unavailable` (how many unavailable tools the person may not be told about). `tool_id` and `name` are `null` where the person could not see the tool themselves, and a name or connection they cannot see is never revealed. The check is one snapshot taken when a run starts (a row read through this route is a fresh check) and the same fields ride the `POST /api/chat/sessions` response, the `POST /api/v1/agents/{slug}/responses` `200`, the result of a scheduled, triggered or queued run, and are written into the agent's instructions at spawn. A `failed` check is never an empty list: every renderer says the check failed. On the Docker engine the resolver answers `not_supported`; there the earlier warning for people who do not own the agent is carried in `tools_unavailable`, and nothing else is added. `agnes agent show` and `agnes agent ask` print the snapshot as a warning.
@@ -11764,6 +11890,8 @@ scope and token issuance, remain interactive-session-only. CLI:
 `[--memory-mode all|selected] [--graph-mode all|none] [--runtime sandbox|tools] [--json]`. An empty description clears it;
 `--clear-model` restores the server default and `--clear-budget` removes the
 budget limit. A git-bound prompt edit returns `409 source_owned`.
+
+While the `people` switch is on (Postgres only), the body also takes the place keys `parent_agent_id`, `unit_path: [str]` and `backup_user_id`, checked exactly as the Settings Change place keys (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`). A key left out keeps its value and a `null` clears it. Only the agent's owner may send them (`403 agent_not_owned`, an admin included); while the switch is off any of them answers `409 people_disabled`. They are checked before anything is written, the audit entry names the keys and never their values, and the response carries the fresh `accountability`. The web's Undo sends the previous values back the same way.
 
 `status` accepts only `draft` or `ready`: an invalid supplied update value
 returns `400 invalid_status`. Create (`POST /api/v1/agents`) validates the
@@ -12614,7 +12742,7 @@ All behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`).
 
 ### `/api/v1/agent-settings-changes` — an agent's settings changed from chat
 
-`POST /api/v1/agent-settings-changes` — `{agent_id?, patch: {name?, role?, instructions?, tone?, greeting?, knowledge?: [str], plugins?: [str], connections?: [str], surfaces?, sign_in_modes?, action_policy?, schedules?: [{name, schedule_local, prompt, enabled}], timezone?, check_before?, status?, runtime?, run_review?, instructions_artifact?, channels_allowed?, execution_profile?, voice?, paused?, unattended_tools?: [str], sharing?: [str], spending?: {amount_usd?, period?, task?, per_purchase_cap_usd?, expires_in_days?, revoke?}, triggers?: {name: {prompt_template?, verifier?, event_filter?, payload_filter?, rate_limit_per_hour?, enabled?} | null}, my_approval_level?, lifecycle?, template_name?, template_description?}}` → `201 {id, agent_id, agent_name, status, origin, critical, changes: [{field, label, before, after, added, removed}], ignored, created_at, expires_at, decided_at, undoable, reason, revealed}`. The patch covers every setting the agent builder edits: `execution_profile`, `voice` and `triggers` are merged into what the agent has, `unattended_tools` and `sharing` are full lists, `lifecycle` is one of `duplicate`, `save_as_template` (with `template_name` and a `template_description` of at least 60 characters), `delete` (none can be undone, and neither can a `spending` change: the budget's usage stays with the mandate it was spent from). A share a non-admin requests for an admin's approval comes back in `revealed` as waiting. A setting switched off on this instance comes back in `ignored`. Called by the `agent_settings_update` tool with the credential of a chat session; `agent_id` defaults to the session's agent and must be owned by the session's person (`404 agent_not_found`). Values are reduced by the agent builder's sanitizer and applied through the same path as `PUT /api/v1/agents/{agent_id}`. In the owner's verified live turn (web, Slack or Teams) the change is applied at once (`status: applied`); in any other turn it is a proposal (`status: pending`, 24 hours), and so is a critical change: a connection signed in with the owner's account, a new or changed allowed action, a runtime or review policy, allowing team channels, more internet access or a raised run limit, turning voice calls on, sharing with more groups, a spending budget, any trigger change, a change to unattended tools, a looser approval level, deleting the agent. Pausing the agent of the calling session also waits for the owner. `unattended_tools` is refused outside the owner's live turn (`403 human_turn_required`). Knowledge, plugins or connections beyond what the calling session's agent reaches are refused (`403 scope_item_not_accessible`) except in the owner's live turn, where they become a critical card; confirming it still checks that the owner can use each item. Confirming returns `revealed` once (a new trigger's address and secret, a link to a copy); the in-chat routes never return a secret. `check_before` (`writes`, `outside`, `deletes`, `every_step`) sets the line of the instructions that says what the agent checks with the person before acting. A proposal from an unattended run is also posted to the owner's main conversation with that agent as a card they can apply or decline, and the same proposal sent again from the same session returns the pending one. `400 nothing_to_change`, `429 too_many_pending_changes`, `403 scope_item_not_accessible`.
+`POST /api/v1/agent-settings-changes` — `{agent_id?, patch: {name?, role?, instructions?, tone?, greeting?, knowledge?: [str], plugins?: [str], connections?: [str], surfaces?, sign_in_modes?, action_policy?, schedules?: [{name, schedule_local, prompt, enabled}], timezone?, check_before?, status?, runtime?, run_review?, instructions_artifact?, channels_allowed?, execution_profile?, voice?, paused?, unattended_tools?: [str], sharing?: [str], spending?: {amount_usd?, period?, task?, per_purchase_cap_usd?, expires_in_days?, revoke?}, triggers?: {name: {prompt_template?, verifier?, event_filter?, payload_filter?, rate_limit_per_hour?, enabled?} | null}, my_approval_level?, lifecycle?, template_name?, template_description?, parent_agent_id?, unit_path?: [str], backup_user_id?}}` → `201 {id, agent_id, agent_name, status, origin, critical, changes: [{field, label, before, after, added, removed}], ignored, created_at, expires_at, decided_at, undoable, reason, revealed}`. The patch covers every setting the agent builder edits: `execution_profile`, `voice` and `triggers` are merged into what the agent has, `unattended_tools` and `sharing` are full lists, `lifecycle` is one of `duplicate`, `save_as_template` (with `template_name` and a `template_description` of at least 60 characters), `delete` (none can be undone, and neither can a `spending` change: the budget's usage stays with the mandate it was spent from). A share a non-admin requests for an admin's approval comes back in `revealed` as waiting. A setting switched off on this instance comes back in `ignored`. Called by the `agent_settings_update` tool with the credential of a chat session; `agent_id` defaults to the session's agent and must be owned by the session's person (`404 agent_not_found`). Values are reduced by the agent builder's sanitizer and applied through the same path as `PUT /api/v1/agents/{agent_id}`. In the owner's verified live turn (web, Slack or Teams) the change is applied at once (`status: applied`); in any other turn it is a proposal (`status: pending`, 24 hours), and so is a critical change: a connection signed in with the owner's account, a new or changed allowed action, a runtime or review policy, allowing team channels, more internet access or a raised run limit, turning voice calls on, sharing with more groups, a spending budget, any trigger change, a change to unattended tools, a looser approval level, deleting the agent. Pausing the agent of the calling session also waits for the owner. `unattended_tools` is refused outside the owner's live turn (`403 human_turn_required`). Knowledge, plugins or connections beyond what the calling session's agent reaches are refused (`403 scope_item_not_accessible`) except in the owner's live turn, where they become a critical card; confirming it still checks that the owner can use each item. Confirming returns `revealed` once (a new trigger's address and secret, a link to a copy); the in-chat routes never return a secret. `check_before` (`writes`, `outside`, `deletes`, `every_step`) sets the line of the instructions that says what the agent checks with the person before acting. A proposal from an unattended run is also posted to the owner's main conversation with that agent as a card they can apply or decline, and the same proposal sent again from the same session returns the pending one. `400 nothing_to_change`, `429 too_many_pending_changes`, `403 scope_item_not_accessible`. The place keys, while the `people` switch is on (`409 people_disabled` otherwise): `parent_agent_id` puts the agent under another agent of the same owner and clears its own unit (`null` removes it; `400 agent_parent_invalid` with `reason` `parent_not_found`, `parent_other_owner`, `parent_self` or `parent_cycle`), `unit_path` places it in a directory unit (`[]` or `null` clears it; `400 agent_unit_follows_parent` on an agent under another agent, `400 agent_unit_unknown`), `backup_user_id` marks an active colleague's Agent Contact as the backup (`null` clears the mark and keeps the contact; `400 agent_backup_invalid` with `reason` `backup_not_found`, `backup_not_person`, `backup_inactive` or `backup_is_owner`). Each is checked before anything is recorded, is never critical, and Undo restores the parent, the unit and the backup exactly.
 
 `GET /api/v1/agent-settings-changes/current?agent_id=` — the agent's current values for every setting the patch takes (`settings`) and what each accepts (`choices`: grant keys, the tools and arguments `action_policy` can limit, share groups, run-limit bounds); the `agent_settings_get` tool. `GET /api/v1/agent-settings-changes/secret-card?kind=&ref=&agent_id=` — a card for the `agent_secret_offer` tool that opens a secure form in the owner's browser for the agent's own connection token (`connection`), a Git token (`git`), a new agent token (`agent_token`) or a new trigger secret (`trigger_secret`); the secret never passes through the chat. `422 unknown_secret_kind`.
 

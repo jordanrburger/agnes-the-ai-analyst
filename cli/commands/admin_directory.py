@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_get, api_put
+from cli.client import api_get, api_post, api_put
 from cli.lib.user_input import read_user_text
 
 BASE = "/api/admin/directory"
@@ -146,3 +146,84 @@ def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable
             f"{row['source']}: generated {row['generated_at']}, imported {row['imported_at']}, "
             f"{row['row_count']} people, {row['matched_count']} with an account, {row['unmatched_count']} without"
         )
+
+
+def _who(ref: dict | None) -> str:
+    if not ref:
+        return "nobody"
+    return ref.get("name") or ref.get("email") or ref.get("user_id") or "unknown"
+
+
+@admin_directory_app.command("corrections")
+def corrections(
+    show_all: bool = typer.Option(False, "--all", help="Also show applied and declined reports"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List the reports people made about a wrong manager, unit or title."""
+    resp = api_get(f"{BASE}/corrections", params={"state": "all" if show_all else "open"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["items"]:
+        typer.echo("No correction reports yet." if show_all else "No correction reports wait for a decision.")
+        return
+    typer.echo(f"{body['open_count']} open")
+    for item in body["items"]:
+        current = item.get("current") or "nothing"
+        source = f" from {item['current_source']}" if item.get("current_source") else ""
+        typer.echo(
+            f"{item['id']} [{item['state']}] {item['about']['email']}: {item['field']} is {current}{source}, "
+            f"should be {item['proposed']} (reported by {_who(item['reporter'])})"
+        )
+        if item.get("note"):
+            typer.echo(f"  note: {item['note']}")
+    typer.echo("Decide with: agnes admin directory decide CORRECTION_ID apply|decline")
+
+
+@admin_directory_app.command("decide")
+def decide(
+    correction_id: str = typer.Argument(..., help="The report's id"),
+    decision: str = typer.Argument(..., help="apply or decline"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Apply or decline a correction report."""
+    resp = api_post(f"{BASE}/corrections/{quote(correction_id, safe='')}/decide", json={"decision": decision})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"{body['id']}: {body['state']} ({body['field']} of {body['about']['email']}: {body['proposed']})")
+
+
+@admin_directory_app.command("orphans")
+def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
+    """List agents whose owner was deactivated, with who could take each over."""
+    resp = api_get(f"{BASE}/orphans")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["items"]:
+        typer.echo("Every agent has an active owner.")
+        return
+    for item in body["items"]:
+        agent = item["agent"]
+        typer.echo(
+            f"{agent['name']} ({agent['id']}, {item['status']}): owner {_who(item['owner'])} "
+            f"deactivated {item['owner_deactivated_at']}"
+        )
+        if not item["candidates"]:
+            typer.echo(f"  no candidate; transfer with: agnes admin agents transfer {agent['id']} --to EMAIL")
+        for candidate in item["candidates"]:
+            person = candidate["person"]
+            typer.echo(
+                f"  {candidate['role']}: {_who(person)}; transfer with: "
+                f"agnes admin agents transfer {agent['id']} --to {person['email']}"
+            )

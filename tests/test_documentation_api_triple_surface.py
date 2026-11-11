@@ -35,6 +35,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/directory/person": ("directory person", "directory_person"),
     "/api/directory/unit": ("directory unit", "directory_unit"),
+    "/api/directory/people": ("directory search", "directory_search"),
+    "/api/directory/units": ("directory units", "directory_units"),
+    "/api/directory/me/job-description": ("directory job-description show", "directory_job_description"),
+    "/api/directory/corrections": ("directory correction", "directory_correction_report"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
@@ -733,6 +737,8 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin session-analysis findings list",
         "admin_session_taxonomy",
     ),
+    "/api/v1/help-records": ("help-records list", "help_records_list"),
+    "/api/v1/help-records/{record_id}/decide": ("help-records decide", "help_record_decide"),
 }
 
 
@@ -1219,7 +1225,8 @@ _AGENT_SETTINGS_CHANGES_REASON = (
     "changes an agent's settings from a chat session: the change needs that session's credential and, to apply at "
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
     "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
-    "and a person changes an agent from the CLI with `agnes agent update` (`PUT /api/v1/agents/{agent_id}`)"
+    "and a person changes an agent from the CLI with `agnes agent update` (`PUT /api/v1/agents/{agent_id}`); an agent's place (parent agent, unit, "
+    "backup) is set the same way"
 )
 
 _AGENT_SCHEDULE_PROPOSALS_REASON = (
@@ -2641,6 +2648,18 @@ _EXEMPT: dict[str, str] = {
         "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
         "reports import counts an agent has no use for, the agent-facing reads are `directory_person` and "
         "`directory_unit`"
+    ),
+    "/api/admin/directory/corrections": (
+        "the directory's admin queue stays admin-only with no MCP surface (spec 2026-11-06 §3.2: the sources, the import and the admin queue have no MCP write); CLI-reachable via "
+        "`agnes admin directory corrections|decide|orphans`"
+    ),
+    "/api/admin/directory/corrections/{correction_id}/decide": (
+        "the directory's admin queue stays admin-only with no MCP surface (spec 2026-11-06 §3.2: the sources, the import and the admin queue have no MCP write); CLI-reachable via "
+        "`agnes admin directory corrections|decide|orphans`"
+    ),
+    "/api/admin/directory/orphans": (
+        "the directory's admin queue stays admin-only with no MCP surface (spec 2026-11-06 §3.2: the sources, the import and the admin queue have no MCP write); CLI-reachable via "
+        "`agnes admin directory corrections|decide|orphans`"
     ),
     "/api/admin/group-sources/entra": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "

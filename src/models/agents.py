@@ -34,6 +34,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     Numeric,
@@ -94,6 +95,10 @@ class Agent(Base):
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    parent_agent_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("agents.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    unit_path: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("owner_user_id", "slug", name="uq_agents_owner_slug"),

@@ -1,0 +1,150 @@
+import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
+import { useMutation } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import { placeErrors } from '../../api/errorMessages'
+import { ApiError } from '../../api/errors'
+import { DialogShell } from '../../patterns/DialogShell'
+import { peopleApi } from './api'
+import { personName, type CorrectionField, type DirectoryPerson } from './model'
+
+const FIELDS: { value: CorrectionField; label: string }[] = [
+  { value: 'manager', label: 'Reports to' },
+  { value: 'unit', label: 'Unit' },
+  { value: 'title', label: 'Title' },
+  { value: 'other', label: 'Something else' },
+]
+
+const PROPOSED_MAX = 200
+const NOTE_MAX = 500
+
+export const CORRECTION_LIMIT_MESSAGE = 'You sent 10 reports today; try again tomorrow.'
+
+const PLACEHOLDERS: Record<CorrectionField, string> = {
+  manager: 'Email of the person they report to',
+  unit: 'Finance / Controlling',
+  title: 'Financial controller',
+  other: 'What should it say?',
+}
+
+function current(person: DirectoryPerson, field: CorrectionField): string {
+  if (field === 'manager') return person.manager_email ?? ''
+  if (field === 'unit') return (person.unit_path ?? []).join(' / ') || (person.unit ?? '')
+  if (field === 'title') return person.title ?? ''
+  return ''
+}
+
+export function CorrectionDialog({
+  person,
+  open,
+  onClose,
+}: {
+  person: DirectoryPerson
+  open: boolean
+  onClose: () => void
+}) {
+  const fieldId = useId()
+  const proposedId = useId()
+  const noteId = useId()
+  const [field, setField] = useState<CorrectionField>('manager')
+  const [proposed, setProposed] = useState('')
+  const [note, setNote] = useState('')
+  const send = useMutation({
+    mutationFn: () =>
+      peopleApi.reportCorrection({
+        about_email: person.email,
+        field,
+        proposed: proposed.trim(),
+        note: note.trim() === '' ? null : note.trim(),
+      }),
+    meta: { success: 'Sent to the admins.', errorShownInline: true },
+    onSuccess: () => close(),
+  })
+  const reset = () => {
+    setField('manager')
+    setProposed('')
+    setNote('')
+    send.reset()
+  }
+  const close = () => {
+    reset()
+    onClose()
+  }
+  const limited = send.error instanceof ApiError && send.error.status === 429
+  const server = placeErrors(limited ? null : send.error, {
+    proposed: ['correction_not_applicable'],
+    note: [],
+  })
+  const now = current(person, field)
+  const trimmed = proposed.trim()
+  const reason =
+    trimmed === ''
+      ? 'Say what it should be.'
+      : trimmed === now
+        ? 'That is what the directory already says.'
+        : undefined
+  return (
+    <DialogShell
+      open={open}
+      title="Report a correction"
+      body={`Tell the admins what is wrong on ${personName(person)}’s card. They check it and fix the directory.`}
+      initialFocusId={proposedId}
+      dirty={trimmed !== '' || note.trim() !== ''}
+      error={limited ? CORRECTION_LIMIT_MESSAGE : server.rest}
+      onDismiss={close}
+      actions={
+        <>
+          <Button variant="invisible" onClick={close} disabled={send.isPending}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={send.isPending || reason !== undefined}
+            disabledReason={reason}
+            onClick={() => send.mutate()}
+          >
+            {send.isPending ? 'Sending…' : 'Save'}
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor={fieldId}>What is wrong</Label>
+        <Select
+          id={fieldId}
+          items={FIELDS}
+          value={field}
+          onValueChange={(value) => {
+            const next = FIELDS.find((item) => item.value === value)
+            if (next) setField(next.value)
+          }}
+        />
+        {now && <FormGroup.Help>{`Now: ${now}`}</FormGroup.Help>}
+      </FormGroup>
+      <FormGroup state={server.at('proposed') ? 'error' : 'default'}>
+        <Label htmlFor={proposedId}>What it should be</Label>
+        <TextInput
+          id={proposedId}
+          value={proposed}
+          maxLength={PROPOSED_MAX}
+          placeholder={PLACEHOLDERS[field]}
+          onValueChange={setProposed}
+        />
+        {server.at('proposed') && (
+          <FormGroup.Error role="alert">{server.at('proposed')}</FormGroup.Error>
+        )}
+      </FormGroup>
+      <FormGroup state={server.at('note') ? 'error' : 'default'}>
+        <Label htmlFor={noteId}>Note for the admins</Label>
+        <Textarea
+          id={noteId}
+          value={note}
+          minRows={3}
+          maxLength={NOTE_MAX}
+          placeholder="Optional: where you know it from"
+          onValueChange={setNote}
+        />
+        {server.at('note') && <FormGroup.Error role="alert">{server.at('note')}</FormGroup.Error>}
+      </FormGroup>
+    </DialogShell>
+  )
+}

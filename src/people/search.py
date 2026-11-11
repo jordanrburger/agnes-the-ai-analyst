@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+from typing import Any
+
+from src.directory.units import attributes_unit_path
+from src.people.hidden import hidden_people
+from src.people.place import accountability_for, effective_unit, person_ref, visible_agent_ids
+from src.people.text import fold, terms
+from src.repositories import agent_place_repo, agents_repo, directory_repo, job_descriptions_repo, users_repo
+from src.service_accounts import is_person
+from src.user_identity import normalize_email
+
+VIEWS = ("everyone", "my_unit", "leads")
+
+
+def active_people() -> list[dict[str, Any]]:
+    return [
+        u
+        for u in users_repo().list_all()
+        if is_person(u) and u.get("deactivated_at") is None and u.get("active") is not False
+    ]
+
+
+def accounts_by_email(people: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    ordered = sorted(people, key=lambda u: (u.get("created_at") is None, str(u.get("created_at") or ""), u["id"]))
+    found: dict[str, dict[str, Any]] = {}
+    for u in ordered:
+        email = normalize_email(u.get("email"))
+        if email:
+            found.setdefault(email, u)
+    return found
+
+
+def agent_status(agent: dict[str, Any]) -> str:
+    return "ready" if agent.get("status") == "ready" else "draft"
+
+
+def _starts_with(path: list[str] | None, prefix: list[str]) -> bool:
+    return path is not None and len(path) >= len(prefix) and path[: len(prefix)] == prefix
+
+
+def _ref(email: str | None, accounts: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    normalized = normalize_email(email)
+    if not normalized:
+        return None
+    account = accounts.get(normalized)
+    return person_ref(normalized, account.get("id") if account else None, account.get("name") if account else None)
+
+
+def _matched(responsibilities: list[dict[str, Any]], wanted: list[str]) -> int | None:
+    if not wanted:
+        return None
+    for index, item in enumerate(responsibilities):
+        folded = fold(f"{item.get('text') or ''} {item.get('note') or ''}")
+        if any(term in folded for term in wanted):
+            return index
+    return None
+
+
+def _visible_agents(caller_id: str) -> list[dict[str, Any]]:
+    ids = visible_agent_ids(caller_id)
+    rows = agents_repo().get_by_ids(sorted(ids)) if ids else {}
+    return [
+        a
+        for a in rows.values()
+        if a.get("deleted_at") is None
+        and not a.get("is_default")
+        and (agent_status(a) == "ready" or a.get("owner_user_id") == caller_id)
+    ]
+
+
+def _needs(rows: list[dict[str, Any]], caller_id: str) -> None:
+    from app.services.agent_activity import run_states_for_owner
+
+    owners = sorted({r["_owner_id"] for r in rows if r["kind"] == "agent" and r.get("_owner_id")})
+    attention = {owner: run_states_for_owner(owner).attention for owner in owners}
+    for r in rows:
+        if r["kind"] != "agent" or not r.get("_owner_id"):
+            continue
+        if r["key"] in attention.get(r["_owner_id"], {}):
+            r["agent"]["needs"] = "you" if r["_owner_id"] == caller_id else "owner"
+
+
+def search(
+    user: dict[str, Any],
+    *,
+    q: str,
+    view: str,
+    unit: list[str] | None,
+    include_agents: bool,
+    limit: int,
+    offset: int,
+    agents_visible: bool = True,
+) -> dict[str, Any]:
+    caller_id = str(user.get("id") or "")
+    caller_email = normalize_email(user.get("email"))
+    directory = directory_repo()
+    attributes = directory.attributes_by_email()
+    accounts = accounts_by_email(active_people())
+    descriptions = job_descriptions_repo().all_rows()
+    leads = {normalize_email(m) for m in directory.managers()}
+    wanted = terms(q)
+    response: dict[str, Any] = {
+        "items": [],
+        "total": 0,
+        "limit": limit,
+        "offset": offset,
+        "directory_empty": not directory.has_any_source(),
+        "view_unavailable": None,
+    }
+    own_path: list[str] | None = None
+    if view == "my_unit":
+        own_path = attributes_unit_path(attributes.get(caller_email))
+        if not own_path:
+            response["view_unavailable"] = "not_in_directory"
+            return response
+
+    agents = _visible_agents(caller_id) if agents_visible else []
+    agent_count: dict[str, int] = {}
+    for a in agents:
+        if agent_status(a) == "ready" and a.get("owner_user_id"):
+            agent_count[a["owner_user_id"]] = agent_count.get(a["owner_user_id"], 0) + 1
+
+    hidden = hidden_people()
+    rows: list[dict[str, Any]] = []
+    for email in sorted(set(attributes) | set(accounts)):
+        if email in hidden:
+            continue
+        attrs = attributes.get(email)
+        account = accounts.get(email)
+        user_id = account.get("id") if account else None
+        name = account.get("name") if account else None
+        responsibilities = list((descriptions.get(user_id or "") or {}).get("responsibilities") or [])
+        path = attributes_unit_path(attrs)
+        haystack = " ".join(
+            [
+                name or "",
+                email.split("@", 1)[0],
+                (attrs or {}).get("title") or "",
+                " / ".join(path or []),
+                *(f"{r.get('text') or ''} {r.get('note') or ''}" for r in responsibilities),
+            ]
+        )
+        rows.append(
+            {
+                "kind": "person",
+                "key": email,
+                "name": name,
+                "email": email,
+                "user_id": user_id,
+                "in_directory": attrs is not None,
+                "title": (attrs or {}).get("title"),
+                "unit": (attrs or {}).get("unit"),
+                "unit_path": (attrs or {}).get("unit_path"),
+                "manager": _ref((attrs or {}).get("manager_email"), accounts),
+                "accountable": None,
+                "under": None,
+                "responsibilities": responsibilities,
+                "matched_responsibility": _matched(responsibilities, wanted),
+                "agent_count": agent_count.get(user_id or "", 0),
+                "agent": None,
+                "_haystack": fold(haystack),
+                "_path": path,
+                "_lead": email in leads,
+            }
+        )
+
+    if include_agents and view != "leads":
+        hidden_ids = set(hidden.values())
+        listed = [a for a in agents if a.get("owner_user_id") == caller_id or a.get("owner_user_id") not in hidden_ids]
+        places = accountability_for(listed, caller_id)
+        for a in listed:
+            place = places.get(a["id"]) or {}
+            owner = place.get("owner") or {}
+            rows.append(
+                {
+                    "kind": "agent",
+                    "key": a["id"],
+                    "name": a.get("name"),
+                    "email": None,
+                    "user_id": None,
+                    "in_directory": place.get("unit_source") is not None,
+                    "title": None,
+                    "unit": (place.get("unit_path") or [None])[-1],
+                    "unit_path": place.get("unit_path"),
+                    "manager": None,
+                    "accountable": owner or None,
+                    "under": place.get("parent"),
+                    "responsibilities": [],
+                    "matched_responsibility": None,
+                    "agent_count": 0,
+                    "agent": {
+                        "description": a.get("description"),
+                        "role": a.get("role"),
+                        "status": agent_status(a),
+                        "trust": place.get("trust"),
+                        "needs": None,
+                    },
+                    "_haystack": fold(
+                        " ".join(
+                            [
+                                a.get("name") or "",
+                                a.get("role") or "",
+                                a.get("description") or "",
+                                owner.get("name") or "",
+                            ]
+                        )
+                    ),
+                    "_path": place.get("unit_path"),
+                    "_lead": False,
+                    "_owner_id": a.get("owner_user_id"),
+                }
+            )
+
+    matched = [r for r in rows if all(term in r["_haystack"] for term in wanted)]
+    if view == "leads":
+        matched = [r for r in matched if r["_lead"]]
+    if own_path:
+        matched = [r for r in matched if _starts_with(r["_path"], own_path)]
+    if unit:
+        matched = [r for r in matched if _starts_with(r["_path"], unit)]
+    matched.sort(
+        key=lambda r: (r["matched_responsibility"] is None, fold(r["name"] or r["email"] or r["key"]), r["key"])
+    )
+    page = matched[offset : offset + limit]
+    _needs(page, caller_id)
+    response["total"] = len(matched)
+    response["items"] = [{k: v for k, v in r.items() if not k.startswith("_")} for r in page]
+    return response
+
+
+def _all_effective_units(hidden_ids: set[str]) -> list[list[str]]:
+    every = agents_repo().list_for_admin()
+    agents = [
+        a
+        for a in every
+        if a.get("deleted_at") is None
+        and not a.get("is_default")
+        and agent_status(a) == "ready"
+        and a.get("owner_user_id") not in hidden_ids
+    ]
+    if not agents:
+        return []
+    places = agent_place_repo().places([a["id"] for a in every])
+    owners = users_repo().get_info_by_ids(sorted({a["owner_user_id"] for a in every if a.get("owner_user_id")}))
+    owner_paths: dict[str, list[str] | None] = {}
+    attributes = directory_repo().attributes_by_email(
+        sorted({normalize_email(o.get("email")) for o in owners.values() if o.get("email")})
+    )
+    for a in every:
+        info = owners.get(a.get("owner_user_id") or "") or {}
+        owner_paths[a["id"]] = attributes_unit_path(attributes.get(normalize_email(info.get("email"))))
+    found: list[list[str]] = []
+    for a in agents:
+        path, _source = effective_unit(a["id"], places, owner_paths)
+        if path:
+            found.append(path)
+    return found
+
+
+def _node(name: str, path: list[str]) -> dict[str, Any]:
+    return {"name": name, "unit_path": path, "member_count": 0, "agent_count": 0, "children": []}
+
+
+def _sorted(nodes: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for name in sorted(nodes, key=lambda n: (fold(n), n)):
+        node = nodes[name]
+        node["children"] = _sorted(node.pop("_children"))
+        out.append(node)
+    return out
+
+
+def unit_tree() -> dict[str, Any]:
+    hidden = hidden_people()
+    attributes = {e: a for e, a in directory_repo().attributes_by_email().items() if e not in hidden}
+    roots: dict[str, dict[str, Any]] = {}
+    by_path: dict[tuple[str, ...], dict[str, Any]] = {}
+
+    def ensure(path: list[str]) -> list[dict[str, Any]]:
+        level = roots
+        chain: list[dict[str, Any]] = []
+        for depth, part in enumerate(path):
+            node = level.get(part)
+            if node is None:
+                node = {**_node(part, path[: depth + 1]), "_children": {}}
+                level[part] = node
+                by_path[tuple(path[: depth + 1])] = node
+            chain.append(node)
+            level = node["_children"]
+        return chain
+
+    unplaced: list[str] = []
+    for attrs in attributes.values():
+        path = attrs.get("unit_path")
+        if path:
+            for node in ensure(list(path)):
+                node["member_count"] += 1
+        elif attrs.get("unit"):
+            unplaced.append(attrs["unit"])
+    for leaf in unplaced:
+        branches = [p for p in by_path if p[-1] == leaf]
+        if len(branches) > 1:
+            continue
+        target = list(branches[0]) if branches else [leaf]
+        for node in ensure(target):
+            node["member_count"] += 1
+    for path in _all_effective_units(set(hidden.values())):
+        for depth in range(1, len(path) + 1):
+            found = by_path.get(tuple(path[:depth]))
+            if found is not None:
+                found["agent_count"] += 1
+    return {"units": _sorted(roots)}

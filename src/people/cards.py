@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from src.people import place
+from src.people.also_owns import also_owns
+from src.people.hidden import hidden_people
+from src.people.search import agent_status
+from src.people.switch import help_counts_shown
+from src.repositories import agent_questions_repo, agents_repo, help_records_repo, job_descriptions_repo
+from src.user_identity import normalize_email
+
+HELPED_WINDOW = timedelta(days=90)
+
+
+def person_ref(email: str | None, account: dict[str, Any] | None) -> dict[str, Any]:
+    return place.person_ref(email, account.get("id") if account else None, account.get("name") if account else None)
+
+
+def _owned(owner_id: str) -> list[dict[str, Any]]:
+    return [a for a in agents_repo().list_for_user(owner_id) if a.get("deleted_at") is None and not a.get("is_default")]
+
+
+def _created(agent: dict[str, Any]) -> tuple[bool, str, str]:
+    created = agent.get("created_at")
+    return (created is None, str(created or ""), agent["id"])
+
+
+def person_agents(owner_id: str, caller_id: str) -> tuple[list[dict[str, Any]], int]:
+    from app.resource_types import ResourceType
+    from app.services.agent_activity import run_states_for_owner
+    from app.services.library_sharing import share_group_ids_by_resource
+
+    owned = _owned(owner_id)
+    mine = owner_id == caller_id
+    if mine:
+        shown = owned
+        private = 0
+    else:
+        visible = place.visible_agent_ids(caller_id)
+        ready = [a for a in owned if agent_status(a) == "ready"]
+        shown = [a for a in ready if a["id"] in visible]
+        private = len(ready) - len(shown)
+    if not shown:
+        return [], private
+    places = place.accountability_for(shown, caller_id)
+    shares = share_group_ids_by_resource(ResourceType.AGENT.value)
+    attention = run_states_for_owner(owner_id).attention
+    out: list[dict[str, Any]] = []
+    for a in sorted(shown, key=lambda a: ((a.get("name") or "").casefold(), a["id"])):
+        where = places.get(a["id"]) or {}
+        out.append(
+            {
+                "id": a["id"],
+                "name": a.get("name") or "",
+                "description": a.get("description"),
+                "role": a.get("role"),
+                "status": agent_status(a),
+                "trust": where.get("trust"),
+                "under": (where.get("parent") or {}).get("id"),
+                "unit_path": where.get("unit_path"),
+                "shared_group_count": len(shares.get(a["id"]) or ()),
+                "mine": mine,
+                "needs": ("you" if mine else "owner") if a["id"] in attention else None,
+            }
+        )
+    return out, private
+
+
+def _backup(owner_id: str) -> dict[str, Any] | None:
+    owned = sorted(_owned(owner_id), key=_created)
+    backups = agent_questions_repo().backups_for([a["id"] for a in owned])
+    if not backups:
+        return None
+    counts = Counter(b["user_id"] for b in backups.values())
+    first_seen: dict[str, int] = {}
+    for index, a in enumerate(owned):
+        found = backups.get(a["id"])
+        if found:
+            first_seen.setdefault(found["user_id"], index)
+    winner = min(counts, key=lambda uid: (-counts[uid], first_seen.get(uid, len(owned))))
+    row = next(b for b in backups.values() if b["user_id"] == winner)
+    return place.person_ref(row.get("email"), row.get("user_id"), row.get("name"))
+
+
+def _ask_agent(owner_id: str, caller_id: str) -> dict[str, Any] | None:
+    from app.api.agents_builder_shared import _granted_agent_ids
+
+    if owner_id == caller_id:
+        return None
+    granted = _granted_agent_ids(caller_id)
+    for a in sorted(_owned(owner_id), key=_created):
+        if agent_status(a) == "ready" and a["id"] in granted:
+            return {"id": a["id"], "name": a.get("name") or ""}
+    return None
+
+
+def enrich(card: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+    caller_id = str(user.get("id") or "")
+    caller_email = normalize_email(user.get("email"))
+    owner_id = card.get("user_id")
+    card["is_self"] = bool(owner_id and owner_id == caller_id) or (
+        bool(caller_email) and normalize_email(card.get("email")) == caller_email
+    )
+    if not owner_id:
+        return card
+    description = job_descriptions_repo().get(owner_id) or {}
+    card["job_description"] = description.get("text") or None
+    card["job_description_updated_at"] = description.get("updated_at")
+    card["responsibilities"] = list(description.get("responsibilities") or [])
+    card["agents"], card["private_agent_count"] = person_agents(owner_id, caller_id)
+    card["helped_count"] = (
+        None
+        if description.get("help_counts_hidden") or not help_counts_shown()
+        else help_records_repo().helped_counts([owner_id], datetime.now(UTC) - HELPED_WINDOW).get(owner_id, 0)
+    )
+    hidden = hidden_people()
+    backup = place.shown_ref(_backup(owner_id), hidden)
+    card["backup"] = backup
+    owner = place.person_ref(card.get("email"), owner_id, card.get("name"))
+    manager_card = card.get("manager")
+    manager = place.shown_ref(
+        place.person_ref(manager_card.get("email"), manager_card.get("user_id"), manager_card.get("name"))
+        if manager_card
+        else None,
+        hidden,
+    )
+    card["escalation"] = [s for s in place.escalation(owner, backup, manager) if s["role"] != "owner"]
+    card["also_owns"] = also_owns(owner_id, user)
+    card["ask_agent"] = _ask_agent(owner_id, caller_id)
+    return card

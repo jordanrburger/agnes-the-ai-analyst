@@ -3296,6 +3296,51 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="people",
+        purpose="rollout",
+        issue=6806,
+        introduced="2026-11-07",
+        config_keys=("features", "people"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The People section: `/people` to find a colleague by name, title, unit or responsibility, a "
+            "person's card, the units as a list or a tree of people and agents, and `/admin/directory`. "
+            "Adds `GET /api/directory/people|units`, Job Descriptions (`/api/directory/me/job-description`, "
+            "`agnes directory job-description`, the MCP tool `directory_job_description_set`), an agent's "
+            "place (parent agent, unit, backup) through Settings Changes, and correction reports and "
+            "orphaned agents for admins; Help Records need `capabilities` on as well. Needs `directory` on. Off: those routes answer "
+            "`409 people_disabled`, the MCP tools are hidden, and rows already stored stay stored. "
+            "Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="capabilities",
+        purpose="rollout",
+        issue=6825,
+        introduced="2026-11-07",
+        config_keys=("features", "capabilities"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Capabilities, starting with Help Records: an agent records in one line that it helped the person "
+            "it works for (`/api/v1/help-records`, `agnes help-records`, the MCP tools `record_help`, "
+            "`help_records_list` and `help_record_decide`), the person confirms it from their Inbox, and a "
+            "person's card shows how many people confirmed their help in the last 90 days unless "
+            "`capabilities.help_counts` is false. Needs `people` on. Off: those routes answer "
+            "`409 capabilities_disabled`, the MCP tools are hidden, helped counts are null, and records already "
+            "stored stay stored. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="activity_skills",
         purpose="rollout",
         issue=4795,

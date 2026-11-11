@@ -7,8 +7,11 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.directory.units import unit_path_of
+
 _SOURCE_COLUMNS = "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count"
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, updated_at"
+ADMIN_SOURCE = "admin"
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -33,6 +36,8 @@ class DirectoryPgRepository:
         unmatched_count: int,
         imported_by: str | None,
     ) -> dict[str, Any]:
+        if source == ADMIN_SOURCE:
+            raise ValueError(f"the source {ADMIN_SOURCE!r} is reserved for corrections an admin applies")
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -69,7 +74,8 @@ class DirectoryPgRepository:
                              unit_path = EXCLUDED.unit_path,
                              manager_email = EXCLUDED.manager_email,
                              title = EXCLUDED.title,
-                             updated_at = EXCLUDED.updated_at"""
+                             updated_at = EXCLUDED.updated_at
+                           WHERE user_org_attributes.source <> 'admin'"""
                     ),
                     [
                         {
@@ -171,3 +177,97 @@ class DirectoryPgRepository:
                 .all()
             )
         return [_row(r) for r in rows]
+
+    def unit_paths(self) -> list[list[str]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT unit, unit_path FROM user_org_attributes "
+                    "WHERE unit_path IS NOT NULL OR (unit IS NOT NULL AND unit <> '')"
+                )
+            ).all()
+        paths = {tuple(path) for unit, value in rows if (path := unit_path_of(unit, value))}
+        return sorted(list(path) for path in paths)
+
+    def unit_path_exists(self, path: list[str]) -> bool:
+        if not path:
+            return False
+        wanted = list(path)
+        return any(stored[: len(wanted)] == wanted for stored in self.unit_paths())
+
+    def managers(self) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT DISTINCT manager_email FROM user_org_attributes WHERE manager_email IS NOT NULL")
+            ).all()
+        return {r[0] for r in rows}
+
+    def upsert_admin(
+        self,
+        email: str,
+        *,
+        unit: str | None,
+        unit_path: list[str] | None,
+        manager_email: str | None,
+        title: str | None,
+        imported_by: str | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO org_sources
+                         (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
+                       VALUES (:source, now(), now(), :imported_by, 0, 0, 0)
+                       ON CONFLICT (source) DO NOTHING"""
+                ),
+                {"source": ADMIN_SOURCE, "imported_by": imported_by},
+            )
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""INSERT INTO user_org_attributes
+                             (email, source, unit, unit_path, manager_email, title, updated_at)
+                           VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now())
+                           ON CONFLICT (email) DO UPDATE SET
+                             source = :source,
+                             unit = EXCLUDED.unit,
+                             unit_path = EXCLUDED.unit_path,
+                             manager_email = EXCLUDED.manager_email,
+                             title = EXCLUDED.title,
+                             updated_at = now()
+                           RETURNING {_ATTRIBUTE_COLUMNS}"""
+                    ),
+                    {
+                        "email": email,
+                        "source": ADMIN_SOURCE,
+                        "unit": unit,
+                        "unit_path": json.dumps(unit_path) if unit_path else None,
+                        "manager_email": manager_email,
+                        "title": title,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+            conn.execute(
+                sa.text(
+                    """UPDATE org_sources SET
+                         imported_at = now(),
+                         imported_by = :imported_by,
+                         row_count = counts.total,
+                         matched_count = counts.matched,
+                         unmatched_count = counts.total - counts.matched
+                       FROM (
+                         SELECT count(*) AS total,
+                                count(*) FILTER (
+                                  WHERE EXISTS (
+                                    SELECT 1 FROM users u WHERE lower(u.email) = a.email
+                                  )
+                                ) AS matched
+                         FROM user_org_attributes a WHERE a.source = :source
+                       ) AS counts
+                       WHERE org_sources.source = :source"""
+                ),
+                {"source": ADMIN_SOURCE, "imported_by": imported_by},
+            )
+        return _row(row)

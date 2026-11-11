@@ -1,0 +1,157 @@
+import { Button, ButtonGroup } from '@keboola/design'
+import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import {
+  AppLink,
+  FactList,
+  Note,
+  SidePanelSection,
+  StateView,
+  Timestamp,
+  type Fact,
+} from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { personHref, personName, type CorrectionList, type CorrectionOut } from '../people/model'
+import {
+  correctionsKey,
+  decideFailure,
+  decideSettled,
+  sourcesKey,
+  type AdminDirectoryApi,
+} from './api'
+
+const FIELD_WORDS: Record<string, string> = {
+  manager: 'Reports to',
+  unit: 'Unit',
+  title: 'Title',
+  other: 'Something else',
+}
+
+export function fieldWord(field: string): string {
+  return FIELD_WORDS[field] ?? field
+}
+
+function sourceWords(source: string | null): string | null {
+  if (!source) return null
+  return source === 'admin' ? 'an admin edit' : `the ${source} import`
+}
+
+function currentValue(row: CorrectionOut) {
+  if (!row.current) return 'Nothing in the directory'
+  const from = sourceWords(row.current_source)
+  return from ? `${row.current}, from ${from}` : row.current
+}
+
+function facts(row: CorrectionOut): Fact[] {
+  const list: Fact[] = [
+    { label: 'Field', value: fieldWord(row.field) },
+    { label: 'Now', value: currentValue(row) },
+    { label: 'Proposed', value: row.proposed },
+    {
+      label: 'Reported by',
+      value: (
+        <>
+          <AppLink href={personHref(row.reporter.email)}>{personName(row.reporter)}</AppLink>
+          {' · '}
+          <Timestamp value={row.created_at} />
+        </>
+      ),
+    },
+  ]
+  if (row.note) list.push({ label: 'Note', value: row.note })
+  return list
+}
+
+type Decision = { row: CorrectionOut; decision: 'apply' | 'decline' }
+
+function outcome({ row, decision }: Decision): string {
+  const who = personName(row.about)
+  if (decision === 'decline')
+    return `Declined the report about ${who}. The reporter gets an Inbox update.`
+  const applied =
+    row.field === 'manager'
+      ? `${who} now reports to ${row.proposed}`
+      : `${who}’s ${fieldWord(row.field).toLowerCase()} is now ${row.proposed}`
+  return `Applied: ${applied}. A later import does not overwrite it.`
+}
+
+export interface CorrectionsPanelProps {
+  client: AdminDirectoryApi
+  query: UseQueryResult<CorrectionList>
+}
+
+export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
+  const queryClient = useQueryClient()
+  const drop = (id: string) =>
+    queryClient.setQueryData<CorrectionList>(correctionsKey, (current) =>
+      current
+        ? {
+            items: current.items.filter((item) => item.id !== id),
+            open_count: Math.max(0, current.open_count - 1),
+          }
+        : current,
+    )
+  const decide = useMutation({
+    mutationFn: ({ row, decision }: Decision) => client.decide(row.id, decision),
+    meta: { errorShownInline: true },
+    onSuccess: (_result, variables) => {
+      drop(variables.row.id)
+      toast.success(outcome(variables))
+      void queryClient.invalidateQueries({ queryKey: correctionsKey })
+      if (variables.decision === 'apply')
+        void queryClient.invalidateQueries({ queryKey: sourcesKey })
+    },
+    onError: (error, { row }) => {
+      if (decideSettled(error)) {
+        drop(row.id)
+        void queryClient.invalidateQueries({ queryKey: correctionsKey })
+      }
+      toast.error(decideFailure(error))
+    },
+  })
+
+  if (query.isPending) return <StateView state="loading" message="Loading correction reports…" />
+  if (query.isError)
+    return (
+      <Note tone="danger" actions={[{ label: 'Try again', onClick: () => void query.refetch() }]}>
+        The correction reports did not load.
+      </Note>
+    )
+  const items = query.data.items.filter((item) => item.state === 'open')
+  if (items.length === 0)
+    return <StateView state="empty" message="No correction reports wait for a decision." />
+  const busy = decide.isPending ? decide.variables?.row.id : undefined
+  return (
+    <>
+      {items.map((row) => (
+        <SidePanelSection
+          key={row.id}
+          title={personName(row.about)}
+          description={<AppLink href={personHref(row.about.email)}>{row.about.email}</AppLink>}
+        >
+          <FactList layout="properties" facts={facts(row)} />
+          <ButtonGroup>
+            <Button
+              type="button"
+              size="small"
+              disabled={busy === row.id}
+              onClick={() => decide.mutate({ row, decision: 'apply' })}
+            >
+              {busy === row.id && decide.variables?.decision === 'apply' ? 'Applying…' : 'Apply'}
+            </Button>
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              disabled={busy === row.id}
+              onClick={() => decide.mutate({ row, decision: 'decline' })}
+            >
+              {busy === row.id && decide.variables?.decision === 'decline'
+                ? 'Declining…'
+                : 'Decline'}
+            </Button>
+          </ButtonGroup>
+        </SidePanelSection>
+      ))}
+    </>
+  )
+}

@@ -1355,12 +1355,32 @@ _Avoid_: Identity requirement, SSO-only table
 How an admin shapes the instance itself, apart from who may reach what.
 
 **Directory**:
-What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory".
+What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source, or applied from a Correction Report. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory". A fact an admin applied from a Correction Report is kept as its own source and a later import does not overwrite it.
 _Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
 
 **Unit**:
 One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
 _Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
+
+**People**:
+The section of Agnes where everyone signed in finds who is who: the Directory's people and units, each person's Job Description, the agents under each person and how many people they helped. It shows what the Directory and the agents already know and grants nothing.
+_Avoid_: org chart (a drawing of it), employee directory, team page, staff list
+
+**Job Description**:
+What one person declares they own and should be contacted about, with the topics they do not handle, written by that person and readable by everyone signed in. An agent's job description is the same thing on an agent. It is declared, not inferred; what others have confirmed a person does well is a Capability.
+_Avoid_: profile text, bio, role description, Capability
+
+**Responsibility**:
+One line of a Job Description: a thing the person answers for, with an optional note and how often it comes up. Search ranks a person first when a Responsibility matched.
+_Avoid_: duty, accountability, function, task
+
+**Correction Report**:
+A person's report that the Directory shows a wrong manager, unit or title for someone, with the proposed value, which an admin applies as a directory fact of its own or declines; the reporter hears back in their Inbox.
+_Avoid_: change request, edit request, directory fix
+
+**Help Record**:
+One line an agent records saying it helped a person with something, which that person confirms, declines or hides from their Inbox. Confirmed records count on the agent owner's People card for ninety days; the line itself is seen only by the two people.
+_Avoid_: kudos, credit, thanks, contribution (a Chat Channel contribution and a marketplace contribution are other things), assist
 
 **Retired table**:
 A registered table an admin has marked as replaced, optionally naming its successor and adding a short note. Every read of it answers that it was retired, naming the successor only to someone who can read that table, instead of saying it is not in the reader's stack. It stays registered until an admin unregisters it; admins reading with full access keep reading it.
@@ -1619,8 +1639,16 @@ The work one agent does for one subject, a customer, a case or a ticket, which i
 _Avoid_: Job (a job is one unit of background work), run (a run is one execution of an agent, and a task has several), ticket, case (those are what a task can be about), to-do
 
 **Agent Contact**:
-A person an agent's owner has allowed the agent to ask questions. A contact must be able to run the agent, and adding one records the owner's agreement that the agent may share what it worked on with that person: they see each question and what the agent says it already tried, and nothing else of the owner's data. Only the owner manages the list. Exists only where the autonomous agent switch is on.
+A person an agent's owner has allowed the agent to ask questions. A contact must be able to run the agent, and adding one records the owner's agreement that the agent may share what it worked on with that person: they see each question and what the agent says it already tried, and nothing else of the owner's data. Only the owner manages the list. Exists only where the autonomous agent switch is on. One contact may be marked as the agent's Backup.
 _Avoid_: Approver, reviewer, collaborator (a person an artifact is shared with), assignee, delegate (that is an agent another agent hands a sub-request to)
+
+**Accountable person**:
+The person who answers for an agent: its owner. Every place an agent appears in the structure names them, and escalation from the agent goes to them, then to the agent's Backup, then to their own manager. An agent has an accountable person, never a manager, and nobody reports to an agent.
+_Avoid_: manager (of an agent), sponsor, responsible person, supervisor
+
+**Backup**:
+The one Agent Contact its owner marked to answer for an agent when the owner cannot. It stands next to the Accountable person on the agent and is offered first when an agent's owner leaves.
+_Avoid_: deputy, stand-in, second owner, co-owner
 
 **Agent Question**:
 One question an agent asks one Agent Contact about a task it holds, with what it already tried. The task then waits and the run that asked stops. The contact answers it with a card in their conversation with the agent; it is reminded after one working day and expires after three (Monday to Friday in the contact's time zone, holidays not counted), when the owner is told and the task continues without the answer. The first answer counts, a late answer is kept and shown to the owner without reopening the task, and a pause keeps the working time that was left. Exists only where the autonomous agent switch is on.

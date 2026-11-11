@@ -1,0 +1,700 @@
+from __future__ import annotations
+
+import contextlib
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from app.auth.jwt import create_access_token
+
+from ._parity_sweep_util import build_seeded_client
+
+pytestmark = pytest.mark.pg_only
+
+SETTINGS = "/api/v1/agent-settings-changes"
+HELP = "/api/v1/help-records"
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _set_switches(
+    tmp_path,
+    directory: bool = True,
+    people: bool = True,
+    capabilities: bool = True,
+    sections: dict | None = None,
+) -> None:
+    from app import instance_config
+
+    (tmp_path / "state" / "instance.yaml").write_text(
+        yaml.dump(
+            {
+                "features": {"directory": directory, "people": people, "capabilities": capabilities},
+                **(sections or {}),
+            }
+        )
+    )
+    instance_config._instance_config = None
+
+
+def _set_people_switch(tmp_path, on: bool) -> None:
+    _set_switches(tmp_path, people=on)
+
+
+def _set_people_switches(tmp_path, *, people: bool = True) -> None:
+    _set_switches(tmp_path, people=people)
+
+
+def _client(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    _set_switches(tmp_path)
+    return client, admin_token
+
+
+def _import(client, token, rows, source="hr"):
+    return client.put(
+        f"/api/admin/directory/sources/{source}",
+        json={"generated_at": "2026-11-07T08:00:00Z", "rows": rows},
+        headers=_auth(token),
+    )
+
+
+def _seed_directory(client, admin_token):
+    from src.repositories import users_repo
+
+    users_repo().create(id="petra1", email="petra@test.com", name="Petra")
+    users_repo().create(id="loner1", email="loner@test.com", name="Loner")
+    r = _import(
+        client,
+        admin_token,
+        [
+            {"email": "admin@test.com", "unit_path": ["Finance"], "title": "CFO"},
+            {
+                "email": "analyst@test.com",
+                "unit_path": ["Finance", "Controlling"],
+                "manager_email": "admin@test.com",
+                "title": "Controller",
+            },
+            {
+                "email": "petra@test.com",
+                "unit_path": ["Finance", "Treasury"],
+                "manager_email": "admin@test.com",
+                "title": "Treasurer",
+            },
+        ],
+    )
+    assert r.status_code == 200, r.text
+
+
+class TestPeopleSearchAndJobDescription:
+    def test_responsibilities_rank_first_accents_fold_and_views_narrow(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        r = client.put(
+            "/api/directory/me/job-description",
+            json={
+                "text": "I close the books.",
+                "responsibilities": [{"text": "  Stripe reconciliation  ", "note": ""}],
+            },
+            headers=_auth(analyst),
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["responsibilities"] == [{"text": "Stripe reconciliation", "note": None, "cadence": None}]
+
+        for q in ("stripe", "strípé"):
+            body = client.get("/api/directory/people", params={"q": q}, headers=_auth(analyst)).json()
+            assert body["items"][0]["key"] == "analyst@test.com"
+            assert body["items"][0]["matched_responsibility"] == 0
+
+        leads = client.get("/api/directory/people", params={"view": "leads"}, headers=_auth(analyst)).json()
+        assert [row["key"] for row in leads["items"]] == ["admin@test.com"]
+
+        loner = client.get("/api/directory/people", params={"q": "loner"}, headers=_auth(analyst)).json()
+        assert [(row["key"], row["in_directory"]) for row in loner["items"]] == [("loner@test.com", False)]
+
+        mine = client.get("/api/directory/people", params={"view": "my_unit"}, headers=_auth(analyst)).json()
+        assert [row["key"] for row in mine["items"]] == ["analyst@test.com"]
+
+        units = client.get("/api/directory/units", headers=_auth(analyst)).json()["units"]
+        assert [(u["name"], u["member_count"]) for u in units] == [("Finance", 3)]
+        assert [c["name"] for c in units[0]["children"]] == ["Controlling", "Treasury"]
+
+        card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(admin_token))
+        assert card.json()["job_description"] == "I close the books."
+        assert card.json()["is_self"] is False
+
+    def test_the_job_description_is_bounded_and_refused_to_an_agent_run(self, tmp_path, monkeypatch, pg_engine):
+        client, _ = _client(tmp_path, monkeypatch, pg_engine)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        url = "/api/directory/me/job-description"
+
+        too_many = client.put(
+            url, json={"responsibilities": [{"text": f"r{i}"} for i in range(21)]}, headers=_auth(analyst)
+        )
+        too_long = client.put(url, json={"responsibilities": [{"text": "x" * 121}]}, headers=_auth(analyst))
+        assert (too_many.status_code, too_long.status_code) == (422, 422)
+
+        sandbox = create_access_token(
+            "analyst1", "analyst@test.com", extra_claims={"scope": "chat", "chat_session_id": "sess-1"}
+        )
+        refused = client.put(url, json={"text": "Sneaky"}, headers=_auth(sandbox))
+        assert refused.status_code == 403
+        assert refused.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+        assert client.get(url, headers=_auth(analyst)).json()["text"] == ""
+
+    def test_a_card_names_only_the_agents_the_reader_may_run(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import (
+            agents_repo,
+            metric_owners_repo,
+            metric_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        for agent_id, status in (("ag_shared", "ready"), ("ag_private", "ready"), ("ag_draft", "draft")):
+            agents_repo().create(id=agent_id, owner_user_id="analyst1", name=agent_id, slug=agent_id, status=status)
+        group = user_groups_repo().create("Readers", created_by="admin1")
+        user_group_members_repo().add_member("petra1", group["id"], "admin", "admin1")
+        resource_grants_repo().create(group["id"], "agent", "ag_shared", assigned_by="admin1")
+        for metric_id, table in (("m_open", None), ("m_private", "unregistered_table")):
+            metric_repo().create(
+                id=metric_id, name=metric_id, display_name=metric_id, category="c", sql="SELECT 1", table_name=table
+            )
+            metric_owners_repo().set(metric_id, "analyst1", assigned_by="admin1")
+
+        petra = create_access_token("petra1", "petra@test.com")
+        card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(petra)).json()
+        assert [a["id"] for a in card["agents"]] == ["ag_shared"]
+        assert [i["id"] for i in card["also_owns"] if i["kind"] == "metric"] == ["m_open"]
+        assert (card["private_agent_count"], card["ask_agent"]["id"]) == (1, "ag_shared")
+        assert [s["role"] for s in card["escalation"]] == ["manager"]
+
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        own = client.get("/api/directory/person", headers=_auth(analyst)).json()
+        assert sorted(a["id"] for a in own["agents"]) == ["ag_draft", "ag_private", "ag_shared"]
+        assert own["is_self"] is True
+        rows = client.get(
+            "/api/directory/people", params={"q": "ag", "include_agents": "true"}, headers=_auth(petra)
+        ).json()["items"]
+        assert [r["key"] for r in rows if r["kind"] == "agent"] == ["ag_shared"]
+
+    @pytest.mark.parametrize(
+        "path", ["/api/directory/people", "/api/directory/units", "/api/directory/me/job-description"]
+    )
+    def test_off_closes_the_new_routes_and_leaves_the_card_as_it_was(self, tmp_path, monkeypatch, pg_engine, path):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        _set_switches(tmp_path, people=False)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+
+        r = client.get(path, headers=_auth(analyst))
+        assert (r.status_code, r.json()["detail"]["error"]) == (409, "people_disabled")
+        card = client.get("/api/directory/person", headers=_auth(analyst)).json()
+        assert card["job_description"] is None
+        assert (card["agents"], card["escalation"], card["is_self"]) == ([], [], False)
+
+
+class TestAgentPlace:
+    def _world(self, tmp_path, monkeypatch, pg_engine):
+        import sqlalchemy as sa
+
+        from app import switches
+        from src.chief_of_staff.provisioning import SWITCH
+        from src.db_pg import get_engine
+        from src.repositories import agents_repo, resource_grants_repo, user_group_members_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
+        real = switches.switch_value
+        flags = {
+            name: True
+            for name in (
+                "autonomous_agent",
+                "agent_conversations",
+                "agent_topics",
+                "agent_job_durable_runs",
+                "agent_chat_setup",
+                SWITCH,
+            )
+        }
+        monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
+        users_repo().create(id="petra1", email="petra@test.com", name="Petra")
+        users_repo().create(id="gone1", email="gone@test.com", name="Gone")
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("UPDATE users SET active = false, deactivated_at = now() WHERE id = 'gone1'"))
+            everyone = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Everyone'")).scalar()
+        for uid in ("analyst1", "admin1", "petra1"):
+            with contextlib.suppress(Exception):
+                user_group_members_repo().add_member(uid, everyone, source="system_seed")
+        with contextlib.suppress(Exception):
+            resource_grants_repo().create(everyone, "chat", "chat", assigned_by="test")
+        ids = {}
+        for key, owner in (("A", "analyst1"), ("B", "analyst1"), ("C", "analyst1"), ("X", "admin1")):
+            ids[key] = str(uuid.uuid4())
+            agents_repo().create(
+                id=ids[key], owner_user_id=owner, name=f"Agent {key}", slug=f"agent-{key.lower()}", status="ready"
+            )
+        imported = client.put(
+            "/api/admin/directory/sources/hr",
+            json={
+                "generated_at": "2026-11-07T08:00:00Z",
+                "rows": [
+                    {
+                        "email": "analyst@test.com",
+                        "unit_path": ["Finance", "Controlling"],
+                        "manager_email": "admin@test.com",
+                    },
+                    {"email": "petra@test.com", "unit_path": ["Finance", "Treasury"]},
+                    {"email": "admin@test.com", "unit_path": ["Finance"]},
+                ],
+            },
+            headers=_auth(admin_token),
+        )
+        assert imported.status_code == 200, imported.text
+        return SimpleNamespace(
+            client=client, ids=ids, owner=create_access_token("analyst1", "analyst@test.com"), admin=admin_token
+        )
+
+    def _change(self, world, agent_key, patch):
+        from app.api.broker import _mint_identity_jwt
+        from tests.db_pg.test_agent_schedule_proposals_pg import _live_turn
+
+        session = _live_turn(
+            SimpleNamespace(agent_id=world.ids[agent_key]), email="analyst@test.com", user_id="analyst1"
+        )
+        return world.client.post(
+            SETTINGS,
+            json={"agent_id": world.ids[agent_key], "patch": patch},
+            headers=_auth(_mint_identity_jwt(session.id)),
+        )
+
+    def _refused(self, response, code, reason=None):
+        assert response.status_code == 400, response.text
+        detail = response.json()["detail"]
+        assert detail["code"] == code
+        assert detail.get("reason") == reason
+
+    def test_place_is_validated_applied_shown_and_undone(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agent_questions_repo
+
+        world = self._world(tmp_path, monkeypatch, pg_engine)
+        ids = world.ids
+
+        under = self._change(world, "B", {"parent_agent_id": ids["A"]})
+        assert under.status_code == 201, under.text
+        assert under.json()["status"] == "applied"
+        assert under.json()["changes"][0]["after"] == "Agent A"
+
+        self._refused(self._change(world, "A", {"parent_agent_id": ids["B"]}), "agent_parent_invalid", "parent_cycle")
+        self._refused(
+            self._change(world, "B", {"parent_agent_id": ids["X"]}), "agent_parent_invalid", "parent_other_owner"
+        )
+        self._refused(self._change(world, "B", {"unit_path": ["Finance", "Treasury"]}), "agent_unit_follows_parent")
+        self._refused(self._change(world, "A", {"unit_path": ["Finance", "Nowhere"]}), "agent_unit_unknown")
+        self._refused(self._change(world, "A", {"backup_user_id": "gone1"}), "agent_backup_invalid", "backup_inactive")
+
+        unit = self._change(world, "A", {"unit_path": ["Finance", "Treasury"]})
+        assert unit.status_code == 201 and unit.json()["status"] == "applied", unit.text
+        backup = self._change(world, "A", {"backup_user_id": "petra1"})
+        assert backup.status_code == 201 and backup.json()["status"] == "applied", backup.text
+
+        child = world.client.get(f"/api/v1/agents/{ids['B']}", headers=_auth(world.owner)).json()["accountability"]
+        assert child["parent"]["id"] == ids["A"]
+        assert (child["unit_path"], child["unit_source"]) == (["Finance", "Treasury"], "parent")
+        assert [step["role"] for step in child["escalation"]] == ["owner", "manager"]
+        parent = world.client.get(f"/api/v1/agents/{ids['A']}", headers=_auth(world.owner)).json()["accountability"]
+        assert parent["backup"]["user_id"] == "petra1"
+        assert [c["id"] for c in parent["children"]] == [ids["B"]]
+        index = world.client.get("/api/v1/agents/index", headers=_auth(world.owner)).json()["agents"]
+        assert {r["id"]: r["accountability"]["unit_source"] for r in index}[ids["C"]] == "owner"
+
+        undone = world.client.post(f"{SETTINGS}/{backup.json()['id']}/undo", headers=_auth(world.owner))
+        assert undone.status_code == 200 and undone.json()["status"] == "undone", undone.text
+        assert agent_questions_repo().backups_for([ids["A"]]) == {}
+        assert (
+            world.client.get(f"/api/v1/agents/{ids['A']}", headers=_auth(world.owner)).json()["accountability"][
+                "backup"
+            ]
+            is None
+        )
+        import sqlalchemy as sa
+
+        from src.db_pg import get_engine
+
+        with get_engine().connect() as conn:
+            kept = conn.execute(
+                sa.text("SELECT count(*) FROM agent_contacts WHERE agent_id = :a AND user_id = 'petra1'"),
+                {"a": ids["A"]},
+            ).scalar()
+        assert kept == 1
+
+        agent_c = f"/api/v1/agents/{ids['C']}"
+        put = world.client.put(agent_c, json={"unit_path": ["Finance", "Treasury"]}, headers=_auth(world.owner))
+        assert put.status_code == 200, put.text
+        assert put.json()["accountability"]["unit_source"] == "agent"
+        shown = world.client.get(agent_c, headers=_auth(world.owner)).json()["accountability"]
+        assert (shown["unit_path"], shown["unit_source"]) == (["Finance", "Treasury"], "agent")
+        foreign = world.client.put(agent_c, json={"unit_path": None}, headers=_auth(world.admin))
+        assert foreign.status_code == 403, foreign.text
+        back = world.client.put(agent_c, json={"unit_path": None}, headers=_auth(world.owner))
+        assert back.status_code == 200, back.text
+        assert (back.json()["accountability"]["unit_path"], back.json()["accountability"]["unit_source"]) == (
+            ["Finance", "Controlling"],
+            "owner",
+        )
+
+    def test_place_keys_are_refused_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
+        world = self._world(tmp_path, monkeypatch, pg_engine)
+        _set_people_switch(tmp_path, False)
+        off = self._change(world, "B", {"parent_agent_id": world.ids["A"]})
+        assert off.status_code == 409 and off.json()["detail"]["error"] == "people_disabled"
+        shown = world.client.get(f"/api/v1/agents/{world.ids['A']}", headers=_auth(world.owner)).json()
+        assert "accountability" not in shown
+
+
+class TestHelpRecords:
+    @pytest.fixture
+    def world(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agents_repo, users_repo
+
+        client, _admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        _set_people_switch(tmp_path, True)
+        users_repo().create(id="owner1", email="owner@test.com", name="Olga Owner")
+        users_repo().create(id="third1", email="third@test.com", name="Third Person")
+        agents_repo().create(
+            id="agent1", owner_user_id="owner1", name="Payout checker", slug="payout-checker", status="ready"
+        )
+        return client
+
+    def _as_agent(self, client, *, session_id: str, driver: str | None, driver_email: str | None):
+        from app.auth.dependencies import get_current_user
+        from app.auth.session_principal import AgentPrincipal
+
+        principal = AgentPrincipal(
+            session_id=session_id,
+            agent_id="agent1",
+            owner_user_id="owner1",
+            owner_email="owner@test.com",
+            intersection={},
+            caller_user_id=driver,
+            caller_email=driver_email,
+        )
+        client.app.dependency_overrides[get_current_user] = lambda: principal
+
+    def _post(self, client, what: str, *, session_id: str, driver: str | None = "analyst1"):
+        from app.auth.dependencies import get_current_user
+
+        self._as_agent(client, session_id=session_id, driver=driver, driver_email="analyst@test.com")
+        try:
+            return client.post(HELP, json={"what": what})
+        finally:
+            client.app.dependency_overrides.pop(get_current_user, None)
+
+    def test_only_an_agent_session_records_help_and_never_for_its_owner(self, world):
+        from src.repositories import help_records_repo
+
+        client = world
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        refused = client.post(HELP, json={"what": "Reconciled the March Stripe payouts"}, headers=_auth(analyst))
+        assert refused.status_code == 403 and refused.json()["detail"]["error"] == "help_agent_required"
+
+        made = self._post(client, "  Reconciled the March Stripe payouts ", session_id="s1")
+        assert made.status_code == 201, made.text
+        body = made.json()
+        assert (body["helper"]["user_id"], body["helped"]["user_id"]) == ("owner1", "analyst1")
+        assert (body["state"], body["what"], body["you_are"]) == (
+            "recorded",
+            "Reconciled the March Stripe payouts",
+            "helped",
+        )
+        inbox = client.get("/api/notifications", params={"section": "needs_you"}, headers=_auth(analyst)).json()
+        assert [i["target_id"] for i in inbox["items"] if i["kind"] == "help_record"] == [body["id"]]
+
+        own = self._post(client, "Did my own chores", session_id="s2", driver="owner1")
+        assert own.status_code == 409 and own.json()["detail"]["error"] == "help_self"
+
+        for n in range(2):
+            assert self._post(client, f"Second job {n}", session_id="s1").status_code == 201
+        limited = self._post(client, "One too many", session_id="s1")
+        assert limited.status_code == 429
+        assert limited.json()["detail"]["error"] == "help_rate_limited"
+        assert limited.json()["detail"]["scope"] == "session"
+        assert help_records_repo().list_for("analyst1", as_="helped", state=None, limit=50, offset=0)[1] == 3
+
+    def test_the_helped_person_confirms_the_owner_hides_and_nobody_else_sees_it(self, world):
+        from src.repositories import help_records_repo, notifications_inbox_repo
+
+        client = world
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        owner = create_access_token("owner1", "owner@test.com")
+        third = create_access_token("third1", "third@test.com")
+        record_id = self._post(client, "Reconciled the March Stripe payouts", session_id="s1").json()["id"]
+
+        forbidden = client.post(f"{HELP}/{record_id}/decide", json={"decision": "confirm"}, headers=_auth(owner))
+        assert forbidden.status_code == 403 and forbidden.json()["detail"]["error"] == "help_decide_forbidden"
+        stranger = client.post(f"{HELP}/{record_id}/decide", json={"decision": "hide"}, headers=_auth(third))
+        assert stranger.status_code == 404
+
+        confirmed = client.post(f"{HELP}/{record_id}/decide", json={"decision": "confirm"}, headers=_auth(analyst))
+        assert confirmed.status_code == 200 and confirmed.json()["state"] == "confirmed"
+        [item] = [
+            row
+            for row in notifications_inbox_repo().list_for_user("analyst1", limit=100)
+            if row["kind"] == "help_record"
+        ]
+        assert item["resolved_at"] is not None
+        since = datetime.now(UTC) - timedelta(days=90)
+        assert help_records_repo().helped_counts(["owner1"], since) == {"owner1": 1}
+        again = client.post(f"{HELP}/{record_id}/decide", json={"decision": "decline"}, headers=_auth(analyst))
+        assert again.status_code == 409 and again.json()["detail"]["error"] == "help_record_decided"
+
+        assert client.get(HELP, headers=_auth(third)).json() == {"items": [], "total": 0}
+        mine = client.get(HELP, params={"as": "helper"}, headers=_auth(owner)).json()
+        assert [(i["id"], i["you_are"]) for i in mine["items"]] == [(record_id, "helper")]
+
+        hidden = client.post(f"{HELP}/{record_id}/decide", json={"decision": "hide"}, headers=_auth(owner))
+        assert hidden.status_code == 200 and hidden.json()["state"] == "hidden"
+
+
+class TestCorrectionsAndOrphans:
+    def test_an_applied_correction_survives_a_reimport_and_reaches_the_reporter(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import directory_repo, notifications_inbox_repo, users_repo
+
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        _set_people_switches(tmp_path)
+        users = users_repo()
+        users.create(id="bob1", email="bob@test.com", name="Bob")
+        users.create(id="carol1", email="carol@test.com", name="Carol")
+        users.create(id="dan1", email="dan@test.com", name="Dan")
+        hr_rows = [
+            {"email": "analyst@test.com", "unit": "Data", "manager_email": "bob@test.com", "title": "Analyst"},
+            {"email": "dan@test.com", "unit": "Data", "title": "Engineer"},
+        ]
+        assert _import(client, admin_token, hr_rows).status_code == 200
+        assert directory_repo().unit_path_exists(["Data"])
+        assert _import(client, admin_token, hr_rows, source="admin").json()["detail"]["error"] == (
+            "directory_source_reserved"
+        )
+
+        ann = create_access_token("analyst1", "analyst@test.com")
+        r = client.post(
+            "/api/directory/corrections",
+            json={"about_email": "Analyst@test.com", "field": "manager", "proposed": " carol@test.com "},
+            headers=_auth(ann),
+        )
+        assert r.status_code == 201, r.text
+        report = r.json()
+        assert (report["current"], report["current_source"], report["proposed"]) == (
+            "bob@test.com",
+            "hr",
+            "carol@test.com",
+        )
+        for _ in range(9):
+            extra = {"about_email": "dan@test.com", "field": "title", "proposed": "Lead"}
+            assert client.post("/api/directory/corrections", json=extra, headers=_auth(ann)).status_code == 201
+        r = client.post("/api/directory/corrections", json=extra, headers=_auth(ann))
+        assert r.status_code == 429
+        assert r.json()["detail"]["error"] == "correction_rate_limited"
+
+        listed = client.get("/api/admin/directory/corrections", headers=_auth(admin_token)).json()
+        assert listed["open_count"] == 10
+        mine = next(i for i in listed["items"] if i["id"] == report["id"])
+        assert (mine["current"], mine["current_source"]) == ("bob@test.com", "hr")
+
+        r = client.post(
+            f"/api/admin/directory/corrections/{report['id']}/decide",
+            json={"decision": "apply"},
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "applied"
+        card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(ann)).json()
+        assert (card["manager_email"], card["source"], card["title"]) == ("carol@test.com", "admin", "Analyst")
+        again = client.post(
+            f"/api/admin/directory/corrections/{report['id']}/decide",
+            json={"decision": "decline"},
+            headers=_auth(admin_token),
+        )
+        assert again.json()["detail"]["error"] == "directory_correction_decided"
+
+        hr_rows[1] = {"email": "dan@test.com", "unit": "Data", "title": "Staff Engineer"}
+        assert _import(client, admin_token, hr_rows).status_code == 200
+        card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(ann)).json()
+        assert (card["manager_email"], card["source"]) == ("carol@test.com", "admin")
+        dan = client.get("/api/directory/person", params={"email": "dan@test.com"}, headers=_auth(ann)).json()
+        assert (dan["title"], dan["source"]) == ("Staff Engineer", "hr")
+
+        kinds = [n["kind"] for n in notifications_inbox_repo().list_for_user("analyst1")]
+        assert "directory_correction_decided" in kinds
+
+        bob = create_access_token("bob1", "bob@test.com")
+        other = client.post(
+            "/api/directory/corrections",
+            json={"about_email": "dan@test.com", "field": "other", "proposed": "Works part time"},
+            headers=_auth(bob),
+        ).json()
+        r = client.post(
+            f"/api/admin/directory/corrections/{other['id']}/decide",
+            json={"decision": "apply"},
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"] == "correction_not_applicable"
+
+    def test_a_deactivated_owners_agent_is_listed_with_its_backup_and_the_owners_manager(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from app.services.admin_dashboard import resolve_waiting_decisions
+        from src.repositories import agent_questions_repo, agents_repo, users_repo
+
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        _set_people_switches(tmp_path)
+        users = users_repo()
+        users.create(id="olga1", email="olga@test.com", name="Olga")
+        users.create(id="ben1", email="ben@test.com", name="Ben")
+        users.create(id="carol1", email="carol@test.com", name="Carol")
+        rows = [{"email": "olga@test.com", "unit": "Data", "manager_email": "carol@test.com"}]
+        assert _import(client, admin_token, rows).status_code == 200
+        agents_repo().create(id="ag-olga", owner_user_id="olga1", name="Olga's helper", slug="olgas-helper")
+        agent_questions_repo().set_backup("ag-olga", "ben1", added_by_user_id="olga1", now=datetime.now(UTC))
+
+        assert client.get("/api/admin/directory/orphans", headers=_auth(admin_token)).json()["items"] == []
+        users.update("olga1", active=False, deactivated_at=datetime.now(UTC))
+
+        items = client.get("/api/admin/directory/orphans", headers=_auth(admin_token)).json()["items"]
+        assert [i["agent"]["id"] for i in items] == ["ag-olga"]
+        assert [(c["role"], c["person"]["email"]) for c in items[0]["candidates"]] == [
+            ("backup", "ben@test.com"),
+            ("manager", "carol@test.com"),
+        ]
+        waiting = {s.key: s.signal.count for s in resolve_waiting_decisions() if s.signal is not None}
+        assert waiting.get("orphaned_agents") == 1
+
+        _set_people_switches(tmp_path, people=False)
+        r = client.get("/api/admin/directory/orphans", headers=_auth(admin_token))
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"] == "people_disabled"
+
+
+class TestCapabilitiesSwitchAndHiddenGroups:
+    def test_capabilities_gate_help_records_tools_and_helped_counts(self, tmp_path, monkeypatch, pg_engine):
+        from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+
+        def helped() -> object:
+            card = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=_auth(analyst))
+            return card.json()["helped_count"]
+
+        assert client.get(HELP, headers=_auth(analyst)).status_code == 200
+        assert "record_help" not in feature_hidden_tool_names()
+        assert helped() == 0
+
+        _set_switches(tmp_path, capabilities=False)
+        off = client.get(HELP, headers=_auth(analyst))
+        assert (off.status_code, off.json()["detail"]["error"]) == (409, "capabilities_disabled")
+        assert {"record_help", "help_records_list", "help_record_decide"} <= feature_hidden_tool_names()
+        assert "directory_search" not in feature_hidden_tool_names()
+        assert helped() is None
+
+        _set_switches(tmp_path, sections={"capabilities": {"help_counts": False}})
+        assert client.get(HELP, headers=_auth(analyst)).status_code == 200
+        assert helped() is None
+
+    def test_hidden_groups_leave_people_out_and_a_transfer_detaches_the_agents_under_it(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from app.auth.dependencies import get_current_user
+        from app.auth.session_principal import AgentPrincipal
+        from src.repositories import (
+            agent_place_repo,
+            agents_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        guests = user_groups_repo().create(name="Guests", description="External guests", created_by="test")
+        user_group_members_repo().add_member("petra1", guests["id"], source="admin", added_by="test")
+        _set_switches(tmp_path, sections={"people": {"hidden_groups": ["Guests"]}})
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        petra = create_access_token("petra1", "petra@test.com")
+
+        listed = client.get("/api/directory/people", headers=_auth(analyst)).json()
+        assert "petra@test.com" not in [row["key"] for row in listed["items"]]
+        agents_repo().create(
+            id="ag_petra", owner_user_id="petra1", name="Petra agent", slug="petra-agent", status="ready"
+        )
+        readers = user_groups_repo().create(name="Readers", description="Readers", created_by="test")
+        user_group_members_repo().add_member("analyst1", readers["id"], source="admin", added_by="test")
+        resource_grants_repo().create(readers["id"], "agent", "ag_petra", assigned_by="test")
+        with_agents = client.get("/api/directory/people", params={"include_agents": "true"}, headers=_auth(analyst))
+        assert "ag_petra" not in [row["key"] for row in with_agents.json()["items"]]
+        units = client.get("/api/directory/units", headers=_auth(analyst)).json()["units"]
+        assert units[0]["member_count"] == 2
+        about = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=_auth(analyst))
+        assert (about.status_code, about.json()["detail"]["error"]) == (404, "directory_person_not_found")
+        own = client.get("/api/directory/person", headers=_auth(petra)).json()
+        assert own["hidden_from_listing"] is True
+        boss = client.get("/api/directory/person", params={"email": "admin@test.com"}, headers=_auth(analyst))
+        assert [r["email"] for r in boss.json()["reports"]] == ["analyst@test.com"]
+        finance = client.get("/api/directory/unit", params={"name": "Finance"}, headers=_auth(analyst)).json()
+        assert (finance["member_count"], finance["sub_units"]) == (2, ["Controlling"])
+
+        client.app.dependency_overrides[get_current_user] = lambda: AgentPrincipal(
+            session_id="s-hidden",
+            agent_id="ag-hidden",
+            owner_user_id="analyst1",
+            owner_email="analyst@test.com",
+            intersection={},
+        )
+        try:
+            by_agent = client.get("/api/directory/person", params={"email": "petra@test.com"})
+        finally:
+            client.app.dependency_overrides.pop(get_current_user, None)
+        assert by_agent.status_code == 404
+
+        parent, child = str(uuid.uuid4()), str(uuid.uuid4())
+        for agent_id, name in ((parent, "Parent agent"), (child, "Child agent")):
+            agents_repo().create(
+                id=agent_id, owner_user_id="analyst1", name=name, slug=name.lower().replace(" ", "-"), status="ready"
+            )
+        agent_place_repo().set_place(child, parent_agent_id=parent, unit_path=["Finance", "Treasury"])
+        moved = client.post(
+            f"/api/admin/agents/{parent}/transfer-ownership",
+            json={"new_owner_user_id": "petra1"},
+            headers=_auth(admin_token),
+        )
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["detached_agents"] == [{"id": child, "name": "Child agent"}]
+        assert agent_place_repo().places([child])[child] == {
+            "parent_agent_id": None,
+            "unit_path": ["Finance", "Treasury"],
+        }
+        assert agents_repo().get_by_id(child)["owner_user_id"] == "analyst1"
+        assert moved.json()["detached_from"] is None
+
+        leaf = str(uuid.uuid4())
+        agents_repo().create(id=leaf, owner_user_id="analyst1", name="Leaf agent", slug="leaf-agent", status="ready")
+        agent_place_repo().set_place(leaf, parent_agent_id=child, unit_path=["Finance"])
+        moved_leaf = client.post(
+            f"/api/admin/agents/{leaf}/transfer-ownership",
+            json={"new_owner_user_id": "petra1"},
+            headers=_auth(admin_token),
+        )
+        assert moved_leaf.status_code == 200, moved_leaf.text
+        assert moved_leaf.json()["detached_from"] == {"id": child, "name": "Child agent"}
+        assert agent_place_repo().places([leaf])[leaf] == {"parent_agent_id": None, "unit_path": ["Finance"]}

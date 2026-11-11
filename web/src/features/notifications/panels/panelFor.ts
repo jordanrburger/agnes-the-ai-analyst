@@ -14,6 +14,7 @@ export type PanelSpec =
   | { name: 'declines'; agentId: string }
   | { name: 'agent_shared'; agentId: string }
   | { name: 'review_queue' }
+  | { name: 'help_record'; recordId: string }
 
 type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
   Partial<Pick<NotificationItem, 'target_type' | 'body'>>
@@ -71,6 +72,9 @@ export function panelFor(item: PanelItem): PanelSpec | null {
     const replyId = threadId ? null : replyIdFromUrl(item.url)
     if (!threadId && !replyId) return null
     return { name: 'mention', artifactId, threadId, replyId, openUrl: item.url ?? null }
+  }
+  if (item.kind === 'help_record') {
+    return { name: 'help_record', recordId: artifactId }
   }
   if (item.kind === 'artifact_share') {
     return { name: 'share', artifactId, openUrl: item.url ?? null }

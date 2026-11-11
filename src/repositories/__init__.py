@@ -70,7 +70,12 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import BigQueryRegistryIdTaken, PoliciedRowDistributionError, RequiresPostgresBackend
+from src.repository_errors import (
+    BigQueryRegistryIdTaken,
+    HelpRateLimited,
+    PoliciedRowDistributionError,
+    RequiresPostgresBackend,
+)
 
 if TYPE_CHECKING:
     from src.repositories.wallet_finance_pg import WalletFinancePgRepository
@@ -82,6 +87,7 @@ __all__ = [
     "RequiresPostgresBackend",
     "BigQueryRegistryIdTaken",
     "PoliciedRowDistributionError",
+    "HelpRateLimited",
     # Core user / RBAC cluster
     "users_repo",
     "user_groups_repo",
@@ -407,6 +413,10 @@ __all__ = [
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
     "teams_threads_repo",
+    "job_descriptions_repo",
+    "help_records_repo",
+    "directory_corrections_repo",
+    "agent_place_repo",
 ]
 
 
@@ -1541,6 +1551,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "teams_threads": {
         PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
+    "job_descriptions": {PG: ("src.repositories.job_descriptions_pg", "JobDescriptionsPgRepository")},
+    "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
+    "directory_corrections": {
+        PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
+    },
+    "agent_place": {PG: ("src.repositories.agent_place_pg", "AgentPlacePgRepository")},
 }
 
 
@@ -2831,3 +2847,19 @@ def artifact_spaces_repo() -> Any:
 
 def artifact_agent_content_grants_repo() -> Any:
     return _build("artifact_agent_content_grants")
+
+
+def job_descriptions_repo() -> Any:
+    return _build("job_descriptions")
+
+
+def help_records_repo() -> Any:
+    return _build("help_records")
+
+
+def directory_corrections_repo() -> Any:
+    return _build("directory_corrections")
+
+
+def agent_place_repo() -> Any:
+    return _build("agent_place")

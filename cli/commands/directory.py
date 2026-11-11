@@ -4,7 +4,8 @@ import json
 
 import typer
 
-from cli.client import api_get
+from cli.client import api_get, api_post, api_put
+from cli.lib.user_input import read_user_file, read_user_text_or_stdin
 
 directory_app = typer.Typer(help="Who sits where in the company and who reports to whom.")
 
@@ -26,8 +27,7 @@ def _fail(resp) -> None:
 
 
 def _card(card: dict) -> str:
-    name = card.get("name") or card.get("email")
-    parts = [name]
+    parts: list[str] = [str(card.get("name") or card.get("email") or "")]
     if card.get("title"):
         parts.append(card["title"])
     if card.get("unit"):
@@ -77,3 +77,179 @@ def unit(
         typer.echo(f"  sub-unit: {sub}")
     for member in body.get("members") or []:
         typer.echo(f"  {_card(member)}")
+
+
+_VIEWS = {"everyone": "everyone", "my-unit": "my_unit", "leads": "leads"}
+
+
+def _row_line(row: dict) -> str:
+    if row.get("kind") == "agent":
+        line = f"agent {row.get('name') or row.get('key')}"
+        if row.get("accountable"):
+            line += f" · {row['accountable'].get('name') or row['accountable'].get('email')}"
+        if row.get("under"):
+            line += f" · under {row['under'].get('name') or row['under'].get('id')}"
+        if row.get("unit_path"):
+            line += f" · {' / '.join(row['unit_path'])}"
+        return line
+    line = _card(row)
+    if not row.get("in_directory"):
+        line += " · not in the directory"
+    if row.get("agent_count"):
+        line += f" · {row['agent_count']} agents"
+    return line
+
+
+@directory_app.command("search")
+def search(
+    query: str = typer.Argument("", help="Words to find in a name, title, unit or Responsibility"),
+    view: str = typer.Option("everyone", "--view", help="everyone, my-unit or leads"),
+    unit_path: str | None = typer.Option(None, "--unit", help='Keep one unit and below, e.g. "Finance / Treasury"'),
+    agents: bool = typer.Option(False, "--agents", help="Also list the agents you may run or own"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Find colleagues by name, title, unit or Responsibility.
+
+    People whose Responsibility matched come first, with the matched line under them.
+    """
+    if view not in _VIEWS:
+        typer.echo("Error: --view is everyone, my-unit or leads", err=True)
+        raise typer.Exit(2)
+    params: dict = {"view": _VIEWS[view], "limit": limit}
+    if query.strip():
+        params["q"] = query.strip()
+    if unit_path:
+        params["unit"] = unit_path
+    if agents:
+        params["include_agents"] = "true"
+    resp = api_get("/api/directory/people", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if body.get("view_unavailable") == "not_in_directory":
+        typer.echo("The directory does not know your unit; try --view everyone.")
+        return
+    if body.get("directory_empty"):
+        typer.echo("No directory has been imported yet; only accounts are listed.")
+    for row in body.get("items") or []:
+        typer.echo(_row_line(row))
+        index = row.get("matched_responsibility")
+        if index is not None and index < len(row.get("responsibilities") or []):
+            typer.echo(f"    {row['responsibilities'][index]['text']}")
+    shown = len(body.get("items") or [])
+    if body.get("total", 0) > shown:
+        typer.echo(f"({shown} of {body['total']}; raise --limit for more)")
+
+
+def _tree(nodes: list[dict], depth: int) -> None:
+    for node in nodes:
+        people = "1 person" if node["member_count"] == 1 else f"{node['member_count']} people"
+        agents = "1 agent" if node["agent_count"] == 1 else f"{node['agent_count']} agents"
+        typer.echo(f"{'  ' * depth}{node['name']} ({people}, {agents})")
+        _tree(node.get("children") or [], depth + 1)
+
+
+@directory_app.command("units")
+def units(
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show the company's units as a tree, with people and agents in each."""
+    resp = api_get("/api/directory/units")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _tree(body.get("units") or [], 0)
+
+
+job_description_app = typer.Typer(help="Your Job Description and Responsibilities.")
+directory_app.add_typer(job_description_app, name="job-description")
+
+
+def _stored_job_description() -> dict:
+    resp = api_get("/api/directory/me/job-description")
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+@job_description_app.command("show")
+def job_description_show(
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show your Job Description and Responsibilities."""
+    body = _stored_job_description()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(body.get("text") or "(no Job Description yet)")
+    for item in body.get("responsibilities") or []:
+        extra = " · ".join(p for p in (item.get("cadence"), item.get("note")) if p)
+        typer.echo(f"  - {item['text']}" + (f" ({extra})" if extra else ""))
+    if body.get("help_counts_hidden"):
+        typer.echo("  help counts hidden from your card")
+
+
+@job_description_app.command("set")
+def job_description_set(
+    file: str | None = typer.Option(None, "--file", help="Markdown file with the text, or - for stdin"),
+    responsibility: list[str] | None = typer.Option(
+        None, "--responsibility", help="A Responsibility; repeat it; replaces the stored list"
+    ),
+    hide_help_counts: bool | None = typer.Option(
+        None, "--hide-help-counts/--show-help-counts", help="Keep how many people you helped off your card"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Replace your Job Description; options you leave out keep their stored value."""
+    stored = _stored_job_description()
+    text = stored.get("text") or ""
+    if file is not None:
+        text = read_user_text_or_stdin(file) if file == "-" else read_user_file(file)
+    payload = {
+        "text": text,
+        "responsibilities": [{"text": r} for r in responsibility]
+        if responsibility
+        else stored.get("responsibilities") or [],
+        "help_counts_hidden": bool(stored.get("help_counts_hidden")) if hide_help_counts is None else hide_help_counts,
+    }
+    resp = api_put("/api/directory/me/job-description", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Saved your Job Description ({len(body.get('responsibilities') or [])} Responsibilities).")
+
+
+@directory_app.command("correction")
+def correction(
+    email: str = typer.Argument(..., help="Whose place the directory has wrong"),
+    field: str = typer.Option(..., "--field", help="manager, unit, title or other"),
+    proposed: str = typer.Option(
+        ..., "--proposed", help="What it should be: an email, a unit path with ' / ' between levels, or a title"
+    ),
+    note: str | None = typer.Option(None, "--note", help="Context for the admin who decides"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Report a wrong manager, unit or title; an admin applies or declines it."""
+    payload: dict = {"about_email": email, "field": field, "proposed": proposed}
+    if note:
+        payload["note"] = note
+    resp = api_post("/api/directory/corrections", json=payload)
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    current = body.get("current") or "nothing"
+    typer.echo(f"Reported: {body['field']} of {body['about']['email']} should be {body['proposed']} (now {current})")
+    typer.echo("An admin decides; you get an Inbox update either way.")

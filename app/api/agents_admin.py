@@ -31,7 +31,7 @@ from typing import Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, Field, StringConstraints, model_serializer
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
@@ -47,6 +47,7 @@ from app.agents_model import (
 )
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
+from app.api.people_models import AgentAccountability
 from app.auth.access import (
     _allowed_ids_for_user,
     is_user_admin,
@@ -266,6 +267,11 @@ class UpdateAgentRequest(BaseModel):
     connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     status: str | None = None
+    parent_agent_id: str | None = None
+    unit_path: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]] | None = (
+        Field(default=None, max_length=16)
+    )
+    backup_user_id: str | None = None
 
 
 class ScopeItem(BaseModel):
@@ -1708,12 +1714,18 @@ class AgentIndexRow(BaseModel):
             "which draws Agnes's own mark."
         ),
     )
+    accountability: AgentAccountability | None = Field(
+        default=None,
+        description="Where the agent sits and whom to ask about it. Present only while the People section is on.",
+    )
 
     @model_serializer(mode="wrap")
     def _omit_unset_avatar(self, handler):
         data = handler(self)
         if "avatar" not in self.model_fields_set:
             data.pop("avatar", None)
+        if "accountability" not in self.model_fields_set:
+            data.pop("accountability", None)
         return data
 
 
@@ -1740,6 +1752,7 @@ def _index_row(
     names: dict[str, str],
     runs: RunStates,
     health: dict[str, dict[str, Any]],
+    accountability: dict[str, dict[str, Any]] | None = None,
 ) -> AgentIndexRow:
     card = d.get("card") if isinstance(d.get("card"), dict) else {}
     ownership = card.get("ownership") or {}
@@ -1747,8 +1760,14 @@ def _index_row(
     sharing = card.get("sharing")
     refs = [str(k) for k in d.get("knowledge") or []] + [str(p) for p in d.get("plugins") or []]
     avatar = {"avatar": d["avatar"]} if "avatar" in d else {}
+    place: dict[str, Any] = (
+        {"accountability": AgentAccountability.model_validate(accountability[d["id"]])}
+        if accountability and d["id"] in accountability
+        else {}
+    )
     return AgentIndexRow(
         **avatar,
+        **place,
         id=d["id"],
         slug=d.get("slug"),
         name=d.get("name") or "",
@@ -1924,8 +1943,10 @@ def agents_index(
         chat_enabled = chat_is_available(request.app)
         can_chat = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
         _lap("chat_access")
+        places = _accountability(rows, user["id"])
+        _lap("accountability")
         body = AgentsIndexResponse(
-            agents=[_index_row(d, names=names, runs=runs, health=health) for d in rows],
+            agents=[_index_row(d, names=names, runs=runs, health=health, accountability=places) for d in rows],
             attention_total=sum(runs.attention.values()),
             chat_enabled=chat_enabled,
             can_chat=can_chat,
@@ -1938,6 +1959,15 @@ def agents_index(
     if clock is not None:
         response.headers["Server-Timing"] = clock.header()
     return body
+
+
+def _accountability(rows: list[dict[str, Any]], caller_id: str) -> dict[str, dict[str, Any]] | None:
+    from src.people.place import accountability_for
+    from src.people.switch import people_enabled
+
+    if not rows or not use_pg() or not people_enabled():
+        return None
+    return accountability_for(rows, caller_id)
 
 
 def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
@@ -1964,6 +1994,9 @@ async def get_agent(
     _attach_sharing(out, user, auth)
     if avatars_enabled():
         out["avatar"] = _avatar_for(row, _avatar_writer(user))
+    places = _accountability([row], user["id"])
+    if places and row["id"] in places:
+        out["accountability"] = places[row["id"]]
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
@@ -2135,6 +2168,7 @@ async def update_agent(
     supplied = payload.model_dump(exclude_unset=True)
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
+    place_requested = _requested_place(supplied, before, user)
     refuse_restricted_control_fields(user, set(supplied))
     if before["owner_user_id"] != user["id"] and user.get("credential_surface") not in (None, "all"):
         raise _err(403, "agent_not_owned", "Only the owner can edit this agent with this credential")
@@ -2292,6 +2326,8 @@ async def update_agent(
             {i["item_id"] for i in agents_repo().get_scope(agent_id) if i.get("item_type") == "connection"},
         )
 
+    place_values = _validated_place_values(before, place_requested, user)
+
     if sign_in_modes is not None and sign_in_modes != _sign_in_modes_by_agent([agent_id]).get(agent_id, {}):
         agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
         _audit(user["id"], "agent.update", agent_id, {"fields": ["sign_in_modes"], "sign_in_modes": sign_in_modes})
@@ -2357,6 +2393,12 @@ async def update_agent(
             connections=supplied.get("connections"),
         )
 
+    if place_requested:
+        from src.people.place import apply_place
+
+        apply_place(before, place_values, user["id"])
+        _audit(user["id"], "agent.update", agent_id, {"fields": sorted(place_requested)})
+
     auth = build_auth_context(user, conn=conn)
     updated = agents_repo().get_by_id(agent_id)
     out = _serialize(updated, uid=user["id"], auth=auth)  # type: ignore[arg-type]
@@ -2365,7 +2407,32 @@ async def update_agent(
     _attach_sharing(out, user, auth)
     if avatars_enabled() and updated:
         out["avatar"] = _avatar_for(updated, _avatar_writer(user))
+    places = _accountability([updated], user["id"]) if updated else None
+    if places and agent_id in places:
+        out["accountability"] = places[agent_id]
     return out
+
+
+def _requested_place(supplied: dict[str, Any], before: dict[str, Any], user: dict) -> dict[str, Any]:
+    from src.people.place import PLACE_KEYS
+
+    requested = {key: supplied.pop(key) for key in PLACE_KEYS if key in supplied}
+    if not requested:
+        return {}
+    from app.api.people_gate import require_people
+
+    require_people()
+    if before.get("owner_user_id") != user["id"]:
+        raise _err(403, "agent_not_owned", "Only the owner can change where this agent sits")
+    return requested
+
+
+def _validated_place_values(before: dict[str, Any], requested: dict[str, Any], user: dict) -> dict[str, Any]:
+    if not requested:
+        return {}
+    from src.people.place import validated_place
+
+    return validated_place(before, requested, user["id"])
 
 
 class SaveAgentTemplateRequest(BaseModel):

@@ -51,3 +51,7 @@ spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"
 spaPersonal -> spaPatterns "Page patterns" "in-process"
 spaPersonal -> gwAgentSessions "Schedule overview, agent runs and run attention" "HTTPS"
 spaAdminData -> gravatar "Avatar images of the people listed in a share request, on the admin People and Adoption pages" "HTTPS"
+
+spaPeople -> apiPeople "People search, the unit tree, the caller's Job Description and Correction Reports" "HTTPS"
+spaPeople -> apiDirectory "A person's and a Unit's page" "HTTPS"
+spaPeople -> spaPatterns "Page patterns" "in-process"

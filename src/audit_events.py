@@ -4819,6 +4819,28 @@ CATALOG: dict[str, AuditEvent] = {
         "directory.person_read", "read", "Someone read a person's place in the directory."
     ),
     "directory.unit_read": AuditEvent("directory.unit_read", "read", "Someone read a unit of the directory."),
+    "directory.people_read": AuditEvent(
+        "directory.people_read", "read", "Someone searched the People section for colleagues and agents."
+    ),
+    "directory.units_read": AuditEvent("directory.units_read", "read", "Someone read the tree of units."),
+    "directory.job_description_read": AuditEvent(
+        "directory.job_description_read", "read", "Someone read their own Job Description."
+    ),
+    "directory.job_description_update": AuditEvent(
+        "directory.job_description_update", "mutation", "Someone replaced their own Job Description."
+    ),
+    "directory.correction_report": AuditEvent(
+        "directory.correction_report", "mutation", "A person reported that the directory has someone's place wrong."
+    ),
+    "directory.correction_decide": AuditEvent(
+        "directory.correction_decide", "mutation", "An admin applied or declined a directory correction report."
+    ),
+    "directory.corrections_read": AuditEvent(
+        "directory.corrections_read", "read", "An admin read the directory correction reports."
+    ),
+    "directory.orphans_read": AuditEvent(
+        "directory.orphans_read", "read", "An admin read the agents whose owner was deactivated."
+    ),
     "group_source.config_update": AuditEvent(
         "group_source.config_update", "mutation", "A group source's settings were changed."
     ),
@@ -5060,6 +5082,15 @@ CATALOG: dict[str, AuditEvent] = {
         "user.service_account_read",
         "read",
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
+    ),
+    "help_record.record": AuditEvent(
+        "help_record.record", "mutation", "An agent recorded that it helped the person it runs for."
+    ),
+    "help_record.decide": AuditEvent(
+        "help_record.decide", "mutation", "A party to a Help Record confirmed, declined or hid it."
+    ),
+    "help_record.list_read": AuditEvent(
+        "help_record.list_read", "read", "Someone read the Help Records they are a party to."
     ),
 }
 

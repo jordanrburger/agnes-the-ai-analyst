@@ -4563,6 +4563,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "standing_instructions",
     "search",
     "service_accounts",
+    "capabilities",
+    "people",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -4908,6 +4910,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "product_events": "live",
     "ops_export": "live",
     "knowledge_repository": "live",
+    "capabilities": "live",
+    "people": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -6422,6 +6426,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Most artifact sections the app keeps in memory for meaning-based search on a database without "
                 "the pgvector extension (about 4 KB per section at 1,024 dimensions). Above it the search answers "
                 "with word matching only. Read on every call."
+            ),
+        },
+    },
+    "capabilities": {
+        "help_counts": {
+            "kind": "bool",
+            "default": True,
+            "hint": (
+                "Show on each person's card how many people confirmed their help in the last 90 days. OFF hides "
+                "every helped count on the instance; the Help Records themselves stay. Read on every call."
+            ),
+        },
+    },
+    "people": {
+        "hidden_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Groups, by name or id, whose members the People section leaves out: they are not listed, not "
+                "counted in the units and not found by anyone else; their own card tells them. Read on every call."
             ),
         },
     },
@@ -9421,6 +9446,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "can read one person's card or one unit, from the API, the CLI and MCP. OFF closes every "
                 "directory route and tool and the Activity center leaderboard takes its teams from groups; "
                 "rows already imported stay stored. Needs a Postgres-backed instance."
+            ),
+        },
+        "people": {
+            "kind": "bool",
+            "default": _flag_default("features", "people", False),
+            "hint": (
+                "The People section: everyone signed in finds a colleague and opens their card, browses the "
+                "units and writes their own Job Description; agents sit under a person "
+                "with a backup; admins apply correction reports and transfer orphaned agents. Needs the "
+                "directory switch on. OFF closes every People route and tool; rows already stored stay stored. "
+                "Needs a Postgres-backed instance."
+            ),
+        },
+        "capabilities": {
+            "kind": "bool",
+            "default": _flag_default("features", "capabilities", False),
+            "hint": (
+                "Capabilities, starting with Help Records: an agent records in one line that it helped the "
+                "person it works for, the person confirms it from their Inbox, and their card shows how many "
+                "people they helped. Needs the People section on. OFF closes the Help Records routes and tools "
+                "and hides helped counts; records already stored stay stored. Needs a Postgres-backed instance."
             ),
         },
         "library_upload_scan_ocr": {

@@ -3690,6 +3690,41 @@ FIELDS: dict[str, _Field] = {
         "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
         "control": "toggle",
     },
+    "features.people": {
+        "label": "People section",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets everyone find a colleague, open their card and browse the units and write their own Job "
+        "Description, and lets admins apply correction reports. Needs the Directory on.",
+        "control": "toggle",
+    },
+    "features.capabilities": {
+        "label": "Capabilities",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets agents record whom they helped, lets the person confirm it from their Inbox, and shows on "
+        "each card how many people someone helped. Needs the People section on.",
+        "control": "toggle",
+    },
+    "capabilities.help_counts": {
+        "label": "Show helped counts on cards",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Off hides how many people someone helped on every card. The Help Records stay.",
+        "control": "toggle",
+    },
+    "people.hidden_groups": {
+        "label": "Groups left out of the People section",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Members of these groups, external guests for example, are not listed or found by others. "
+        "Their own card tells them.",
+        "control": "chips",
+    },
     "features.open_counts": {
         "label": "Count opens of artifacts and apps",
         "area": "privacy",
@@ -6929,6 +6964,8 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
+    (("capabilities.",), {"key": "features.capabilities", "values": [True]}),
+    (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
 ]
 
 

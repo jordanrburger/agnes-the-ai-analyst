@@ -105,6 +105,16 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "a directory import writes `org_sources` and `user_org_attributes`, PG-only tables "
         "(0377_directory_attributes, A3 ratchet); the gate resolves before body validation"
     ),
+    "PUT /api/directory/me/job-description": (
+        "a Job Description writes `job_descriptions`, a PG-only table (0523_people_section, A3 ratchet); "
+        "the gate answers the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` "
+        "switch is at its default (off), both before body validation"
+    ),
+    "POST /api/directory/corrections": (
+        "a correction report writes `directory_corrections`, a PG-only table (0523_people_section, A3 "
+        "ratchet); require_people answers the typed 501 on DuckDB and 409 people_disabled on Postgres while "
+        "the `people` switch is off, both before body validation; see app/api/people_corrections.py"
+    ),
     "POST /api/telemetry/web-journeys": (
         "storing a journey sample writes `web_journey_samples`, a PG-only table "
         "(0172_web_journey_samples, #2951, A3 ratchet); the gate resolves before body validation"
@@ -289,6 +299,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "POST /api/voice/twilio/status": (
         "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
+    "POST /api/v1/help-records": (
+        "help_records_repo() is PG-only (0523_people_section, A3 ratchet); the require_capabilities gate answers "
+        "the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
     ),
 }
 

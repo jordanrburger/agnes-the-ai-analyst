@@ -23,6 +23,10 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
   group, purpose, its groups and grants, and its tokens with what each can do
   and when it expires. Edit, deactivate, mint a token (read-only by default)
   and revoke one here.
+- `/admin/directory` — **Directory**: where people sit in the company. The
+  sources imported into the directory, the correction reports people sent to
+  apply or decline, and the agents without an active owner to transfer to
+  their backup or their owner's manager. Only with the People section on.
 
 ### Data
 

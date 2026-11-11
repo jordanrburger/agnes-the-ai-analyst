@@ -309,6 +309,38 @@ def _resolve_data_requests() -> Optional[Signal]:
     )
 
 
+def _resolve_directory_corrections() -> Optional[Signal]:
+    from src.people.switch import people_enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not people_enabled():
+        return None
+    total = _waiting_count("directory_corrections")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/directory",
+        blurb=f"{_plural(total, 'person reported', 'people reported')} a wrong manager, unit or title.",
+    )
+
+
+def _resolve_orphaned_agents() -> Optional[Signal]:
+    from src.people.switch import people_enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not people_enabled():
+        return None
+    total = _waiting_count("orphaned_agents")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/directory",
+        blurb=f"{_plural(total, 'agent has', 'agents have')} an owner who was deactivated.",
+    )
+
+
 def _memory_queue(queue_key: str) -> Optional[int]:
     from app.services.admin_queue_notify import ROLLED_UP_QUEUES
     from app.services.memory_queue_counts import cached_count
@@ -810,6 +842,20 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_data_requests,
+    ),
+    SignalSpec(
+        key="directory_corrections",
+        title="Directory corrections",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_directory_corrections,
+    ),
+    SignalSpec(
+        key="orphaned_agents",
+        title="Agents without an active owner",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_orphaned_agents,
     ),
     SignalSpec(
         key="ungranted_plugins",

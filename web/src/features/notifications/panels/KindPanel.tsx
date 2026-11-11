@@ -2,6 +2,7 @@ import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
 import { AgentSharedPanel } from './AgentSharedPanel'
 import { DeclinesPanel } from './DeclinesPanel'
+import { HelpRecordPanel } from './HelpRecordPanel'
 import { MentionPanel } from './MentionPanel'
 import { ReviewQueuePanel } from './ReviewQueuePanel'
 import type { PanelSpec } from './panelFor'
@@ -95,6 +96,9 @@ export function KindPanel({
         onMarkRead={onMarkRead}
       />
     )
+  }
+  if (panel.name === 'help_record') {
+    return <HelpRecordPanel key={item.id} item={item} recordId={panel.recordId} now={now} />
   }
   if (panel.name === 'sharing') {
     return (

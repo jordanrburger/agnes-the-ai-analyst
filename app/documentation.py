@@ -287,6 +287,12 @@ def _gate_product_events() -> bool:
     return bool(switch_value("product_events"))
 
 
+def _gate_people() -> bool:
+    from src.people.switch import people_enabled
+
+    return people_enabled()
+
+
 def _gate_ops_export() -> bool:
     from app.switches import switch_value
 
@@ -483,6 +489,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "company_decisions": _gate_company_decisions,
     "copilot_conversation_background_runs": _gate_copilot_background_runs,
     "product_events": _gate_product_events,
+    "people": _gate_people,
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,
     "knowledge_repository": _gate_knowledge_repository,

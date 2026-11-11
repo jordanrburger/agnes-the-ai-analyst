@@ -105,6 +105,8 @@ _REASONS: dict[str, str] = {
     "memory_curator": "You curate this memory area",
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
+    "help_record": "An agent recorded that it helped you",
+    "directory_correction_decided": "You reported a correction to the directory",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -134,6 +136,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "issue_responder",
         "issue_awaiting_reply",
         "semantic_sync_prune_skipped",
+        "help_record",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

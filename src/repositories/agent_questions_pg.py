@@ -238,7 +238,7 @@ class AgentQuestionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT c.agent_id, c.user_id, u.email, u.name, c.added_by_user_id, c.added_at "
+                        "SELECT c.agent_id, c.user_id, u.email, u.name, c.added_by_user_id, c.added_at, c.is_backup "
                         "FROM agent_contacts c JOIN users u ON u.id = c.user_id "
                         "WHERE c.agent_id = :a ORDER BY lower(u.email)"
                     ),
@@ -271,6 +271,44 @@ class AgentQuestionsPgRepository:
                 {"a": agent_id, "u": user_id},
             )
         return bool(res.rowcount)
+
+    def backups_for(self, agent_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        ids = sorted({a for a in agent_ids if a})
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT c.agent_id, c.user_id, u.email, u.name "
+                        "FROM agent_contacts c JOIN users u ON u.id = c.user_id "
+                        "WHERE c.is_backup AND c.agent_id = ANY(:ids) ORDER BY c.agent_id, c.added_at"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        found: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            found.setdefault(r["agent_id"], {"user_id": r["user_id"], "email": r["email"], "name": r["name"]})
+        return found
+
+    def set_backup(self, agent_id: str, user_id: str | None, *, added_by_user_id: str, now: datetime) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_contacts SET is_backup = false WHERE agent_id = :a AND is_backup"),
+                {"a": agent_id},
+            )
+            if user_id:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO agent_contacts (agent_id, user_id, added_by_user_id, added_at, is_backup) "
+                        "VALUES (:a, :u, :by, :now, true) "
+                        "ON CONFLICT (agent_id, user_id) DO UPDATE SET is_backup = true"
+                    ),
+                    {"a": agent_id, "u": user_id, "by": added_by_user_id, "now": now},
+                )
 
     def delete_for_agent(self, agent_id: str) -> None:
         with self._engine.begin() as conn:

@@ -121,18 +121,24 @@ def replace_directory_source(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectoryImportResult:
-    """Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins. Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` itself is reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     rows = _normalized_rows(body.rows)
     accounts = _account_emails()
     unmatched = sorted(r["email"] for r in rows if r["email"] not in accounts)
-    header = directory_repo().replace_source(
-        source=source,
-        generated_at=body.generated_at,
-        rows=rows,
-        matched_count=len(rows) - len(unmatched),
-        unmatched_count=len(unmatched),
-        imported_by=user.get("id"),
-    )
+    try:
+        header = directory_repo().replace_source(
+            source=source,
+            generated_at=body.generated_at,
+            rows=rows,
+            matched_count=len(rows) - len(unmatched),
+            unmatched_count=len(unmatched),
+            imported_by=user.get("id"),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "directory_source_reserved", "message": str(exc)},
+        ) from exc
     log_safe(
         user_id=user.get("id"),
         action="directory.import",

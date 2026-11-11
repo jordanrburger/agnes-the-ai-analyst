@@ -7,6 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.agent_place_pg import ORPHAN_PREDICATE, ORPHAN_SOURCE
 from src.repositories.certification_requests_pg import OPEN_PREDICATE as OPEN_CERTIFICATION_REQUEST
 from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 from src.repositories.share_requests_pg import COVERED_NOTE
@@ -151,6 +152,22 @@ _QUEUES: dict[str, _Queue] = {
         waiting=f"p.target_kind = 'data_request' AND p.status IN {_OPEN_PROPOSAL_STATUSES}",
         display="p.subject AS what, p.support_distinct_users AS people",
         state=f"p.status AS state, {_actor('p.decided_by')} AS actor, {_actor_id('p.decided_by')} AS actor_id",
+    ),
+    "directory_corrections": _Queue(
+        source="directory_corrections c",
+        item_id="c.id",
+        since="c.created_at",
+        waiting="c.state = 'open'",
+        display="c.about_email AS what, c.field AS field",
+        state=f"c.state AS state, {_actor('c.decided_by')} AS actor, {_actor_id('c.decided_by')} AS actor_id",
+    ),
+    "orphaned_agents": _Queue(
+        source=ORPHAN_SOURCE,
+        item_id="a.id",
+        since="u.deactivated_at",
+        waiting=ORPHAN_PREDICATE,
+        display="a.name AS what, u.email AS owner",
+        state="'open' AS state, NULL AS actor, NULL AS actor_id",
     ),
 }
 

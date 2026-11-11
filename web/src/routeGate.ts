@@ -76,6 +76,9 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       }),
     searchKeys: ['v'],
   },
+  directory_person: {
+    get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
+  },
   studio_domain: {
     get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
   },

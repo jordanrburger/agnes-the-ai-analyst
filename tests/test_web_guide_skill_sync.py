@@ -66,6 +66,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; redirects to the Settings profile page"
     ),
+    "/admin/directory": (
+        "live SPA admin page (web/pages/admin.directory.json) behind the people switch, "
+        "reached from the Overview's waiting decisions and the admin Inbox, not the admin nav"
+    ),
 }
 
 _MENTION_RE = re.compile(r"`(/[a-z0-9/_=?&-]*)`")

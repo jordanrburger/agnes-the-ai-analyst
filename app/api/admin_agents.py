@@ -33,6 +33,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.api.people_models import AgentRefOut
 from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
 from app.auth.super_admin import guard_protected_account, require_super_admin_not_agent_token
@@ -71,6 +72,14 @@ class AdminAgentTransferred(BaseModel):
     previous_owner_id: str
     revoked_tokens: int
     shared_groups: int
+    detached_agents: list[AgentRefOut] = Field(
+        default_factory=list,
+        description="The agents that sat under this one; they stay with their owner and no longer sit under it.",
+    )
+    detached_from: AgentRefOut | None = Field(
+        default=None,
+        description="The agent this one sat under before the transfer; it no longer sits under it and keeps its own unit.",
+    )
 
 
 @router.get("", response_model=AdminAgentsInventory)
@@ -322,6 +331,14 @@ def _notify_new_owner(agent: dict[str, Any], new_owner_id: str, admin_id: str) -
         logger.warning("admin agents: new-owner notice failed for %s", agent.get("id"), exc_info=True)
 
 
+def _detach(agent_id: str) -> dict[str, Any]:
+    from src.repositories import agent_place_repo, use_pg
+
+    if not use_pg():
+        return {"parent": None, "children": []}
+    return agent_place_repo().detach(agent_id)
+
+
 @router.post("/{agent_id}/transfer-ownership", response_model=AdminAgentTransferred)
 def admin_transfer_agent(
     agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_super_admin_not_agent_token)
@@ -337,7 +354,11 @@ def admin_transfer_agent(
     live agent PATs are revoked, since they were issued by the old owner. The
     new owner gets an Inbox notice. Audited as ``agent.admin_transfer``.
     Refuses the seeded default agent, platform agents, an unknown or
-    deactivated person, and the current owner.
+    deactivated person, and the current owner. The agents that sat under it
+    stay with their owner and no longer sit under it (each keeps its own
+    unit); they are listed in ``detached_agents``. The agent itself no longer
+    sits under the agent it sat under (it keeps its own unit), named in
+    ``detached_from``.
     """
     from app.api.agents_builder_shared import _DEFAULT_AGENT_SLUG, _looks_like_agent_id, _unique_slug
 
@@ -377,6 +398,8 @@ def admin_transfer_agent(
     live = [
         t for t in access_token_repo().list_for_agent(agent_id, include_revoked=False) or [] if not pat_is_expired(t)
     ]
+    place = _detach(agent_id)
+    detached = place["children"]
     try:
         moved = agents_repo().transfer_owner(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
@@ -404,6 +427,8 @@ def admin_transfer_agent(
             "slug": slug,
             "revoked_tokens": len(live),
             "shared_groups": len(shared_groups),
+            "detached": len(detached),
+            "detached_from": (place["parent"] or {}).get("id"),
         },
     )
     return {
@@ -414,4 +439,6 @@ def admin_transfer_agent(
         "previous_owner_id": old_owner_id,
         "revoked_tokens": len(live),
         "shared_groups": len(shared_groups),
+        "detached_agents": detached,
+        "detached_from": place["parent"],
     }

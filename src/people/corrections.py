@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from src.people.place import person_ref
+from src.people.text import PATH_JOIN, split_path
+from src.repositories import directory_repo, users_repo
+from src.service_accounts import is_person
+from src.user_identity import normalize_email
+
+REPORTS_PER_DAY = 10
+REPORT_WINDOW = timedelta(hours=24)
+FIELDS = ("manager", "unit", "title", "other")
+
+
+class CorrectionNotApplicable(Exception):
+    pass
+
+
+def current_value(field: str, attrs: dict[str, Any] | None) -> str | None:
+    if not attrs:
+        return None
+    if field == "manager":
+        return attrs.get("manager_email")
+    if field == "title":
+        return attrs.get("title")
+    if field == "unit":
+        path = attrs.get("unit_path") or []
+        return PATH_JOIN.join(path) if path else attrs.get("unit")
+    return None
+
+
+def _account_ref(user_id: str | None) -> dict[str, Any] | None:
+    if not user_id:
+        return None
+    account = users_repo().get_by_id(user_id)
+    if account is None:
+        return {"email": "", "user_id": user_id, "name": None}
+    return person_ref(account.get("email"), account.get("id"), account.get("name"))
+
+
+def _email_ref(email: str) -> dict[str, Any]:
+    account = users_repo().get_by_email_ci(email)
+    return person_ref(email, account.get("id") if account else None, account.get("name") if account else None)
+
+
+def correction_out(row: dict[str, Any], attrs: dict[str, Any] | None = None) -> dict[str, Any]:
+    if attrs is None:
+        attrs = directory_repo().get(row["about_email"])
+    return {
+        "id": row["id"],
+        "reporter": _account_ref(row["reporter_user_id"]) or person_ref(None, row["reporter_user_id"], None),
+        "about": _email_ref(row["about_email"]),
+        "field": row["field"],
+        "current": current_value(row["field"], attrs),
+        "current_source": (attrs or {}).get("source"),
+        "proposed": row["proposed"],
+        "note": row.get("note"),
+        "state": row["state"],
+        "decided_by": _account_ref(row.get("decided_by")),
+        "decided_at": row.get("decided_at"),
+        "created_at": row["created_at"],
+    }
+
+
+def known_person(email: str) -> bool:
+    return directory_repo().get(email) is not None or users_repo().get_by_email_ci(email) is not None
+
+
+def report_window_start(now: datetime) -> datetime:
+    return now - REPORT_WINDOW
+
+
+def applied_attributes(field: str, proposed: str, attrs: dict[str, Any] | None) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "unit": (attrs or {}).get("unit"),
+        "unit_path": (attrs or {}).get("unit_path"),
+        "manager_email": (attrs or {}).get("manager_email"),
+        "title": (attrs or {}).get("title"),
+    }
+    if field == "manager":
+        manager = normalize_email(proposed)
+        if "@" not in manager:
+            raise CorrectionNotApplicable("the proposed manager is not an email address")
+        values["manager_email"] = manager
+    elif field == "title":
+        values["title"] = proposed.strip()
+    elif field == "unit":
+        parts = split_path(proposed)
+        if not parts:
+            raise CorrectionNotApplicable("the proposed unit is empty")
+        values["unit"] = parts[-1]
+        values["unit_path"] = parts if len(parts) > 1 else None
+    else:
+        raise CorrectionNotApplicable("a correction about something else is applied by hand, not here")
+    return values
+
+
+def active_person_ref(account: dict[str, Any] | None) -> dict[str, Any] | None:
+    if account is None or account.get("deactivated_at") is not None or account.get("active") is False:
+        return None
+    if not is_person(account):
+        return None
+    return person_ref(account.get("email"), account.get("id"), account.get("name"))
