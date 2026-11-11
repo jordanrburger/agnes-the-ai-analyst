@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -34,7 +34,20 @@ SEAT_WAIT_SECONDS = 10.0
 PREPARING_TYPING_MAX_SECONDS = LIVE_WAIT_SECONDS
 NEW_COMMANDS = frozenset({"new", "/new"})
 _background_tasks: set[asyncio.Task[None]] = set()
-_sink_locks: dict[str, asyncio.Lock] = {}
+_sink_locks: dict[str, tuple[asyncio.Lock, list[int]]] = {}
+
+
+@contextlib.asynccontextmanager
+async def _sink_lock(chat_id: str) -> AsyncIterator[None]:
+    lock, users = _sink_locks.setdefault(chat_id, (asyncio.Lock(), [0]))
+    users[0] += 1
+    try:
+        async with lock:
+            yield
+    finally:
+        users[0] -= 1
+        if users[0] == 0:
+            _sink_locks.pop(chat_id, None)
 
 
 class _WorkingNote:
@@ -637,7 +650,7 @@ async def _deliver(
             ),
         )
         return
-    async with _sink_locks.setdefault(chat_id, asyncio.Lock()):
+    async with _sink_lock(chat_id):
         sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
         if sink is None:
             sink = await _attach_sink(mgr, activity, chat_id, email)
