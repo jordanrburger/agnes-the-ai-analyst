@@ -2107,9 +2107,7 @@ def execute_internal_query(
 
     ``timeout_s`` arms the same wall-clock deadline the analytics path uses
     (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
-    cursor: past it the statement raises ``duckdb.InterruptException``. The
-    same budget covers building the per-request table copy, so the copy and
-    the statement together never outlast it.
+    cursor: past it the statement raises ``duckdb.InterruptException``.
     Interrupting the cursor, not the connection, matters on the admin path,
     where the connection is the shared system-DuckDB singleton.
 
