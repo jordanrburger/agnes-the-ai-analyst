@@ -284,6 +284,7 @@ class Context:
     attempt: str
     expires_at: str
     ttl_s: int = 0
+    fence: int = 0
     deadline: float = 0.0
     run_id: str = field(default_factory=lambda: uuid4().hex)
 
@@ -511,6 +512,15 @@ def _lease_name(fetch_plan: FetchPlan) -> str:
     return f"{LEASE_PREFIX}:{fetch_plan.run_key}:{fetch_plan.key_part}"
 
 
+def _fence_key(lease: str) -> str:
+    return f"{lease}:fence"
+
+
+def _fence_of(payload: dict) -> int:
+    value = payload.get("fence")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def _done_channel(lease: str) -> str:
     return f"{lease}:done"
 
@@ -586,14 +596,17 @@ class Batch:
         key = cache_key(ctx.artifact, ctx.manifest, ctx.viewer, ctx.plan.key_part)
         live.data_repo.lock_viewer_cache(conn, key)
         latest = cached_payload(live, ctx.artifact, ctx.manifest, ctx.viewer, ctx.plan.key_part) or {}
+        if _fence_of(latest) > ctx.fence:
+            return entries
         if str(latest.get("refreshed_at") or "") > ctx.attempt:
             return entries
-        if live.cache.lease_owner(self.lease) != ctx.run_id:
-            return entries
+        if _clock() >= ctx.deadline:
+            return ctx.failed(_late())
         payload = {
             "refreshed_at": ctx.attempt,
             "committed_at": datetime.now(UTC).isoformat(),
             "run_id": ctx.run_id,
+            "fence": ctx.fence,
             "results": entries,
         }
         live.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=max(1, ctx.ttl_s))
@@ -680,6 +693,7 @@ def run(
             return _busy(ctx)
     batch = Batch({}, ctx, store=True, lease=lease)
     try:
+        ctx.fence = int(cache.permit_add(_fence_key(lease), ttl_s=ttl_s + timeout + LEASE_MARGIN_S))
         done = _completed(ctx)
         if done is not None:
             batch.release()

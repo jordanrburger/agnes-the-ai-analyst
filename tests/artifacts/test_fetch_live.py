@@ -671,3 +671,78 @@ def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gat
     monkeypatch.setattr("src.source_access.session_origin.assert_session_reads_as_person", refuse)
     gated = entry(object())
     assert "completeness" not in gated and gated["row_count"] is None
+
+
+def test_a_reconnect_in_place_changes_the_binding_and_a_token_refresh_does_not(live, real_pub, upstream, registry):
+    _refresh(live, real_pub)
+    registry.tokens.upsert("src-gh", "u2", "access-refreshed", refresh_token="refresh-u2")
+    assert live.snapshot(real_pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
+
+    registry.tokens.upsert("src-gh", "u2", "access-other-account", reconnected=True)
+    assert live.snapshot(real_pub, "open_issues", viewer=VIEWER) is None
+
+
+def test_a_catalog_only_refresh_in_the_middle_does_not_drop_the_fetch_result(live, real_pub, upstream, cache):
+    upstream.hold = threading.Event()
+    out: dict[str, dict] = {}
+
+    def full() -> None:
+        out["full"] = _refresh(live, real_pub)
+
+    worker = threading.Thread(target=full)
+    worker.start()
+    assert upstream.entered.wait(10)
+    live.refresh_viewer(real_pub, viewer=VIEWER, include_fetches=False)
+    upstream.hold.set()
+    worker.join(30)
+
+    assert out["full"]["open_issues"]["rows"] == [[2, 1800003]]
+    assert _payload(live, real_pub, cache)["results"]["open_issues"]["rows"] == [[2, 1800003]]
+    assert live.snapshot(real_pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
+    assert live.snapshot(real_pub, "revenue", viewer=VIEWER)["rows"] == [[1]]
+
+
+def test_a_run_whose_fence_was_overtaken_does_not_overwrite_the_newer_entry(live, real_pub, upstream, registry, cache):
+    from src.artifacts import fetch_live
+
+    manifest = live.manifest(real_pub)
+    plan = fetch_live.plan(live, real_pub, manifest, VIEWER)
+    lease = fetch_live._lease_name(plan)
+    key = fetch_live.cache_key(real_pub, manifest, VIEWER, plan.key_part)
+
+    def overtaken() -> None:
+        fence = cache.permit_add(fetch_live._fence_key(lease), ttl_s=600)
+        newer = {"refreshed_at": "", "committed_at": "", "run_id": "later", "fence": fence, "results": {}}
+        cache.kv_set(key, json.dumps(newer), ttl_s=600)
+
+    upstream.on_call = overtaken
+    _refresh(live, real_pub)
+    assert _payload(live, real_pub, cache)["run_id"] == "later"
+
+
+def test_the_deadline_passing_while_waiting_for_the_store_lock_keeps_nothing_fresh(
+    live, real_pub, upstream, cache, monkeypatch
+):
+    from src.artifacts import fetch_live
+
+    _refresh(live, real_pub)
+    _due_now(live, monkeypatch)
+    now = {"t": time.monotonic(), "late": False, "reads": 0}
+    monkeypatch.setattr(fetch_live, "_clock", lambda: now["t"])
+    read = cache.kv_get
+
+    def slow_read(key):
+        if now["late"] and key.startswith("artfetch:"):
+            now["reads"] += 1
+            if now["reads"] == 2:
+                now["t"] += 10_000
+        return read(key)
+
+    monkeypatch.setattr(cache, "kv_get", slow_read)
+    upstream.answer = Upstream.ok(incomplete=True)
+    upstream.on_call = lambda: now.update(late=True)
+
+    again = _refresh(live, real_pub)["open_issues"]
+    assert again["state"] == "deadline"
+    monkeypatch.setattr(cache, "kv_get", read)
+    assert _payload(live, real_pub, cache)["results"]["open_issues"]["completeness"]["complete"] is True

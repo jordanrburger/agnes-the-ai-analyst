@@ -914,7 +914,8 @@ class LiveDataService:
         with self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
             latest = self._viewer_cached(artifact, viewer) or {}
-            if str(latest.get("refreshed_at") or "") > attempt:
+            catalog_newer = str(latest.get("refreshed_at") or "") > attempt
+            if catalog_newer and batch is None:
                 return {
                     "generation": 0,
                     "results": self._entitled(manifest, viewer, latest.get("results") or {}),
@@ -929,8 +930,15 @@ class LiveDataService:
             # failure then would have no last-good rows to carry forward.
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
-            self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
-            self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
+            if catalog_newer:
+                results = {
+                    name: entry
+                    for name, entry in (latest.get("results") or {}).items()
+                    if not getattr(manifest.get(name), "over_fetches", False)
+                }
+            else:
+                self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
+                self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
             fetched = batch.commit(conn) if batch is not None else {}
         results = {
             query.name: fetched[query.name] if query.name in fetched else results[query.name]
@@ -949,9 +957,9 @@ class LiveDataService:
             # Carried-forward rows pass the same serve-time check as cached
             # ones: a failed refresh is not a way around it.
             "results": self._entitled(manifest, viewer, results),
-            "refreshed_at": payload["refreshed_at"],
+            "refreshed_at": latest.get("refreshed_at") if catalog_newer else payload["refreshed_at"],
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
-            "refreshed": True,
+            "refreshed": not catalog_newer,
         }
 
     def _viewer_entry(
@@ -2036,7 +2044,7 @@ class LiveDataService:
         fetched = fetch_live.cached_payload(self, artifact, manifest, viewer)
         if fetched is None:
             return cached
-        base = cached or {"refreshed_at": fetched.get("refreshed_at")}
+        base = cached or {"refreshed_at": None}
         return {**base, "results": {**(base.get("results") or {}), **fetched["results"]}}
 
     def _viewer_cached_catalog(self, artifact: dict, viewer: dict | None) -> dict | None:
