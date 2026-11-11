@@ -8637,7 +8637,7 @@ export interface paths {
          *     are left out. A finding resolves itself once its condition has stayed
          *     clear for a full window; it never changes anything by itself. `evidence`
          *     names sample conversations by key, so this read is audited. Answers
-         *     `404` while the `session_analysis_topic_findings` switch is off.
+         *     `404` while session analysis is off.
          */
         get: operations["list_findings_api_admin_session_analysis_taxonomy_findings_get"];
         put?: never;
@@ -67614,7 +67614,7 @@ export interface components {
             comparable: boolean;
             /**
              * Findings
-             * @description On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while the `session_analysis_topic_findings` switch is on.
+             * @description On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while session analysis is on.
              */
             findings?: components["schemas"]["NodeFindingOut"][];
             /**
@@ -76724,8 +76724,6 @@ export interface components {
             model: string;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
-            /** Telemetry Sessions */
-            telemetry_sessions: boolean;
             /** Waiting Count */
             waiting_count?: number | null;
         };

@@ -1748,43 +1748,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_analysis_quiet_window",
-        purpose="rollout",
-        issue=5924,
-        introduced="2026-10-29",
-        config_keys=("session_analysis", "quiet_window_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Lets `session_analysis.quiet_minutes` lengthen how long a chat conversation must be quiet before "
-            "it is analysed, so a conversation that pauses and resumes is analysed once instead of once per "
-            "burst. Needs `session_analysis` on. Off: the setting is ignored and the existing 5-minute wait "
-            "applies."
-        ),
-    ),
-    Switch(
-        name="session_analysis_telemetry_sessions",
-        purpose="kill",
-        config_keys=("session_analysis", "telemetry_sessions_enabled"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Session analysis of telemetry sessions. Off: no telemetry session is analysed, so it costs no AI call "
-            "and gives no facets or memory signals. Uploaded sessions and chat conversations are still analysed; a "
-            "session with both telemetry and an uploaded file is analysed from the file alone. On by default because "
-            "this analysis was already running when the switch was added. Off stops new analysis only and deletes "
-            "nothing. Turned back on, waiting sessions are analysed. Needs `session_analysis` on."
-        ),
-    ),
-    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),
@@ -1847,27 +1810,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_analysis_topic_findings",
-        purpose="rollout",
-        issue=4330,
-        introduced="2026-10-21",
-        config_keys=("session_analysis", "findings", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Topic Findings: a daily job that flags Conversation Topics and Categories with low "
-            "success, recurring missing knowledge or repeated teaching. Findings are listed on "
-            "the Improvement page, raise the Open Knowledge Questions in a flagged Topic and give "
-            "memory reviewers the Topic as context. A finding never changes anything by itself. "
-            "Needs `session_analysis` and clustering (Conversation Topics) on. Postgres-only. Makes no LLM calls. "
-            "Off by default."
-        ),
-    ),
-    Switch(
         name="agent_instruction_proposals",
         purpose="rollout",
         issue=4330,
@@ -1885,7 +1827,7 @@ SWITCHES: tuple[Switch, ...] = (
             "qualifies for an Instruction Proposal (failures across Topics, at least three people with none above "
             "a third, no open knowledge or skill proposal on the same conversations, instructions the loop can "
             "edit). Admins see them on the Improvement page beside Topic Findings. A finding changes nothing by "
-            "itself; nothing is drafted yet. Needs `session_analysis_topic_findings` on. Postgres-only. Makes no "
+            "itself; nothing is drafted yet. Needs `session_analysis` on. Postgres-only. Makes no "
             "LLM calls. Off by default."
         ),
     ),
@@ -1926,7 +1868,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Skill proposals: after each Topic Findings run, the drafter decides for every open low-success "
             "Topic Finding whether its failures are procedural (how to do something) and, when they are, "
             "drafts a skill proposal for an admin to review on the Improvement page. A skill proposal is "
-            "never applied in this release. Needs `session_analysis_topic_findings` on. Postgres-only. "
+            "never applied in this release. Needs `session_analysis` on. Postgres-only. "
             "One LLM call per finding, to the instance's configured provider. Off by default."
         ),
     ),

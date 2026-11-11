@@ -7703,22 +7703,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "corpus; the tighter of the two wins."
             ),
         },
-        "telemetry_sessions_enabled": {
-            "kind": "bool",
-            "default": _flag_default("session_analysis", "telemetry_sessions_enabled", True),
-            "hint": (
-                "Analyse telemetry sessions. Off: they cost no AI call and give no facets or memory signals, while "
-                "uploaded sessions and chat conversations are still analysed. Existing facets and signals stay."
-            ),
-        },
-        "quiet_window_enabled": {
-            "kind": "bool",
-            "default": _flag_default("session_analysis", "quiet_window_enabled", False),
-            "hint": (
-                "Honour `quiet_minutes`. Off: chat conversations are analysed after the 5-minute wait, "
-                "whatever `quiet_minutes` says."
-            ),
-        },
         "quiet_minutes": {
             "kind": "int",
             "default": _session_analysis_default("quiet_minutes"),
@@ -7944,14 +7928,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Topic Findings: a daily job that flags Conversation Topics and Categories where work keeps "
                 "failing, knowledge keeps being missed or people keep teaching the assistant. No LLM calls. "
-                "Needs Conversation Topics. Nothing happens until `enabled` above is on too."
+                "Needs Conversation Topics. Runs whenever session analysis is on."
             ),
             "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "findings", "enabled"), False),
-                    "hint": "Off by default. The scheduler registers the daily job within about a minute of turning this on.",
-                },
                 "window_days": {
                     "kind": "int",
                     "default": 30,

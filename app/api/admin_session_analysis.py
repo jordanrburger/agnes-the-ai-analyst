@@ -318,7 +318,6 @@ class SessionAnalysisStatus(BaseModel):
     enabled: bool
     clustering: ClusteringAvailability
     corpora: list[str]
-    telemetry_sessions: bool
     interval_minutes: int | None
     interval_label: str | None
     max_conversations_per_run: int | None
@@ -901,7 +900,6 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "enabled": cfg is not None,
         "clustering": {"available": clustering_cfg is not None, "reason": clustering_reason},
         "corpora": list((cfg or {}).get("corpora") or []),
-        "telemetry_sessions": bool(switch_value("session_analysis_telemetry_sessions")),
         "interval_minutes": interval_minutes,
         # The same words the operator typed into `session_analysis.interval`,
         # formatted here rather than in the page's JS so the duration
@@ -1434,12 +1432,6 @@ def reextract(
             status_code=409,
             detail=f"the {source} corpus is not enabled for session_analysis",
         )
-    if (
-        source == "analyst"
-        and not switch_value("session_analysis_telemetry_sessions")
-        and _telemetry_session(thread_id) is not None
-    ):
-        raise HTTPException(status_code=409, detail="analysis of telemetry sessions is off for session_analysis")
 
     record = _locate_record(source, thread_id)
     if record is None:

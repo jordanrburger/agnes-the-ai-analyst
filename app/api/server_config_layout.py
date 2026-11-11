@@ -1604,24 +1604,6 @@ FIELDS: dict[str, _Field] = {
         "type. Each one is an AI call, so this caps spend "
         "per run. 1 to 10000.",
     },
-    "session_analysis.telemetry_sessions_enabled": {
-        "label": "Analyse telemetry sessions",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Turn off to stop analysing sessions received as telemetry: no AI calls, facets or memory signals "
-        "from them. Uploaded sessions and chat conversations are still analysed, and a session with an uploaded "
-        "file is analysed from the file alone. Existing facets and signals stay.",
-        "control": "toggle",
-    },
-    "session_analysis.quiet_window_enabled": {
-        "label": "Use a longer wait after the last message",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Turn on to apply the wait below. Off: chat conversations are analysed after 5 quiet minutes.",
-        "control": "toggle",
-    },
     "session_analysis.quiet_minutes": {
         "label": "Wait after the last message",
         "area": "knowledge",
@@ -1818,13 +1800,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
         "hidden": "tuning",
-    },
-    "session_analysis.findings.enabled": {
-        "label": "Flag Topics that need attention",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "A daily check that lists Conversation Topics where work keeps failing, knowledge keeps being missed or people keep teaching the assistant, on the Improvement page. A finding changes nothing by itself. Off by default.",
     },
     "session_analysis.findings.window_days": {
         "label": "Days each Topic check covers",

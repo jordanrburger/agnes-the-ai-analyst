@@ -455,7 +455,7 @@ def routed_groups(gaps: list[GapRef], profiles: list[DomainProfile]) -> list[Ope
 def _flagged_topics() -> dict[str, str]:
     from app.switches import switch_value
 
-    if not switch_value("session_analysis_topic_findings"):
+    if not switch_value("session_analysis"):
         return {}
     from src.repositories import session_topic_findings_repo
     from src.session_analysis.topic_findings import RECURRING_MISSING_KNOWLEDGE

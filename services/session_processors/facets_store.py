@@ -2,18 +2,14 @@ from __future__ import annotations
 
 import logging
 import time
-from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from app.switches import switch_value
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
-from services.session_pipeline.lib import compute_file_hash, parse_jsonl
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
-from services.session_processors.facets import FacetsProcessor, MemoryCaptureIncomplete, record_from_turns
-from services.session_processors.telemetry_merge import uploaded_file_path
+from services.session_processors.facets import FacetsProcessor, record_from_turns
 from src.repositories import (
     client_sessions_repo,
     session_facets_repo,
@@ -24,7 +20,6 @@ from src.repositories import (
 from src.service_accounts import is_system_identity
 from src.session_analysis.extract import rendered_prompt_hash
 from src.session_analysis.record import ConversationRecord, facets_prompt_version
-from src.session_telemetry.events import as_id
 from src.session_telemetry.legacy_turns import legacy_turns
 
 logger = logging.getLogger(__name__)
@@ -32,7 +27,6 @@ logger = logging.getLogger(__name__)
 LEDGER_NAME = "facets-store"
 QUIET_PERIOD = timedelta(minutes=30)
 _FAILED_PREFIX = "failed:"
-_UPLOAD_ONLY_PREFIX = "upload-only:"
 _TEXT_MARK = "#t"
 _COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
 _LOGGING_OFF_PLACEHOLDERS = frozenset({"<REDACTED>", "[REDACTED]"})
@@ -112,78 +106,8 @@ def _analyse_store(
     return processor.analyse(record, force=True, capture_memory=feeds_memory(session)), analysed_as
 
 
-def _readable_upload(session: Mapping[str, Any], store: Any) -> Path | None:
-    if not session["has_file"]:
-        return None
-    if store.private_session_of(session["owner_user_id"], [session["client_session_id"]]):
-        return None
-    return uploaded_file_path(session["legacy_key"])
-
-
-def _store_holds_more(
-    rows: Sequence[Mapping[str, Any]], record: ConversationRecord, turns: Sequence[Mapping[str, Any]]
-) -> bool:
-    roles = {"prompt": "user", "response": "assistant"}
-    said = Counter((message.role, message.content) for message in record.messages)
-    linked_prompts = {f"p:{prompt_id}" for turn in turns if (prompt_id := as_id(turn.get("promptId")))}
-    telemetry: Counter[tuple[str, str]] = Counter()
-    for row in rows:
-        role = roles.get(row["kind"])
-        if role is None or row["agent"] or not row["content"]:
-            continue
-        if row["source"] == "telemetry":
-            telemetry[(role, row["content"])] += 1
-        elif row["kind"] == "response" or row["event_key"] in linked_prompts:
-            said[(role, row["content"])] -= 1
-    return any(count > said[message] for message, count in telemetry.items())
-
-
 def feeds_memory(session: Mapping[str, Any]) -> bool:
     return session.get("owner_source") != _CLAIMED_BY_CLIENT
-
-
-def _analyse_upload(
-    processor: FacetsProcessor, session: Mapping[str, Any], path: Path, store: Any, ledger: Any, username: str
-) -> tuple[ProcessorResult, str]:
-    key = session["legacy_key"]
-    file_hash = compute_file_hash(path)
-    turns = parse_jsonl(path)
-    record = record_from_turns(turns, thread_id=session["client_session_id"], user_id=session["owner_user_id"])
-    fingerprint = _fingerprint(session)
-    if _store_holds_more(store.events(session["id"]), record, turns):
-        fingerprint = f"{_UPLOAD_ONLY_PREFIX}{fingerprint}"
-    stored = session_facets_repo().get_cache_key("analyst", record.thread_id)
-    if stored and stored[0] and record.conversation_end and stored[0] > record.conversation_end:
-        return ProcessorResult(items_count=0, free=True), fingerprint
-    analysed = (
-        ledger.is_processed(processor.name, key, file_hash, version=processor.version, accept_newer=True)
-        and ledger.get_states_for_session_files(processor.name, [key])[key]["items_extracted"] > 0
-    )
-
-    def record_file_read(items_count: int) -> None:
-        ledger.mark_processed(
-            processor_name=processor.name,
-            session_file=key,
-            username=username,
-            items_count=items_count,
-            file_hash=file_hash,
-            version=processor.version,
-        )
-
-    capture_memory = feeds_memory(session)
-    try:
-        result = processor.analyse(
-            record,
-            force=not analysed,
-            arrived_at=datetime.fromtimestamp(path.stat().st_mtime, UTC),
-            capture_memory=capture_memory,
-        )
-    except MemoryCaptureIncomplete:
-        record_file_read(1)
-        raise
-    if result.items_count and capture_memory:
-        record_file_read(result.items_count)
-    return result, fingerprint
 
 
 def _empty_stats() -> dict[str, Any]:
@@ -207,12 +131,6 @@ def run_store_sessions(
     users = users_repo()
     attempts = 0
     for index, session in enumerate(candidates):
-        upload = None
-        if not switch_value("session_analysis_telemetry_sessions"):
-            upload = _readable_upload(session, store)
-            if upload is None:
-                stats["skipped"] += 1
-                continue
         if max_sessions_per_run is not None and attempts >= max_sessions_per_run:
             stats["capped"] = len(candidates) - index
             break
@@ -221,11 +139,7 @@ def run_store_sessions(
             break
         key = session["legacy_key"]
         fingerprint = _fingerprint(session)
-        processed_as = [fingerprint] if upload is None else [fingerprint, f"{_UPLOAD_ONLY_PREFIX}{fingerprint}"]
-        if any(
-            ledger.is_processed(LEDGER_NAME, key, done, version=processor.version, accept_newer=True)
-            for done in processed_as
-        ):
+        if ledger.is_processed(LEDGER_NAME, key, fingerprint, version=processor.version, accept_newer=True):
             stats["skipped"] += 1
             continue
         owner = users.get_by_id(session["owner_user_id"])
@@ -237,10 +151,7 @@ def run_store_sessions(
             attempts += 1
             token = TICK_DEADLINE.set(deadline)
             try:
-                if upload is None:
-                    result, fingerprint = _analyse_store(processor, session, store, fingerprint)
-                else:
-                    result, fingerprint = _analyse_upload(processor, session, upload, store, ledger, username)
+                result, fingerprint = _analyse_store(processor, session, store, fingerprint)
             except Exception as exc:
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1
@@ -277,14 +188,7 @@ def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> di
     store = client_sessions_repo()
     settled = (now or datetime.now(UTC)) - QUIET_PERIOD
     version = facets_prompt_version(knowledge_signals=knowledge_signals)
-    if switch_value("session_analysis_telemetry_sessions"):
-        return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
-    waiting = [
-        session
-        for session in store.analysis_backlog_files(settled, ledger=LEDGER_NAME, version=version)
-        if uploaded_file_path(session["legacy_key"]) is not None
-    ]
-    return {"count": len(waiting), "oldest": min((s["last_received_at"] for s in waiting), default=None)}
+    return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
 
 
 def _shares(cap: int | None, budget: float | None) -> tuple[int | None, float | None]:

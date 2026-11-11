@@ -83875,7 +83875,7 @@
             "type": "boolean"
           },
           "findings": {
-            "description": "On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while the `session_analysis_topic_findings` switch is on.",
+            "description": "On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while session analysis is on.",
             "items": {
               "$ref": "#/components/schemas/NodeFindingOut"
             },
@@ -110478,10 +110478,6 @@
             ],
             "title": "Oldest Waiting At"
           },
-          "telemetry_sessions": {
-            "title": "Telemetry Sessions",
-            "type": "boolean"
-          },
           "waiting_count": {
             "anyOf": [
               {
@@ -110498,7 +110494,6 @@
           "enabled",
           "clustering",
           "corpora",
-          "telemetry_sessions",
           "interval_minutes",
           "interval_label",
           "max_conversations_per_run",
@@ -169391,7 +169386,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings": {
       "get": {
-        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. While the\n`agent_instruction_proposals` switch is on it also evaluates every named\nagent against the rest of the instance on the same Topics, records at\nmost one open agent finding per agent, and keeps its `qualification` for\nan Instruction Proposal current; while that switch is off agent findings\nare left out. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Answers\n`404` while the `session_analysis_topic_findings` switch is off.",
+        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. While the\n`agent_instruction_proposals` switch is on it also evaluates every named\nagent against the rest of the instance on the same Topics, records at\nmost one open agent finding per agent, and keeps its `qualification` for\nan Instruction Proposal current; while that switch is off agent findings\nare left out. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Answers\n`404` while session analysis is off.",
         "operationId": "list_findings_api_admin_session_analysis_taxonomy_findings_get",
         "parameters": [
           {

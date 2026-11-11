@@ -1651,7 +1651,7 @@ off by default), both responses carry `honest_numbers: true` and the page reads 
   otherwise.
 - A comparable node whose with-item rate is at least 15 points below the without-item rate
   (session analysis's Needs attention gap) carries `worse_with_items`, its open or acted-on
-  Topic Findings (while `session_analysis_topic_findings` is on) and up to five organisation
+  Topic Findings (while session analysis is on) and up to five organisation
   items that reached it. On a Category or Theme the gap must also hold inside its Topics
   (each Topic's gap, weighted by its conversations an item reached), so a node is not flagged
   only because items reach its harder Topics more often. Flags are computed on every read

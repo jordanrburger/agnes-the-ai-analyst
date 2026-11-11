@@ -1259,19 +1259,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   the reason (for example that **Group conversations into topics** is off under
   [Instance settings](/admin/server-config)). `agnes admin sessions list
   --category` takes a Category's name or id. A chat conversation is analysed
-  once it has had no new message for 5 minutes. With **Use a longer wait after
-  the last message** on, **Wait after the last message** under Session analysis
-  in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
+  once it has had no new message for 5 minutes. Setting
+  `session_analysis.quiet_minutes` raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
-  Turn off **Analyse telemetry sessions** under Session analysis in
-  [Instance settings](/admin/server-config) to stop analysing sessions received as
-  telemetry, with no restart: they cost no AI call and give no facets or memory
-  signals, and the page shows **Telemetry sessions: Not analysed**. Uploaded
-  sessions and chat conversations are still analysed, and a session with an uploaded
-  file is analysed from the file alone. This stops new analysis only and erases
-  nothing: to remove a session's analysis, mark it private or purge it. Turned back
-  on, sessions that waited are analysed.
   To read success rates without automated runs, use **Started by**. It splits conversations into **People**,
   **Automated** (a schedule, webhook, delegation, workflow or task started it)
   and **API** (a call with an access token, which can be a person or a
@@ -1311,8 +1302,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   or a support team, which settings to turn on and what to agree with your
   operator are in
   [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
-- [Topic Findings](/admin/improvement/findings): if you turn on **findings**
-  under session analysis in [Instance settings](/admin/server-config),
+- [Topic Findings](/admin/improvement/findings): while session analysis is on,
   {{ brand }} checks each Conversation Topic and Category once a day and
   lists the ones that need attention on the **Topic Findings** tab of
   Improvement: work there succeeds much less often than elsewhere, people

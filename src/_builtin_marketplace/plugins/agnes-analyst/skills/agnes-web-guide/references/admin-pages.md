@@ -129,7 +129,7 @@ who receives it:
     (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
     old Conflicts and Impact paths redirect there.
   - Topic Findings (`/admin/improvement/findings`, admins only, while
-    `session_analysis.findings.enabled` is on): the Conversation Topics and
+    session analysis is on): the Conversation Topics and
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear
