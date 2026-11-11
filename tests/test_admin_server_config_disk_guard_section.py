@@ -16,7 +16,7 @@ from app.api.admin import _validate_disk_guard_section
     ],
 )
 def test_valid_disk_guard_settings_are_accepted(settings):
-    _validate_disk_guard_section({"disk_guard": settings})
+    assert _validate_disk_guard_section({"disk_guard": settings}) is None
 
 
 @pytest.mark.parametrize(
