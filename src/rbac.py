@@ -20,10 +20,21 @@ from src.db import get_system_db
 logger = logging.getLogger(__name__)
 
 
+NEXT_STEPS = {
+    "retired": "use_successor",
+    "internal_unavailable": "none",
+    "internal_not_granted": "ask_admin",
+    "package_addable": "add_package",
+    "in_no_package": "ask_admin",
+    "package_not_granted": "ask_admin",
+    "not_in_stack": "ask_admin",
+    "unregistered": "check_name",
+}
+
+
 @dataclass(frozen=True)
 class TableDenial:
     reason: str
-    next_step: str
     message: str
     table_id: str | None = None
     addable_packages: int = 0
@@ -73,11 +84,9 @@ def table_denial(
     from connectors.internal.access import is_aggregate_table, is_internal_table, is_switch_gated
     from src.table_retirement import retired_refusal
 
-    registered_id = _registered_id(lookup or table_id)
-
     retired = retired_refusal(table_id, user, conn, lookup)
     if retired is not None:
-        return TableDenial("retired", "use_successor", retired, registered_id)
+        return TableDenial("retired", retired, _registered_id(lookup or table_id))
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (
@@ -87,64 +96,58 @@ def table_denial(
             internal_table_available,
         )
 
-        internal_id = registered_id or table_id
-
         if is_aggregate_table(table_id):
             if not internal_table_available(table_id):
                 return TableDenial(
                     "internal_unavailable",
-                    "none",
                     f"Table '{table_id}' is not available on this instance: the maintainer ops tables need "
                     f"a Postgres-backed instance with the `maintainer_ops` switch turned on.",
-                    internal_id,
+                    table_id,
                 )
             return TableDenial(
                 "internal_not_granted",
-                "ask_admin",
                 f"Table '{table_id}' is not in your stack. It carries instance-wide operating numbers — "
                 f"ask an admin to add you to the '{MAINTAINER_GROUP}' group, which holds the "
                 f"'{OPS_PACKAGE_SLUG}' Data Package. It is queryable server-side only (`agnes query`), "
                 f"never synced to your laptop.",
-                internal_id,
+                table_id,
             )
 
         if not internal_table_available(table_id) and is_switch_gated(table_id):
             return TableDenial(
                 "internal_unavailable",
-                "none",
                 f"Table '{table_id}' is not available on this instance: it lists everyone's sessions and "
                 f"needs the `usage_visible_to_everyone` switch turned on. Your own sessions are in "
                 f"'agnes_sessions'.",
-                internal_id,
+                table_id,
             )
 
         if not internal_table_available(table_id):
             return TableDenial(
                 "internal_unavailable",
-                "none",
                 f"Table '{table_id}' is not available on this instance: it "
                 f"projects app state that exists only on the Postgres backend, "
                 f"and this server runs the DuckDB backend. Run `agnes catalog` "
                 f"for the tables this instance does serve.",
-                internal_id,
+                table_id,
             )
 
         return TableDenial(
             "internal_not_granted",
-            "ask_admin",
             f"Table '{table_id}' is not in your stack. It carries your own "
             f"Agnes usage data — ask an admin to grant you the "
             f"'{USAGE_PACKAGE_SLUG}' Data Package that carries this table. "
             f"It is queryable server-side only (`agnes query`), never synced "
             f"to your laptop.",
-            internal_id,
+            table_id,
         )
-    addable = addable_packages_of_table(user, lookup or table_id, conn) if user is not None else []
+    row = _safe_registry_row(lookup or table_id)
+    registered_id = str(row["id"]) if row else None
+    addable = _addable_packages_of_row(user, row, conn)
     if addable:
         names = ", ".join(f"'{p['name']}'" for p in addable)
         return TableDenial(
             "package_addable",
-            "add_package",
             f"Table '{table_id}' is not in your stack, but it is in a Data Package you can add: {names}. "
             f"Run `agnes stack add data_package {addable[0]['id']}`, then `agnes catalog --refresh`.",
             registered_id,
@@ -157,8 +160,8 @@ def table_denial(
         f"then run `agnes pull` to refresh."
     )
     if registered_id is None:
-        return TableDenial("unregistered", "check_name", message)
-    return TableDenial(_unreachable_reason(registered_id), "ask_admin", message, registered_id)
+        return TableDenial("unregistered", message)
+    return TableDenial(_unreachable_reason(registered_id), message, registered_id)
 
 
 def table_not_in_stack_message(
@@ -195,11 +198,10 @@ def deny_table(
 def _record_denial(user, denial: TableDenial, surface: str) -> None:
     try:
         from app.switches import switch_value
-
-        if not switch_value("product_events_access_denials"):
-            return
         from src.product_events import emit as product_events
 
+        if not (product_events.enabled() and switch_value("product_events_access_denials")):
+            return
         product_events.record(
             "data.access_denied",
             actor=user,
@@ -209,7 +211,7 @@ def _record_denial(user, denial: TableDenial, surface: str) -> None:
             tool_name=surface,
             attrs={
                 "denial_reason": denial.reason,
-                "next_step": denial.next_step,
+                "next_step": NEXT_STEPS[denial.reason],
                 "addable_packages": denial.addable_packages,
             },
             source_ref=("table_denial", uuid.uuid4().hex),
@@ -218,11 +220,15 @@ def _record_denial(user, denial: TableDenial, surface: str) -> None:
         logger.warning("product events: could not record data.access_denied", exc_info=True)
 
 
-def _registered_id(table_ref: str) -> str | None:
+def _safe_registry_row(table_ref: str) -> dict | None:
     try:
-        row = _registry_row_of(table_ref)
+        return _registry_row_of(table_ref)
     except Exception:  # noqa: BLE001
         return None
+
+
+def _registered_id(table_ref: str) -> str | None:
+    row = _safe_registry_row(table_ref)
     return str(row["id"]) if row else None
 
 
@@ -247,6 +253,12 @@ def _registry_row_of(table_ref: str) -> dict | None:
 def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> list[dict]:
     if not isinstance(user, dict) or not user.get("id"):
         return []
+    return _addable_packages_of_row(user, _safe_registry_row(table_ref), conn)
+
+
+def _addable_packages_of_row(user, row: dict | None, conn: duckdb.DuckDBPyConnection | None = None) -> list[dict]:
+    if not isinstance(user, dict) or not user.get("id"):
+        return []
     from app.resource_types import ResourceType
     from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
     from src.repositories import data_packages_repo
@@ -254,7 +266,6 @@ def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDB
     from src.table_retirement import retirement_of
 
     try:
-        row = _registry_row_of(table_ref)
         if not row or retirement_of(str(row["id"])) is not None:
             return []
         entries = StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
