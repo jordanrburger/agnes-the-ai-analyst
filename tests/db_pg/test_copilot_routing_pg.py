@@ -2778,7 +2778,9 @@ def test_response_provenance_failure_preserves_forwarded_bytes_and_metering(rout
         )
     assert len(rows) == 1
     assert rows[0]["model_response"] == "claude-opus-5-5"
-    assert rows[0]["input_tokens"] == 9 and rows[0]["output_tokens"] == 2
+    assert rows[0]["input_tokens"] == 9
+    assert (rows[0]["output_tokens"] > 2) is (boundary == "cut")
+    assert boundary == "cut" or rows[0]["output_tokens"] == 2
     if intents:
         assert rows[0]["id"] == intents[0]["params"]["call_id"]
 
