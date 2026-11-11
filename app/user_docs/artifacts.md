@@ -1180,6 +1180,10 @@ settings until you choose **Save data settings**.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
+A query over a warehouse table that is queried live can be published in one
+step when you create the artifact: `agnes artifact create ... --queries q.json
+--mode viewer --remote`. Live data for each reader (`viewer`) needs an author an
+admin approved; if you are not one, nothing is published.
 
 Each query returns at most as many rows as your admin allows per live-data
 query (5,000 unless they changed it). A query can ask for fewer with its own

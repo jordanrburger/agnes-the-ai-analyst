@@ -13941,6 +13941,7 @@ def register_foundation_tools(
         writing_style: str | None = None,
         starter: Literal["report"] | None = None,
         no_design_system: bool = False,
+        data_settings: dict[str, Any] | None = None,
     ) -> dict:
         """Publish a new self-contained HTML/Markdown document to a stable reader-host link.
 
@@ -13977,13 +13978,26 @@ def register_foundation_tools(
                               (spec §2.2). ``sql`` is DuckDB-flavoured SELECT
                               over catalog ids, exactly as ``query`` accepts;
                               a statement naming a ``query_mode='remote'``
-                              table is refused unless the artifact later
-                              turns on ``remote_allowed`` via
-                              ``artifact_data_settings``. Once set, use
+                              table is refused unless ``data_settings``
+                              sets ``remote_allowed`` (or the artifact
+                              turns it on later via
+                              ``artifact_data_settings``). Once set, use
                               ``artifact_data``/``artifact_refresh`` to read
                               and refresh results — see the
                               ``artifact-live-data`` skill for how to write
                               this and render freshness in the document.
+            data_settings:   Optional live-data settings applied at creation,
+                              through the same gate as
+                              ``artifact_data_settings``: ``{"data_mode":
+                              "none"|"shared"|"viewer", "data_identity_user_id",
+                              "refresh_min_interval_s", "remote_allowed",
+                              "public_snapshot_allowed"}``. To publish
+                              ``queries`` over a ``query_mode='remote'`` table
+                              in one call send ``{"data_mode": "viewer",
+                              "remote_allowed": true}``; ``viewer`` needs an
+                              approved live-data author. A refusal leaves
+                              nothing published. Omitted or ``{}`` changes
+                              nothing.
             actions:         Optional report actions (needs the
                               ``report_actions`` switch): a list of
                               ``{"id", "label", "agent_id", "task",
@@ -14054,6 +14068,8 @@ def register_foundation_tools(
             payload["design_system"] = None
         if queries is not None:
             payload["queries"] = queries
+        if data_settings is not None:
+            payload["data_settings"] = data_settings
         if actions is not None:
             payload["actions"] = actions
         _artifact_summary_payload(payload, summary, keywords, properties)

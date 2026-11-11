@@ -1121,7 +1121,14 @@ only by the instance's `data_source.bigquery.query_timeout_ms` (default
 
 Routes: `GET`/`PUT /api/artifacts/{id}/data-settings` (manage) reads/writes
 `data_mode`, `data_identity_user_id`, `refresh_min_interval_s`,
-`remote_allowed`, `public_snapshot_allowed`; `GET /api/artifacts/{id}/data`
+`remote_allowed`, `public_snapshot_allowed`; `POST /api/artifacts` accepts the
+same five fields as `data_settings` (also `artifact_create` and
+`agnes artifact create --mode/--identity/--cadence/--remote/--public-snapshot`),
+so a first publish whose queries read remote tables works in one call. The gate
+is the one `PUT` applies (`ArtifactsService._write_data_settings`); it runs
+before anything is written, the settings are stored before the first version
+exists, and a refusal leaves no live version. Omitted, `null` or `{}` changes
+nothing, so remote queries are still refused (`422 invalid_queries`); `GET /api/artifacts/{id}/data`
 (read) returns the manifest plus current snapshots for scripts (CLI/MCP —
 `viewer` mode has nothing to show here, since there is no single reader
 identity outside a live request); `POST /api/artifacts/{id}/data/refresh`
@@ -6449,6 +6456,8 @@ agnes artifact purge <id> --yes
 agnes artifact data <id> [--refresh]
 agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-id>] \
     [--cadence N] [--remote/--no-remote]
+agnes artifact create ... --queries q.json [--mode none|shared|viewer] [--identity <user-id>] \
+    [--cadence N] [--remote/--no-remote] [--public-snapshot/--no-public-snapshot]
 agnes artifact code-review <id> [--version N] [--rerun]   # viewer data: the per-version security check
 agnes artifact reads <id>
 agnes artifact visits <id> [--include-uninteracted] [--limit N] [--offset N]
@@ -6542,7 +6551,7 @@ in `src/artifacts/viewer_authors.py`.
 
 - **ART-1 — Data settings change only through the service.** Data mode, data
   identity and the other live-data settings are written only by
-  `ArtifactsService.set_data_settings`, which is where switching to `viewer`
+  `ArtifactsService.set_data_settings` (and the create path, through the shared `_write_data_settings`), which is where switching to `viewer`
   requires an approved author (the `Artifact live-data authors` group or an
   Admin) and `shared` requires an audience-covering account. A new surface — an
   MCP tool, a CLI command, a bulk or clone endpoint — calls that method, never

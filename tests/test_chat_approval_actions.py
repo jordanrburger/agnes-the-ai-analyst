@@ -244,6 +244,48 @@ def test_create_shows_the_title_the_audience_and_the_document(readable):
     assert any("Anyone with the link" in w for w in p["warnings"])
 
 
+_LOOSE = {
+    "data_mode": "shared",
+    "public_snapshot_allowed": "true",
+    "remote_allowed": "yes",
+    "refresh_min_interval_s": 3600.0,
+}
+_STRICT = {
+    "data_mode": "shared",
+    "public_snapshot_allowed": True,
+    "remote_allowed": True,
+    "refresh_min_interval_s": 3600,
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "loose", "strict"),
+    [
+        ("artifact_create", {"data_settings": _LOOSE}, {"data_settings": _STRICT}),
+        ("artifact_create", {"data_settings": json.dumps(_LOOSE)}, {"data_settings": _STRICT}),
+        (
+            "artifact_data_settings",
+            {"artifact_id": ARTIFACT["id"], **_LOOSE},
+            {"artifact_id": ARTIFACT["id"], **_STRICT},
+        ),
+    ],
+)
+def test_live_data_settings_on_the_card_read_values_the_way_the_api_will(readable, tool, loose, strict):
+    shown, expected = _preview(tool, loose), _preview(tool, strict)
+    assert _facts(shown) == _facts(expected)
+    assert shown["warnings"] == expected["warnings"] and expected["warnings"]
+
+
+def test_an_unknown_live_data_setting_on_create_is_named_as_a_refusal(readable):
+    known = _preview("artifact_create", {"markdown": "# KPIs", "data_settings": {"data_mode": "viewer"}})
+    typo = _preview(
+        "artifact_create",
+        {"markdown": "# KPIs", "data_settings": {"data_mode": "viewer", "refresh_min_intervals_s": 7200}},
+    )
+    assert known["refusals"] == []
+    assert len(typo["refusals"]) == 1 and "refresh_min_intervals_s" in typo["refusals"][0]
+
+
 def test_create_body_is_an_excerpt(readable):
     big = "x" * (aa.CREATE_BODY_MAX_CHARS + 5)
     p = _preview("artifact_create", {"html": big})

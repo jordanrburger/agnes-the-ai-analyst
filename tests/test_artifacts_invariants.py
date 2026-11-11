@@ -23,7 +23,7 @@ SERVICE = "src/artifacts/service.py"
 GUARDED: dict[str, tuple[str, str]] = {
     # ART-1: data mode / identity are written only where the viewer-mode
     # approved-author gate and the shared-mode audience check run.
-    "set_data_settings": (SERVICE, "ArtifactsService.set_data_settings"),
+    "set_data_settings": (SERVICE, "ArtifactsService._write_data_settings"),
     # ART-2: a version is created only where its author is the publishing
     # actor, so viewer data waits for THAT person's approval and review.
     "reserve_version": (SERVICE, "ArtifactsService._write_version"),
