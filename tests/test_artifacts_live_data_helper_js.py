@@ -358,9 +358,10 @@ Object.assign(scenarios, {
     routes = {
       'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
       'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 600}]],
-      'GET /a/runs/k1': [[202, {run_key: 'k1', status: 'running'}]],
       'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
     };
+    routes['GET /a/runs/k1'] = {get length() { return 2; }, shift: () =>
+      clock - 1000000 >= 600000 ? [404, {error: 'run_not_found'}] : [202, {run_key: 'k1', status: 'running'}]};
     const Agnes = load();
     await settle();
     const out = await followRun(Agnes);

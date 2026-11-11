@@ -386,9 +386,10 @@
     var ceilingMs = followCeilingMs(maxWaitS);
     var delay = 500;
     return new Promise(function (resolve, reject) {
+      function timedOut() { reject(helperError("run_timeout", "the filtered run took too long")); }
       function next() {
         var elapsed = Date.now() - started;
-        if (elapsed >= ceilingMs) { reject(helperError("run_timeout", "the filtered run took too long")); return; }
+        if (elapsed >= ceilingMs) { timedOut(); return; }
         window.setTimeout(poll, Math.min(delay, ceilingMs - elapsed));
         delay = Math.min(Math.round(delay * 1.5), elapsed < RUN_FAST_POLL_MS ? 5000 : 15000);
       }
@@ -403,6 +404,7 @@
           }
           next();
         }, function (error) {
+          if (error && error.code === "run_not_found") { timedOut(); return; }
           if (refusedError(error)) {
             reject(error);
             return;

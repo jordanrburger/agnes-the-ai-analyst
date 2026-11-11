@@ -1309,8 +1309,8 @@ allowlist with no author callbacks.
   with `{rows, columns, verification, result_id, filters_echo}`. It follows a
   queued run for up to the `max_wait_s` the 202 carries (polls growing to 5 s,
   then to 10 s after two minutes); a network error, a 429 or a 5xx keeps it
-  following, another 4xx ends it, and past `max_wait_s` it rejects with
-  `code: "run_timeout"`. While a run is out a component shows "Updating for
+  following, another 4xx ends it, and at `max_wait_s` (or when the run has
+  expired on the server, `run_not_found`) it rejects with `code: "run_timeout"`. While a run is out a component shows "Updating for
   ...", after 15 s "Still running for ..." with a note that large selections
   can take a few minutes, and draws the numbers when they land. The
   contract stays version 1 (additive elements). A component keys its request
