@@ -286,6 +286,10 @@ two things that need an admin:
   unit, no longer leads an agent-led unit, and has no backup until the new
   owner names one. A transfer that fails changes none of this.
 
+  When an agent is deleted, the agents that sat under it move up to the agent
+  it sat under, or, when it sat under none, sit directly under their owner in
+  the unit it was placed in. An agent-led unit it led is removed.
+
 Two settings in [Instance settings](/admin/server-config) shape what everyone
 sees:
 
