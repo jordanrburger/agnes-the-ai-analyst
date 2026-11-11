@@ -220,6 +220,88 @@ class TestPeopleSearchAndJobDescription:
         assert (card["agents"], card["escalation"], card["is_self"]) == ([], [], False)
 
 
+class TestReportingLines:
+    def test_one_tree_from_the_top_loses_nobody_and_opens_a_chain_or_a_branch(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        more = [
+            {"email": "kid@test.com", "name": "Kíd Report", "manager_email": "analyst@test.com"},
+            {"email": "loop-a@test.com", "name": "Loop A", "manager_email": "loop-b@test.com"},
+            {"email": "loop-b@test.com", "name": "Loop B", "manager_email": "loop-a@test.com"},
+            {"email": "under-loop@test.com", "manager_email": "loop-a@test.com"},
+            {"email": "stray@test.com", "manager_email": "gone@test.com"},
+        ]
+        assert _import(client, admin_token, more, source="it").status_code == 200
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        url = "/api/directory/reporting-lines"
+
+        top = client.get(url, params={"depth": 0}, headers=analyst).json()
+        reasons = {n["id"]: n["root_reason"] for n in top["nodes"]}
+        assert reasons == {
+            "person:admin@test.com": "no_manager",
+            "person:loner@test.com": "no_manager",
+            "person:loop-a@test.com": "manager_cycle",
+            "person:loop-b@test.com": "manager_cycle",
+            "person:stray@test.com": "manager_not_listed",
+        }
+        assert top["total"] == 9 and top["root_ids"] == [n["id"] for n in top["nodes"]]
+        boss = next(n for n in top["nodes"] if n["id"] == "person:admin@test.com")
+        assert (boss["children_count"], boss["descendants_count"], boss["children_included"]) == (2, 3, False)
+
+        chain = client.get(url, params={"depth": 0, "focus": "kid@test.com"}, headers=analyst).json()
+        by_id = {n["id"]: n for n in chain["nodes"]}
+        assert chain["focus_id"] == "person:kid@test.com"
+        assert {"person:admin@test.com", "person:analyst@test.com", "person:kid@test.com"} <= by_id.keys()
+        assert "person:petra@test.com" not in by_id
+        assert by_id["person:kid@test.com"]["name"] == "Kíd Report"
+        assert [by_id[i]["level"] for i in ("person:admin@test.com", "person:kid@test.com")] == [0, 2]
+
+        peers = client.get(url, params={"depth": 0, "focus": "analyst@test.com"}, headers=analyst).json()
+        assert {"person:petra@test.com", "person:kid@test.com"} <= {n["id"] for n in peers["nodes"]}
+
+        branch = client.get(url, params={"root": "person:admin@test.com", "depth": 1}, headers=analyst).json()
+        assert [n["id"] for n in branch["nodes"]] == [
+            "person:admin@test.com",
+            "person:analyst@test.com",
+            "person:petra@test.com",
+        ]
+        assert branch["nodes"][1]["title"] == "Controller"
+
+        missing = client.get(url, params={"focus": "nobody@test.com"}, headers=analyst)
+        assert (missing.status_code, missing.json()["detail"]["param"]) == (404, "focus")
+        outside = client.get(url, params={"root": "petra@test.com", "focus": "kid@test.com"}, headers=analyst)
+        assert outside.status_code == 422
+
+        found = client.get("/api/directory/people", params={"q": "kid report"}, headers=analyst).json()
+        assert [(row["key"], row["name"]) for row in found["items"]] == [("kid@test.com", "Kíd Report")]
+
+    def test_a_name_correction_names_a_person_without_an_account(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        assert (
+            _import(client, admin_token, [{"email": "temp@test.com", "name": "Tmp", "title": "Contractor"}]).status_code
+            == 200
+        )
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        report = client.post(
+            "/api/directory/corrections",
+            json={"about_email": "temp@test.com", "field": "name", "proposed": "Tereza Malá"},
+            headers=analyst,
+        ).json()
+        assert (report["current"], report["about"]["name"]) == ("Tmp", "Tmp")
+        r = client.post(
+            f"/api/admin/directory/corrections/{report['id']}/decide",
+            json={"decision": "apply"},
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 200, r.text
+        assert (
+            _import(client, admin_token, [{"email": "temp@test.com", "name": "Tmp", "title": "Lead"}]).status_code
+            == 200
+        )
+        card = client.get("/api/directory/person", params={"email": "temp@test.com"}, headers=analyst).json()
+        assert (card["name"], card["title"], card["field_sources"]["name"]) == ("Tereza Malá", "Lead", "admin")
+
+
 class TestAgentPlace:
     def _world(self, tmp_path, monkeypatch, pg_engine):
         import sqlalchemy as sa

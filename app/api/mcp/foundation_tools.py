@@ -1193,6 +1193,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_sync_run",
     "directory_search",
     "directory_units",
+    "directory_reporting_lines",
     "directory_job_description",
     "directory_job_description_set",
     "directory_correction_report",
@@ -2153,6 +2154,7 @@ PEOPLE_TOOL_NAMES = frozenset(
     {
         "directory_search",
         "directory_units",
+        "directory_reporting_lines",
         "directory_job_description",
         "directory_job_description_set",
         "directory_correction_report",
@@ -8727,7 +8729,7 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def admin_directory_sync_run(provider: str = "", limit: int = 100) -> dict:
-        """Read up to ``limit`` signed-in people's manager, title and unit from the identity provider now (admin only). It never overwrites what an admin edit or an import holds; it fills only empty fields.
+        """Read up to ``limit`` signed-in people's name, manager, title and unit from the identity provider now (admin only). It never overwrites what an admin edit or an import holds; it fills only empty fields.
 
         Args:
             provider: ``entra``, ``okta`` or ``google``; empty for every configured one.
@@ -8743,12 +8745,12 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def directory_correction_report(about_email: str, field: str, proposed: str, note: str = "") -> dict:
-        """Report that the directory has someone's manager, unit or title wrong, when the person you work for says so. An admin applies or declines the report and the person gets an Inbox update; nothing changes until then.
+        """Report that the directory has someone's manager, unit, title or name wrong, when the person you work for says so. An admin applies or declines the report and the person gets an Inbox update; nothing changes until then.
 
         Args:
             about_email: Whose place is wrong.
-            field: ``manager``, ``unit``, ``title`` or ``other``.
-            proposed: What it should be: the manager's email, the unit (or its path with `` / `` between the levels), the title, or for ``other`` what is wrong.
+            field: ``manager``, ``unit``, ``title``, ``name`` or ``other``.
+            proposed: What it should be: the manager's email, the unit (or its path with `` / `` between the levels), the title, the name, or for ``other`` what is wrong.
             note: Optional context for the admin.
 
         Only a person can report, not an agent run (``person_credential_required``); at most 10 reports in 24 hours (``correction_rate_limited``). Mirrors ``POST /api/directory/corrections`` and ``agnes directory correction``. 404 for an email nobody has.
@@ -8802,6 +8804,37 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/directory/units", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_reporting_lines(
+        focus: str = "",
+        root: str = "",
+        depth: int = 1,
+        include_agents: bool = False,
+    ) -> dict:
+        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name``, ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``; ``root_reason`` says why a node is at the top (no manager, a manager People does not list, a manager loop).
+
+        Args:
+            focus: A person's email (or a node id): adds the chain from the top down to them, their peers and their direct reports. Empty for none.
+            root: Start from this person or agent instead of the top; empty for the top of the company.
+            depth: How many levels below the start to include, 0 to 64.
+            include_agents: Also place the agents the person you work for may run or owns under the person accountable for them.
+
+        To open a branch, call again with ``root`` set to its ``id`` and ``depth=1``. Mirrors ``GET /api/directory/reporting-lines`` and ``agnes directory reporting-lines``. ``people_disabled`` while the People section is off; 404 ``reporting_lines_node_not_found`` for an unknown ``root`` or ``focus``.
+        """
+        params: dict[str, str | int] = {"depth": depth}
+        if focus.strip():
+            params["focus"] = focus.strip()
+        if root.strip():
+            params["root"] = root.strip()
+        if include_agents:
+            params["include_agents"] = "true"
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/reporting-lines", headers=headers_fn(), params=params, timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

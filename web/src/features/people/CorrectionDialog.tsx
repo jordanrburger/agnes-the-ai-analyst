@@ -11,8 +11,13 @@ const FIELDS: { value: CorrectionField; label: string }[] = [
   { value: 'manager', label: 'Reports to' },
   { value: 'unit', label: 'Unit' },
   { value: 'title', label: 'Title' },
+  { value: 'name', label: 'Name' },
   { value: 'other', label: 'Something else' },
 ]
+
+function fieldsFor(person: DirectoryPerson): { value: CorrectionField; label: string }[] {
+  return person.user_id ? FIELDS.filter((item) => item.value !== 'name') : FIELDS
+}
 
 const PROPOSED_MAX = 200
 const NOTE_MAX = 500
@@ -23,6 +28,7 @@ const PLACEHOLDERS: Record<CorrectionField, string> = {
   manager: 'Email of the person they report to',
   unit: 'Finance / Controlling',
   title: 'Financial controller',
+  name: 'Their full name',
   other: 'What should it say?',
 }
 
@@ -30,6 +36,7 @@ function current(person: DirectoryPerson, field: CorrectionField): string {
   if (field === 'manager') return person.manager_email ?? ''
   if (field === 'unit') return (person.unit_path ?? []).join(' / ') || (person.unit ?? '')
   if (field === 'title') return person.title ?? ''
+  if (field === 'name') return person.name ?? ''
   return ''
 }
 
@@ -111,7 +118,7 @@ export function CorrectionDialog({
         <Label htmlFor={fieldId}>What is wrong</Label>
         <Select
           id={fieldId}
-          items={FIELDS}
+          items={fieldsFor(person)}
           value={field}
           onValueChange={(value) => {
             const next = FIELDS.find((item) => item.value === value)

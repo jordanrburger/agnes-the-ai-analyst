@@ -131,6 +131,50 @@ class UnitTree(BaseModel):
     units: list[UnitNode]
 
 
+class ReportingLinesAgent(BaseModel):
+    status: Literal["draft", "ready"]
+    needs: Literal["you", "owner"] | None = None
+    accountable: PersonRefOut | None = Field(default=None, description="The person who answers for the agent.")
+    leads_unit: AgentLedUnitRef | None = Field(default=None, description="The Agent-led Unit this agent leads.")
+
+
+class ReportingLinesNode(BaseModel):
+    id: str = Field(
+        description="`person:<email>` or `agent:<id>`; stable across calls, and accepted as `root` or `focus`."
+    )
+    kind: Literal["person", "agent"]
+    name: str = Field(
+        description="The person's name: their account's, else the directory's, else their email. An agent's name."
+    )
+    email: str | None = None
+    user_id: str | None = None
+    title: str | None = Field(default=None, description="A person's title; an agent's role.")
+    unit: str | None = None
+    unit_path: list[str] | None = None
+    parent_id: str | None = Field(
+        default=None, description="Whom this node reports to (a person) or sits under (an agent); null at the top."
+    )
+    root_reason: Literal["no_manager", "manager_not_listed", "manager_cycle", "accountable_not_listed"] | None = Field(
+        default=None,
+        description="Why a node is at the top: no manager, a manager People does not list, a manager loop, or an agent whose accountable person is not listed. Null below the top.",
+    )
+    level: int = Field(description="How far below the top of the company it sits; 0 at the top.")
+    children_count: int = Field(description="Its direct reports, and agents under it when agents are included.")
+    descendants_count: int = Field(description="Everyone below it, at any depth.")
+    children_included: bool = Field(description="Whether all of its direct reports are in this answer.")
+    agent: ReportingLinesAgent | None = None
+
+
+class ReportingLines(BaseModel):
+    nodes: list[ReportingLinesNode] = Field(
+        description="The nodes of this answer, each after its parent, siblings in name order."
+    )
+    root_ids: list[str] = Field(description="The topmost nodes of this answer.")
+    focus_id: str | None = None
+    total: int = Field(description="Everyone in the whole tree, agents included when asked for.")
+    directory_empty: bool = Field(description="No directory source has been imported yet.")
+
+
 class PersonAgent(BaseModel):
     id: str
     name: str
@@ -243,3 +287,4 @@ class CapabilityEvidenceDecision(BaseModel):
 UnitNode.model_rebuild()
 AgentAccountability.model_rebuild()
 PeopleSearchRow.model_rebuild()
+ReportingLinesAgent.model_rebuild()

@@ -46,7 +46,7 @@ function correctionNames(items: readonly CorrectionOut[]): string {
   const names = [
     ...new Set(items.filter((item) => item.state === 'open').map((item) => personName(item.about))),
   ]
-  if (names.length === 0) return 'People reported a wrong manager, unit or title.'
+  if (names.length === 0) return 'People reported a wrong name, manager, unit or title.'
   const shown = names.slice(0, 3).join(', ')
   return names.length > 3 ? `${shown} and ${pluralize(names.length - 3, 'other')}` : shown
 }

@@ -14,6 +14,7 @@ from app.auth.access import require_admin
 from app.cursor import MAX_OFFSET
 from app.services.admin_queue_notify import ADMIN_QUEUE_KIND, outcome_text, refreshes_admin_queue
 from src.audit_helpers import log_safe
+from src.directory.names import with_directory_names
 from src.people import corrections
 from src.people.place import person_ref
 from src.repositories import (
@@ -86,12 +87,12 @@ def list_directory_corrections(
     _admin: dict = Depends(require_admin),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`."""
+    """The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`."""
     repo = directory_corrections_repo()
     rows, total = repo.list("open" if state == "open" else None, limit=limit, offset=offset)
     attrs = directory_repo().attributes_by_email(sorted({r["about_email"] for r in rows}))
     return {
-        "items": [corrections.correction_out(r, attrs.get(r["about_email"])) for r in rows],
+        "items": corrections.with_names([corrections.correction_out(r, attrs.get(r["about_email"])) for r in rows]),
         "open_count": repo.open_count(),
         "total": total,
         "limit": limit,
@@ -175,7 +176,7 @@ def decide_directory_correction(
     )
     if row is None:
         raise _decided()
-    out = corrections.correction_out(row, written or None)
+    out = corrections.with_names([corrections.correction_out(row, written or None)])[0]
     log_safe(
         user_id=admin_id,
         action="directory.correction_decide",
@@ -241,4 +242,5 @@ def list_orphaned_agents(
                 "candidates": candidates,
             }
         )
+    with_directory_names(ref for item in items for ref in (item["owner"], *(c["person"] for c in item["candidates"])))
     return {"items": items}

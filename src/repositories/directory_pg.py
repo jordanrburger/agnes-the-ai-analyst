@@ -16,12 +16,12 @@ _SOURCE_COLUMNS = (
     "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, "
     "kind, last_error, last_error_at, missing_scope"
 )
-_ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, updated_at"
+_ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 ADMIN_SOURCE = "admin"
 
 
 _SYNC_ROW_COLUMNS = (
-    "source, email, user_id, external_id, unit, unit_path, manager_email, title, reported_at, stale_since"
+    "source, email, user_id, external_id, unit, unit_path, manager_email, title, name, reported_at, stale_since"
 )
 
 
@@ -155,8 +155,9 @@ class DirectoryPgRepository:
                 conn.execute(
                     sa.text(
                         """INSERT INTO user_org_attributes
-                             (email, source, unit, unit_path, manager_email, title, updated_at)
-                           VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now())
+                             (email, source, unit, unit_path, manager_email, title, name, updated_at)
+                           VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name,
+                                   now())
                            ON CONFLICT (email) DO UPDATE SET
                              source = EXCLUDED.source,
                              unit = CASE WHEN user_org_attributes.filled_from ->> 'unit' = 'admin'
@@ -168,6 +169,8 @@ class DirectoryPgRepository:
                                                   ELSE EXCLUDED.manager_email END,
                              title = CASE WHEN user_org_attributes.filled_from ->> 'title' = 'admin'
                                           THEN user_org_attributes.title ELSE EXCLUDED.title END,
+                             name = CASE WHEN user_org_attributes.filled_from ->> 'name' = 'admin'
+                                         THEN user_org_attributes.name ELSE EXCLUDED.name END,
                              updated_at = EXCLUDED.updated_at,
                              filled_from = (
                                SELECT jsonb_object_agg(pinned.key, pinned.value)
@@ -184,6 +187,7 @@ class DirectoryPgRepository:
                             "unit_path": json.dumps(r["unit_path"]) if r.get("unit_path") else None,
                             "manager_email": r.get("manager_email"),
                             "title": r.get("title"),
+                            "name": r.get("name"),
                         }
                         for r in sorted(rows, key=lambda r: r["email"])
                     ],
@@ -256,6 +260,25 @@ class DirectoryPgRepository:
             )
         return _row(row) if row is not None else None
 
+    def reporting_edges(self) -> list[tuple[str, str | None, str | None]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT email, manager_email, name FROM user_org_attributes")).all()
+        return [(r[0], r[1], r[2]) for r in rows]
+
+    def names_by_email(self, emails: list[str]) -> dict[str, str]:
+        wanted = sorted({e for e in emails if e})
+        if not wanted:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT email, name FROM user_org_attributes "
+                    "WHERE email = ANY(:emails) AND name IS NOT NULL AND name <> ''"
+                ),
+                {"emails": wanted},
+            ).all()
+        return {r[0]: r[1] for r in rows}
+
     def reports_of(self, manager_email: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
@@ -314,8 +337,9 @@ class DirectoryPgRepository:
         imported_by: str | None,
         corrected: str | None = None,
         conn: sa.Connection | None = None,
+        name: str | None = None,
     ) -> dict[str, Any]:
-        values = {"unit": unit, "unit_path": unit_path, "manager_email": manager_email, "title": title}
+        values = {"unit": unit, "unit_path": unit_path, "manager_email": manager_email, "title": title, "name": name}
         if conn is not None:
             return self._upsert_admin(conn, email, lambda _held: values, imported_by=imported_by, corrected=corrected)
         with self._engine.begin() as own:
@@ -385,15 +409,16 @@ class DirectoryPgRepository:
             conn.execute(
                 sa.text(
                     f"""INSERT INTO user_org_attributes
-                         (email, source, unit, unit_path, manager_email, title, updated_at, filled_from)
-                       VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now(),
-                               CAST(:filled_from AS jsonb))
+                         (email, source, unit, unit_path, manager_email, title, name, updated_at, filled_from)
+                       VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name,
+                               now(), CAST(:filled_from AS jsonb))
                        ON CONFLICT (email) DO UPDATE SET
                          source = :source,
                          unit = EXCLUDED.unit,
                          unit_path = EXCLUDED.unit_path,
                          manager_email = EXCLUDED.manager_email,
                          title = EXCLUDED.title,
+                         name = EXCLUDED.name,
                          updated_at = now(),
                          filled_from = EXCLUDED.filled_from
                        RETURNING {_ATTRIBUTE_COLUMNS}"""
@@ -405,6 +430,7 @@ class DirectoryPgRepository:
                     "unit_path": json.dumps(unit_path) if unit_path else None,
                     "manager_email": wanted_values["manager_email"],
                     "title": wanted_values["title"],
+                    "name": wanted_values.get("name"),
                     "filled_from": json.dumps(kept) if kept else None,
                 },
             )
@@ -494,6 +520,7 @@ class DirectoryPgRepository:
                     "unit_path": picks["unit"].get("unit_path"),
                     "manager_email": picks["manager_email"].get("manager_email"),
                     "title": picks["title"].get("title"),
+                    "name": picks["name"].get("name"),
                 }
                 new_source = chosen["source"]
                 filled_picks = {
@@ -508,7 +535,7 @@ class DirectoryPgRepository:
                 filled: dict[str, str] | None = filled_picks or None
             else:
                 previous_filled = old.get("filled_from") or {}
-                new_values = {f: old.get(f) for f in ("unit", "unit_path", "manager_email", "title")}
+                new_values = {f: old.get(f) for f in ("unit", "unit_path", "manager_email", "title", "name")}
                 new_source = old["source"]
                 filled_map: dict[str, str] = {field: ADMIN_SOURCE for field in pinned}
                 for field in SYNC_FIELDS:
@@ -538,15 +565,16 @@ class DirectoryPgRepository:
             conn.execute(
                 sa.text(
                     """INSERT INTO user_org_attributes
-                         (email, source, unit, unit_path, manager_email, title, updated_at, filled_from)
-                       VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, now(),
-                               CAST(:filled_from AS jsonb))
+                         (email, source, unit, unit_path, manager_email, title, name, updated_at, filled_from)
+                       VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name,
+                               now(), CAST(:filled_from AS jsonb))
                        ON CONFLICT (email) DO UPDATE SET
                          source = EXCLUDED.source,
                          unit = EXCLUDED.unit,
                          unit_path = EXCLUDED.unit_path,
                          manager_email = EXCLUDED.manager_email,
                          title = EXCLUDED.title,
+                         name = EXCLUDED.name,
                          filled_from = EXCLUDED.filled_from,
                          updated_at = CASE WHEN :touched THEN now() ELSE user_org_attributes.updated_at END"""
                 ),
@@ -557,6 +585,7 @@ class DirectoryPgRepository:
                     "unit_path": json.dumps(new_values["unit_path"]) if new_values.get("unit_path") else None,
                     "manager_email": new_values.get("manager_email"),
                     "title": new_values.get("title"),
+                    "name": new_values.get("name"),
                     "filled_from": json.dumps(filled) if filled else None,
                     "touched": bool(fields) or old is None or old["source"] != new_source,
                 },
@@ -575,10 +604,10 @@ class DirectoryPgRepository:
             conn.execute(
                 sa.text(
                     """INSERT INTO directory_sync_rows
-                         (source, email, user_id, external_id, unit, unit_path, manager_email, title,
+                         (source, email, user_id, external_id, unit, unit_path, manager_email, title, name,
                           reported_at, stale_since)
                        VALUES (:source, :email, :user_id, :external_id, :unit, CAST(:unit_path AS jsonb),
-                               :manager_email, :title, now(), NULL)
+                               :manager_email, :title, :name, now(), NULL)
                        ON CONFLICT (source, email) DO UPDATE SET
                          user_id = EXCLUDED.user_id,
                          external_id = EXCLUDED.external_id,
@@ -586,6 +615,7 @@ class DirectoryPgRepository:
                          unit_path = EXCLUDED.unit_path,
                          manager_email = EXCLUDED.manager_email,
                          title = EXCLUDED.title,
+                         name = EXCLUDED.name,
                          reported_at = now(),
                          stale_since = NULL"""
                 ),
@@ -598,6 +628,7 @@ class DirectoryPgRepository:
                     "unit_path": json.dumps(path) if path else None,
                     "manager_email": profile.manager_email,
                     "title": profile.title,
+                    "name": profile.name,
                 },
             )
             changed = self._merge(conn, [email])
@@ -680,10 +711,10 @@ class DirectoryPgRepository:
                 pairs = (
                     conn.execute(
                         sa.text(
-                            "SELECT r.source, r.email, r.unit, r.unit_path, r.manager_email, r.title, r.stale_since, "
+                            "SELECT r.source, r.email, r.unit, r.unit_path, r.manager_email, r.title, r.name, r.stale_since, "
                             "a.source AS visible_source, a.unit AS visible_unit, "
                             "a.unit_path AS visible_unit_path, a.manager_email AS visible_manager_email, "
-                            "a.title AS visible_title, a.filled_from AS visible_filled_from "
+                            "a.title AS visible_title, a.name AS visible_name, a.filled_from AS visible_filled_from "
                             "FROM directory_sync_rows r LEFT JOIN user_org_attributes a ON a.email = r.email "
                             "WHERE r.source = ANY(:sources)"
                         ),
@@ -708,13 +739,14 @@ class DirectoryPgRepository:
             if visible_source is None:
                 continue
             synced_row = str(visible_source).startswith(SYNC_PREFIX)
-            reported = _row({f: pair[f] for f in ("unit", "unit_path", "manager_email", "title")})
+            reported = _row({f: pair[f] for f in ("unit", "unit_path", "manager_email", "title", "name")})
             shown = _row(
                 {
                     "unit": pair["visible_unit"],
                     "unit_path": pair["visible_unit_path"],
                     "manager_email": pair["visible_manager_email"],
                     "title": pair["visible_title"],
+                    "name": pair["visible_name"],
                     "filled_from": pair["visible_filled_from"],
                 }
             )

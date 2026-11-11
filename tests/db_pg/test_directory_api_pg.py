@@ -83,6 +83,27 @@ class TestDirectoryImport:
         sources = client.get("/api/admin/directory/sources", headers=_auth(admin_token)).json()["sources"]
         assert [(s["source"], s["row_count"], s["unmatched_count"]) for s in sources] == [("hr", 1, 0)]
 
+    def test_a_directory_name_names_people_without_one_and_an_account_name_wins(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        rows = [
+            {"email": "analyst@test.com", "name": "Anna Lytik", "unit": "Data", "manager_email": "nobody@test.com"},
+            {"email": "nobody@test.com", "name": "  Zoë Nováková ", "unit": "Data"},
+            {"email": "blank@test.com", "name": "   ", "unit": "Data"},
+        ]
+        assert _import(client, admin_token, rows).status_code == 200
+        analyst_token = create_access_token("analyst1", "analyst@test.com")
+
+        me = client.get("/api/directory/person", headers=_auth(analyst_token)).json()
+        assert (me["name"], me["manager"]["name"]) == ("Analyst", "Zoë Nováková")
+        blank = client.get("/api/directory/person", params={"email": "blank@test.com"}, headers=_auth(analyst_token))
+        assert blank.json()["name"] is None
+        unit = client.get("/api/directory/unit", params={"name": "Data"}, headers=_auth(analyst_token)).json()
+        assert [(m["email"], m["name"]) for m in unit["members"]] == [
+            ("analyst@test.com", "Analyst"),
+            ("blank@test.com", None),
+            ("nobody@test.com", "Zoë Nováková"),
+        ]
+
     def test_a_non_admin_cannot_import_and_an_unknown_person_is_404(self, tmp_path, monkeypatch, pg_engine):
         client, _ = _client(tmp_path, monkeypatch, pg_engine)
         analyst_token = create_access_token("analyst1", "analyst@test.com")

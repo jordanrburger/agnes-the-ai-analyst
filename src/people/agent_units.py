@@ -4,6 +4,7 @@ import logging
 import uuid
 from typing import Any
 
+from src.directory.names import with_directory_names
 from src.directory import resolve
 from src.directory.units import placed_units
 from src.people.place import (
@@ -94,6 +95,7 @@ def unit_records() -> list[dict[str, Any]]:
                 "agent_count": sum(1 for m in under if m.get("status") == "ready"),
             }
         )
+    with_directory_names(record["accountable"] for record in out)
     return out
 
 

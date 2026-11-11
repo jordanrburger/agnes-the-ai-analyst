@@ -602,4 +602,4 @@ apiOnboarding -> apiDirectory "Groups the Activity center leaderboard by Unit wh
 apiInstanceAdmin -> appState "The admin queue counts open directory_corrections and agents whose owner was deactivated" "SQL"
 apiWeb -> apiPeople "The people route guard and whether a /people/{id} page exists" "in-process"
 apiMcp -> apiDirectory "directory_person and directory_unit, listed only while the directory switch is on" "HTTP"
-apiMcp -> apiPeople "directory_search, directory_units, directory_job_description, _set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on" "HTTP"
+apiMcp -> apiPeople "directory_search, directory_units, directory_reporting_lines, directory_job_description, _set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on" "HTTP"

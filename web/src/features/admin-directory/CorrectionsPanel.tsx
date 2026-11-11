@@ -29,6 +29,7 @@ const FIELD_WORDS: Record<string, string> = {
   manager: 'Reports to',
   unit: 'Unit',
   title: 'Title',
+  name: 'Name',
   other: 'Something else',
 }
 

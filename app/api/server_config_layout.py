@@ -3722,7 +3722,7 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Reads each signed-in person's manager, title and unit from Entra, Okta or Google next to their "
+        "help": "Reads each signed-in person's name, manager, title and unit from Entra, Okta or Google next to their "
         "groups. Needs the Directory on.",
         "control": "toggle",
     },

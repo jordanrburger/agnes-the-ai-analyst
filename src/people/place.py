@@ -4,6 +4,7 @@ from typing import Any
 
 from src.agent_chat_setup.check_before import check_before_of
 from src.directory import resolve
+from src.directory.names import with_directory_names
 from src.directory.units import placed_units
 from src.people.hidden import hidden_people, is_hidden
 from src.people.trust import trust_words
@@ -244,6 +245,9 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str, *, admin: b
             if lead_of
             else None,
         }
+    with_directory_names(
+        ref for v in out.values() for ref in (v["owner"], v["backup"], *(step["person"] for step in v["escalation"]))
+    )
     return out
 
 

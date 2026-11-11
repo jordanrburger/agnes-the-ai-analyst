@@ -577,6 +577,7 @@ class TestPeopleAndCapabilitiesSmoke:
         reads = {
             "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
             "units": c.get("/api/directory/units", headers=analyst),
+            "lines": c.get("/api/directory/reporting-lines", headers=analyst),
             "job": c.get("/api/directory/me/job-description", headers=analyst),
             "help": c.get("/api/v1/help-records", headers=analyst),
             "find": c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst),
@@ -589,10 +590,11 @@ class TestPeopleAndCapabilitiesSmoke:
             for r in reads.values():
                 assert r.status_code == 501, r.text
             return
-        for name in ("people", "units", "job", "help", "find", "mine", "corrections", "orphans"):
+        for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans"):
             assert reads[name].status_code == 200, (name, reads[name].text)
         assert isinstance(reads["people"].json()["items"], list)
         assert isinstance(reads["units"].json()["units"], list)
+        assert isinstance(reads["lines"].json()["nodes"], list)
         assert reads["evidence"].status_code == 404
         assert reads["evidence"].json()["detail"]["error"] == "capability_evidence_not_found"
         job = {"text": "I answer for refunds.", "responsibilities": [{"text": "Refunds"}]}

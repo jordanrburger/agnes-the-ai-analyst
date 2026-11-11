@@ -4949,7 +4949,8 @@ answers `404` and group sync keeps running from the environment variables. Refer
 An admin imports where people sit in the company: per person an email plus optional `unit`,
 `unit_path` (the units from the top of the company down to the person's own, so `["Engineering",
 "Platform", "Data Platform"]`, whose last entry must be the unit itself, else
-`422 directory_rows_inconsistent`), `manager_email` and `title`. `PUT /sources/{source}` replaces every
+`422 directory_rows_inconsistent`), `manager_email`, `title` and `name` (up to 200 characters, shown
+for a person whose account has no name or who has no account). `PUT /sources/{source}` replaces every
 row an earlier import from the same source stored. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
 today so the admin can tell how much of the import is visible. A person appears once across all
@@ -5008,8 +5009,10 @@ admin queue stays admin-only.
 Directory sync (rollout switch `directory_sync`, which needs `directory`; while it is off both answer
 `409 directory_sync_disabled`, and the MCP tools are hidden). On an instance whose Group Source reads
 people's groups from Microsoft Entra ID, Okta or Google Workspace, the per-user resync also reads each
-signed-in person's manager, title and unit from that provider and stores it as source `sync:entra`,
-`sync:okta` or `sync:google`. Per field (the unit with its path, the manager, the title) the order is
+signed-in person's name, manager, title and unit from that provider (Entra `displayName`, Okta
+`displayName` or first and last name, Google `name.fullName`, no new permission) and stores it as source
+`sync:entra`, `sync:okta` or `sync:google`. Per field (the unit with its path, the manager, the title, the
+name) the order is
 fixed: an admin edit, then an import, then sync; a sync value fills only a field the others leave
 empty, and a provider that stops reporting a person marks the row stale and keeps its values.
 `GET /sync` answers `providers`, always all three in that order, each with `configured`, `scope`
@@ -5033,7 +5036,11 @@ sync run [--provider entra|okta|google] [--limit N]`; MCP `admin_directory_sync_
 Any signed-in person, and through the MCP tools `directory_person` and `directory_unit` any agent
 working for one, can read the imported directory. `GET /person?email=` answers one person's card:
 unit, `unit_path`, manager (as a card), title, direct reports, and `in_directory: false` with empty
-fields for an account the directory does not know; without `email` it is the caller's own card.
+fields for an account the directory does not know; without `email` it is the caller's own card. A
+card's `name`, like every person reference the People section returns (`manager`, `backup`,
+`escalation`, `accountable`, a correction's `about`, an orphan's `owner`), follows one rule: the
+person's account name when they have an account with a non-empty name, else the directory's `name`,
+else `null` (show the email).
 `GET /unit?name=` answers one unit: its path, the units directly below it, how many people sit in it
 or below it, and the people whose own unit it is; `name` may be a path with ` / ` between levels (a
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
@@ -5051,14 +5058,15 @@ that name, else in the deepest unit its branches share, else in no unit. 404 for
 
 Behind the rollout switch `people` (`features.people`, off by default, and only on while `directory` is
 on); while it is off, the directory included, every route here answers `409 people_disabled`, the MCP
-tools `directory_search`, `directory_units`, `directory_job_description`, `directory_job_description_set`
-and `directory_correction_report` are hidden, and `GET /api/directory/person` answers exactly what it
+tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_job_description`,
+`directory_job_description_set` and `directory_correction_report` are hidden, and `GET /api/directory/person` answers exactly what it
 answers without it: its People fields are empty and `field_sources` is `null` on the card, its manager,
 its reports and the members of `GET /api/directory/unit`. Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Any signed-in person reads them.
 
 `GET /people?q=&view=everyone|my_unit|leads&unit=&include_agents=&limit=&offset=` finds colleagues: every
-word of `q` must appear in a name, email, title, unit path or Responsibility, case and accents ignored;
+word of `q` must appear in a name (the account's or the directory's), email, title, unit path or
+Responsibility, case and accents ignored;
 people whose Responsibility matched come first with `matched_responsibility` naming the line. Everyone
 in the directory is listed plus every active account it does not know (`in_directory: false`).
 `view=my_unit` keeps the caller's unit and below (`view_unavailable: not_in_directory` when the
@@ -5094,17 +5102,40 @@ count toward every unit above it. An agent under a lead reports `accountability.
 agent-led unit's path with `unit_source: "agent_led"`, and the lead reports
 `accountability.leads_unit: {id, name, unit_path, agent_count}`. The unit is created, renamed and
 removed with the Settings Change key `leads_unit` (`/api/v1/agent-settings-changes`).
-Audited as `directory.people_read`, `directory.units_read`, `directory.job_description_read` and
-`directory.job_description_update` (counts only). CLI: `agnes directory search`, `agnes directory units`,
-`agnes directory job-description show|set`.
+`GET /reporting-lines?root=&depth=&focus=&include_agents=` answers Reporting Lines as one tree from the
+server, a branch at a time, with no limit on the size of the company. `nodes` lists the nodes of this
+answer, each after its parent and siblings in name order: `{id, kind: "person"|"agent", name, email,
+user_id, title, unit, unit_path, parent_id, root_reason, level, children_count, descendants_count,
+children_included, agent}`. `id` is `person:<email>` or `agent:<id>`, stable across calls; `name` is the
+display name (account, else directory, else email); an agent's `title` is its role and `agent` carries
+`{status, needs, accountable, leads_unit}`. `children_count` counts direct reports (and agents under the
+node when agents are included), `descendants_count` everyone below at any depth, and
+`children_included` says whether all direct reports are in this answer. Without `root` the tree starts at
+the top: everyone with no manager (`root_reason: no_manager`), a manager People does not list
+(`manager_not_listed`, also a hidden or missing manager) or a manager loop (`manager_cycle`, every member
+of the loop), so nobody is lost and nothing loops. `depth` (0–64, default 1) levels below the start are
+included. `focus` (an email or a node id) adds the chain from the start down to that node, its peers and
+its direct reports. Expand a branch with `root=<id>&depth=1`. `include_agents=true` places the agents the
+caller may run or owns (the same naming rules as `GET /people`) under the agent they sit under, else
+under their accountable person (`accountable_not_listed` when neither is in the tree); an agent session
+gets none. Members of `people.hidden_groups` are left out. `root_ids` names the top of this answer,
+`focus_id` the focus, `total` the size of the whole tree. `404 reporting_lines_node_not_found` (with
+`param` and `value`) for an unknown `root` or `focus`, `422 reporting_lines_focus_outside_root` for a
+focus outside `root`.
+Audited as `directory.people_read`, `directory.units_read`, `directory.reporting_lines_read`,
+`directory.job_description_read` and `directory.job_description_update` (counts only). CLI: `agnes
+directory search`, `agnes directory units`, `agnes directory reporting-lines [--focus EMAIL] [--root
+ID] [--depth N] [--agents] [--json]`, `agnes directory job-description show|set`; MCP adds
+`directory_reporting_lines`.
 
 - /api/directory/people
 - /api/directory/units
+- /api/directory/reporting-lines
 - /api/directory/me/job-description
 #### Correction reports
 
 `POST /api/directory/corrections` (rollout switch `people`) reports that the directory has someone's
-place wrong: `{about_email, field: "manager"|"unit"|"title"|"other", proposed (1..200), note?
+place or name wrong: `{about_email, field: "manager"|"unit"|"title"|"name"|"other", proposed (1..200), note?
 (<=500)}`. The person must be in the directory or have an account (`404
 directory_person_not_found`); at most 10 reports per reporter in 24 hours (`429
 correction_rate_limited`); only a person's own credential, never an agent run (`403

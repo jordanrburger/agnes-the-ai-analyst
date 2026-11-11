@@ -2795,7 +2795,7 @@ export interface paths {
         };
         /**
          * List Directory Corrections
-         * @description The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.
+         * @description The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["list_directory_corrections_api_admin_directory_corrections_get"];
         put?: never;
@@ -2876,7 +2876,7 @@ export interface paths {
         get?: never;
         /**
          * Replace Directory Source
-         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
         post?: never;
@@ -2917,7 +2917,7 @@ export interface paths {
         put?: never;
         /**
          * Run Directory Sync
-         * @description Read signed-in people's manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due; run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.
+         * @description Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due; run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.
          */
         post: operations["run_directory_sync_api_admin_directory_sync_run_post"];
         delete?: never;
@@ -21373,7 +21373,7 @@ export interface paths {
         put?: never;
         /**
          * Report Directory Correction
-         * @description Report that the directory has someone's manager, unit or title wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.
+         * @description Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.
          */
         post: operations["report_directory_correction_api_directory_corrections_post"];
         delete?: never;
@@ -21486,6 +21486,26 @@ export interface paths {
          * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["get_directory_person_api_directory_person_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/reporting-lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reporting Lines
+         * @description Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). Without `root` the answer starts at the top of the company: everyone without a manager, with a manager People does not list, or in a manager loop, each with `root_reason`; nobody is lost and nothing loops. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         */
+        get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -52521,7 +52541,7 @@ export interface components {
         };
         /**
          * CorrectionIn
-         * @description What the directory has wrong about one person. `field` is `manager` (propose their manager's email), `unit` (the unit, or its path from the top with ` / ` between the levels), `title`, or `other` (say what in `proposed`).
+         * @description What the directory has wrong about one person. `field` is `manager` (propose their manager's email), `unit` (the unit, or its path from the top with ` / ` between the levels), `title`, `name` (the name the directory shows for someone without an account name), or `other` (say what in `proposed`).
          */
         CorrectionIn: {
             /** About Email */
@@ -52530,7 +52550,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "manager" | "unit" | "title" | "other";
+            field: "manager" | "unit" | "title" | "name" | "other";
             /** Note */
             note?: string | null;
             /** Proposed */
@@ -56399,6 +56419,11 @@ export interface components {
             email: string;
             /** Manager Email */
             manager_email?: string | null;
+            /**
+             * Name
+             * @description The person's name as the source has it, shown for someone whose account has no name or who has no account.
+             */
+            name?: string | null;
             /** Title */
             title?: string | null;
             /** Unit */
@@ -74661,6 +74686,107 @@ export interface components {
             id: string;
             /** Type */
             type: string;
+        };
+        /** ReportingLines */
+        ReportingLines: {
+            /**
+             * Directory Empty
+             * @description No directory source has been imported yet.
+             */
+            directory_empty: boolean;
+            /** Focus Id */
+            focus_id?: string | null;
+            /**
+             * Nodes
+             * @description The nodes of this answer, each after its parent, siblings in name order.
+             */
+            nodes: components["schemas"]["ReportingLinesNode"][];
+            /**
+             * Root Ids
+             * @description The topmost nodes of this answer.
+             */
+            root_ids: string[];
+            /**
+             * Total
+             * @description Everyone in the whole tree, agents included when asked for.
+             */
+            total: number;
+        };
+        /** ReportingLinesAgent */
+        ReportingLinesAgent: {
+            /** @description The person who answers for the agent. */
+            accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /** @description The Agent-led Unit this agent leads. */
+            leads_unit?: components["schemas"]["AgentLedUnitRef"] | null;
+            /** Needs */
+            needs?: ("you" | "owner") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "ready";
+        };
+        /** ReportingLinesNode */
+        ReportingLinesNode: {
+            agent?: components["schemas"]["ReportingLinesAgent"] | null;
+            /**
+             * Children Count
+             * @description Its direct reports, and agents under it when agents are included.
+             */
+            children_count: number;
+            /**
+             * Children Included
+             * @description Whether all of its direct reports are in this answer.
+             */
+            children_included: boolean;
+            /**
+             * Descendants Count
+             * @description Everyone below it, at any depth.
+             */
+            descendants_count: number;
+            /** Email */
+            email?: string | null;
+            /**
+             * Id
+             * @description `person:<email>` or `agent:<id>`; stable across calls, and accepted as `root` or `focus`.
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "agent";
+            /**
+             * Level
+             * @description How far below the top of the company it sits; 0 at the top.
+             */
+            level: number;
+            /**
+             * Name
+             * @description The person's name: their account's, else the directory's, else their email. An agent's name.
+             */
+            name: string;
+            /**
+             * Parent Id
+             * @description Whom this node reports to (a person) or sits under (an agent); null at the top.
+             */
+            parent_id?: string | null;
+            /**
+             * Root Reason
+             * @description Why a node is at the top: no manager, a manager People does not list, a manager loop, or an agent whose accountable person is not listed. Null below the top.
+             */
+            root_reason?: ("no_manager" | "manager_not_listed" | "manager_cycle" | "accountable_not_listed") | null;
+            /**
+             * Title
+             * @description A person's title; an agent's role.
+             */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+            /** User Id */
+            user_id?: string | null;
         };
         /** RepositoryBacklinkOut */
         RepositoryBacklinkOut: {
@@ -134990,6 +135116,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectoryPerson"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reporting_lines_api_directory_reporting_lines_get: {
+        parameters: {
+            query?: {
+                /** @description Start from this person (email or `person:<email>`) or agent (`agent:<id>`); the top of the company when empty. */
+                root?: string;
+                /** @description How many levels below the start to include; 0 is the start alone. */
+                depth?: number;
+                /** @description Also include the chain from the start down to this person or agent, their peers and their direct reports. */
+                focus?: string;
+                /** @description Also place the agents you may run or own. */
+                include_agents?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportingLines"];
                 };
             };
             /** @description Not authenticated */

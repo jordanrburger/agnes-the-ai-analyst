@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.directory.names import with_directory_names
 from src.people import place
 from src.people.also_owns import also_owns
 from src.people.hidden import hidden_people
@@ -128,6 +129,7 @@ def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[s
         hidden,
     )
     card["escalation"] = [s for s in place.escalation(owner, backup, manager) if s["role"] != "owner"]
+    with_directory_names([backup, *(step["person"] for step in card["escalation"])])
     card["also_owns"] = also_owns(owner_id, user)
     card["ask_agent"] = _ask_agent(owner_id, caller_id)
     if capabilities_enabled():

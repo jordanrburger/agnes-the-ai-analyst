@@ -40,7 +40,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     <DialogShell
       open
       title="Import a file"
-      body="A CSV with a header line (email, unit, unit_path, manager_email, title) or the same rows as JSON. It replaces what this source held before; admin edits stay."
+      body="A CSV with a header line (email, name, unit, unit_path, manager_email, title) or the same rows as JSON. It replaces what this source held before; admin edits stay."
       onDismiss={onClose}
       dirty={file !== null}
       actions={

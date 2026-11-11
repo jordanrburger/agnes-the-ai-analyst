@@ -4856,6 +4856,9 @@ CATALOG: dict[str, AuditEvent] = {
         "directory.people_read", "read", "Someone searched the People section for colleagues and agents."
     ),
     "directory.units_read": AuditEvent("directory.units_read", "read", "Someone read the tree of units."),
+    "directory.reporting_lines_read": AuditEvent(
+        "directory.reporting_lines_read", "read", "Someone read a part of the reporting lines tree."
+    ),
     "directory.job_description_read": AuditEvent(
         "directory.job_description_read", "read", "Someone read their own Job Description."
     ),

@@ -56,6 +56,7 @@ class OktaProfile:
     department: str
     manager_id: str
     manager: str
+    display_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,7 @@ class OktaClient:
                 department=text("department"),
                 manager_id=text("managerId"),
                 manager=text("manager"),
+                display_name=text("displayName") or " ".join(p for p in (text("firstName"), text("lastName")) if p),
             )
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise OktaUnavailable("bad_response") from exc

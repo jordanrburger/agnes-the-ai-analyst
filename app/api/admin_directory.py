@@ -30,6 +30,11 @@ class DirectoryRowIn(BaseModel):
     )
     manager_email: str | None = Field(default=None, max_length=320)
     title: str | None = Field(default=None, max_length=200)
+    name: str | None = Field(
+        default=None,
+        max_length=200,
+        description="The person's name as the source has it, shown for someone whose account has no name or who has no account.",
+    )
 
 
 class DirectoryImport(BaseModel):
@@ -88,6 +93,7 @@ def _normalized_rows(rows: list[DirectoryRowIn]) -> list[dict]:
                 "unit_path": path or None,
                 "manager_email": _clean(normalize_email(row.manager_email)),
                 "title": _clean(row.title),
+                "name": _clean(row.name),
             }
         )
     if inconsistent:
@@ -125,7 +131,7 @@ def replace_directory_source(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectoryImportResult:
-    """Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     rows = _normalized_rows(body.rows)
     accounts = _account_emails()
     unmatched = sorted(r["email"] for r in rows if r["email"] not in accounts)

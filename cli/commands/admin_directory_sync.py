@@ -9,7 +9,7 @@ from cli.client import api_get, api_post
 BASE = "/api/admin/directory/sync"
 PROVIDERS = ("entra", "okta", "google")
 
-admin_directory_sync_app = typer.Typer(help="Admin: read people's manager, title and unit from the identity provider.")
+admin_directory_sync_app = typer.Typer(help="Admin: read people's name, manager, title and unit from the identity provider.")
 
 
 def _fail(resp) -> None:
@@ -58,7 +58,7 @@ def run(
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many people to read per provider"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Read signed-in people's manager, title and unit from the identity provider now."""
+    """Read signed-in people's names, managers, titles and units now."""
     if provider is not None and provider not in PROVIDERS:
         typer.echo(f"Error: --provider must be one of {', '.join(PROVIDERS)}.", err=True)
         raise typer.Exit(1)

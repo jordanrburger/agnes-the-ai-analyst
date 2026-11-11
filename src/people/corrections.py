@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from src.directory.names import with_directory_names
 from src.people.place import person_ref
 from src.people.text import PATH_JOIN, split_path
 from src.repositories import directory_repo, users_repo
@@ -11,7 +12,7 @@ from src.user_identity import normalize_email
 
 REPORTS_PER_DAY = 10
 REPORT_WINDOW = timedelta(hours=24)
-FIELDS = ("manager", "unit", "title", "other")
+FIELDS = ("manager", "unit", "title", "name", "other")
 
 
 class CorrectionNotApplicable(Exception):
@@ -25,6 +26,8 @@ def current_value(field: str, attrs: dict[str, Any] | None) -> str | None:
         return attrs.get("manager_email")
     if field == "title":
         return attrs.get("title")
+    if field == "name":
+        return attrs.get("name")
     if field == "unit":
         path = attrs.get("unit_path") or []
         return PATH_JOIN.join(path) if path else attrs.get("unit")
@@ -85,6 +88,11 @@ def correction_out(row: dict[str, Any], attrs: dict[str, Any] | None = None) -> 
     }
 
 
+def with_names(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    with_directory_names(item[key] for item in items for key in ("reporter", "about", "decided_by"))
+    return items
+
+
 def known_person(email: str) -> bool:
     return directory_repo().get(email) is not None or users_repo().get_by_email_ci(email) is not None
 
@@ -93,7 +101,7 @@ def report_window_start(now: datetime) -> datetime:
     return now - REPORT_WINDOW
 
 
-CORRECTED_FIELD = {"manager": "manager_email", "title": "title", "unit": "unit"}
+CORRECTED_FIELD = {"manager": "manager_email", "title": "title", "unit": "unit", "name": "name"}
 
 
 def applied_attributes(field: str, proposed: str, attrs: dict[str, Any] | None) -> dict[str, Any]:
@@ -102,6 +110,7 @@ def applied_attributes(field: str, proposed: str, attrs: dict[str, Any] | None) 
         "unit_path": (attrs or {}).get("unit_path"),
         "manager_email": (attrs or {}).get("manager_email"),
         "title": (attrs or {}).get("title"),
+        "name": (attrs or {}).get("name"),
     }
     if field == "manager":
         manager = normalize_email(proposed)
@@ -110,6 +119,11 @@ def applied_attributes(field: str, proposed: str, attrs: dict[str, Any] | None) 
         values["manager_email"] = manager
     elif field == "title":
         values["title"] = proposed.strip()
+    elif field == "name":
+        name = proposed.strip()
+        if not name:
+            raise CorrectionNotApplicable("the proposed name is empty")
+        values["name"] = name
     elif field == "unit":
         parts = split_path(proposed)
         if not parts:

@@ -728,7 +728,7 @@ flowchart LR
   e_spaPersonal -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaPersonal -->|"Schedule overview, agent runs and run attention [HTTPS]"| e_gwAgentSessions
   e_spaAdminData -->|"Avatar images of the people listed in a share request, on the admin People and…"| e_gravatar
-  e_spaPeople -->|"People search, the unit tree, the caller's Job Description and Correction…"| e_apiPeople
+  e_spaPeople -->|"People search, the unit tree, Reporting Lines a branch at a time, the caller's…"| e_apiPeople
   e_spaPeople -->|"A person's and a Unit's page [HTTPS]"| e_apiDirectory
   e_spaPeople -->|"Page patterns [in-process]"| e_spaPatterns
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
@@ -1060,12 +1060,12 @@ flowchart LR
   e_apiOnboarding -->|"Groups the Activity center leaderboard by Unit when the directory is the…"| e_apiDirectory
   e_apiWeb -->|"The people route guard and whether a /people/{id} page exists [in-process]"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
-  e_apiMcp -->|"directory_search, directory_units, directory_job_description, _set and…"| e_apiPeople
+  e_apiMcp -->|"directory_search, directory_units, directory_reporting_lines…"| e_apiPeople
   e_cliKnowledge -->|"agnes directory person and unit [HTTPS]"| e_apiDirectory
-  e_cliKnowledge -->|"agnes directory search, units, job-description and correction; agnes…"| e_apiPeople
+  e_cliKnowledge -->|"agnes directory search, units, reporting-lines, job-description and…"| e_apiPeople
   e_cliAdminData -->|"agnes admin directory import and sources [HTTPS]"| e_apiDirectory
   e_cliAdminData -->|"agnes admin directory corrections, decide and orphans [HTTPS]"| e_apiPeople
-  e_spaPeople -->|"People search, the unit tree, the caller's Job Description and Correction…"| e_apiPeople
+  e_spaPeople -->|"People search, the unit tree, Reporting Lines a branch at a time, the caller's…"| e_apiPeople
   e_spaPeople -->|"A person's and a Unit's page [HTTPS]"| e_apiDirectory
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
@@ -1708,7 +1708,7 @@ flowchart LR
   e_apiMcp -->|"shared_with_me, shared_knowledge_search and _read, listed only for a caller…"| e_apiSharedKnowledge
   e_apiAgentsApi -->|"A Settings Change of an agent's parent agent, Unit, backup or led unit…"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
-  e_apiMcp -->|"directory_search, directory_units, directory_job_description, _set and…"| e_apiPeople
+  e_apiMcp -->|"directory_search, directory_units, directory_reporting_lines…"| e_apiPeople
   e_gwChatManager -->|"Mints the capture context at turn admission, writes the instructions into the…"| e_apiStandingInstructions
   e_gwAgentSessions -->|"Flushes the broker usage ledger before reporting an agent's monthly usage…"| e_apiBroker
   e_gwChatChannels -->|"The channel agent's own resolved authority [in-process]"| e_apiAgentAuthority
@@ -3592,7 +3592,7 @@ flowchart LR
   e_cliMcp -->|"pull tool runs the data pull [in-process]"| e_cliPull
   e_cliMcp -->|"Snapshot tools and local knowledge search [in-process]"| e_cliQuery
   e_cliKnowledge -->|"agnes directory person and unit [HTTPS]"| e_apiDirectory
-  e_cliKnowledge -->|"agnes directory search, units, job-description and correction; agnes…"| e_apiPeople
+  e_cliKnowledge -->|"agnes directory search, units, reporting-lines, job-description and…"| e_apiPeople
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff

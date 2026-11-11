@@ -93,4 +93,5 @@ def read(user_id: str, email: str) -> ReadResult:
         unit_path=[profile.department] if profile.department else None,
         manager=manager,
         title=profile.title,
+        name=profile.display_name,
     )

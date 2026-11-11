@@ -39616,7 +39616,7 @@
         "type": "object"
       },
       "CorrectionIn": {
-        "description": "What the directory has wrong about one person. `field` is `manager` (propose their manager's email), `unit` (the unit, or its path from the top with ` / ` between the levels), `title`, or `other` (say what in `proposed`).",
+        "description": "What the directory has wrong about one person. `field` is `manager` (propose their manager's email), `unit` (the unit, or its path from the top with ` / ` between the levels), `title`, `name` (the name the directory shows for someone without an account name), or `other` (say what in `proposed`).",
         "properties": {
           "about_email": {
             "maxLength": 320,
@@ -39629,6 +39629,7 @@
               "manager",
               "unit",
               "title",
+              "name",
               "other"
             ],
             "title": "Field",
@@ -51462,6 +51463,19 @@
               }
             ],
             "title": "Manager Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's name as the source has it, shown for someone whose account has no name or who has no account.",
+            "title": "Name"
           },
           "title": {
             "anyOf": [
@@ -102715,6 +102729,261 @@
           "id"
         ],
         "title": "ReportStoredAs",
+        "type": "object"
+      },
+      "ReportingLines": {
+        "properties": {
+          "directory_empty": {
+            "description": "No directory source has been imported yet.",
+            "title": "Directory Empty",
+            "type": "boolean"
+          },
+          "focus_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Id"
+          },
+          "nodes": {
+            "description": "The nodes of this answer, each after its parent, siblings in name order.",
+            "items": {
+              "$ref": "#/components/schemas/ReportingLinesNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "root_ids": {
+            "description": "The topmost nodes of this answer.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Root Ids",
+            "type": "array"
+          },
+          "total": {
+            "description": "Everyone in the whole tree, agents included when asked for.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nodes",
+          "root_ids",
+          "total",
+          "directory_empty"
+        ],
+        "title": "ReportingLines",
+        "type": "object"
+      },
+      "ReportingLinesAgent": {
+        "properties": {
+          "accountable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person who answers for the agent."
+          },
+          "leads_unit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentLedUnitRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Agent-led Unit this agent leads."
+          },
+          "needs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "you",
+                  "owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ReportingLinesAgent",
+        "type": "object"
+      },
+      "ReportingLinesNode": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportingLinesAgent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "children_count": {
+            "description": "Its direct reports, and agents under it when agents are included.",
+            "title": "Children Count",
+            "type": "integer"
+          },
+          "children_included": {
+            "description": "Whether all of its direct reports are in this answer.",
+            "title": "Children Included",
+            "type": "boolean"
+          },
+          "descendants_count": {
+            "description": "Everyone below it, at any depth.",
+            "title": "Descendants Count",
+            "type": "integer"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "description": "`person:<email>` or `agent:<id>`; stable across calls, and accepted as `root` or `focus`.",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "description": "How far below the top of the company it sits; 0 at the top.",
+            "title": "Level",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The person's name: their account's, else the directory's, else their email. An agent's name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whom this node reports to (a person) or sits under (an agent); null at the top.",
+            "title": "Parent Id"
+          },
+          "root_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_manager",
+                  "manager_not_listed",
+                  "manager_cycle",
+                  "accountable_not_listed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a node is at the top: no manager, a manager People does not list, a manager loop, or an agent whose accountable person is not listed. Null below the top.",
+            "title": "Root Reason"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A person's title; an agent's role.",
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "level",
+          "children_count",
+          "descendants_count",
+          "children_included"
+        ],
+        "title": "ReportingLinesNode",
         "type": "object"
       },
       "RepositoryBacklinkOut": {
@@ -154456,7 +154725,7 @@
     },
     "/api/admin/directory/corrections": {
       "get": {
-        "description": "The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "list_directory_corrections_api_admin_directory_corrections_get",
         "parameters": [
           {
@@ -154740,7 +155009,7 @@
     },
     "/api/admin/directory/sources/{source}": {
       "put": {
-        "description": "Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "replace_directory_source_api_admin_directory_sources__source__put",
         "parameters": [
           {
@@ -154873,7 +155142,7 @@
     },
     "/api/admin/directory/sync/run": {
       "post": {
-        "description": "Read signed-in people's manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due; run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.",
+        "description": "Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due; run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.",
         "operationId": "run_directory_sync_api_admin_directory_sync_run_post",
         "parameters": [
           {
@@ -213494,7 +213763,7 @@
     },
     "/api/directory/corrections": {
       "post": {
-        "description": "Report that the directory has someone's manager, unit or title wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "report_directory_correction_api_directory_corrections_post",
         "parameters": [
           {
@@ -214205,6 +214474,114 @@
           }
         },
         "summary": "Get Directory Person",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/reporting-lines": {
+      "get": {
+        "description": "Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). Without `root` the answer starts at the top of the company: everyone without a manager, with a manager People does not list, or in a manager loop, each with `root_reason`; nobody is lost and nothing loops. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens \"where do I sit\". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "get_reporting_lines_api_directory_reporting_lines_get",
+        "parameters": [
+          {
+            "description": "Start from this person (email or `person:<email>`) or agent (`agent:<id>`); the top of the company when empty.",
+            "in": "query",
+            "name": "root",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Start from this person (email or `person:<email>`) or agent (`agent:<id>`); the top of the company when empty.",
+              "maxLength": 400,
+              "title": "Root",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many levels below the start to include; 0 is the start alone.",
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "How many levels below the start to include; 0 is the start alone.",
+              "maximum": 64,
+              "minimum": 0,
+              "title": "Depth",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Also include the chain from the start down to this person or agent, their peers and their direct reports.",
+            "in": "query",
+            "name": "focus",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Also include the chain from the start down to this person or agent, their peers and their direct reports.",
+              "maxLength": 400,
+              "title": "Focus",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also place the agents you may run or own.",
+            "in": "query",
+            "name": "include_agents",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also place the agents you may run or own.",
+              "title": "Include Agents",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportingLines"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Reporting Lines",
         "tags": [
           "directory"
         ]

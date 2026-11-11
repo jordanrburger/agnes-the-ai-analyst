@@ -16,7 +16,7 @@ _MAX_PAGES = 50
 _PAGE_SIZE = 999
 _USER_FIELDS = "id,userPrincipalName,mail,accountEnabled"
 _GROUP_FIELDS = "id,mail,displayName"
-_ORG_PROFILE_FIELDS = "id,accountEnabled,jobTitle,department"
+_ORG_PROFILE_FIELDS = "id,accountEnabled,displayName,jobTitle,department"
 _MANAGER_EXPAND = "manager($select=mail,userPrincipalName)"
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9._%+'#-]+@[A-Za-z0-9.-]+$")
 _TOKEN_CODES = {
@@ -53,6 +53,7 @@ class EntraOrgProfile:
     department: str
     manager_mail: str
     manager_upn: str
+    display_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -214,6 +215,7 @@ class GraphClient:
                 department=str(raw.get("department") or ""),
                 manager_mail=str(manager.get("mail") or ""),
                 manager_upn=str(manager.get("userPrincipalName") or ""),
+                display_name=str(raw.get("displayName") or ""),
             )
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc

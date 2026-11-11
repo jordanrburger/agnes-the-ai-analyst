@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.directory.names import display_name
 from src.directory.units import placed_units
 from src.repositories import RequiresPostgresBackend, directory_repo, users_repo
 from src.user_identity import normalize_email
@@ -49,7 +50,7 @@ def _person_view(email: str, attrs: dict[str, Any] | None, account: dict[str, An
     view: dict[str, Any] = {
         "email": email,
         "user_id": account.get("id") if account else None,
-        "name": account.get("name") if account else None,
+        "name": display_name(account.get("name") if account else None, (attrs or {}).get("name")),
         "in_directory": attrs is not None,
     }
     for field in _PERSON_FIELDS:
@@ -64,7 +65,7 @@ def _field_sources(attrs: dict[str, Any] | None) -> dict[str, str] | None:
     filled = attrs.get("filled_from") or {}
     return {
         field: str(filled.get(field) or attrs["source"])
-        for field in ("unit", "manager_email", "title")
+        for field in ("unit", "manager_email", "title", "name")
         if attrs.get(field) or (field == "unit" and attrs.get("unit_path"))
     }
 

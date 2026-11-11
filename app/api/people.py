@@ -2,16 +2,23 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.people_gate import acting_user_id, require_people
-from app.api.people_models import JobDescriptionIn, JobDescriptionOut, PeopleSearchResponse, UnitTree
+from app.api.people_models import (
+    JobDescriptionIn,
+    JobDescriptionOut,
+    PeopleSearchResponse,
+    ReportingLines,
+    UnitTree,
+)
 from app.auth.access import is_admin_session
 from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
 from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 from src.people import search as people_search
+from src.people import tree as people_tree
 from src.people.text import split_path
 from src.repositories import job_descriptions_repo, users_repo
 
@@ -75,6 +82,48 @@ def get_units(
     """The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers every agent and names none. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; `lead` is null when the lead is an agent you may not see (another person's draft or an agent not shared with you), so only its owner, the people it is shared with and admins learn its name; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`."""
     caller = _caller(user)
     return people_search.unit_tree(str(caller.get("id") or ""), admin=is_admin_session(user))
+
+
+@router.get("/reporting-lines", response_model=ReportingLines)
+def get_reporting_lines(
+    root: str = Query(
+        default="",
+        max_length=400,
+        description="Start from this person (email or `person:<email>`) or agent (`agent:<id>`); the top of the company when empty.",
+    ),
+    depth: int = Query(
+        default=1,
+        ge=0,
+        le=people_tree.DEPTH_MAX,
+        description="How many levels below the start to include; 0 is the start alone.",
+    ),
+    focus: str = Query(
+        default="",
+        max_length=400,
+        description="Also include the chain from the start down to this person or agent, their peers and their direct reports.",
+    ),
+    include_agents: bool = Query(default=False, description="Also place the agents you may run or own."),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). Without `root` the answer starts at the top of the company: everyone without a manager, with a manager People does not list, or in a manager loop, each with `root_reason`; nobody is lost and nothing loops. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    try:
+        return people_tree.reporting_lines(
+            _caller(user),
+            root=root.strip() or None,
+            depth=depth,
+            focus=focus.strip() or None,
+            include_agents=include_agents,
+            agents_visible=isinstance(user, dict),
+            admin=is_admin_session(user),
+        )
+    except people_tree.TreeNodeNotFound as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "reporting_lines_node_not_found", "param": exc.param, "value": exc.value},
+        ) from exc
+    except people_tree.FocusOutsideRoot as exc:
+        raise HTTPException(status_code=422, detail={"error": "reporting_lines_focus_outside_root"}) from exc
 
 
 @router.get("/me/job-description", response_model=JobDescriptionOut)

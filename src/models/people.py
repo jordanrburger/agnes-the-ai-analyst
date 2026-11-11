@@ -70,7 +70,9 @@ class DirectoryCorrection(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("field IN ('manager', 'unit', 'title', 'other')", name="ck_directory_corrections_field"),
+        CheckConstraint(
+            "field IN ('manager', 'unit', 'title', 'name', 'other')", name="ck_directory_corrections_field"
+        ),
         CheckConstraint("state IN ('open', 'applied', 'declined')", name="ck_directory_corrections_state"),
         Index("ix_directory_corrections_state_created", "state", "created_at"),
         Index("ix_directory_corrections_reporter_created", "reporter_user_id", "created_at"),

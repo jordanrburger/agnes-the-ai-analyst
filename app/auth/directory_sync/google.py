@@ -9,7 +9,7 @@ from src.directory.sync import MISSING_SCOPE, OrgProfile, ProfileGone, ProfileUn
 logger = logging.getLogger(__name__)
 
 SCOPE = MISSING_SCOPE["google"]
-_FIELDS = "primaryEmail,orgUnitPath,organizations(title,department,primary),relations(value,type)"
+_FIELDS = "primaryEmail,name(fullName),orgUnitPath,organizations(title,department,primary),relations(value,type)"
 
 _factory: Callable[[str], Any] | None = None
 
@@ -69,11 +69,14 @@ def profile_from(raw: object, fallback_id: str) -> OrgProfile:
     record = raw if isinstance(raw, dict) else {}
     organization = _primary_organization(record)
     title = organization.get("title")
+    name = record.get("name")
+    full_name = name.get("fullName") if isinstance(name, dict) else None
     return clean_profile(
         str(record.get("primaryEmail") or fallback_id),
         unit_path=_unit_path(record, organization),
         manager=_manager(record),
         title=title if isinstance(title, str) else None,
+        name=full_name if isinstance(full_name, str) else None,
     )
 
 

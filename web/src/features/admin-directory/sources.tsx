@@ -20,7 +20,7 @@ function adminRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
   return {
     key: source.source,
     name: 'Admin edits',
-    what: 'manager, unit or title set by hand',
+    what: 'name, manager, unit or title set by hand',
     knows: pluralize(source.row_count, 'person', 'people'),
     updated: source.imported_at,
   }
@@ -42,7 +42,7 @@ function syncRow(row: DirectorySyncProvider): Omit<SourceRow, 'precedence'> {
   const base = {
     key: row.source,
     name: `${row.label} sync`,
-    what: `manager, title and unit from ${row.label}, next to the groups it already reads`,
+    what: `name, manager, title and unit from ${row.label}, next to the groups it already reads`,
   }
   if (!row.configured) return { ...base, knows: '—', updated: null, connect: href }
   const problem =
@@ -90,7 +90,7 @@ export function directorySourceRows(
           {
             key: 'admin',
             name: 'Admin edits',
-            what: 'manager, unit or title set by hand, from a correction report',
+            what: 'name, manager, unit or title set by hand, from a correction report',
             knows: 'Nobody yet',
             updated: null,
           },

@@ -14,11 +14,12 @@ MISSING_SCOPE = {
     "okta": "okta.users.read",
     "google": "https://www.googleapis.com/auth/admin.directory.user.readonly",
 }
-SYNC_FIELDS = ("unit", "manager_email", "title")
+SYNC_FIELDS = ("unit", "manager_email", "title", "name")
 
 UNIT_PART_MAX = 200
 UNIT_PATH_MAX_PARTS = 16
 TITLE_MAX = 200
+NAME_MAX = 200
 EMAIL_MAX = 320
 
 
@@ -47,6 +48,7 @@ class OrgProfile:
     unit_path: list[str] | None
     manager_email: str | None
     title: str | None
+    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,7 @@ def clean_profile(
     unit_path: list[str] | None,
     manager: str | None,
     title: str | None,
+    name: str | None = None,
 ) -> OrgProfile:
     parts: list[str] = []
     for part in unit_path or []:
@@ -91,4 +94,5 @@ def clean_profile(
         unit_path=parts or None,
         manager_email=manager_email or None,
         title=_text(title, TITLE_MAX),
+        name=_text(name, NAME_MAX),
     )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for, effective_unit, nameable_agent_ids, person_ref, visible_agent_ids
@@ -44,12 +45,15 @@ def _in_scope(row: dict[str, Any], scopes: list[list[str]]) -> bool:
     return any(_starts_with(row["_path"], scope) or tuple(scope) in row["_candidates"] for scope in scopes)
 
 
-def _ref(email: str | None, accounts: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+def _ref(
+    email: str | None, accounts: dict[str, dict[str, Any]], attributes: dict[str, dict[str, Any]]
+) -> dict[str, Any] | None:
     normalized = normalize_email(email)
     if not normalized:
         return None
     account = accounts.get(normalized)
-    return person_ref(normalized, account.get("id") if account else None, account.get("name") if account else None)
+    name = display_name(account.get("name") if account else None, (attributes.get(normalized) or {}).get("name"))
+    return person_ref(normalized, account.get("id") if account else None, name)
 
 
 def _matched(responsibilities: list[dict[str, Any]], wanted: list[str]) -> int | None:
@@ -140,12 +144,14 @@ def search(
         attrs = attributes.get(email)
         account = known.get(email)
         user_id = account.get("id") if account else None
-        name = account.get("name") if account else None
+        account_name = account.get("name") if account else None
+        name = display_name(account_name, (attrs or {}).get("name"))
         responsibilities = list((descriptions.get(user_id or "") or {}).get("responsibilities") or [])
         path, candidates = placed_unit(attrs, branches)
         haystack = " ".join(
             [
                 name or "",
+                (attrs or {}).get("name") or "",
                 email.split("@", 1)[0],
                 (attrs or {}).get("title") or "",
                 " / ".join(path or []),
@@ -164,7 +170,7 @@ def search(
                 "title": (attrs or {}).get("title"),
                 "unit": (attrs or {}).get("unit"),
                 "unit_path": (attrs or {}).get("unit_path"),
-                "manager": _ref((attrs or {}).get("manager_email"), known),
+                "manager": _ref((attrs or {}).get("manager_email"), known, attributes),
                 "accountable": None,
                 "under": None,
                 "responsibilities": responsibilities,

@@ -16,7 +16,7 @@ BASE = "/api/admin/directory"
 
 admin_directory_app = typer.Typer(help="Admin: import where people sit in the company and who they report to.")
 
-_ROW_FIELDS = ("email", "unit", "unit_path", "manager_email", "title")
+_ROW_FIELDS = ("email", "name", "unit", "unit_path", "manager_email", "title")
 _PATH_SEPARATOR = "/"
 
 
@@ -90,7 +90,7 @@ def import_rows(
     """Replace what one source knows about people with the rows in FILE.
 
     FILE is JSON (a list of rows, or an object with `source`, `generated_at` and `rows`) or CSV with a header.
-    Each row needs an `email`; `unit`, `unit_path` (units from the top down, `/`-separated in CSV),
+    Each row needs an `email`; `name`, `unit`, `unit_path` (units from the top down, `/`-separated in CSV),
     `manager_email` and `title` are optional. Rows without an email are skipped. Every other row is stored,
     and the ones whose person has no account yet are listed so you know what is visible today.
     """
@@ -162,7 +162,7 @@ def corrections(
     offset: int = typer.Option(0, "--offset", min=0, help="Reports to skip (the next page)"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """List the reports people made about a wrong manager, unit or title."""
+    """List the reports people made about a wrong manager, unit, title or name."""
     resp = api_get(
         f"{BASE}/corrections",
         params={"state": "all" if show_all else "open", "limit": limit, "offset": offset},

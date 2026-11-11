@@ -1,5 +1,6 @@
 export interface ImportRow {
   email: string
+  name?: string | null
   unit?: string | null
   unit_path?: string[] | null
   manager_email?: string | null
@@ -13,7 +14,7 @@ export interface ImportBody {
 
 export class ImportFileError extends Error {}
 
-const COLUMNS = ['email', 'unit', 'unit_path', 'manager_email', 'title'] as const
+const COLUMNS = ['email', 'name', 'unit', 'unit_path', 'manager_email', 'title'] as const
 
 export function csvRecords(text: string): string[][] {
   const records: string[][] = []
@@ -72,6 +73,7 @@ function row(raw: Record<string, unknown>): ImportRow | null {
   if (!email) return null
   return {
     email,
+    name: clean(raw.name),
     unit: clean(raw.unit),
     unit_path: path(raw.unit_path),
     manager_email: clean(raw.manager_email),

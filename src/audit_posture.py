@@ -1822,6 +1822,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/directory/unit": "directory.unit_read",
     "GET /api/directory/people": "directory.people_read",
     "GET /api/directory/units": "directory.units_read",
+    "GET /api/directory/reporting-lines": "directory.reporting_lines_read",
     "GET /api/directory/me/job-description": "directory.job_description_read",
     "GET /api/admin/directory/corrections": "directory.corrections_read",
     "GET /api/admin/directory/orphans": "directory.orphans_read",

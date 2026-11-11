@@ -19,10 +19,10 @@ router = APIRouter(prefix="/api/directory", tags=["directory"])
 
 
 class CorrectionIn(BaseModel):
-    """What the directory has wrong about one person. `field` is `manager` (propose their manager's email), `unit` (the unit, or its path from the top with ` / ` between the levels), `title`, or `other` (say what in `proposed`)."""
+    """What the directory has wrong about one person. `field` is `manager` (propose their manager's email), `unit` (the unit, or its path from the top with ` / ` between the levels), `title`, `name` (the name the directory shows for someone without an account name), or `other` (say what in `proposed`)."""
 
     about_email: str = Field(min_length=1, max_length=320)
-    field: Literal["manager", "unit", "title", "other"]
+    field: Literal["manager", "unit", "title", "name", "other"]
     proposed: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
 
@@ -49,7 +49,7 @@ def report_directory_correction(
     user: dict = Depends(require_person_credential),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Report that the directory has someone's manager, unit or title wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
+    """Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
     email = normalize_email(body.about_email)
     if not email or not corrections.known_person(email):
         raise HTTPException(status_code=404, detail={"error": "directory_person_not_found"})
@@ -78,4 +78,4 @@ def report_directory_correction(
         resource=f"directory_correction:{row['id']}",
         params={"field": body.field},
     )
-    return corrections.correction_out(row, directory_repo().get(email))
+    return corrections.with_names([corrections.correction_out(row, directory_repo().get(email))])[0]

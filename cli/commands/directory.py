@@ -174,6 +174,73 @@ def units(
     _tree(body.get("units") or [], 0)
 
 
+def _line_node(node: dict, focus_id: str | None) -> str:
+    parts = [str(node.get("name") or node.get("id"))]
+    if node.get("kind") == "agent":
+        parts[0] = f"agent {parts[0]}"
+        leads = (node.get("agent") or {}).get("leads_unit")
+        if leads:
+            parts.append(f"leads {leads['name']}")
+    if node.get("title"):
+        parts.append(node["title"])
+    if node.get("email") and node.get("name") != node.get("email"):
+        parts.append(node["email"])
+    below = node.get("descendants_count") or 0
+    if below:
+        direct = node.get("children_count") or 0
+        hidden = "" if node.get("children_included") else ", not shown"
+        parts.append(f"{direct:,} direct, {below:,} below{hidden}")
+    reason = {
+        "manager_not_listed": "manager not listed",
+        "manager_cycle": "manager loop",
+        "accountable_not_listed": "accountable person not listed",
+    }.get(node.get("root_reason") or "")
+    if reason:
+        parts.append(reason)
+    marker = "> " if node.get("id") == focus_id else ""
+    return marker + " · ".join(parts)
+
+
+@directory_app.command("reporting-lines")
+def reporting_lines(
+    focus: str | None = typer.Option(None, "--focus", help="Open the chain down to this person (email) or agent"),
+    root: str | None = typer.Option(None, "--root", help="Start from this person or agent instead of the top"),
+    depth: int = typer.Option(1, "--depth", min=0, max=64, help="Levels below the start to show"),
+    agents: bool = typer.Option(False, "--agents", help="Also place the agents you may run or own"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show who reports to whom, from the top of the company or one person.
+
+    Reporting lines live only on the server, built from the directory an admin imported, so there is no
+    local copy to choose; the output ends with `source: server`. A branch whose people are not shown says
+    how many sit below it; open it with --root and its email.
+    """
+    params: dict = {"depth": depth}
+    if focus:
+        params["focus"] = focus
+    if root:
+        params["root"] = root
+    if agents:
+        params["include_agents"] = "true"
+    resp = api_get("/api/directory/reporting-lines", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    nodes = body.get("nodes") or []
+    if not nodes:
+        typer.echo("Nobody is in the directory yet; an admin imports one with agnes admin directory import.")
+    else:
+        top = min(node.get("level", 0) for node in nodes)
+        for node in nodes:
+            typer.echo("  " * (node.get("level", 0) - top) + _line_node(node, body.get("focus_id")))
+        shown = len(nodes)
+        typer.echo(f"({shown:,} of {body.get('total', shown):,} shown)")
+    typer.echo("source: server")
+
+
 job_description_app = typer.Typer(help="Your Job Description and Responsibilities.")
 directory_app.add_typer(job_description_app, name="job-description")
 
@@ -238,14 +305,14 @@ def job_description_set(
 @directory_app.command("correction")
 def correction(
     email: str = typer.Argument(..., help="Whose place the directory has wrong"),
-    field: str = typer.Option(..., "--field", help="manager, unit, title or other"),
+    field: str = typer.Option(..., "--field", help="manager, unit, title, name or other"),
     proposed: str = typer.Option(
-        ..., "--proposed", help="What it should be: an email, a unit path with ' / ' between levels, or a title"
+        ..., "--proposed", help="What it should be: an email, a unit path with ' / ' between levels, a title or a name"
     ),
     note: str | None = typer.Option(None, "--note", help="Context for the admin who decides"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Report a wrong manager, unit or title; an admin applies or declines it."""
+    """Report a wrong manager, unit, title or name; an admin applies or declines it."""
     payload: dict = {"about_email": email, "field": field, "proposed": proposed}
     if note:
         payload["note"] = note

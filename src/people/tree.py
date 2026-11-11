@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from src.directory.names import shown_name
+from src.people.hidden import hidden_people
+from src.people.place import accountability_for
+from src.people.search import _is_active, _visible_agents, accounts_by_email, agent_status
+from src.people.text import fold
+from src.repositories import directory_repo, users_repo
+from src.service_accounts import is_person
+from src.user_identity import normalize_email
+
+PERSON = "person:"
+AGENT = "agent:"
+DEPTH_MAX = 64
+_KIND_ORDER = {"person": 0, "agent": 1}
+
+
+class TreeNodeNotFound(LookupError):
+    def __init__(self, param: str, value: str) -> None:
+        super().__init__(value)
+        self.param = param
+        self.value = value
+
+
+class FocusOutsideRoot(ValueError):
+    pass
+
+
+@dataclass
+class _Graph:
+    nodes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    parent: dict[str, str | None] = field(default_factory=dict)
+    children: dict[str, list[str]] = field(default_factory=dict)
+    roots: list[str] = field(default_factory=list)
+    descendants: dict[str, int] = field(default_factory=dict)
+    level: dict[str, int] = field(default_factory=dict)
+    owners: dict[str, str] = field(default_factory=dict)
+
+
+def node_id(value: str | None) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    if text.startswith(PERSON):
+        email = normalize_email(text[len(PERSON) :])
+        return PERSON + email if email else None
+    if text.startswith(AGENT):
+        agent = text[len(AGENT) :].strip()
+        return AGENT + agent if agent else None
+    if "@" in text:
+        return PERSON + normalize_email(text)
+    return AGENT + text
+
+
+def _person_nodes(graph: _Graph, wanted_parent: dict[str, list[str]], reason: dict[str, str]) -> None:
+    edges = {email: (manager, name) for email, manager, name in directory_repo().reporting_edges()}
+    people = [u for u in users_repo().list_all() if is_person(u)]
+    accounts = accounts_by_email([u for u in people if _is_active(u)])
+    known = {**accounts_by_email(people), **accounts}
+    hidden = hidden_people()
+    for email in edges.keys() | accounts.keys():
+        if email in hidden:
+            continue
+        manager, directory_name = edges.get(email, (None, None))
+        account = known.get(email)
+        nid = PERSON + email
+        graph.nodes[nid] = {
+            "id": nid,
+            "kind": "person",
+            "name": shown_name(email, account.get("name") if account else None, directory_name),
+            "email": email,
+            "user_id": account.get("id") if account else None,
+            "title": None,
+            "unit": None,
+            "unit_path": None,
+            "agent": None,
+        }
+        manager = normalize_email(manager) if manager else ""
+        if manager and manager != email:
+            wanted_parent[nid] = [PERSON + manager]
+        else:
+            wanted_parent[nid] = []
+            reason[nid] = "no_manager"
+
+
+def _agent_nodes(
+    graph: _Graph,
+    wanted_parent: dict[str, list[str]],
+    caller_id: str,
+    admin: bool,
+) -> None:
+    hidden_ids = set(hidden_people().values())
+    agents = [
+        a
+        for a in _visible_agents(caller_id)
+        if a.get("owner_user_id") == caller_id or a.get("owner_user_id") not in hidden_ids
+    ]
+    places = accountability_for(agents, caller_id, admin=admin)
+    for a in agents:
+        place = places.get(a["id"]) or {}
+        owner = place.get("owner") or {}
+        nid = AGENT + a["id"]
+        leads = place.get("leads_unit")
+        graph.nodes[nid] = {
+            "id": nid,
+            "kind": "agent",
+            "name": a.get("name") or "",
+            "email": None,
+            "user_id": None,
+            "title": a.get("role"),
+            "unit": (place.get("unit_path") or [None])[-1],
+            "unit_path": place.get("unit_path"),
+            "agent": {
+                "status": agent_status(a),
+                "needs": None,
+                "accountable": owner or None,
+                "leads_unit": dict(leads) if leads else None,
+            },
+        }
+        if a.get("owner_user_id"):
+            graph.owners[nid] = str(a["owner_user_id"])
+        under = (place.get("parent") or {}).get("id")
+        owner_email = normalize_email(owner.get("email"))
+        wanted_parent[nid] = [*([AGENT + under] if under else []), *([PERSON + owner_email] if owner_email else [])]
+
+
+def _cycle_members(parent: dict[str, str | None]) -> set[str]:
+    state: dict[str, int] = {}
+    on_cycle: set[str] = set()
+    for start in parent:
+        if start in state:
+            continue
+        path: list[str] = []
+        index: dict[str, int] = {}
+        current: str | None = start
+        while current is not None and current not in state:
+            state[current] = 1
+            index[current] = len(path)
+            path.append(current)
+            current = parent.get(current)
+        if current is not None and state.get(current) == 1 and current in index:
+            on_cycle.update(path[index[current] :])
+        for member in path:
+            state[member] = 2
+    return on_cycle
+
+
+def _build(user: dict[str, Any], *, include_agents: bool, agents_visible: bool, admin: bool) -> _Graph:
+    caller_id = str(user.get("id") or "")
+    graph = _Graph()
+    wanted: dict[str, list[str]] = {}
+    reason: dict[str, str] = {}
+    _person_nodes(graph, wanted, reason)
+    if include_agents and agents_visible:
+        _agent_nodes(graph, wanted, caller_id, admin)
+    for nid, candidates in wanted.items():
+        target = next((c for c in candidates if c in graph.nodes), None)
+        if target is None and nid not in reason:
+            reason[nid] = "manager_not_listed" if nid.startswith(PERSON) else "accountable_not_listed"
+        graph.parent[nid] = target
+    for nid in _cycle_members(graph.parent):
+        graph.parent[nid] = None
+        reason[nid] = "manager_cycle"
+    for nid in graph.nodes:
+        graph.children[nid] = []
+    for nid, target in graph.parent.items():
+        if target is None:
+            graph.roots.append(nid)
+        else:
+            graph.children[target].append(nid)
+
+    for nid in graph.nodes:
+        graph.nodes[nid]["root_reason"] = reason.get(nid) if graph.parent[nid] is None else None
+    walk: list[str] = []
+    stack = [(nid, 0) for nid in reversed(graph.roots)]
+    while stack:
+        nid, depth = stack.pop()
+        graph.level[nid] = depth
+        walk.append(nid)
+        stack.extend((child, depth + 1) for child in reversed(graph.children[nid]))
+    for nid in reversed(walk):
+        graph.descendants[nid] = sum(1 + graph.descendants[c] for c in graph.children[nid])
+    return graph
+
+
+def _sorted(graph: _Graph, ids: list[str]) -> list[str]:
+    def order(nid: str) -> tuple[int, str, str]:
+        node = graph.nodes[nid]
+        return (_KIND_ORDER[node["kind"]], fold(node["name"]), nid)
+
+    return sorted(ids, key=order)
+
+
+def _with_attributes(nodes: list[dict[str, Any]]) -> None:
+    emails = [n["email"] for n in nodes if n["kind"] == "person"]
+    found = directory_repo().attributes_by_email(emails) if emails else {}
+    for node in nodes:
+        attrs = found.get(node["email"]) if node["kind"] == "person" else None
+        if attrs:
+            node["title"] = attrs.get("title")
+            node["unit"] = attrs.get("unit")
+            node["unit_path"] = attrs.get("unit_path")
+
+
+def _needs(graph: _Graph, ids: list[str], caller_id: str) -> None:
+    from app.services.agent_activity import run_states_for_owner
+
+    owners = sorted({graph.owners[i] for i in ids if i in graph.owners})
+    attention = {owner: run_states_for_owner(owner).attention for owner in owners}
+    for nid in ids:
+        owner = graph.owners.get(nid)
+        if owner and nid[len(AGENT) :] in attention.get(owner, {}):
+            graph.nodes[nid]["agent"]["needs"] = "you" if owner == caller_id else "owner"
+
+
+def _chain(graph: _Graph, nid: str) -> list[str]:
+    chain = [nid]
+    current = graph.parent.get(nid)
+    while current is not None:
+        chain.append(current)
+        current = graph.parent.get(current)
+    return list(reversed(chain))
+
+
+def reporting_lines(
+    user: dict[str, Any],
+    *,
+    root: str | None,
+    depth: int,
+    focus: str | None,
+    include_agents: bool,
+    agents_visible: bool,
+    admin: bool,
+) -> dict[str, Any]:
+    graph = _build(user, include_agents=include_agents, agents_visible=agents_visible, admin=admin)
+    root_id = node_id(root)
+    focus_id = node_id(focus)
+    if root and (root_id is None or root_id not in graph.nodes):
+        raise TreeNodeNotFound("root", root)
+    if focus and (focus_id is None or focus_id not in graph.nodes):
+        raise TreeNodeNotFound("focus", focus)
+    included: set[str] = set()
+    starts = [root_id] if root_id else list(graph.roots)
+
+    def expand(nid: str, levels: int) -> None:
+        stack = [(nid, levels)]
+        while stack:
+            current, left = stack.pop()
+            included.add(current)
+            if left <= 0:
+                continue
+            for child in graph.children[current]:
+                included.add(child)
+                stack.append((child, left - 1))
+
+    for start in starts:
+        expand(start, depth)
+    if focus_id:
+        chain = _chain(graph, focus_id)
+        if root_id:
+            if root_id not in chain:
+                raise FocusOutsideRoot(focus_id)
+            chain = chain[chain.index(root_id) :]
+        included.update(chain)
+        above = graph.parent.get(focus_id)
+        if above is not None and focus_id != root_id:
+            included.update(graph.children[above])
+        expand(focus_id, 1)
+    top = _sorted(graph, [nid for nid in starts if nid in included])
+    ordered: list[str] = []
+    stack = list(reversed(top))
+    while stack:
+        nid = stack.pop()
+        ordered.append(nid)
+        stack.extend(reversed(_sorted(graph, [child for child in graph.children[nid] if child in included])))
+    _needs(graph, [nid for nid in ordered if nid.startswith(AGENT)], str(user.get("id") or ""))
+    nodes = []
+    for nid in ordered:
+        kids = graph.children[nid]
+        nodes.append(
+            {
+                **graph.nodes[nid],
+                "parent_id": graph.parent[nid],
+                "level": graph.level[nid],
+                "children_count": len(kids),
+                "descendants_count": graph.descendants[nid],
+                "children_included": all(child in included for child in kids),
+            }
+        )
+    _with_attributes(nodes)
+    return {
+        "nodes": nodes,
+        "root_ids": top,
+        "focus_id": focus_id,
+        "total": len(graph.nodes),
+        "directory_empty": not directory_repo().has_any_source(),
+    }

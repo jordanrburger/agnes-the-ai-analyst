@@ -9498,7 +9498,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "directory_sync", False),
             "hint": (
-                "Directory sync: each signed-in person's manager, title and unit are read from the identity "
+                "Directory sync: each signed-in person's name, manager, title and unit are read from the identity "
                 "provider the Group Source already uses and fill what an import leaves empty. Needs the directory "
                 "switch on. OFF reads nothing from any provider; rows already stored stay stored. Needs a "
                 "Postgres-backed instance."

@@ -79,7 +79,12 @@ def setup(tmp_path, monkeypatch, pg_engine, fake_cls):
     )
     fake.add_user("oid-analyst", "analyst@test.com")
     fake.users["oid-analyst"].update(
-        {"jobTitle": "Data Analyst", "department": "Sales", "manager": {"mail": "admin@test.com"}}
+        {
+            "displayName": "Ana Lytik",
+            "jobTitle": "Data Analyst",
+            "department": "Sales",
+            "manager": {"mail": "admin@test.com"},
+        }
     )
     yield client, admin_token, fake
     entra.set_client_factory(None)
@@ -141,6 +146,10 @@ def test_sync_fills_only_what_admin_and_import_leave_empty_and_keeps_a_gone_pers
         "sync:entra",
     )
     assert (entra["counts"]["people"], entra["counts"]["filled"], entra["counts"]["shadowed"]) == (1, 1, 1)
+    from src.repositories import directory_repo as repo
+
+    assert repo().get("analyst@test.com")["name"] == "Ana Lytik"
+    assert repo().get("analyst@test.com")["filled_from"]["name"] == "sync:entra"
 
     assert _import(client, admin_token, [HR_ROW]).status_code == 200
     assert _card(client, admin_token)["title"] == "Data Analyst"

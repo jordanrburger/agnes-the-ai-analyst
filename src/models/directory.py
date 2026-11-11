@@ -37,6 +37,7 @@ class UserOrgAttributes(Base):
     unit_path: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     manager_email: Mapped[str | None] = mapped_column(String, nullable=True)
     title: Mapped[str | None] = mapped_column(String, nullable=True)
+    name: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     filled_from: Mapped[dict[str, str] | None] = mapped_column(JSONB, nullable=True)
 
@@ -56,5 +57,6 @@ class DirectorySyncRow(Base):
     unit_path: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     manager_email: Mapped[str | None] = mapped_column(String, nullable=True)
     title: Mapped[str | None] = mapped_column(String, nullable=True)
+    name: Mapped[str | None] = mapped_column(String, nullable=True)
     reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     stale_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
