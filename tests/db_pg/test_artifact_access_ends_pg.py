@@ -541,3 +541,23 @@ def test_a_database_verdict_of_ended_is_not_reopened_by_a_slower_app_clock(world
     assert not public_link_active({**public, "public_link_ended": True, "public_link_ends_at": soon})
     column = artifacts_repo().get(_make(world, visibility="instance", instance_audience="everyone")["id"])
     assert not everyone_column_active({**column, "everyone_ended": True, "everyone_ends_at": soon})
+
+
+def test_an_unknown_verdict_with_no_instant_asks_the_database(world):
+    from app.artifacts.access import everyone_column_active, public_link_active
+
+    public = _make(world, visibility="public")
+    column = _make(world, visibility="instance", instance_audience="everyone")
+    _end(public, "public_link")
+    _end(column, "everyone")
+    bare_public = {"id": public["id"], "visibility": "public", "public_link_ends_at": None}
+    bare_column = {
+        "id": column["id"],
+        "visibility": "instance",
+        "instance_audience": "everyone",
+        "everyone_ends_at": None,
+    }
+    for flag in ({}, {"public_link_ended": None}):
+        assert not public_link_active({**bare_public, **flag})
+    for flag in ({}, {"everyone_ended": None}):
+        assert not everyone_column_active({**bare_column, **flag})
