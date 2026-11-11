@@ -558,7 +558,8 @@ disable it, or turn the switch off. The limits are in the same place:
 (10), **Rows per MCP tool fetch** (10,000), **Largest MCP tool fetch**
 (5 MiB), **Largest MCP tool fetches per refresh** (20 MiB) and **MCP tool
 calls per report per day** (20,000, every page counted, for all readers
-together). Each call also counts against the tool's own rate limits.
+together). Each call also counts against the reader's own tool-call
+limits and the connected service's rate limits.
 
 On a Postgres-backed instance a query over a built-in table such as
 `agnes_audit` runs on its own copy of the rows it may read, so a few parallel
