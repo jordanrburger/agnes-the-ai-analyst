@@ -7,6 +7,7 @@ from sqlalchemy.engine import Connection
 
 USER_COLUMN_PATTERN = re.compile(
     r"user_id|.+_user_id|owner_id|.+_by|.+_by_user|actor.*|principal_.+|.*email.*|.+_emails"
+    r"|.+_by_id|owner|.+_owner|author_id|subject|user_(low|high)|.+_user_ids|recipients"
 )
 
 _FK_COLUMNS = sa.text(
