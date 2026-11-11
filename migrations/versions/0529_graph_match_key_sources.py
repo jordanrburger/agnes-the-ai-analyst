@@ -1,7 +1,7 @@
 """graph_match_key_sources: a resolution key lasts only while a document naming it exists; merge scope; keep-apart by cluster side
 
-Revision ID: 0528_graph_match_key_sources
-Revises: 0527_graph_match_keys
+Revision ID: 0529_graph_match_key_sources
+Revises: 0528_graph_match_keys
 Create Date: 2026-11-11
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY
 
-revision: str = "0528_graph_match_key_sources"
-down_revision: str | Sequence[str] | None = "0527_graph_match_keys"
+revision: str = "0529_graph_match_key_sources"
+down_revision: str | Sequence[str] | None = "0528_graph_match_keys"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
