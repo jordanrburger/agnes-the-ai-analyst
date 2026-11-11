@@ -9,7 +9,9 @@ from cli.client import api_get, api_post
 BASE = "/api/admin/directory/sync"
 PROVIDERS = ("entra", "okta", "google")
 
-admin_directory_sync_app = typer.Typer(help="Admin: read people's name, manager, title and unit from the identity provider.")
+admin_directory_sync_app = typer.Typer(
+    help="Admin: read people's name, manager, title and unit from the identity provider."
+)
 
 
 def _fail(resp) -> None:
