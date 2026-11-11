@@ -268,15 +268,22 @@ What to know before you run them:
     (`phone_numbers_kept`), its phone PIN (locked) and pending phone
     enrolments stay on the deactivated account, so a call from its number is
     not recognised as the original.
-  - Its group memberships and the access granted to it directly (shares of
-    artifacts and data apps, chat channel memberships and invitations,
-    workflow deputy roles, spending mandates, wallet allowances, metric
-    ownership) stay on the deactivated account, so the original gains no
-    rights from it, Admin included. So do its own connections to outside
-    systems (data-source sign-ins and MCP source tokens and secrets); the
-    person connects them again on the original. The report and the dry run
-    list all of these by name (`access_kept`); give the original any of them
-    deliberately.
+  - Its rights stay on the deactivated account, so the original gains none
+    of them, Admin included: its group memberships; shares of artifacts and
+    data apps; chat channel memberships and invitations; its participation
+    in other people's conversations; workflow approvals and tasks assigned
+    to it; workflow deputy roles; the issues it takes part in; spending
+    mandates it may spend under or funds; wallet allowances; metric
+    ownership; and the places that name its address (other owners' agent
+    exchange allow-lists, workflow person bindings, source connections it
+    owns by address), which keep its placeholder address instead of the
+    original's. Its own connections to outside systems (data-source sign-ins
+    and MCP source tokens and secrets) stay too; the person connects them
+    again on the original. The report and the dry run list all of these by
+    type and id (`access_kept`); give the original any of them deliberately.
+    Where Admin or another group is synced from your identity provider, the
+    original's next sign-in can add synced memberships back: a merge does not
+    change group membership at the identity provider.
   - Its agents move to the original but are paused (`agents_paused`); an
     admin or the person resumes them. Its default agent cannot be paused, so
     its schedules and inbound triggers are switched off
@@ -295,11 +302,11 @@ What to know before you run them:
   phone number. Removing the deactivated account
   (`agnes admin remove-user <id>`) removes its numbers and also the record
   of the merge, but it is refused while that account still belongs to a
-  group synced from Google Workspace (a merge leaves such a membership there
-  when the original belongs to the same group, and an admin cannot remove a
-  synced membership) or still owns artifacts or design systems (transfer or
-  delete them first).
-  While removal is refused, that number cannot be enrolled on the original.
+  group synced from Google Workspace (a deactivated duplicate keeps all its
+  group memberships, so this is common, and an admin cannot remove a synced
+  membership) or still owns artifacts or design systems (transfer or delete
+  them first). While removal is refused, that number cannot be enrolled on
+  the original.
 - **Groups the duplicate brings.** For a duplicate that is still active,
   its group memberships move to the original. The dry run and the report
   list the groups the original gains (`groups_brought`) and mark the
@@ -344,7 +351,9 @@ What to know before you run them:
   with `sso_identity_conflict` at their first sign-in. If that happens,
   correct the address at the identity provider and rename the account back
   (`agnes admin change-email`); do not unlink its identity, or the owner's
-  next sign-in would attach to that account by email.
+  next sign-in would attach to that account by email. Renaming back moves
+  everything stored under the contested address to the old one, including
+  anything created under it in the meantime.
 
 ## 6. Add metrics and definitions
 

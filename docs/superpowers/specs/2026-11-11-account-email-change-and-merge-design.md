@@ -478,7 +478,8 @@ Where the build deviated from this design:
   and the real owner of that address is later refused with
   `sso_identity_conflict` at first sign-in; the admin corrects the address
   at the identity provider and renames the account back (unlinking would let
-  the owner's next sign-in attach to it by email).
+  the owner's next sign-in attach to it by email). Renaming back moves every
+  row keyed to the contested address, including any created meanwhile.
 - A merge revokes the merged account's web sessions inside its transaction,
   where it sets the session floor. Before it does, it revokes the merged
   account's live MCP OAuth access tokens issued before its previous floor (a
@@ -505,19 +506,27 @@ Where the build deviated from this design:
   switched off through their writers (`default_agent_disabled`); it moves
   only when the survivor has no default agent, otherwise (the usual case,
   the slugs collide) it stays on the deactivated account. Its group
-  memberships and direct access grants (`artifact_user_grants`,
+  memberships and direct rights (`artifact_user_grants`,
   `chat_channel_artifact_grants`, user-principal `data_app_collaborators`,
-  `chat_channel_members`, `chat_channel_invitations`, `workflow_deputies`,
-  user-principal `spending_mandate_spenders`, `wallet_allowances`,
-  `metric_owners`) and its own credentials to outside systems
+  `chat_channel_members`, `chat_channel_invitations`,
+  `chat_session_participants` (both columns), `workflow_approvals` and
+  `workflow_human_tasks` assignees, `workflow_deputies`,
+  `issue_participants`, user-principal `spending_mandate_spenders`,
+  `spending_mandates.funding_user_id`, `wallet_allowances`, `metric_owners`),
+  the rights named by its address (other owners' `agent_exchange_policies`
+  allow-lists, workflow person bindings and consents, source connection
+  owners: the address step stops at the tombstone instead of moving on to
+  the final address) and its own credentials to outside systems
   (`source_user_credentials`, `source_oauth_flows`, `mcp_user_oauth_tokens`,
-  `mcp_user_secrets`, `mcp_oauth_flows`) stay on the deactivated account too
+  `mcp_user_secrets`, `mcp_oauth_flows`) stay on the deactivated account
   (excluded from the move, listed in `kept_by_policy`) and are listed by type
-  and id, never by value, in `access_kept`,
+  and id, never by value, in `access_kept`, groups as `group <name> (<id>)`,
   so a deactivated duplicate's dormant rights, Admin included, do not pass
-  to the survivor. For an active duplicate they move as before, and
-  `groups_brought` lists the groups the survivor gains, marking Admin,
-  Super admin and groups that grant transcript or audit log access. Its
+  to the survivor. A group synced from the identity provider can still be
+  added back by the survivor's next sign-in. For an active duplicate they
+  move as before, and `groups_brought`, keyed by group id, lists the groups
+  the survivor gains with their name, marking Admin, Super admin and groups
+  that grant transcript or audit log access. Its
   workflows move paused with reason `ownership_transfer`, as a hand-over
   pauses them (`workflows_paused`). Hosted data-app jobs have no pause, so
   they are not paused. Its phone numbers can be enrolled on the survivor
