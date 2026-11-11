@@ -234,12 +234,8 @@ async function withPlaces(api: ApiClient, ops: MembershipOp[]): Promise<Membersh
   const places = new Map<string, { position?: number | null; group_label?: string | null }>()
   await Promise.all(
     spaces.map(async (space) => {
-      try {
-        for (const row of (await details.spaceMembers(space)).data)
-          places.set(`${space}/${row.id}`, { position: row.position, group_label: row.group_label })
-      } catch {
-        return
-      }
+      for (const row of (await details.spaceMembers(space)).data)
+        places.set(`${space}/${row.id}`, { position: row.position, group_label: row.group_label })
     }),
   )
   return ops.map((each) =>
@@ -346,17 +342,28 @@ export function AddToSpaceDialog({
         names.set(id, option.name)
       } catch {
         setBusy(false)
-        setError(`Couldn’t make the space “${option.name}”. Try again.`)
+        setError(
+          created.current.has(option.space.id)
+            ? `“${option.name}” was made but isn’t set up as a space yet. Try again to finish; if you cancel, it stays in Artifacts as an ordinary artifact.`
+            : `Couldn’t make the space “${option.name}”. Try again.`,
+        )
         return
       }
     }
-    const result = await applyOps(
-      api,
-      await withPlaces(
+    let placed: MembershipOp[]
+    try {
+      placed = await withPlaces(
         api,
         ops.map((each) => ({ ...each, space: real.get(each.space) ?? each.space })),
-      ),
-    )
+      )
+    } catch {
+      setBusy(false)
+      setError(
+        'Couldn’t check where the artifacts sit in their spaces, so nothing changed. Try again.',
+      )
+      return
+    }
+    const result = await applyOps(api, placed)
     const saved = [...applied, ...result.done]
     if (result.failed) {
       if (real.size > 0) {

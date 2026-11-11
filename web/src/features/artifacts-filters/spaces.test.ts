@@ -18,7 +18,7 @@ import { PAGE, SPACE, APP, kindOf } from './appRows'
 import { spaceLabel } from './ArtifactsFiltersPage'
 import { spaceFacts } from './columns'
 import { rowFacets } from './rowFacets'
-import { listQuery, spaceFacetQuery, validateSearch } from './state'
+import { listQuery, REPORT, spaceFacetQuery, validateSearch } from './state'
 import type { ArtifactRowData } from './types'
 
 const row = (over: Partial<ArtifactRowData> = {}) =>
@@ -77,6 +77,8 @@ describe('spaces in the Artifacts list', () => {
   it('asks the server for spaces only when Kind is just Space', () => {
     expect(listQuery({ kind: 'Space' }).is_space).toBe(true)
     expect(listQuery({ kind: 'Space,Artifact' }).is_space).toBeUndefined()
+    expect(listQuery({ kind: `${REPORT}` }).report).toBe(true)
+    expect(listQuery({ kind: `Space,${REPORT}` }).report).toBeUndefined()
     expect(listQuery({}).is_space).toBeUndefined()
   })
 
