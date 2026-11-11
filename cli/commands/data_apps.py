@@ -2574,7 +2574,7 @@ def jobs_runs(
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    rows = body.get("data") or []
+    rows = (body.get("data") or [])[:limit]
     if not rows:
         typer.echo("No runs yet.")
         typer.echo(f"Try: agnes app jobs run {slug} {job}")
@@ -3055,7 +3055,7 @@ def alerts_log(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    rows = body.get("data") or []
+    rows = (body.get("data") or [])[:limit]
     if json:
         typer.echo(json_lib.dumps({**body, "data": rows}, indent=2, default=str))
         return
