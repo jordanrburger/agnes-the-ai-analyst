@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 MERGE_KILL_REASON = "account_merge"
 TOMBSTONE_DOMAIN = "merged.invalid"
 LINK_FIELDS = ("slack_user_id",)
+LINK_TIME_FALLBACK = {"user_external_identities": "linked_at", "group_sync_state": "linked_at"}
 _CHANNEL_PAIRS = "agent_channel_pairs"
 
 
@@ -107,6 +108,13 @@ def _key_columns(conn: Connection, table: str) -> list[str]:
     return sorted(name for name in names if name != "user_id")
 
 
+def _recency(conn: Connection, table: str, column: str) -> str:
+    fallback = LINK_TIME_FALLBACK.get(table)
+    if fallback is None:
+        return _quote(conn, column)
+    return f"coalesce({_quote(conn, column)}, {_quote(conn, fallback)})"
+
+
 def _newer(candidate: Any, current: Any) -> bool:
     return candidate is not None and (current is None or candidate > current)
 
@@ -137,13 +145,18 @@ def _swap_identities(conn: Connection, survivor_id: str, merged_id: str) -> dict
     for name, recency in IDENTITY_TABLES.items():
         table = _quote(conn, name)
         keys = _key_columns(conn, name)
-        rows = conn.execute(sa.text(f"SELECT * FROM {table} WHERE user_id = :merged"), ids).mappings().all()
+        used = _recency(conn, name, recency)
+        rows = (
+            conn.execute(sa.text(f"SELECT *, {used} AS merge_recency FROM {table} WHERE user_id = :merged"), ids)
+            .mappings()
+            .all()
+        )
         for row in rows:
             match = "".join(f" AND {_quote(conn, key)} = :k{i}" for i, key in enumerate(keys))
             params = {f"k{i}": row[key] for i, key in enumerate(keys)}
             label = ":".join([name, *(str(row[key]) for key in keys)])
             mine = conn.execute(
-                sa.text(f"SELECT {_quote(conn, recency)} FROM {table} WHERE user_id = :survivor{match}"),
+                sa.text(f"SELECT {used} FROM {table} WHERE user_id = :survivor{match}"),
                 {**params, **ids},
             ).first()
             if mine is None:
@@ -152,7 +165,7 @@ def _swap_identities(conn: Connection, survivor_id: str, merged_id: str) -> dict
                     {**params, **ids},
                 )
                 outcomes[label] = "moved"
-            elif _newer(row[recency], mine[0]):
+            elif _newer(row["merge_recency"], mine[0]):
                 _swap_rows(conn, table, match, params, ids)
                 outcomes[label] = "swapped"
             else:
@@ -178,16 +191,20 @@ def _move_link_fields(conn: Connection, survivor: dict, merged: dict) -> dict[st
     return outcomes
 
 
-def _self_check(conn: Connection, checks: list[tuple[list[Ref], str, dict[str, ColumnResult]]]) -> None:
-    for refs, value, results in checks:
+def _self_check(conn: Connection, checks: list[tuple[str, list[Ref], str, dict[str, ColumnResult]]]) -> None:
+    for target, refs, value, results in checks:
         for column, count in remaining(conn, refs, value).items():
             expected = results[column].kept_conflict if column in results else 0
             if count != expected:
                 raise AccountChangeRefused(
                     "self_check_failed",
-                    f"{column}: {count} row(s) still point at the merged account where {expected} were kept",
+                    f"{column}: {count} row(s) still point at the {target} where {expected} were kept",
                     500,
                 )
+
+
+def _with_rows(results: dict[str, ColumnResult], prefix: str = "") -> dict[str, ColumnResult]:
+    return {f"{prefix}{column}": result for column, result in results.items() if result.before or result.kept_conflict}
 
 
 def _kept_by_policy() -> dict[str, str]:
@@ -244,11 +261,14 @@ def _merge_rows(
         sa.text("UPDATE users SET email = :email, updated_at = :now WHERE id = :id"),
         {"email": final, "now": now, "id": survivor_id},
     )
-    checks = [(refs, merged_id, moved), (email_refs, tombstone, joined)]
+    checks = [
+        ("merged account id", refs, merged_id, moved),
+        ("tombstone address", email_refs, tombstone, joined),
+    ]
     if final != merged_email:
-        checks.append((email_refs, merged_email, freed))
+        checks.append(("merged account's former address", email_refs, merged_email, freed))
     if final != survivor_email:
-        checks.append((email_refs, survivor_email, renamed))
+        checks.append(("survivor's former address", email_refs, survivor_email, renamed))
     _self_check(conn, checks)
     report = MergeReport(
         survivor_id=survivor_id,
@@ -257,7 +277,11 @@ def _merge_rows(
         merged_email=merged_email,
         final_email=final,
         kept_email=keep_email,
-        moved={column: result for column, result in moved.items() if result.before or result.kept_conflict},
+        moved={
+            **_with_rows(moved),
+            **_with_rows(freed, "email:freed:"),
+            **_with_rows(renamed, "email:renamed:"),
+        },
         kept_by_policy=_kept_by_policy(),
         identity_swaps=swaps,
         user_fields=fields,

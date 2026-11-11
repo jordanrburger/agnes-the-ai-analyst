@@ -135,21 +135,44 @@ def test_merge_moves_everything_and_deactivates_duplicate(env):
     assert (env.data_dir / "user_sessions" / "analyst1" / "s1.jsonl").exists()
 
 
+def _files(root) -> dict[str, str]:
+    return {str(path.relative_to(root)): path.read_text() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
 def test_merge_keep_merged_email_survivor_rows_win(env):
+    from src.accounts.files import merge_user_paths
+
+    users = env.data_dir / "users"
     with env.engine.begin() as conn:
         for email, marker in ((ORIGINAL, "survivor"), (DUPLICATE, "duplicate")):
             conn.execute(
                 sa.text("INSERT INTO user_workdirs (user_email, marketplace_sha) VALUES (:e, :m)"),
                 {"e": email, "m": marker},
             )
+            (users / email).mkdir(parents=True)
+            (users / email / "shared.txt").write_text(marker)
+            (users / email / f"{marker}-only.txt").write_text(marker)
 
     report = _merge()
 
     assert report.moved["user_workdirs.user_email"].kept_conflict == 1
+    assert report.moved["email:renamed:user_workdirs.user_email"].moved == 1
     assert _account("analyst1") == (DUPLICATE, True)
     with env.engine.connect() as conn:
         rows = dict(conn.execute(sa.text("SELECT user_email, marketplace_sha FROM user_workdirs")).all())
     assert rows == {DUPLICATE: "survivor", TOMBSTONE: "duplicate"}
+    merged_files = {
+        f"{DUPLICATE}/shared.txt": "survivor",
+        f"{DUPLICATE}/survivor-only.txt": "survivor",
+        f"{DUPLICATE}/duplicate-only.txt": "duplicate",
+        f"{DUPLICATE}/merged-dup1/shared.txt": "duplicate",
+    }
+    assert _files(users) == merged_files
+
+    again = merge_user_paths("dup1", "analyst1", DUPLICATE, DUPLICATE, ORIGINAL)
+
+    assert set(again.values()) <= {"absent", "unchanged"}
+    assert _files(users) == merged_files
 
 
 def test_merge_swaps_to_most_recent_linked_identity(env):
