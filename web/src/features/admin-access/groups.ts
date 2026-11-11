@@ -44,6 +44,10 @@ export function ownedLabel(group: OverviewGroup): string | null {
   return group.owner_id ? `${OWNED_TERM} by ${group.owner || 'an admin'}` : null
 }
 
+export function listOriginLabel(group: OverviewGroup): string | null {
+  return syncLabel(group) ?? (group.owner_id ? OWNED_TERM : null) ?? (group.is_system ? 'System' : null)
+}
+
 export function originLabel(group: OverviewGroup): string | null {
   return syncLabel(group) ?? ownedLabel(group) ?? (group.is_system ? 'System' : null)
 }
