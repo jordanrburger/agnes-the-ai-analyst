@@ -3,7 +3,7 @@
   has the Everyone, My unit, Leads and Agents views with counts, Answers for and
   Agents columns and a preview when you rest on a face. Reporting lines is a
   tree of cards with People and People and agents views, Expand all, Collapse
-  all, a legend and a link to report a correction, started from a lead with
+  all and a link to report a correction, started from a lead with
   Show their reporting line on that lead's card; an agent-led unit sits under the agent that leads it. Units has
   Find a unit and a Not in the directory entry. A person's card always offers
   Ask ‹agent›, Report a correction and Also owns, and its facts say which source

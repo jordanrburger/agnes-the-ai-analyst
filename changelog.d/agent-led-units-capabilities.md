@@ -1,10 +1,12 @@
 ### Added
 - **Agent-led units.** An agent can lead a unit whose members are the agents
   under it, shown in Units, the unit tree and the agent's Place section with an
-  Agent-led mark, the lead agent and the person who answers for it, and counted
+  Agent-led mark, the lead agent when you may see it and the person who answers for it, and counted
   in its parent unit's agents, never its people. Set from chat or the Place
   section as the Settings Change `leads_unit`, with Undo; the lead is told when
-  an agent joins. Behind the `people` switch. Guide: [People](/documentation/people).
+  an agent joins. An agent leads a unit only when the directory places its
+  owner in one, and never under a unit of the same name; an admin may make any
+  agent lead one. Behind the `people` switch. Guide: [People](/documentation/people).
 - **Capabilities.** A person or an agent's owner declares what they can be asked
   for (`agnes capabilities`, `/api/directory/me/capabilities`, MCP
   `capabilities_list`, `capability_declare`); the people who received their work
