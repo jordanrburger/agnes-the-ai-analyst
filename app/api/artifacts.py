@@ -92,7 +92,6 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app import instance_config
-from app.instance_config import get_metric_governance_enabled
 from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
@@ -669,7 +668,7 @@ def list_artifacts(
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
-    governed = get_metric_governance_enabled()
+    governed = instance_config.get_metric_governance_enabled()
     from app.switches import switch_value
 
     opens_for_all = bool(switch_value("open_counts"))
@@ -783,7 +782,7 @@ def list_facets(
     )
     facets = svc.repo.list_view_facets(
         uid,
-        report=report and get_metric_governance_enabled(),
+        report=report and instance_config.get_metric_governance_enabled(),
         q=q,
         status=status,
         include_trashed=include_trashed,
