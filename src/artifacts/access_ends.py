@@ -44,11 +44,13 @@ def parse_access_end(value: Any) -> datetime:
         raise invalid_end("an access end must be an ISO 8601 instant with an offset")
     try:
         moment = datetime.fromisoformat(value.strip())
-    except ValueError as exc:
+        if moment.tzinfo is None or moment.utcoffset() is None:
+            raise invalid_end(
+                "an access end needs a date, a time and an offset; a date alone or a naive time is refused"
+            )
+        return moment.astimezone(UTC)
+    except (ValueError, OverflowError) as exc:
         raise invalid_end("an access end must be an ISO 8601 instant with an offset") from exc
-    if moment.tzinfo is None or moment.utcoffset() is None:
-        raise invalid_end("an access end needs a date, a time and an offset; a date alone or a naive time is refused")
-    return moment.astimezone(UTC)
 
 
 def end_in_past() -> ArtifactError:

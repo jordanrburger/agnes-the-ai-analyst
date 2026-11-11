@@ -726,6 +726,7 @@ def test_an_end_is_set_replaced_cleared_and_left_alone_when_omitted(world):
         ("2030-01-01", "invalid_access_end"),
         ("2030-01-01T10:00:00", "invalid_access_end"),
         ("next tuesday", "invalid_access_end"),
+        ("0001-01-01T00:00:00+01:00", "invalid_access_end"),
         ("past", "access_end_in_past"),
     ],
 )
@@ -1127,3 +1128,100 @@ def test_deleting_a_person_or_a_group_deletes_their_end_dates(world):
     user_groups_repo().delete(doomed)
     users_repo().delete("ghost1")
     assert _stored(artifact) == {}
+
+
+def test_a_role_raise_with_a_shortened_end_still_faces_the_audience_rule(world):
+    g1, g2 = world.groups["g1"], world.groups["g2"]
+    account = _account_covering(world, [g1, g2])
+    artifact = _make(world)
+    assert _put(world, artifact, group_ids=[g1], group_ends_at={g1: _future(1).isoformat()}).status_code == 200
+    live = world.client.put(
+        f"/api/artifacts/{artifact['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account},
+        headers=world.tokens[OWNER],
+    )
+    assert live.status_code == 200, live.text
+    _set_audience(world, account, [g2])
+
+    soon = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    raised = _put(world, artifact, levels={g1: "manage"}, group_ends_at={g1: soon})
+    assert raised.status_code == 409 and _error(raised) == "audience_exceeded", raised.text
+    assert _put(world, artifact, group_ends_at={g1: soon}).status_code == 200
+
+
+def test_the_carrier_group_id_counts_as_the_everyone_key_for_the_person_step_up(world):
+    from app.api.sharing import SetSharesRequest, _extends_everyone_end
+    from src.grant_scopes import carrier_group_id
+
+    artifact = _make(world)
+    shared = _put(world, artifact, group_ids=["everyone"], group_ends_at={"everyone": _future(3).isoformat()})
+    assert shared.status_code == 200
+    for key in ("everyone", carrier_group_id()):
+        assert _extends_everyone_end("artifact", artifact["id"], SetSharesRequest(group_ends_at={key: None}))
+    assert not _extends_everyone_end(
+        "artifact", artifact["id"], SetSharesRequest(group_ends_at={"everyone": _future(1).isoformat()})
+    )
+
+
+def test_a_widening_found_under_the_lock_is_refused_unless_the_person_step_up_cleared_it(world):
+    from src.artifacts.access_ends import PUBLIC_LINK
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import service
+
+    artifact = _make(world)
+    url = f"/api/artifacts/{artifact['id']}/visibility"
+    first = _future(2)
+    made = world.client.put(
+        url, json={"visibility": "public", "ends_at": first.isoformat()}, headers=world.tokens[OWNER]
+    )
+    assert made.status_code == 200
+    later = _future(8).isoformat()
+    actor = {"id": OWNER}
+    with pytest.raises(ArtifactError) as refused:
+        service().set_visibility(actor=actor, artifact_id=artifact["id"], visibility="public", ends_at=later)
+    assert refused.value.code == "person_approval_required"
+    assert _stored(artifact)[(PUBLIC_LINK, "")]["ends_at"] == first
+    service().set_visibility(
+        actor=actor, artifact_id=artifact["id"], visibility="public", ends_at=later, widening_cleared=True
+    )
+    assert _stored(artifact)[(PUBLIC_LINK, "")]["ends_at"] > first
+
+
+def test_deleting_a_person_records_their_elapsed_end_once(world):
+    from src.repositories import users_repo
+
+    artifact = _make(world)
+    users_repo().create(id="ghost2", email="ghost2@test.com", name="Ghost")
+    entry = {"email": "ghost2@test.com", "level": "read", "ends_at": _future().isoformat()}
+    assert _put(world, artifact, users=[entry]).status_code == 200
+    _elapse(artifact, "user", "ghost2")
+    users_repo().delete("ghost2")
+    assert _stored(artifact) == {}
+    assert [e["target_id"] for e in _audits(artifact, "artifact.access.ended")] == ["ghost2"]
+
+
+def test_a_pure_narrowing_of_the_public_end_is_not_refused_by_the_audience_rule(world):
+    from src.artifacts.audience import everyone_group_id
+
+    account = _account_covering(world, [everyone_group_id()])
+    artifact = _make(world)
+    base = f"/api/artifacts/{artifact['id']}"
+    headers = world.tokens[OWNER]
+    live = world.client.put(
+        f"{base}/data-settings", json={"data_mode": "shared", "data_identity_user_id": account}, headers=headers
+    )
+    assert live.status_code == 200, live.text
+    made = world.client.put(
+        f"{base}/visibility", json={"visibility": "public", "ends_at": _future(9).isoformat()}, headers=headers
+    )
+    assert made.status_code == 200, made.text
+    _set_audience(world, account, [world.groups["g2"]])
+
+    nearer = world.client.put(
+        f"{base}/visibility", json={"visibility": "public", "ends_at": _future(2).isoformat()}, headers=headers
+    )
+    assert nearer.status_code == 200, nearer.text
+    wider = world.client.put(
+        f"{base}/visibility", json={"visibility": "public", "ends_at": _future(20).isoformat()}, headers=headers
+    )
+    assert wider.status_code == 409 and _error(wider) == "audience_exceeded", wider.text

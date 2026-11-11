@@ -1231,17 +1231,20 @@ def _validate_and_write_artifact_shares(
     # Read under the reach lock, so the before/after comparison below sees
     # only this request's write: whether the PUT changed a group's level.
     levels_before = _artifact_levels(resource_id) if artifact_levels is not None else None
-    from src.repositories import artifact_access_ends_repo
+    from app.artifacts.access import access_end_rows
 
-    manages_ends = bool(end_instructions) or artifact_access_ends_repo().has_any(resource_id)
+    manages_ends = bool(end_instructions) or bool(access_end_rows(resource_id))
     read_after: set[str] = set()
     levels_after: dict[str, str] = {}
     users_after: set[str] = set()
     end_outcome = EndsOutcome()
+    read_before: set[str] = set()
+    levels_before_ends: dict[str, str] = {}
     if manages_ends:
         read_after = set(current_share_group_ids("artifact", resource_id))
         levels_after = dict(_artifact_levels(resource_id))
         users_after = {g["user_id"] for g in repo.user_grants_for(resource_id)}
+        read_before, levels_before_ends = set(read_after), dict(levels_after)
     try:
         # One transaction: the group read grants, the group levels, the
         # direct grants and the share-generation bump commit or roll back
@@ -1284,6 +1287,8 @@ def _validate_and_write_artifact_shares(
                     read_after=read_after,
                     levels_after=levels_after,
                     users_after=users_after,
+                    read_before=read_before,
+                    levels_before=levels_before_ends,
                 )
             repo.bump_share_generation(conn, resource_id)
     except ValueError as e:
@@ -1314,6 +1319,8 @@ def _write_access_ends(
     read_after: set[str],
     levels_after: dict[str, str],
     users_after: set[str],
+    read_before: set[str],
+    levels_before: dict[str, str],
 ) -> EndsOutcome:
     """Write the access end dates of one sharing PUT, in its transaction.
 
@@ -1340,6 +1347,17 @@ def _write_access_ends(
         raise _end_http(exc) from exc
     widened_groups = {EVERYONE_TARGET_ID if kind == EVERYONE else tid for kind, tid in outcome.widened if kind != USER}
     widened_users = sorted(tid for kind, tid in outcome.widened if kind == USER)
+    rank = {"read": 1, "contribute": 2, "manage": 3}
+
+    def held(read: set[str], levels: dict[str, str], group_id: str) -> int:
+        return max(rank.get(levels.get(group_id, ""), 0), 1 if group_id in read else 0)
+
+    widened_groups |= {
+        g
+        for g in (read_after - {EVERYONE_TARGET_ID}) | set(levels_after)
+        if (GROUP, g) not in outcome.inactive
+        and held(read_after, levels_after, g) > held(read_before, levels_before, g)
+    }
     if not (widened_groups or widened_users):
         return outcome
     if widened_groups - (shareable if shareable is not None else shareable_group_ids(actor_id, is_admin=is_admin)):
@@ -1546,12 +1564,15 @@ def _widens_to_everyone(resource_type: str, resource_id: str, payload: SetShares
 def _extends_everyone_end(resource_type: str, resource_id: str, payload: SetSharesRequest) -> bool:
     if resource_type != "artifact" or not payload.group_ends_at:
         return False
-    key = next((k for k in payload.group_ends_at if (k or "").strip() == EVERYONE_TARGET_ID), None)
+    from src.grant_scopes import carrier_group_id
+
+    names = {EVERYONE_TARGET_ID, carrier_group_id()} - {None}
+    key = next((k for k in payload.group_ends_at if (k or "").strip() in names), None)
     if key is None:
         return False
-    from src.repositories import artifact_access_ends_repo
+    from app.artifacts.access import access_end_rows
 
-    stored = artifact_access_ends_repo().get(resource_id, EVERYONE)
+    stored = next((r for r in access_end_rows(resource_id) if r["target_kind"] == EVERYONE), None)
     if stored is None:
         return False
     wanted = _parse_end(payload.group_ends_at[key])

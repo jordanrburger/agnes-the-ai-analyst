@@ -913,14 +913,14 @@ def _guard_end_extension(
     end_key: str,
     ended_key: str,
     what: str,
-) -> None:
+) -> bool:
     from src.artifacts.access_ends import parse_access_end
 
     if not wants_end:
-        return
+        return False
     stored = current.get(end_key)
     if stored is None:
-        return
+        return False
     try:
         wanted = None if value is None else parse_access_end(value)
     except ArtifactError as exc:
@@ -928,6 +928,8 @@ def _guard_end_extension(
     stored_at = stored if isinstance(stored, datetime) else datetime.fromisoformat(str(stored))
     if wanted is None or bool(current.get(ended_key)) or wanted > stored_at:
         require_person_ok(request, user, what=what, resource=f"artifact:{current.get('id') or 'new'}")
+        return True
+    return False
 
 
 @router.post("", status_code=201, response_model=ArtifactCreated, response_model_exclude_unset=True)
@@ -1102,7 +1104,7 @@ def update_artifact_settings(
     user, pub, level = ctx
     _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
     fields = body.fields()
-    _guard_end_extension(
+    cleared = _guard_end_extension(
         request,
         user,
         "everyone_ends_at" in fields,
@@ -1115,7 +1117,12 @@ def update_artifact_settings(
     end_changes: list[dict] = []
     try:
         updated = svc.update_settings(
-            actor=_actor(user, level=level), artifact_id=pub["id"], end_changes=end_changes, **fields
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            end_changes=end_changes,
+            widening_cleared=cleared
+            or (body.instance_audience == "everyone" and pub.get("instance_audience") != "everyone"),
+            **fields,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1135,8 +1142,9 @@ def set_visibility(
     user, pub, level = ctx
     _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
     wants_end = "ends_at" in body.model_fields_set
+    cleared = body.visibility == "public" and pub.get("visibility") != "public"
     if body.visibility == "public" and pub.get("visibility") == "public":
-        _guard_end_extension(
+        cleared = _guard_end_extension(
             request, user, wants_end, body.ends_at, pub, "public_link_ends_at", "public_link_ended", MAKE_PUBLIC
         )
     end_changes: list[dict] = []
@@ -1148,6 +1156,7 @@ def set_visibility(
             password=body.password,
             ends_at=body.ends_at if wants_end else UNSET,
             end_changes=end_changes,
+            widening_cleared=cleared,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

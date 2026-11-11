@@ -2051,6 +2051,7 @@ class ArtifactsService:
         actor: Any,
         artifact_id: str,
         end_changes: list[dict[str, Any]] | None = None,
+        widening_cleared: bool = False,
         **fields: Any,
     ) -> dict:
         """Patch the non-content settings: title, status, comment toggles, reader menu.
@@ -2223,6 +2224,8 @@ class ArtifactsService:
                 def write_ends(conn: Connection) -> None:
                     outcome = self._apply_everyone_end(conn, artifact, audience, everyone_end, actor)
                     outcomes.append(outcome)
+                    if outcome.widened:
+                        self._require_widening_cleared(widening_cleared)
                     if outcome.changes and not widened:
                         self.repo.bump_share_generation(conn, artifact_id)
 
@@ -2235,14 +2238,23 @@ class ArtifactsService:
             enqueue_index(artifact_id)
         return self._decorated(written)
 
+    @staticmethod
+    def _require_widening_cleared(cleared: bool) -> None:
+        if not cleared:
+            raise ArtifactError(
+                "person_approval_required",
+                403,
+                "extending or removing an access end date widens access and needs the person's approval",
+            )
+
     def _require_owner_for_everyone_end(self, actor: Any, artifact: dict) -> None:
         """An Editor may not change ``instance_audience`` while the Everyone
         audience carries an end date: switching it off and on again would
         launder an ended access back to live. Owner and Admin may. Runs under
         the reach lock; an unchanged audience never reaches it."""
-        from src.repositories import artifact_access_ends_repo
+        from app.artifacts.access import access_end_rows
 
-        if artifact_access_ends_repo().get(str(artifact["id"]), access_ends.EVERYONE) is None:
+        if not any(r["target_kind"] == access_ends.EVERYONE for r in access_end_rows(str(artifact["id"]))):
             return
         try:
             self._reauthorize(actor, artifact, "owner")
@@ -2889,6 +2901,7 @@ class ArtifactsService:
         password: str | None = None,
         ends_at: Any = access_ends.UNSET,
         end_changes: list[dict[str, Any]] | None = None,
+        widening_cleared: bool = False,
     ) -> dict:
         """Switch between an instance-only and a public link.
 
@@ -2913,8 +2926,9 @@ class ArtifactsService:
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
             self._reauthorize(actor, artifact, "owner")
-            self._require_reach_covered(artifact, actor=actor, visibility=visibility)
             changed = visibility != artifact.get("visibility")
+            if changed:
+                self._require_reach_covered(artifact, actor=actor, visibility=visibility)
             outcomes: list[access_ends.EndsOutcome] = []
 
             def write_ends(conn: Connection) -> None:
@@ -2926,6 +2940,9 @@ class ArtifactsService:
                     actor_id=self._user_id(actor, required=False),
                 )
                 outcomes.append(outcome)
+                if outcome.widened:
+                    self._require_widening_cleared(widening_cleared)
+                    self._require_reach_covered(artifact, actor=actor, visibility=visibility)
                 if outcome.changes and not changed:
                     self.repo.bump_share_generation(conn, artifact_id)
 

@@ -463,10 +463,9 @@ class UsersPgRepository:
 
         with self._engine.begin() as conn:
             scrub_bindings_on(conn, actor_id=user_id)
-            conn.execute(
-                sa.text("DELETE FROM artifact_access_ends WHERE target_kind = 'user' AND target_id = :user_id"),
-                {"user_id": user_id},
-            )
+            from src.repositories import artifact_access_ends_repo
+
+            artifact_access_ends_repo().delete_target_in(conn, "user", user_id)
             conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),
                 {"user_id": user_id},

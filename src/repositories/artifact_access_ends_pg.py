@@ -199,6 +199,19 @@ class ArtifactAccessEndsPgRepository:
         return True
 
     def delete_target_in(self, conn: Connection, kind: str, target_id: str) -> None:
+        pending = (
+            conn.execute(
+                sa.text(
+                    "SELECT artifact_id FROM artifact_access_ends WHERE target_kind = :k AND target_id = :t "
+                    "AND ended_recorded_at IS NULL AND ends_at <= clock_timestamp()"
+                ),
+                {"k": kind, "t": target_id},
+            )
+            .scalars()
+            .all()
+        )
+        for artifact_id in pending:
+            self.record_ended_in(conn, artifact_id, kind, target_id)
         conn.execute(
             sa.text("DELETE FROM artifact_access_ends WHERE target_kind = :k AND target_id = :t"),
             {"k": kind, "t": target_id},
