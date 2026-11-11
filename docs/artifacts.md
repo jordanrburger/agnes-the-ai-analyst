@@ -1601,6 +1601,194 @@ artifact is *already* shared too widely rather than that the change would
 widen it. The detail page shows that text in place of a generic error. The
 live-data refusals a reader's own data call gets stay generic.
 
+### Live data from MCP tools (fetches)
+
+Behind the `artifact_mcp_live_data` switch (`features.artifact_mcp_live_data`,
+off by default, read on every request). A `queries.json` bundle may declare
+top-level `fetches`: calls to tools of a connected MCP source (Linear,
+GitHub, …) made **as each reader, with the reader's own sign-in**. Each
+fetch becomes one table of typed rows, and a SQL query marked `"over":
+"fetches"` reads only those tables, in an isolated in-memory database that
+holds nothing else. The rows are never stored; only the query results are
+cached, per reader, like any other `viewer` result. A bundle with fetches is
+always the object form of `queries.json` (`{"schema": 1, "fetches": [...],
+"queries": [...]}`), sent whole as the `queries` value.
+
+**Rules.**
+
+- **Viewer mode only.** Publishing fetches while `data_mode` is `shared`, or
+  switching to `shared` while the head version declares fetches, answers
+  `409 fetch_needs_viewer_mode`. Anonymous public-link readers get no data.
+- **Per-person sign-in sources only.** The fetch's source must be enabled
+  and have `scope: per_user`; a shared-credential source is refused
+  (`fetch_source_not_per_user`), and a call never falls back to a shared
+  credential.
+- **Admin allowlist.** The tool must be listed as `"<source>/<tool>"` in
+  `artifacts.mcp_fetch_tools` (*MCP tools reports may fetch from* in
+  `/admin/server-config`; empty by default, so nothing is allowed), be an
+  enabled passthrough tool, and be recorded read-only (`mutating` false).
+  A tool that may change data is refused for everyone, admins included.
+- **Checked at publish, at every run and at every serve.** At publish the
+  arguments, after `$relative_date`/`$concat` resolution and with the first
+  page's paging argument added, are validated against the tool's stored
+  input schema. Each run re-admits each fetch before its pages; each serve
+  re-checks the switch, the allowlist, the tool and source rows, the
+  reader's grants and their sign-in (see the revocation contract).
+- **SQL reads only the fetches.** A query over fetches may name only this
+  artifact's fetch names; another table, a schema-qualified name or a table
+  function is refused at publish. The usual SQL guard applies too.
+- **No parameters.** `parameters`, `reader_filters`, `reader_time_range`,
+  `metric`, `certified_query` and `pin` are refused on a query over fetches,
+  so filtered runs never reach one. Dates move only through `$relative_date`.
+- Fetches are part of the canonical manifest and its hash: a fetch change
+  resets the version's code review, and the owner-only chat-pin exemption
+  never applies to an artifact with fetches. View-as and agent sessions get
+  no fetch-backed numbers, and Ask Agnes reads only cached results.
+
+**A worked example.** Open Linear issues created in the last 30 days next to
+the GitHub pull requests merged in the same period:
+
+```json
+{"schema": 1,
+ "fetches": [
+  {"name": "issues", "source": "linear", "tool": "list_issues",
+   "arguments": {"limit": 100, "createdAt": {"$relative_date": {"days_ago": 30}},
+                 "fields": ["id", "title", "statusType", "createdAt"]},
+   "rows_path": "issues",
+   "columns": [{"name": "id", "path": "id", "type": "VARCHAR", "required": true},
+               {"name": "title", "path": "title", "type": "VARCHAR"},
+               {"name": "status_type", "path": "statusType", "type": "VARCHAR"},
+               {"name": "created_at", "path": "createdAt", "type": "TIMESTAMP"}],
+   "paging": {"cursor_arg": "cursor", "next_cursor_path": "cursor", "has_more_path": "hasNextPage"},
+   "max_pages": 5,
+   "dedupe_on": "id"},
+  {"name": "merged_prs", "source": "github", "tool": "search_pull_requests",
+   "arguments": {"perPage": 100,
+                 "query": {"$concat": ["repo:example-org/example-repo is:pr is:merged merged:>=",
+                                       {"$relative_date": {"days_ago": 30}}]}},
+   "rows_path": "items",
+   "columns": [{"name": "number", "path": "number", "type": "BIGINT", "required": true},
+               {"name": "author", "path": "user.login", "type": "VARCHAR"},
+               {"name": "created_at", "path": "created_at", "type": "TIMESTAMP"}],
+   "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1},
+   "max_pages": 10,
+   "incomplete_path": "incomplete_results",
+   "dedupe_on": "number"}],
+ "queries": [
+  {"name": "issues_by_status", "over": "fetches",
+   "sql": "SELECT status_type, count(*) AS issues FROM issues GROUP BY status_type ORDER BY issues DESC"},
+  {"name": "merged_by_author", "over": "fetches",
+   "sql": "SELECT author, count(*) AS merged FROM merged_prs GROUP BY author ORDER BY merged DESC"}]}
+```
+
+Linear answers `{"issues": [...], "hasNextPage": true, "cursor": "…"}`;
+GitHub answers `{"total_count": …, "incomplete_results": false, "items":
+[...]}`. `source` is the MCP source's name in Agnes and `tool` the upstream
+tool's own name (not the `<source>_<tool>` name a chat sees).
+
+**The fetch contract.** Unknown keys are refused at every level.
+
+| Field | Meaning |
+|---|---|
+| `name` | `^[a-z][a-z0-9_]{0,63}$`, unique among fetches and not a query name; the table name in SQL. |
+| `source`, `tool` | The MCP source name and the upstream tool name; together the `"<source>/<tool>"` an admin lists. |
+| `arguments` | A JSON object (at most 16 KiB, 16 levels). A value may be `{"$relative_date": "today"}`, `{"$relative_date": {"days_ago": N}}` (N 0 to 36500; `"format": "datetime"` gives `YYYY-MM-DDT00:00:00Z`, the default `YYYY-MM-DD`), or `{"$concat": [<string or $relative_date>, …]}` (1 to 16 parts, at most 2000 characters). Dates are UTC and resolved once per run. Any other `$` key is refused; the literal string `"today"` stays a string. |
+| `rows_path` | Required. Dotted path to the list of rows in the parsed answer (`issues`, `items`, `data.nodes`). `[]` is a valid empty result; a non-list fails `fetch_not_tabular`. |
+| `columns` | Required, 1 to 64 `{name, path, type, required?}`. `type` is `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`. A missing path or an explicit null is NULL; a missing path on a `required` column fails `fetch_shape_changed`; a value that does not convert fails `fetch_type_error`. Only declared names become SQL identifiers; the table exists with these columns even with zero rows. |
+| `paging` | Optional. Cursor paging `{cursor_arg, next_cursor_path, has_more_path?}`: continue while `has_more_path` is true (or, without it, while the next cursor is non-empty); more announced without a cursor, or a repeated cursor, fails `fetch_paging_loop`. Page paging `{page_arg, per_page_arg, start?}`: `per_page_arg` names a positive integer in `arguments`, `start` defaults to 1, and paging stops on a page shorter than that size or empty. The paging argument itself is set by Agnes and must not be in `arguments`. |
+| `max_pages` | 1 to `max_fetch_pages`; required with paging, 1 without. Reaching it while more pages exist keeps the rows and marks the fetch incomplete (`page_cap`). |
+| `incomplete_path` | Optional dotted path to a true/false value the upstream sets when its answer is incomplete; true on any page marks the fetch incomplete (`upstream_incomplete`). |
+| `dedupe_on` | Optional declared column; keeps the first row per value of it (rows where it is NULL are all kept), applied before SQL. |
+
+**Limits** (`artifacts.limits.*`, editable in `/admin/server-config`):
+
+| Key | Default | Applies |
+|---|---|---|
+| `max_fetches_per_artifact` | 10 (1 to 50) | at publish |
+| `max_fetch_pages` | 10 (1 to 100) | at publish and per run |
+| `max_fetch_rows` | 10000 | per fetch; over it fails `fetch_too_large` |
+| `max_fetch_bytes` | 5 MiB | per page and per fetch; over it fails `response_too_large` |
+| `max_fetch_run_bytes` | 20 MiB | all fetches of one reader's run; over it fails `run_too_large` |
+| `max_fetch_calls_per_day` | 20000 | per artifact, every page counted, all readers together, UTC day |
+
+The existing `query_timeout_s` is one deadline for the whole run (all pages,
+the SQL and the result); `viewer_query_concurrency_per_reader` bounds how
+many fetches run at once; `max_refreshes_per_day`, `max_rows_per_query` and
+`max_result_bytes` apply to the queries as usual.
+
+**Completeness and refusal states.** A query over fetches depends on every
+fetch of the artifact: one failed fetch fails all of them, one incomplete
+fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
+`/data/{name}`, and the caller's own entry in `artifact_data`) carries:
+
+- `over: "fetches"`, `run_date` (the UTC date the arguments were resolved
+  for);
+- `complete` and `completeness: {complete, reason, fetches: {name:
+  {complete, pages, rows, reason}}}`, where `reason` is `page_cap`,
+  `upstream_incomplete` or a failure kind;
+- `stale: true` when an earlier result is shown after a transient failure,
+  with its original `refreshed_at` and `run_date`;
+- `refusal: {kind, source, connect_url?}` when the numbers are not shown:
+
+| `refusal.kind` | Cause | Prior rows | Reader chrome |
+|---|---|---|---|
+| `needs_connection` | the reader has no sign-in to the source, or it expired | dropped | "Connect <source>" with a link to the connection page |
+| `forbidden` | the reader lacks a grant; the tool left the allowlist, was disabled or lost its read-only flag; the source was disabled; the argument policy or egress refused the call; or access could not be verified | dropped | "No access to <source>" (never a Connect link) |
+| `unavailable` | the feature was switched off, or the tool or source is no longer found | dropped | "No access to <source>" |
+| `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | "Daily limit reached; showing numbers from …" |
+
+A throttled call, an upstream error, the deadline or an SQL failure is
+transient: the last valid result is carried forward and marked stale. The
+reader chrome (the reader host's own menu, not the author's HTML) adds
+"Numbers may be incomplete." and "Some numbers are from an earlier
+refresh."; `Agnes.freshness()` exposes the same as `incomplete`, `stale` and
+`refusals`.
+
+**Revocation contract.** Everything Agnes controls takes effect on the next
+serve, with no upstream call: switching the feature off, removing the tool
+from the allowlist, disabling the tool or the source, changing the source's
+configuration, removing the reader's grant, or deleting or replacing the
+reader's sign-in. The cache key carries the reader's sign-in identity and
+the source and tool revisions, so a reconnect is a cache miss. A permission
+changed in the upstream system (the reader loses access to a Linear team) is
+seen only on the next fetch, which happens at the latest when the cached
+result expires: at most two refresh intervals.
+
+**What Agnes does not promise.**
+
+- Paging is not a consistent snapshot: rows that move between pages while
+  a run pages through them can be repeated or missed.
+- `dedupe_on` removes repeats; it cannot recover a missed row.
+- A reserved call is never refunded: a page that fails, or a run cut by the
+  deadline, still counts against the daily budget.
+- Masked PII fields (the tool's `pii_fields`) are masked before rows are
+  extracted, so counts by a masked column collapse to one value.
+- Upstream tools have their own rate limits; Agnes counts only its own calls.
+
+**Refusal codes.**
+
+| Code | Status | When |
+|---|---|---|
+| `fetches_disabled` | 422 at publish, 409 at run | the switch is off |
+| `fetch_needs_viewer_mode` | 409 | fetches with `shared` data mode |
+| `fetch_tool_not_allowed` | 422 | the tool is not in `artifacts.mcp_fetch_tools` |
+| `fetch_source_unavailable` | 422 | the source does not exist or is disabled |
+| `fetch_source_not_per_user` | 422 | the source does not sign in each person |
+| `fetch_tool_unavailable` | 422 | no enabled passthrough tool by that name |
+| `fetch_tool_mutating` | 422 | the tool is not recorded read-only |
+| `fetch_tool_schema_unavailable` | 422 | no usable stored input schema |
+| `fetch_arguments_invalid` | 422 | the resolved arguments do not match the input schema |
+| `invalid_queries` | 422 | a malformed fetch or query over fetches (findings name the entry) |
+
+Failures during a run surface as the result's `last_error` and
+`completeness.reason`: `fetch_not_tabular`, `fetch_shape_changed`,
+`fetch_type_error`, `fetch_paging_loop`, `fetch_too_large`,
+`response_too_large`, `run_too_large`, plus the transient SQL failures
+(`sql_timeout`, `sql_resource_limit`, `sql_output_too_large`,
+`sql_isolation_unavailable`). The `artifact_data` answer lists the
+manifest's `fetches` (name, source, tool, rows_path, columns, paging,
+max_pages) while the switch is on; the Data panel shows the same list.
+
 ## The artifacts list
 
 `/artifacts` (and `GET /api/artifacts`, `agnes artifact list`, MCP
