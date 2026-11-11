@@ -65,11 +65,12 @@ def measuring_open(artifact: dict) -> bool:
 
 
 def link_open(artifact: dict) -> bool:
+    from app.artifacts.access import public_link_active
     from app.instance_config import artifacts_config
 
     return (
         measuring_open(artifact)
-        and artifact.get("visibility") == "public"
+        and public_link_active(artifact)
         and artifacts_config().get("external_access") != "deny"
     )
 

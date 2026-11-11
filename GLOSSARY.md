@@ -474,6 +474,10 @@ _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not c
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Artifact handover**:
+An admin moving the Artifacts a person owns, usually a deactivated person, to another active owner, one Artifact at a time, with the result listed per Artifact. Sharing stays, except the new owner's own direct share, which ownership replaces. The data identity and the versions do not move or change, so live data is never switched and nothing is republished; the expiry reminder agent is cleared, agent content grants the old owner gave stop applying, and a Workflow is paused as in a Workflow Handover. Watches stay with the person who set them up. Not a ZIP export and import, and not a Workflow Handover.
+_Avoid_: Artifact migration, leaver transfer, offboarding transfer, reassignment (the command is `reassign`, the concept is the handover)
+
 **Ownership offer**:
 An Artifact owner's proposal to hand the Artifact to another person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel; on acceptance the previous owner stays an Editor. Distinct from the Admin's direct transfer, which needs no acceptance.
 _Avoid_: Transfer request, ownership request (that would be the other person asking), gift
@@ -641,6 +645,10 @@ _Avoid_: Theme, style, layout
 **Semantic search**:
 Artifact search that ranks by meaning: the current version of each Artifact and of each of its Pages is split into **sections** at its headings, an embedding model the admin connected compares them with the query, and the result is merged with word matching and optionally re-ranked by a second model. Each result may name its **best section**, the heading of the part that matched best and, when that part is on a Page, the Page. When the model cannot answer in time the search is **degraded**: it answers with word matching only. Only Artifacts the person can open are compared.
 _Avoid_: Vector search, AI search, smart search
+
+**Access end date**:
+The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
+_Avoid_: Valid until, expiry, expiration, revoke date
 
 ## Apps
 

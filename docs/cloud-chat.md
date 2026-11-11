@@ -225,7 +225,13 @@ group chat the budget nudge asks for a mention with `continue`, since a plain re
 does not reach the bot. A sender-limit refusal of a message the bot is sending is
 explained by the handler in a private note, so the sink drops that error frame while the
 send runs (`explaining_limits`); a refusal outside it still reaches the conversation. `stop` (or `/stop`) cancels the
-running turn through `ChatManager.cancel`, which forwards to the owning gateway.
+running turn through `ChatManager.cancel`, which forwards to the owning gateway; the sink
+answers the `cancelled` frame with "(stopped)" and the turn's web link, and drops the
+partial `assistant_message` (`interrupted_reason: stopped_by_user`) that follows it, which
+would otherwise land below "(stopped)". When `attach()` fails with a refusal
+(`SessionRuntimeUnavailable`, `ConcurrencyCapHit`, `ChatShuttingDown`), the user gets that
+refusal, as a failed send would give, instead of the "still starting up" reply kept for a
+sink that is not seated in time.
 On `done`, files the run produced are posted as signed download links in a personal
 chat (`app/chat/session_file_delivery.py`, surface `teams`), and only counted with a
 link to the web chat in a shared one; a `teams:file:` lease per conversation and file

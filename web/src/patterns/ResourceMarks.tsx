@@ -114,7 +114,7 @@ export function AuthorTrust({
     <Tooltip tooltip={title ?? trust.title} triggerAsChild>
       <span
         className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:whitespace-nowrap"
-        style={{ color: level === 'community' ? 'var(--ds-text-muted)' : 'var(--ds-primary)' }}
+        style={{ color: level === 'community' ? 'var(--ds-text-muted)' : 'var(--ds-accent-text)' }}
         role={iconOnly ? 'img' : undefined}
         aria-label={iconOnly ? trust.label : (title ?? trust.title)}
       >
