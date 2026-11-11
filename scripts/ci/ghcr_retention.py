@@ -132,7 +132,7 @@ class GitHub:
                     return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
             except urllib.error.HTTPError as error:
                 return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read()
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as error:
+        except (OSError, http.client.HTTPException) as error:
             if time.monotonic() >= self.deadline:
                 raise BudgetExhausted("the deadline passed during a request") from error
             return NETWORK_ERROR, {}, str(error).encode()
