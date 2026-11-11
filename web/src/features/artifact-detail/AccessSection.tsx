@@ -62,7 +62,8 @@ export function AccessSection({
     onOpenChange?.(next)
   }
   const [extraDirty, setExtraDirty] = useState(false)
-  const reach = reachChoices(brand, true).find((c) => c.value === reachOf(artifact, publicLinks))
+  const current = reachOf(artifact, publicLinks)
+  const reach = reachChoices(brand, true).find((c) => c.value === current)
   const shareable = useQuery({
     queryKey: KEYS.shareGroups,
     queryFn: () => client.shareGroups(),
@@ -178,9 +179,9 @@ export function AccessSection({
         </p>
         <AccessEndNote
           endsAt={
-            reachOf(artifact, publicLinks) === 'public'
+            current === 'public'
               ? artifact.public_link_ends_at
-              : reachOf(artifact, publicLinks) === 'everyone'
+              : current === 'everyone'
                 ? artifact.everyone_ends_at
                 : null
           }

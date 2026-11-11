@@ -64,6 +64,9 @@ export function SharingEditor({
       />
     )
   const disabled = sharing.busy || !sharing.canShare
+  const endDisabledReason = sharing.canShare
+    ? 'Wait until saving finishes.'
+    : 'You cannot change who can open this artifact.'
   const grantEnds = (grant: (typeof draft.grants)[number]) =>
     grant.isEveryone ? draft.everyoneEndsAt : grant.endsAt
   const targets: Target[] = [
@@ -141,6 +144,7 @@ export function SharingEditor({
           target="Everyone"
           endsAt={draft.everyoneEndsAt}
           disabled={disabled}
+          disabledReason={endDisabledReason}
           problem={sharing.endProblems.everyone}
           onChange={(endsAt) => sharing.setEnds('everyone', endsAt)}
         />
@@ -151,6 +155,7 @@ export function SharingEditor({
             target="the public link"
             endsAt={draft.publicEndsAt}
             disabled={disabled}
+            disabledReason={endDisabledReason}
             problem={sharing.endProblems.public}
             onChange={(endsAt) => sharing.setEnds('public', endsAt)}
           />
@@ -270,7 +275,9 @@ export function SharingEditor({
                   : 'Role will be removed after saving. Access through another group may remain.'
                 : grant.foreign
                   ? 'Shared by an administrator or a previous owner. You can lower this role or remove it.'
-                  : undefined
+                  : grant.locked && grant.kind === 'person'
+                    ? 'An access end date cannot be set: this account cannot be resolved.'
+                    : undefined
             }
             action={
               grant.removed ? (
@@ -292,6 +299,7 @@ export function SharingEditor({
                       target={grant.name}
                       endsAt={grantEnds(grant)}
                       disabled={disabled}
+                      disabledReason={endDisabledReason}
                       problem={sharing.endProblems[grant.isEveryone ? 'everyone' : grant.key]}
                       onChange={(endsAt) =>
                         sharing.setEnds(grant.isEveryone ? 'everyone' : grant.key, endsAt)

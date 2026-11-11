@@ -1,10 +1,12 @@
 import { Button, DateInput, FormGroup } from '@keboola/design'
-import { dayOfEnd, endFromDay, endText, endedText } from './accessEnds'
+import { dayOfEnd, endFromDay } from './accessEnds'
+import { endSummary } from './sharing'
 
 export interface AccessEndFieldProps {
   target: string
   endsAt: string | null | undefined
   disabled?: boolean
+  disabledReason?: string
   problem?: string
   onChange: (endsAt: string | null) => void
 }
@@ -15,7 +17,7 @@ export function AccessEndNote({ endsAt }: { endsAt: string | null | undefined })
   if (!endsAt) return null
   return (
     <span className="tw:text-xs tw:text-muted-foreground">
-      {isEnded(endsAt) ? endedText(endsAt) : `Access ends ${endText(endsAt)}`}
+      {endSummary(endsAt)}
     </span>
   )
 }
@@ -24,6 +26,7 @@ export function AccessEndField({
   target,
   endsAt,
   disabled,
+  disabledReason,
   problem,
   onChange,
 }: AccessEndFieldProps) {
@@ -50,6 +53,7 @@ export function AccessEndField({
             variant="invisible"
             size="small"
             disabled={disabled}
+            disabledReason={disabled ? disabledReason : undefined}
             aria-label={`Clear the access end date for ${target}`}
             onClick={() => onChange(null)}
           >

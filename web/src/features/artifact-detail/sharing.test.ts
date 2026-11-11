@@ -267,3 +267,54 @@ it('sets the Everyone end through settings and the public link end with the visi
     body: { visibility: 'public', ends_at: FUTURE },
   })
 })
+
+it('keeps the Everyone end when its representation moves from a grant to the audience', async () => {
+  const { client, artifact, state, writes } = server()
+  Object.assign(artifact, { instance_audience: 'shared', everyone_ends_at: FUTURE })
+  Object.assign(state, { group_ends: { everyone: { ends_at: FUTURE, ended: false } } })
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  draft.audience = 'everyone'
+  draft.grants = draft.grants.map((g) => (g.id === 'everyone' ? { ...g, removed: true } : g))
+  await saveSharing(client, baseline, draft)
+  const settings = writes.find((w) => w.path === '/api/artifacts/a')
+  expect(settings?.body).toEqual({ instance_audience: 'everyone', everyone_ends_at: FUTURE })
+})
+
+it('keeps the Everyone end when the audience moves to an Everyone grant', async () => {
+  const { client, artifact, state, writes } = server()
+  Object.assign(artifact, { instance_audience: 'everyone', everyone_ends_at: FUTURE })
+  Object.assign(state, {
+    group_ids: ['finance'],
+    group_ends: { everyone: { ends_at: FUTURE, ended: false } },
+  })
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  draft.audience = 'private'
+  draft.grants.push({
+    key: 'group:everyone',
+    kind: 'group',
+    id: 'everyone',
+    name: 'Everyone',
+    level: 'read',
+    isEveryone: true,
+    locked: false,
+    foreign: false,
+    removed: false,
+  })
+  await saveSharing(client, baseline, draft)
+  const sharing = writes.find((w) => w.path === '/api/sharing/artifact/a')
+  expect((sharing?.body as { group_ends_at: unknown }).group_ends_at).toEqual({ everyone: FUTURE })
+})
+
+it('adopts an end another editor set while a save failed, and flags a divergent one', async () => {
+  const { client } = server()
+  const before = sharingDraft(await readSharing(client, 'a'))
+  const wanted = { ...before, grants: [...before.grants] }
+  const current = { ...before, publicEndsAt: FUTURE, everyoneEndsAt: FUTURE }
+  const merged = reconcileSharing(before, wanted, current)
+  expect(merged.publicEndsAt).toBe(FUTURE)
+  expect(merged.everyoneEndsAt).toBe(FUTURE)
+  const edited = { ...wanted, publicEndsAt: '2099-05-01T00:00:00+01:00' }
+  expect(() => reconcileSharing(before, edited, current)).toThrow('access end date changed')
+})

@@ -259,8 +259,15 @@ export async function saveSharing(
     }
   const publicEnd = publicEndChange(draft, previous)
   const everyoneEnd = everyoneEndChange(draft, previous)
-  if (draft.audience !== 'everyone' && everyoneEnd !== undefined && hasEveryoneGrant(draft))
-    groupEnds.everyone = everyoneEnd
+  const liveEveryoneEnd =
+    draft.everyoneEndsAt && Date.parse(draft.everyoneEndsAt) > Date.now()
+      ? draft.everyoneEndsAt
+      : undefined
+  if (draft.audience !== 'everyone' && hasEveryoneGrant(draft)) {
+    if (everyoneEnd !== undefined) groupEnds.everyone = everyoneEnd
+    else if (previous.audience === 'everyone' && liveEveryoneEnd)
+      groupEnds.everyone = liveEveryoneEnd
+  }
   const sharingKeys = [
     ...[...personEnds].filter(([, change]) => change !== undefined).map(([key]) => key),
     ...Object.keys(groupEnds).map((id) => (id === 'everyone' ? 'everyone' : `group:${id}`)),
@@ -334,10 +341,11 @@ export async function saveSharing(
       stage = 'everyone'
       const audienceChanged =
         fresh.artifact.instance_audience !== 'everyone' || committedAudience === 'private'
-      if (audienceChanged || everyoneEnd !== undefined)
+      const carried = everyoneEnd ?? (audienceChanged ? liveEveryoneEnd : undefined)
+      if (audienceChanged || carried !== undefined)
         await client.updateSettings(id, {
           ...(audienceChanged ? { instance_audience: 'everyone' as const } : {}),
-          ...(everyoneEnd !== undefined ? { everyone_ends_at: everyoneEnd } : {}),
+          ...(carried !== undefined ? { everyone_ends_at: carried } : {}),
         })
     }
     if (
@@ -406,5 +414,26 @@ export function reconcileSharing(
       'The audience changed while saving. Your draft is preserved. Cancel to load current access before editing again.',
     )
   }
-  return { ...wanted, audience, grants }
+  const reconcileEnd = (
+    was: string | null | undefined,
+    wants: string | null | undefined,
+    now: string | null | undefined,
+  ) => {
+    if (sameEnd(was, wants)) return now
+    if (sameEnd(now, was) || sameEnd(now, wants)) return wants
+    throw new SharingConflict(
+      'An access end date changed elsewhere. Your draft is preserved. Cancel to load current access before editing again.',
+    )
+  }
+  return {
+    ...wanted,
+    audience,
+    grants,
+    publicEndsAt: reconcileEnd(before.publicEndsAt, wanted.publicEndsAt, current.publicEndsAt),
+    everyoneEndsAt: reconcileEnd(
+      before.everyoneEndsAt,
+      wanted.everyoneEndsAt,
+      current.everyoneEndsAt,
+    ),
+  }
 }
