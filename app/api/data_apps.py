@@ -3823,7 +3823,14 @@ async def create_draft(
     return {"id": draft_id, "slug": draft_slug, "branch": payload.branch, "git_clone_url": git_url}
 
 
-async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.DuckDBPyConnection, actor_id: str) -> None:
+async def _teardown_draft(
+    repo,
+    parent_slug: str,
+    draft: dict,
+    conn: duckdb.DuckDBPyConnection,
+    actor_id: str,
+    held_holder: str | None = None,
+) -> None:
     """Shared draft-teardown body: best-effort container stop, service-token
     revoke, draft-branch delete on the PARENT repo, registry row delete,
     and config-dir cleanup. Used by both ``delete_draft`` (single draft) and
@@ -3844,7 +3851,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     there runs on the single event loop.
     """
     draft_slug = draft["slug"]
-    holder = require_op_lease(draft_slug)
+    holder = held_holder or require_op_lease(draft_slug)
     try:
         current = repo.get_by_slug(draft_slug)
         if current is None or current["id"] != draft["id"]:
@@ -3875,7 +3882,8 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
         repo.delete(draft["id"])
         _rmtree_config_dir(draft_slug)
     finally:
-        release_op_lease(draft_slug, holder)
+        if held_holder is None:
+            release_op_lease(draft_slug, holder)
     await run_in_threadpool(_purge_app_files, draft["id"])
     await run_in_threadpool(_purge_app_deployments, draft["id"])
 
@@ -3979,6 +3987,7 @@ async def trash_data_app(
 
     repo = await run_in_threadpool(_apps_repo)
     holder = require_op_lease(slug)
+    draft_holders: dict[str, str] = {}
     try:
         current = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
         if current is None or current["id"] != row["id"]:
@@ -3986,9 +3995,9 @@ async def trash_data_app(
         if current.get("trashed_at") is not None:
             return {"slug": slug, "trashed_at": current["trashed_at"]}
         if current.get("repo_mode") != "linked":
-            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
-                if await run_in_threadpool(_op_lease_held, draft["slug"]):
-                    raise HTTPException(status_code=409, detail="operation_in_progress")
+            drafts = await run_in_threadpool(repo.list_drafts, current["id"])
+            for draft in drafts:
+                draft_holders[draft["slug"]] = await run_in_threadpool(require_op_lease, draft["slug"])
             if not (current.get("state") == "created" and not current.get("deployed_sha")):
                 try:
                     await run_in_threadpool(_runner().stop, slug, "recreate")
@@ -3998,8 +4007,8 @@ async def trash_data_app(
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
             _rmtree_config_dir(slug)
             await run_in_threadpool(repo.set_state, current["id"], "stopped")
-            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
-                await _teardown_draft(repo, slug, draft, conn, user["id"])
+            for draft in drafts:
+                await _teardown_draft(repo, slug, draft, conn, user["id"], draft_holders[draft["slug"]])
         if not await run_in_threadpool(repo.trash, current["id"], user["id"]):
             raise HTTPException(status_code=409, detail="operation_in_progress")
         if current.get("repo_mode") != "linked":
@@ -4009,6 +4018,8 @@ async def trash_data_app(
         trashed = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
         return {"slug": slug, "trashed_at": trashed["trashed_at"] if trashed else None}
     finally:
+        for draft_slug, draft_holder in draft_holders.items():
+            release_op_lease(draft_slug, draft_holder)
         release_op_lease(slug, holder)
 
 
