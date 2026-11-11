@@ -109,6 +109,12 @@ def load() -> GoogleConfig:
 
 
 def active() -> GoogleConfig:
+    from src.request_memo import memoized
+
+    return memoized(("google_config_active",), _active)
+
+
+def _active() -> GoogleConfig:
     cfg = load()
     if cfg.managed and not cfg.enabled:
         return replace(cfg, group_prefix="", admin_group="")
