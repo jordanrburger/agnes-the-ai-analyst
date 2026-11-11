@@ -389,7 +389,7 @@ RULES: tuple[Rule, ...] = (
         State.RELEASE_CUT_ARMED,
         Verdict.ACT,
         lambda s, now: s.release_cut and s.auto_merge_since is not None and s.queued_since is None,
-        "A release cut with auto-merge armed. A cut is queued by a person, never by armed auto-merge, which a "
+        "A release cut with auto-merge armed. A cut is queued with gh pr merge, never by armed auto-merge, which a "
         "force-push would inherit. Disarm it: gh pr merge {n} --disable-auto",
         author_can_clear=False,
     ),
@@ -645,7 +645,9 @@ RULES: tuple[Rule, ...] = (
         State.RELEASE_CUT_TO_QUEUE,
         Verdict.ESCALATE,
         lambda s, now: s.release_cut and s.auto_merge_since is None and s.queued_since is None,
-        "A release cut, approved and green. A person queues it, never armed auto-merge: "
+        "A release cut, approved and green. Queue it with gh pr merge {n} --merge once the approval names the "
+        "current head, never armed auto-merge. The release orchestrator (agnes-release) queues a back-merge from "
+        "release-branch-cut.yml itself; a person queues any other cut: "
         + TELL
         + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge.'",
         author_can_clear=False,

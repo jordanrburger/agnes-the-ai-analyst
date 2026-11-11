@@ -238,11 +238,13 @@ things close it together:
   `commit_id`, so it *records* which commit was verified;
 - every poll compares that commit against the current head and **withdraws**
   the approval the moment they differ, rather than re-deriving anything;
-- the cut is **queued by a person, never by the approver**, and a
-  merge-queue entry is pinned to the commit it was made at — so a branch
-  that moves afterwards is dropped from the queue instead of riding a check
-  it never had. What the person closes is the gap before the next poll:
-  queue only when the approval names the current head commit.
+- the cut is **queued by a person, never by the approver** (a back-merge
+  from `release-branch-cut.yml` may also be queued by the release
+  orchestrator, the agent running the `agnes-release` skill for the release
+  owner), and a merge-queue entry is pinned to the commit it was made at — so
+  a branch that moves afterwards is dropped from the queue instead of riding
+  a check it never had. What whoever queues closes is the gap before the next
+  poll: queue only when the approval names the current head commit.
 
 That last point is why `daily-cut.yml` deliberately does **not** arm
 auto-merge. Auto-merge is a standing instruction to merge whenever the gates
@@ -572,7 +574,8 @@ both, with `target` = the cut commit on `release/YYYY.W` for this path.
 6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main` and dispatches
    `release-cut-approve.yml` for it, so the approval does not wait for its `*/10` schedule, which
    retries any cut a run left unapproved;
-   a person queues it like any cut PR. Nothing in the release waits for it, and its
+   the release orchestrator queues it (`gh pr merge <N> --merge`) once that approval names the
+   current head and its CI is green, or a person does, like any cut PR. Nothing in the release waits for it, and its
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 
 While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut

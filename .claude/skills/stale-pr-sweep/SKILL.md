@@ -76,8 +76,9 @@ Three things to read into the person list:
 
 - **A release cut freezes releases.** `daily-cut.yml` skips while any open PR
   carries the `release-cut` label; only its own bot-authored cuts older than
-  three days are closed and re-cut (#2330). A cut is queued by a person with
-  `gh pr merge <N> --merge`, never by armed auto-merge.
+  three days are closed and re-cut (#2330). A cut is queued with
+  `gh pr merge <N> --merge` by a person (a back-merge also by the release
+  orchestrator), never by armed auto-merge.
 - **An outside collaborator** is read from `authorAssociation`
   (`COLLABORATOR`), while the bridge reads the repository's outside
   collaborators. They agree on the open PRs; where they would not (a member
