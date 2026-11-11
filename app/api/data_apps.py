@@ -3986,6 +3986,9 @@ async def trash_data_app(
         if current.get("trashed_at") is not None:
             return {"slug": slug, "trashed_at": current["trashed_at"]}
         if current.get("repo_mode") != "linked":
+            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
+                if await run_in_threadpool(_op_lease_held, draft["slug"]):
+                    raise HTTPException(status_code=409, detail="operation_in_progress")
             if not (current.get("state") == "created" and not current.get("deployed_sha")):
                 try:
                     await run_in_threadpool(_runner().stop, slug, "recreate")
