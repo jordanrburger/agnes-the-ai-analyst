@@ -27,8 +27,8 @@ export function syncGroupsRefusal(error: Error): string | null {
   const detail = error.detail
   if (!detail || typeof detail !== 'object') return null
   const { code, message } = detail as { code?: unknown; message?: unknown }
-  if (code !== 'owns_sync_groups') return null
+  if (code !== 'owns_groups') return null
   return typeof message === 'string'
     ? message
-    : 'This service account keeps synced groups.'
+    : 'This account owns owned groups.'
 }

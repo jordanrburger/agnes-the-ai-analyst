@@ -3687,9 +3687,19 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
         "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
-        "at a fixed time, and a service account with the right to manage its own groups can keep groups synced "
-        "from another system for rules to use. Off, no new requirement or time limit can be set, a requirement "
-        "already set stays in force, and synced groups cannot be written.",
+        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
+        "in force.",
+        "control": "toggle",
+    },
+    "features.owned_groups": {
+        "label": "Owned groups",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin, or a service account with the right to manage its own groups, can create a group only "
+        "its creator changes. Other admins change it only after confirming, and directory syncs never write it. "
+        "Off, no new owned group can be created and service accounts cannot write theirs; existing ones "
+        "keep their owner.",
         "control": "toggle",
     },
     "features.mcp_display_names": {

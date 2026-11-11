@@ -5688,6 +5688,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="owned_groups",
+        purpose="rollout",
+        issue=7163,
+        introduced="2026-11-11",
+        config_keys=("features", "owned_groups"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A group can be created owned by an admin or by a service account with the write:own-groups job "
+            "right; its creator is its owner and the only one who changes it. Another admin changes it only with "
+            "confirm_owned=true (a confirm in the web, --force in the CLI); directory syncs never adopt or "
+            "write it. Off: no new owned group, /api/own-groups answers 409; existing ones keep their owner. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
         name="service_accounts_v2",
         purpose="rollout",
         issue=7052,

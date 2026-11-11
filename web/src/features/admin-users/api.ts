@@ -48,7 +48,7 @@ export function adminUsersApi(api: ApiClient) {
         api.DELETE('/api/users/{user_id}', {
           params: {
             path: { user_id },
-            query: deleteSyncGroups ? { delete_sync_groups: true } : undefined,
+            query: deleteSyncGroups ? { delete_owned_groups: true } : undefined,
           },
         }),
       ),

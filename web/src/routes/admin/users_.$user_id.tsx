@@ -389,7 +389,7 @@ function AdminUserDetailRoute() {
       </ConfirmAction>
       <ConfirmAction
         open={syncGroupsMessage !== null}
-        title="Delete its synced groups too?"
+        title="Delete its owned groups too?"
         body={syncGroupsMessage ?? undefined}
         confirmLabel="Delete account and groups"
         tone="danger"

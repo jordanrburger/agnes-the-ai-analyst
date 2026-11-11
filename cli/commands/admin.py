@@ -486,18 +486,18 @@ def remove_user(
     force: bool = typer.Option(
         False,
         "--force",
-        help="For a service account that keeps synced groups: also delete those groups, "
+        help="For an account that owns owned groups: also delete those groups, "
         "with their members and the table grants on them.",
     ),
 ):
     """Remove a user."""
     path = f"/api/users/{_resolve_user_id(user_ref)}"
-    resp = api_delete(path, params={"delete_sync_groups": "true"}) if force else api_delete(path)
+    resp = api_delete(path, params={"delete_owned_groups": "true"}) if force else api_delete(path)
     if resp.status_code == 204:
         typer.echo("User removed.")
         return
     detail = error_detail_object(resp)
-    if isinstance(detail, dict) and detail.get("code") == "owns_sync_groups":
+    if isinstance(detail, dict) and detail.get("code") == "owns_groups":
         typer.echo(f"Not removed: {detail.get('message')}", err=True)
         typer.echo("Run again with --force to delete the account and its groups.", err=True)
         raise typer.Exit(1)

@@ -129,7 +129,7 @@ const JOB_RIGHTS: { scope: string; label: string; description: string }[] = [
   {
     scope: 'write:own-groups',
     label: JOB_RIGHT_WORDS['write:own-groups'],
-    description: 'Create protected groups only it can change, set their members and delete them.',
+    description: 'Create owned groups only it can change, set their members and delete them.',
   },
   {
     scope: 'read:user-lookup',

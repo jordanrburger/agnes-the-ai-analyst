@@ -8,7 +8,8 @@ from src.audit_helpers import log_safe
 from src.repositories import owned_groups_repo
 from src.repositories.owned_groups_pg import MEMBER_SOURCE, GroupNameTaken
 
-TERM = "protected group"
+TERM = "owned group"
+SWITCH = "owned_groups"
 MAX_MEMBERS_PER_CALL = 20000
 
 
@@ -101,6 +102,7 @@ def _audit(actor_id: str, action: str, group_id: str, params: dict, audit: dict 
 
 __all__ = [
     "MAX_MEMBERS_PER_CALL",
+    "SWITCH",
     "TERM",
     "GroupNameTaken",
     "MembersOutcome",

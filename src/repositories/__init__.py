@@ -289,6 +289,7 @@ __all__ = [
     "source_oauth_flows_repo",
     "group_sync_state_repo",
     "owned_groups_repo",
+    "user_lookup_repo",
     "source_enforcement_snapshot_repo",
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
@@ -1175,6 +1176,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "owned_groups": {
         PG: ("src.repositories.owned_groups_pg", "OwnedGroupsPgRepository"),
+    },
+    "user_lookup": {
+        PG: ("src.repositories.user_lookup_pg", "UserLookupPgRepository"),
     },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
@@ -2338,6 +2342,10 @@ def group_sync_state_repo() -> Any:
 
 def owned_groups_repo() -> Any:
     return _build("owned_groups")
+
+
+def user_lookup_repo() -> Any:
+    return _build("user_lookup")
 
 
 def source_enforcement_snapshot_repo() -> Any:
