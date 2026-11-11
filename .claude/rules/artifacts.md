@@ -29,8 +29,13 @@ data and the main origin. ART numbers match `docs/artifacts.md` → *Invariants*
 4. Serve author content only sandboxed (opaque origin, no `allow-same-origin`,
    no `allow-forms`) with `connect-src` naming at most the artifact's own
    reader host; start from `CONTENT_CSP` in `app/artifacts/headers.py`, because
-   author code must reach no other network (ART-4). Check:
-   `tests/test_artifacts_headers.py`, `tests/test_artifacts_embed_codes.py`.
+   author code must reach no other network (ART-4). Two exceptions, both
+   behind `artifact_embeds`: `frame-src` for two Google Sheets and Docs paths on
+   a page with no live data or form responses (`google_frames_allowed`, never
+   on an inert preview), and external playback outside the sandbox through
+   `GET /_embed/play`, started by a trusted parent. Check:
+   `tests/test_artifacts_headers.py`, `tests/test_artifacts_embed_codes.py`,
+   `tests/test_artifacts_embeds_reader.py`.
 5. Give author code no write path: a comment or form response is saved by a
    reader-host page under the reader's own session and CSRF token, never by the
    document. The one exception is `POST /p/{share}/engagement`, where a document

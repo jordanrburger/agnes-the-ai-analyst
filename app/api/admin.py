@@ -10635,6 +10635,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "shows the Open comments count. OFF by default. Takes effect on the next page load."
             ),
         },
+        "artifact_embeds": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_embeds", False),
+            "hint": (
+                "Embeds in HTML artifact pages: a link marked data-agnes-embed to YouTube, Vimeo, Loom or "
+                "Figma shows as a card that plays in a separate window, and a marked Google Sheets or Docs "
+                "link shows inline on pages without live data or form responses. OFF by default. Takes "
+                "effect on the next page load."
+            ),
+        },
         "artifact_access_request_context": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_access_request_context", False),

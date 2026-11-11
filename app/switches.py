@@ -4273,6 +4273,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_embeds",
+        purpose="rollout",
+        issue=7082,
+        introduced="2026-11-10",
+        config_keys=("features", "artifact_embeds"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Embeds in HTML artifact pages: a link marked `data-agnes-embed` to YouTube, Vimeo, Loom or Figma "
+            "shows as a card that plays in a window outside the page's sandbox (`GET /_embed/play` on the reader "
+            "host, or a dialog in the Agnes app), and a marked Google Sheets or Docs link shows inline on pages "
+            "without live data or form responses. Publishing a page with an embed the reader would only see as a "
+            "link adds a `notices` entry to the publish response. Off: no helper script is added, the page "
+            "policy is unchanged (no frames), `/_embed/play` answers 404, the Agnes app ignores play requests and "
+            "no notices are returned; every marked link stays an ordinary link. Live, read per request; pages "
+            "already open keep what they loaded."
+        ),
+    ),
+    Switch(
         name="artifact_access_request_context",
         purpose="rollout",
         issue=7080,

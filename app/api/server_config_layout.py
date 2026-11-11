@@ -5237,6 +5237,16 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_embeds": {
+        "label": "Embeds in artifact pages",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A link marked data-agnes-embed to YouTube, Vimeo, Loom or Figma becomes a card that plays in "
+        "a separate window, and a marked Google Sheets or Docs link shows inline on pages without live data or "
+        "form responses. Off, every such link stays an ordinary link.",
+        "control": "toggle",
+    },
     "features.artifact_access_request_context": {
         "label": "Context on the Request access page",
         "area": "integrations",

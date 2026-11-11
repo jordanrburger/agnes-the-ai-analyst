@@ -127,6 +127,53 @@ prefer to start from scratch. A design system's short name for links uses
 lower-case letters, digits and hyphens; `resolve` is reserved and refused,
 whether you create a design system or fork one.
 
+### Embedding a video, a design or a Google file
+
+Where your administrator has turned on embeds, an HTML page can show a video,
+a design or a Google file. Mark an ordinary link with `data-agnes-embed` and
+write the title you want readers to see as its text:
+
+```html
+<a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" data-agnes-embed>How the budget works</a>
+```
+
+What a reader sees depends on the link:
+
+- **YouTube, Vimeo, Loom and Figma** show as a card with the provider's name
+  and your title. Pressing **Play** opens the video in a separate window (a new
+  tab on a phone). Inside {{ brand }}, for example in the preview, a compare or
+  a chat, it opens in a dialog instead; unless the reader has just clicked inside the
+  page itself, the dialog first shows a **Play** button and loads nothing from
+  the provider until the reader presses it. **Open on** the provider's site is always on the
+  card. Unlisted Vimeo links keep their hash, Figma links keep their frame
+  (`node-id`).
+- **Google Sheets and Google Docs** links (`.../spreadsheets/d/ID`,
+  `.../document/d/ID`, with `/edit`, `/view` or `/preview`) show inside the
+  page, with an **Open on Google Sheets** link below. This works only on a page
+  that has no live data and no form responses; on any other page, and in the
+  small previews on the Artifacts page, the reader gets the link and a note.
+  When you publish such a page the response says so (`embeds_google_hidden`).
+- Anything else with the marker, and every link when embeds are off, in a
+  program that does not run the page's scripts, or when an agent reads the
+  page, stays an ordinary link that works.
+
+Limits and what to expect:
+
+- Up to 50 marked links are processed on a page and up to 10 Google files are
+  shown inline; the rest stay links. Links your own script adds after the page
+  loaded are not picked up.
+- Google, YouTube and the others follow their own sharing rules. A file
+  restricted to your organisation asks a reader who is signed in to another
+  Google account to sign in, and some browsers block that inside a page; the
+  link below the frame always works. Embedding a file does not share it, and
+  taking someone's access to the artifact away does not take back a link they
+  copied.
+- YouTube plays from its privacy-enhanced address, which limits what YouTube
+  stores but is not a promise of no tracking. A video its owner has not allowed
+  to be embedded shows YouTube's own message; use **Open on YouTube**.
+- Google Forms, Slides, Drive, published-to-web links and Looker are not
+  supported and stay links.
+
 ## Writing and editing in the browser
 
 Where your administrator has turned on the browser editor, you can write a

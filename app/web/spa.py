@@ -2155,6 +2155,7 @@ def build_bootstrap(
         "mcp_display_names": bool(switch_value("mcp_display_names")),
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
+        "artifact_embeds": bool(switch_value("artifact_embeds")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
     }
     if any(switches.values()):
