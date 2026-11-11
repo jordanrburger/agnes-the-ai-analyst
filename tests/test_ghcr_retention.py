@@ -56,4 +56,4 @@ def test_old_builds_go_and_everything_a_kept_index_needs_stays():
 
     assert {v.id for v in result.kept} == {1, 3, 7, 10}
     assert [v.id for v in result.delete_tagged] == [4]
-    assert [v.id for v in result.delete_untagged] == [6, 5]
+    assert [v.id for v in result.delete_untagged] == [5, 6]

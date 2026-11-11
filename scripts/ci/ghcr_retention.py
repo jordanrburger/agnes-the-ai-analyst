@@ -77,10 +77,10 @@ def plan(
             referenced |= digests
         pending = [v for v in versions if v.id not in inspected and v.digest in referenced]
         kept.update({v.id: v for v in pending if v.tags})
-    oldest_first = sorted((v for v in versions if v.id not in kept), key=lambda v: v.created_at)
-    delete_tagged = tuple(v for v in oldest_first if v.tags)
+    newest_first = sorted((v for v in versions if v.id not in kept), key=lambda v: (v.created_at, v.id), reverse=True)
+    delete_tagged = tuple(v for v in newest_first if v.tags)
     delete_untagged = tuple(
-        v for v in oldest_first if not v.tags and v.created_at < policy.cutoff and v.digest not in referenced
+        v for v in newest_first if not v.tags and v.created_at < policy.cutoff and v.digest not in referenced
     )
     return Plan(tuple(kept.values()), delete_tagged, delete_untagged)
 
@@ -97,6 +97,8 @@ class GitHub:
         self.last_delete = 0.0
 
     def _request(self, method: str, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
+        if time.monotonic() > self.deadline:
+            raise BudgetExhausted("the deadline passed")
         request = urllib.request.Request(url, method=method, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
@@ -117,8 +119,6 @@ class GitHub:
             "X-GitHub-Api-Version": "2022-11-28",
         }
         for attempt in range(1, 6):
-            if time.monotonic() > self.deadline:
-                raise BudgetExhausted("the deadline passed")
             status, response_headers, body = self._request(method, url, headers)
             lowered = {k.lower(): v for k, v in response_headers.items()}
             if status >= 500:
@@ -176,8 +176,6 @@ class GitHub:
     def children(self, version: Version) -> set[str]:
         url = f"{REGISTRY}/v2/{self.org}/{self.package}/manifests/{version.digest}"
         for _ in range(3):
-            if time.monotonic() > self.deadline:
-                raise BudgetExhausted("the deadline passed while reading manifests")
             headers = {"Authorization": f"Bearer {self._registry_auth()}", "Accept": MANIFEST_ACCEPT}
             status, _, body = self._request("GET", url, headers)
             if status == 200:
