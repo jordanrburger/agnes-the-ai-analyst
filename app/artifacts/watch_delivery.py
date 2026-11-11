@@ -491,6 +491,28 @@ def relay_agent_result(payload: dict) -> None:
     relay_agent_result_outcome(payload)
 
 
+def _relay_sources_readable(user_id: str, metadata: dict) -> bool:
+    """Whether the recipient may STILL read every artifact the run was fed.
+
+    A run that started while access held can finish after it ended, and its
+    answer carries what it read. Any source the person can no longer open, or
+    a run that names none, suppresses the whole answer.
+    """
+    if metadata.get("test"):
+        return True
+    ids = metadata.get("artifact_ids")
+    if not isinstance(ids, list) or not ids:
+        return False
+    from src.repositories import artifacts_repo, users_repo
+
+    user = users_repo().get_by_id(user_id)
+    if user is None or user.get("active") is False:
+        return False
+    keys = [str(i) for i in ids]
+    artifacts = artifacts_repo().get_many(keys)
+    return all(key in artifacts and _subscriber_level(user, artifacts[key]) is not None for key in keys)
+
+
 def relay_agent_result_outcome(payload: dict) -> str:
     from src.repositories import jobs_repo
 
@@ -498,6 +520,8 @@ def relay_agent_result_outcome(payload: dict) -> str:
     if channel is None:
         return RELAY_PERMANENT
     job = jobs_repo().get(payload.get("job_id") or "") or {}
+    if not _relay_sources_readable(channel["user_id"], (job.get("payload_json") or {}).get("metadata") or {}):
+        return RELAY_PERMANENT
     result = (job.get("payload_json") or {}).get("result") or {}
     completed = payload.get("status") == "completed"
     answer = str(result.get("answer") or "").strip() if completed else ""

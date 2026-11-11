@@ -979,7 +979,7 @@ def get_cover(
 ) -> Response:
     """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
 
-    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
     _user, pub, _level = ctx
     try:
@@ -988,11 +988,14 @@ def get_cover(
         raise _translate(exc) from exc
     if w == covers.THUMBNAIL_WIDTH:
         data = covers.thumbnail(data)
+    from src.repositories import artifact_access_ends_repo
+
+    cache = "private, no-store" if artifact_access_ends_repo().has_any(str(pub["id"])) else "private, max-age=300"
     return Response(
         content=data,
         media_type=content_type,
         headers={
-            "cache-control": "private, max-age=300",
+            "cache-control": cache,
             "x-content-type-options": "nosniff",
             "content-security-policy": "default-src 'none'; sandbox",
         },

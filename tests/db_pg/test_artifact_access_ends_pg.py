@@ -1,0 +1,431 @@
+from __future__ import annotations
+
+import types
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from tests.artifacts.fakes import FakeObjectStore
+
+pytestmark = pytest.mark.pg_only
+
+HOST = "hub.agnes.example.com"
+READER_BASE = f"https://{HOST}"
+OWNER, BOB, CAROL = "analyst1", "bob1", "carol1"
+EMAILS = {OWNER: "analyst@test.com", BOB: "bob@test.com", CAROL: "carol@test.com"}
+MARKER = "Zanzibar quarterly marker"
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", HOST)
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setattr("app.api.sharing.notify_new_grantees", lambda *a, **k: None)
+
+
+@pytest.fixture
+def world(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("artifact access ends are Postgres-only (A3 ratchet)")
+    from app.artifacts.reader_auth import VIEWER_COOKIE
+    from app.auth.jwt import create_access_token
+    from src.artifacts.secrets import mint_viewer_cookie
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    for uid in (BOB, CAROL):
+        users_repo().create(id=uid, email=EMAILS[uid], name=uid)
+    groups = {}
+    for key, member in (("g1", BOB), ("g2", CAROL)):
+        groups[key] = user_groups_repo().create(name=f"ends-{key}")["id"]
+        user_group_members_repo().add_member(member, groups[key], source="test")
+    client = seeded_app_both["client"]
+    tokens = {uid: {"Authorization": f"Bearer {create_access_token(uid, EMAILS[uid])}"} for uid in (OWNER, BOB, CAROL)}
+    tokens["admin"] = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    readers = {}
+    for uid in (BOB, CAROL):
+        reader = TestClient(client.app, base_url=READER_BASE, follow_redirects=False)
+        reader.cookies.set(f"__Host-{VIEWER_COOKIE}", mint_viewer_cookie(uid, HOST), domain=HOST)
+        readers[uid] = reader
+    anonymous = TestClient(client.app, base_url=READER_BASE, follow_redirects=False)
+    return types.SimpleNamespace(client=client, tokens=tokens, groups=groups, readers=readers, anonymous=anonymous)
+
+
+def _sql(statement: str, **params) -> None:
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text(statement), params)
+
+
+def _make(world, **columns) -> dict:
+    created = world.client.post(
+        "/api/artifacts",
+        json={"markdown": f"# Report\n\n{MARKER}\n", "title": "Ends report"},
+        headers=world.tokens[OWNER],
+    )
+    assert created.status_code == 201, created.text
+    artifact = created.json()
+    if columns:
+        sets = ", ".join(f"{name} = :{name}" for name in columns)
+        _sql(f"UPDATE artifacts SET {sets} WHERE id = :id", id=artifact["id"], **columns)
+    return artifact
+
+
+def _share(world, artifact: dict, **body) -> None:
+    response = world.client.put(f"/api/sharing/artifact/{artifact['id']}", json=body, headers=world.tokens[OWNER])
+    assert response.status_code == 200, response.text
+
+
+def _end(artifact: dict, kind: str, target_id: str = "", *, elapsed: bool = True) -> None:
+    from src.repositories import artifact_access_ends_repo
+
+    moment = datetime.now(UTC) + (timedelta(minutes=-5) if elapsed else timedelta(days=1))
+    artifact_access_ends_repo().set(artifact["id"], kind, target_id, moment, set_by=OWNER)
+
+
+def _api(world, artifact: dict, user: str) -> int:
+    return world.client.get(f"/api/artifacts/{artifact['id']}", headers=world.tokens[user]).status_code
+
+
+def _listed(world, user: str, query: str = "Ends report") -> set[str]:
+    response = world.client.get(f"/api/artifacts?q={query}&limit=100", headers=world.tokens[user])
+    assert response.status_code == 200, response.text
+    return {row["id"] for row in response.json()["data"]}
+
+
+def _user(uid: str) -> dict:
+    return {"id": uid, "email": EMAILS[uid], "is_admin": False}
+
+
+def test_a_passed_public_end_closes_the_link_to_anonymous_and_ungranted_readers_but_not_to_grantees(world):
+    artifact = _make(world, visibility="public")
+    share = artifact["share_id"]
+    _share(world, artifact, group_ids=[world.groups["g2"]])
+    assert MARKER in world.anonymous.get(f"/p/{share}").text
+    assert world.readers[BOB].get(f"/p/{share}").status_code == 200
+
+    _end(artifact, "public_link")
+
+    closed = world.anonymous.get(f"/p/{share}")
+    assert closed.status_code != 200 and MARKER not in closed.text
+    assert world.readers[BOB].get(f"/p/{share}").status_code == 404
+    assert world.readers[CAROL].get(f"/p/{share}").status_code == 200
+    assert _api(world, artifact, BOB) == 404
+    assert _api(world, artifact, CAROL) == 200
+    assert _api(world, artifact, OWNER) == 200
+
+
+def test_a_public_end_in_the_future_changes_nothing_anywhere(world):
+    artifact = _make(world, visibility="public")
+    _share(world, artifact, group_ids=[world.groups["g1"]], users=[{"email": EMAILS[CAROL], "level": "read"}])
+    _end(artifact, "public_link", elapsed=False)
+    _end(artifact, "group", world.groups["g1"], elapsed=False)
+    _end(artifact, "user", CAROL, elapsed=False)
+    assert MARKER in world.anonymous.get(f"/p/{artifact['share_id']}").text
+    assert world.readers[BOB].get(f"/p/{artifact['share_id']}").status_code == 200
+    assert _api(world, artifact, BOB) == 200
+    assert _api(world, artifact, CAROL) == 200
+    assert artifact["id"] in _listed(world, BOB) and artifact["id"] in _listed(world, CAROL)
+
+
+def test_a_public_end_does_not_wake_a_stored_everyone_audience(world):
+    artifact = _make(world, visibility="public", instance_audience="everyone")
+    assert world.readers[BOB].get(f"/p/{artifact['share_id']}").status_code == 200
+    _end(artifact, "public_link")
+    assert _api(world, artifact, BOB) == 404
+    assert world.readers[BOB].get(f"/p/{artifact['share_id']}").status_code == 404
+    assert artifact["id"] not in _listed(world, BOB)
+
+
+def test_the_public_snapshot_gate_and_the_engagement_link_close_with_the_link(world):
+    from app.artifacts.reader_auth import public_snapshot_allowed
+    from src.artifacts import engagement
+    from src.repositories import artifacts_repo
+
+    artifact = _make(
+        world,
+        visibility="public",
+        data_mode="shared",
+        public_snapshot_allowed=True,
+        readership_enabled=True,
+    )
+    live = artifacts_repo().get(artifact["id"])
+    assert public_snapshot_allowed(live) and engagement.link_open(live)
+    _end(artifact, "public_link")
+    ended = artifacts_repo().get(artifact["id"])
+    assert not public_snapshot_allowed(ended)
+    assert not engagement.link_open(ended)
+
+
+def test_an_anonymous_asset_token_stops_working_when_the_link_ends(world, monkeypatch):
+    from app.artifacts import asset_delivery
+    from src.repositories import artifacts_repo
+
+    artifact = _make(world, visibility="public")
+    row = artifacts_repo().get(artifact["id"])
+    claims = {
+        "art": row["id"],
+        "h": "a" * 64,
+        "gen": row["share_generation"],
+        "sub": "",
+        "pep": row["password_epoch"],
+        "pg": "page",
+        "rev": 1,
+    }
+    monkeypatch.setattr(asset_delivery, "read_asset_token", lambda token, host: claims)
+    monkeypatch.setattr(
+        "src.repositories.artifact_assets_repo", lambda: types.SimpleNamespace(readable=lambda *a, **k: True)
+    )
+    assert asset_delivery._by_token(None, row["share_id"], "a" * 64, "token") is not None
+    _end(artifact, "public_link")
+    assert asset_delivery._by_token(None, row["share_id"], "a" * 64, "token") is None
+
+
+def test_the_agent_read_surfaces_lose_the_public_fallback(world):
+    from app.artifacts.access import agent_read_level, sandbox_read_level
+    from src.repositories import artifacts_repo
+
+    artifact = _make(world, visibility="public")
+    row = artifacts_repo().get(artifact["id"])
+    assert agent_read_level(_user(BOB), row, row["share_id"]) == "read"
+    _end(artifact, "public_link")
+    ended = artifacts_repo().get(artifact["id"])
+    assert agent_read_level(_user(BOB), ended, ended["share_id"]) is None
+    assert sandbox_read_level(_user(BOB), ended, ended["share_id"]) is None
+
+
+def test_reader_space_members_and_the_space_map_label_follow_the_end(world):
+    from starlette.requests import Request
+
+    from app.artifacts import space_map_reader
+    from app.artifacts.reader_auth import ReaderContext, resolve_space_members
+    from src.repositories import artifacts_repo
+
+    parent = _make(world, visibility="public")
+    member = _make(world, visibility="public")
+    repo = artifacts_repo()
+    parent_row = repo.get(parent["id"])
+    context = ReaderContext(artifact=parent_row, actor={"id": BOB, "level": "read"}, level="read", user=_user(BOB))
+    request = Request({"type": "http", "method": "GET", "headers": [], "path": "/", "query_string": b""})
+    assert set(resolve_space_members(request, context, {member["id"]: repo.get(member["id"])}, repo=repo)) == {
+        member["id"]
+    }
+
+    _sql("UPDATE artifacts SET password_hash = 'x' WHERE id = :id", id=member["id"])
+    locked = repo.get_many_with_heads([member["id"]])
+    assert space_map_reader._authorize(request, context)(locked)[member["id"]].reason == "password"
+
+    _end(member, "public_link")
+    assert resolve_space_members(request, context, {member["id"]: repo.get(member["id"])}, repo=repo) == {}
+    ended = repo.get_many_with_heads([member["id"]])
+    assert space_map_reader._authorize(request, context)(ended)[member["id"]].reason == "no_access"
+
+
+def test_a_passed_group_end_covers_both_layers_everywhere(world):
+    artifact = _make(world)
+    g1 = world.groups["g1"]
+    _share(world, artifact, group_ids=[g1], levels={g1: "manage"})
+    assert _api(world, artifact, BOB) == 200 and artifact["id"] in _listed(world, BOB)
+
+    _end(artifact, "group", g1)
+
+    assert _api(world, artifact, BOB) == 404
+    assert artifact["id"] not in _listed(world, BOB)
+    assert world.readers[BOB].get(f"/p/{artifact['share_id']}/meta").status_code == 404
+    facets = world.client.get("/api/artifacts/facets?q=Ends report", headers=world.tokens[BOB])
+    assert facets.json()["total"] == 0
+    from app.artifacts.access import readable_artifact_ids
+
+    assert artifact["id"] not in readable_artifact_ids(_user(BOB))
+
+
+def test_a_passed_person_end_closes_the_direct_share(world):
+    artifact = _make(world)
+    _share(world, artifact, users=[{"email": EMAILS[CAROL], "level": "manage"}])
+    assert _api(world, artifact, CAROL) == 200
+    _end(artifact, "user", CAROL)
+    assert _api(world, artifact, CAROL) == 404
+    assert artifact["id"] not in _listed(world, CAROL)
+
+
+def test_everyone_ends_through_the_column_the_scope_grant_and_a_carrier_group_member(world):
+    from src.grant_scopes import carrier_group_id
+    from src.repositories import user_group_members_repo
+
+    column = _make(world, visibility="instance", instance_audience="everyone")
+    scoped = _make(world)
+    _share(world, scoped, group_ids=["everyone"])
+    for artifact in (column, scoped):
+        assert _api(world, artifact, BOB) == 200
+    user_group_members_repo().add_member(BOB, carrier_group_id(), source="test")
+    for artifact in (column, scoped):
+        assert _api(world, artifact, BOB) == 200
+        _end(artifact, "everyone")
+        assert _api(world, artifact, BOB) == 404, artifact["id"]
+        assert artifact["id"] not in _listed(world, BOB)
+        assert _api(world, artifact, OWNER) == 200
+
+
+def test_ending_one_path_leaves_the_persons_other_paths_open(world):
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = _make(world)
+    g1 = world.groups["g1"]
+    _share(world, artifact, group_ids=[g1], levels={g1: "manage"}, users=[{"email": EMAILS[BOB], "level": "read"}])
+    _end(artifact, "group", g1)
+    assert effective_level(_user(BOB), artifacts_repo().get(artifact["id"])) == "read"
+    assert _api(world, artifact, BOB) == 200
+    _end(artifact, "user", BOB)
+    assert _api(world, artifact, BOB) == 404
+
+
+def test_the_owner_keeps_every_level_whatever_ends(world):
+    artifact = _make(world, visibility="public", instance_audience="everyone")
+    _share(
+        world, artifact, group_ids=[world.groups["g1"], "everyone"], users=[{"email": EMAILS[CAROL], "level": "read"}]
+    )
+    for kind, target in (("public_link", ""), ("everyone", ""), ("group", world.groups["g1"]), ("user", CAROL)):
+        _end(artifact, kind, target)
+    assert _api(world, artifact, OWNER) == 200
+    assert artifact["id"] in _listed(world, OWNER)
+    assert (
+        world.client.put(
+            f"/api/sharing/artifact/{artifact['id']}", json={"group_ids": []}, headers=world.tokens[OWNER]
+        ).status_code
+        == 200
+    )
+
+
+def test_an_ended_editor_grant_loses_manager_metadata_in_the_list(world):
+    artifact = _make(world)
+    g1 = world.groups["g1"]
+    _share(world, artifact, group_ids=[g1], levels={g1: "manage"}, users=[{"email": EMAILS[BOB], "level": "read"}])
+    row = next(r for r in world.client.get("/api/artifacts?q=Ends report", headers=world.tokens[BOB]).json()["data"])
+    assert row["capabilities"]["edit"] is True
+    _end(artifact, "group", g1)
+    row = next(r for r in world.client.get("/api/artifacts?q=Ends report", headers=world.tokens[BOB]).json()["data"])
+    assert row["capabilities"]["edit"] is False
+
+
+def test_the_access_label_counts_only_targets_that_have_not_ended(world):
+    public = _make(world, visibility="public", instance_audience="everyone")
+    shared = _make(world)
+    _share(world, shared, group_ids=[world.groups["g1"]])
+
+    def label(artifact):
+        rows = world.client.get("/api/artifacts?q=Ends report&limit=100", headers=world.tokens[OWNER]).json()["data"]
+        return next(r for r in rows if r["id"] == artifact["id"])["access_label"]
+
+    assert label(public) == "public" and label(shared) == "selected"
+    _end(public, "public_link")
+    _end(shared, "group", world.groups["g1"])
+    assert label(public) == "only_owner"
+    assert label(shared) == "only_owner"
+
+
+def test_the_reads_report_each_end_and_whether_it_has_passed(world):
+    artifact = _make(world, visibility="public")
+    g1 = world.groups["g1"]
+    _share(world, artifact, group_ids=[g1, "everyone"], users=[{"email": EMAILS[CAROL], "level": "read"}])
+    _end(artifact, "group", g1)
+    _end(artifact, "everyone", elapsed=False)
+    _end(artifact, "user", CAROL)
+    _end(artifact, "public_link", elapsed=False)
+
+    state = world.client.get(f"/api/sharing/artifact/{artifact['id']}", headers=world.tokens[OWNER]).json()
+    assert state["group_ends"][g1]["ended"] is True
+    assert state["group_ends"]["everyone"]["ended"] is False
+    assert state["group_ends"]["everyone"]["ends_at"]
+    assert state["users"][0]["ended"] is True and state["users"][0]["ends_at"]
+    detail = world.client.get(f"/api/artifacts/{artifact['id']}", headers=world.tokens[OWNER]).json()
+    assert detail["public_link_ended"] is False and detail["public_link_ends_at"]
+    assert detail["everyone_ended"] is False and detail["everyone_ends_at"]
+
+
+def test_a_cover_is_not_cached_while_any_end_date_is_set(world):
+    artifact = _make(world)
+    plain = world.client.get(f"/api/artifacts/{artifact['id']}/cover", headers=world.tokens[OWNER])
+    assert plain.status_code == 200 and "max-age=300" in plain.headers["cache-control"]
+    _end(artifact, "group", world.groups["g1"], elapsed=False)
+    guarded = world.client.get(f"/api/artifacts/{artifact['id']}/cover", headers=world.tokens[OWNER])
+    assert guarded.headers["cache-control"] == "private, no-store"
+
+
+def test_a_watch_answer_is_relayed_only_while_every_source_is_still_readable(world, monkeypatch):
+    from app.artifacts import watch_delivery
+
+    first, second = _make(world), _make(world)
+    for artifact, group in ((first, "g1"), (second, "g1")):
+        _share(world, artifact, group_ids=[world.groups[group]])
+    delivered: list[str] = []
+    channel = {"id": "chan", "user_id": BOB, "name": "Watch", "deliver_to": "agnes"}
+    job = {"payload_json": {"metadata": {"artifact_ids": [first["id"], second["id"]]}, "result": {"answer": "hi"}}}
+    monkeypatch.setattr(watch_delivery, "_repo", lambda: types.SimpleNamespace(get_channel=lambda cid: channel))
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: types.SimpleNamespace(get=lambda jid: job))
+    monkeypatch.setattr(watch_delivery, "notify_in_app", lambda user_id, payload: delivered.append(user_id) or True)
+    payload = {"channel_id": "chan", "job_id": "job", "status": "completed"}
+
+    assert watch_delivery.relay_agent_result_outcome(payload) == watch_delivery.RELAY_DELIVERED
+    _end(second, "group", world.groups["g1"])
+    delivered.clear()
+    assert watch_delivery.relay_agent_result_outcome(payload) == watch_delivery.RELAY_PERMANENT
+    assert delivered == []
+    job["payload_json"]["metadata"] = {}
+    assert watch_delivery.relay_agent_result_outcome(payload) == watch_delivery.RELAY_PERMANENT
+
+
+def test_the_schema_refuses_rows_that_name_no_real_target(world):
+    artifact = _make(world)
+    base = {
+        "a": artifact["id"],
+        "e": datetime.now(UTC) + timedelta(days=1),
+        "s": "00000000-0000-4000-8000-000000000001",
+    }
+    bad = (
+        ("group", ""),
+        ("user", ""),
+        ("public_link", "someone"),
+        ("everyone", "g"),
+        ("team", "g"),
+    )
+    from src.repositories import artifacts_repo
+
+    for kind, target in bad:
+        with pytest.raises(sa.exc.IntegrityError), artifacts_repo().engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_access_ends (artifact_id, target_kind, target_id, ends_at, schedule_id) "
+                    "VALUES (:a, :k, :t, :e, CAST(:s AS uuid))"
+                ),
+                {**base, "k": kind, "t": target},
+            )
+    with pytest.raises(sa.exc.IntegrityError), artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_access_ends (artifact_id, target_kind, target_id, ends_at, schedule_id) "
+                "VALUES (:a, 'public_link', '', 'infinity', CAST(:s AS uuid))"
+            ),
+            base,
+        )
+
+
+def test_setting_the_same_end_twice_keeps_the_schedule_and_a_new_end_replaces_it(world):
+    from src.repositories import artifact_access_ends_repo
+
+    artifact = _make(world)
+    repo = artifact_access_ends_repo()
+    first = datetime.now(UTC) + timedelta(days=3)
+    assert repo.set(artifact["id"], "public_link", "", first) is True
+    schedule = repo.get(artifact["id"], "public_link")["schedule_id"]
+    assert repo.set(artifact["id"], "public_link", "", first) is False
+    assert repo.get(artifact["id"], "public_link")["schedule_id"] == schedule
+    assert repo.set(artifact["id"], "public_link", "", first + timedelta(days=1)) is True
+    assert repo.get(artifact["id"], "public_link")["schedule_id"] != schedule
+    assert repo.delete(artifact["id"], "public_link") is True
+    assert repo.get(artifact["id"], "public_link") is None

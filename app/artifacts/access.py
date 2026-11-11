@@ -131,12 +131,40 @@ def _reaches_everyone(user_id: str) -> bool:
     return _reaches_everyone_scope(user_id)
 
 
-def _read_grant_matches(artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
-    from src.repositories import artifacts_repo, resource_grants_repo
+def _target_ended(artifact: dict, flag: str, kind: str) -> bool:
+    if flag in artifact:
+        return bool(artifact[flag])
+    from src.repositories import artifact_access_ends_repo
 
-    if not include_everyone:
-        return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=False)
-    return resource_grants_repo().has_grant(group_ids, "artifact", artifact_id, include_everyone=True)
+    return bool(artifact_access_ends_repo().is_ended(str(artifact["id"]), kind))
+
+
+def public_link_ended(artifact: dict) -> bool:
+    return _target_ended(artifact, "public_link_ended", "public_link")
+
+
+def everyone_ended(artifact: dict) -> bool:
+    return _target_ended(artifact, "everyone_ended", "everyone")
+
+
+def public_link_active(artifact: dict) -> bool:
+    """Whether the artifact is open to anyone holding its link: ``public``
+    visibility whose public-link end date, if any, has not passed."""
+    return artifact.get("visibility") == "public" and not public_link_ended(artifact)
+
+
+def everyone_column_active(artifact: dict) -> bool:
+    return (
+        artifact.get("visibility") == "instance"
+        and artifact.get("instance_audience") == "everyone"
+        and not everyone_ended(artifact)
+    )
+
+
+def _read_grant_matches(artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=include_everyone)
 
 
 def _level_for_groups(artifact_id: str, group_ids: list[str]) -> str | None:
@@ -226,11 +254,7 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
         elif artifact.get("status") == "trashed":
             levels[key] = None
         else:
-            levels[key] = grants.get(key) or (
-                "read"
-                if reach and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone"
-                else None
-            )
+            levels[key] = grants.get(key) or ("read" if reach and everyone_column_active(artifact) else None)
     return levels
 
 
@@ -304,7 +328,7 @@ def _person_level(user: Any, artifact: dict) -> str | None:
     granted = _level_for_groups(artifact["id"], groups)
     if not granted and _read_grant_matches(artifact["id"], groups, include_everyone=reach):
         granted = "read"
-    if not granted and reach and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+    if not granted and reach and everyone_column_active(artifact):
         granted = "read"
     if granted == "manage":
         # A direct grant is capped at GRANTABLE_LEVELS (read/contribute/
@@ -358,7 +382,7 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
         return None
     from src.artifacts.secrets import password_active
 
-    if artifact.get("visibility") == "public" and artifact.get("status") != "trashed" and not password_active(artifact):
+    if public_link_active(artifact) and artifact.get("status") != "trashed" and not password_active(artifact):
         from app.instance_config import artifacts_config
 
         if artifacts_config().get("external_access") != "deny":
