@@ -325,9 +325,9 @@ html.agnes-presenting .pubspace-return { display: none; }
   min-height: 36px;
   padding: .35rem .85rem;
   border-radius: 999px;
-  border: 1px solid var(--pubmenu-accent, #1442e0);
-  background: var(--pubmenu-accent, #1442e0);
-  color: var(--pubmenu-on-accent, #ffffff);
+  border: 1px solid var(--pubmenu-accent);
+  background: var(--pubmenu-accent);
+  color: var(--pubmenu-on-accent);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: .82rem;
   font-weight: 600;
@@ -340,7 +340,7 @@ html.agnes-presenting .pubspace-return { display: none; }
 }
 .pubchip[hidden] { display: none; }
 .pubchip:hover { opacity: .9; }
-.pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+.pubchip:focus-visible { outline: 2px solid var(--pubmenu-ink); outline-offset: 2px; }
 html.agnes-presenting .pubchip { display: none; }
 @media (max-width: 600px) {
   .pubchip { min-height: 44px; padding: .5rem 1rem; }
@@ -374,13 +374,13 @@ html.agnes-presenting .pubchip { display: none; }
   height: 24px;
   padding: 0 .3rem;
   border-radius: 999px;
-  background: var(--pubmenu-paper, #f6f8fb);
-  color: var(--pubmenu-ink, #0d1622);
+  background: var(--pubmenu-paper);
+  color: var(--pubmenu-ink);
   font-size: .66rem;
   font-weight: 700;
   line-height: 1;
 }
-.pubmenu-face-more { color: var(--pubmenu-ink-2, #38455a); }
+.pubmenu-face-more { color: var(--pubmenu-ink-2); }
 
 .pubmenu-notice {
   position: fixed;
@@ -391,14 +391,14 @@ html.agnes-presenting .pubchip { display: none; }
   width: min(24rem, calc(100vw - 2rem));
   transform: translateX(-50%);
   padding: .65rem .8rem;
-  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border: 1px solid var(--pubmenu-line);
   border-radius: 10px;
-  background: var(--pubmenu-panel, #ffffff);
-  color: var(--pubmenu-ink, #0d1622);
+  background: var(--pubmenu-panel);
+  color: var(--pubmenu-ink);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: .78rem;
   line-height: 1.4;
-  box-shadow: 0 6px 22px rgba(13, 22, 34, .18);
+  box-shadow: 0 6px 22px var(--pubmenu-lift-panel);
 }
 .pubmenu-notice p { margin: 0; }
 .pubmenu-notice p[hidden] { display: none; }
@@ -407,16 +407,6 @@ html.agnes-presenting .pubchip { display: none; }
 html.agnes-presenting .pubmenu-notice { display: none; }
 @media (max-width: 600px) {
   .pubmenu-notice { bottom: 4.2rem; }
-}
-@media (prefers-color-scheme: dark) {
-  .pubmenu-face { background: #0b1119; color: #e7edf5; }
-  .pubmenu-face-more { color: #b3c0d1; }
-  .pubmenu-notice {
-    border-color: #22303f;
-    background: #111a25;
-    color: #e7edf5;
-    box-shadow: 0 6px 22px rgba(0, 0, 0, .55);
-  }
 }
 `;
   /* --- end menu.css --- */
@@ -574,7 +564,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   if (openComments > 0 && !isHidden("comment")) {
     var countBadge = el("span", "pubmenu-count", openComments > 99 ? "99+" : String(openComments));
     countBadge.style.cssText = "position:absolute;top:-6px;right:-6px;min-width:20px;height:20px;" +
-      "box-sizing:border-box;padding:0 5px;border-radius:10px;background:var(--pubmenu-danger,#c62828);color:var(--pubmenu-on-accent,#fff);" +
+      "box-sizing:border-box;padding:0 5px;border-radius:10px;background:var(--pubmenu-danger,#c62828);color:var(--pubmenu-on-accent);" +
       "font:700 11px/20px system-ui,sans-serif;text-align:center;pointer-events:none";
     btn.appendChild(countBadge);
     btn.setAttribute("aria-label", btn.getAttribute("aria-label") + ", " + openComments +
