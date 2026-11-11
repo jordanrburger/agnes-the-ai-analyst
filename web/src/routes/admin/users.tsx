@@ -156,6 +156,7 @@ function AdminUsersRoute() {
 
   const offerHandover = async (user: AdminUser) => {
     try {
+      await queryClient.cancelQueries({ queryKey: ownedCountKey(user.id) })
       const owned = await queryClient.fetchQuery({
         queryKey: ownedCountKey(user.id),
         queryFn: () => handover.ownedBy(user.id, null, 1),
@@ -559,7 +560,7 @@ function AdminUsersRoute() {
             email: reassigning.user.email,
             name: reassigning.user.name,
           }}
-          title={`Reassign ${pluralize(reassigning.count, 'artifact')} to…`}
+          title={`Hand over ${pluralize(reassigning.count, 'artifact')} to…`}
           onClose={() => setReassigning(null)}
         />
       )}

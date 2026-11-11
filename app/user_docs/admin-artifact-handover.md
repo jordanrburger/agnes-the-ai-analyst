@@ -17,8 +17,8 @@ whose live data ran as that person stops showing data. An admin does an
 Open **People**, then the **Artifact handover** tab (`/admin/artifact-handover`).
 It lists deactivated people who still own artifacts and how many. Open a person
 to see their artifacts, what a move changes for each, and whether anything holds
-it back. Pick the new owner (an active person), then **Reassign all** or tick
-artifacts and **Reassign selected**. Before you confirm, the dialog lists what
+it back. Pick the new owner (an active person), then **Hand over all** or tick
+artifacts and **Hand over selected**. Before you confirm, the dialog lists what
 will change across everything the person owns, not only the rows shown: live
 data, shared data whose backing account is inactive, per-reader data held until
 an approved author publishes a new version, workflows that will be paused,
@@ -28,13 +28,13 @@ skipped or failed with the reason, and how many the person still owns; if the
 server stops early the dialog continues on its own, and **Back to the
 artifacts** lets you run the rest again.
 
-A protected account's row says it needs a super admin and has no action. An
+A protected account's row is marked "Super admin only" and has no action. An
 artifact you cannot read shows as "Private artifact". **Find a person** opens
 the same dialog for anyone, active or not.
 
 When you deactivate someone on **People**, the dialog shows how many artifacts
 they own (or says it could not check, never zero). After deactivating, it offers
-**Reassign N artifacts to…** straight away. The single transfer on an artifact's
+**Hand over N artifacts to…** straight away. The single transfer on an artifact's
 own page warns about live data before you confirm.
 
 ## Find the artifacts

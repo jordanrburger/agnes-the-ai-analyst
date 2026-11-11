@@ -31,8 +31,8 @@ export function TransferSection({
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
       <p className="tw:m-0 tw:text-muted-foreground">
-        The new owner gets full control; you keep your current level. To move many artifacts, for
-        example a leaver&apos;s, use the{' '}
+        The new owner gets full control; you keep your current level. To hand over many artifacts,
+        for example a leaver&apos;s, use the{' '}
         <AppLink href="/admin/artifact-handover">artifact handover page</AppLink>.
       </p>
       <FormGroup>

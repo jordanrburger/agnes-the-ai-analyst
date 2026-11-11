@@ -21,7 +21,7 @@ export function useOwnedCount(client: HandoverApi, userId: string | null) {
 
 export function OwnedArtifactsWarning({ owned }: { owned: ReturnType<typeof useOwnedCount> }) {
   if (owned.fetchStatus === 'idle' && owned.isPending) return null
-  if (owned.isPending)
+  if (owned.isPending || owned.isFetching)
     return <StateView state="loading" message="Checking which artifacts this person owns" />
   if (owned.isError)
     return (
@@ -40,8 +40,8 @@ export function OwnedArtifactsWarning({ owned }: { owned: ReturnType<typeof useO
   return (
     <Note tone="warn">
       Owns {pluralize(count, 'artifact')}. Deactivating does not move{' '}
-      {pluralWord(count, 'it', 'them')}; you can reassign right after, or later on the{' '}
-      <AppLink href={HANDOVER_PATH}>artifact handover page</AppLink>.
+      {pluralWord(count, 'it', 'them')}; you can hand {pluralWord(count, 'it', 'them')} over right
+      after, or later on the <AppLink href={HANDOVER_PATH}>artifact handover page</AppLink>.
     </Note>
   )
 }

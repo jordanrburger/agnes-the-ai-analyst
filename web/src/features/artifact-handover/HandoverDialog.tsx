@@ -28,7 +28,6 @@ const ARTIFACT_COLUMNS: Column<OwnedArtifact>[] = [
     header: 'Artifact',
     cell: (row) => <strong>{artifactTitle(row)}</strong>,
   },
-  { id: 'status', header: 'Status', cell: (row) => (row.details_hidden ? '—' : row.status) },
   {
     id: 'data',
     header: 'Data',
@@ -210,7 +209,7 @@ export function HandoverDialog({
     body = (
       <>
         <p>
-          Reassign {pluralize(count, 'artifact')} from <strong>{name}</strong> to{' '}
+          Hand over {pluralize(count, 'artifact')} from <strong>{name}</strong> to{' '}
           <strong>{newOwner ? personName(newOwner) : ''}</strong>?
           {scope === 'all' ? ' This covers everything they own, not only what is listed.' : ''}
         </p>
@@ -243,11 +242,11 @@ export function HandoverDialog({
         </Button>
         <Button
           type="button"
-          variant="danger"
+          variant="primary"
           disabled={reassign.isPending}
           onClick={() => reassign.mutate()}
         >
-          {reassign.isPending ? 'Reassigning…' : `Reassign ${pluralize(count, 'artifact')}`}
+          {reassign.isPending ? 'Handing over…' : `Hand over ${pluralize(count, 'artifact')}`}
         </Button>
       </>
     )
@@ -256,7 +255,7 @@ export function HandoverDialog({
       <>
         {head && !canReassign && (
           <Note tone="warn">
-            Only a super admin can move this person's artifacts, so nothing here can be reassigned.
+            Only a super admin can move this person's artifacts, so nothing here can be handed over.
           </Note>
         )}
         <IndexBody
@@ -298,6 +297,7 @@ export function HandoverDialog({
               api={api}
               id="handover-new-owner"
               label="New owner"
+              blockInactive
               value={newOwner}
               onChange={setNewOwner}
               taken={(candidate) => (candidate.id === person.id ? 'The current owner' : null)}
@@ -314,10 +314,10 @@ export function HandoverDialog({
         {canReassign && total > 0 && (
           <>
             <Button type="button" variant="secondary" onClick={() => begin('selected')}>
-              Reassign selected ({selected.size})
+              Hand over selected ({selected.size})
             </Button>
             <Button type="button" variant="primary" onClick={() => begin('all')}>
-              Reassign all ({total})
+              Hand over all ({total})
             </Button>
           </>
         )}
@@ -329,7 +329,7 @@ export function HandoverDialog({
     <DialogShell
       open
       size="large"
-      title={title ?? `Artifacts owned by ${name}`}
+      title={title ?? `Hand over the artifacts of ${name}`}
       error={problem}
       onDismiss={dismiss}
       initialFocusId={phase === 'pick' ? 'handover-new-owner' : undefined}

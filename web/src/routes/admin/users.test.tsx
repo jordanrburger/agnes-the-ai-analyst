@@ -170,7 +170,7 @@ describe('AdminUsersPage', () => {
     expect(await within(dialog).findByText(/Owns 3 artifacts/)).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Deactivate' }))
     expect(
-      await screen.findByRole('dialog', { name: 'Reassign 3 artifacts to…' }),
+      await screen.findByRole('dialog', { name: 'Hand over 3 artifacts to…' }),
     ).toBeInTheDocument()
   })
 

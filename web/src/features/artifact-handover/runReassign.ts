@@ -8,10 +8,10 @@ function empty(): ReassignRun {
   return { moved: 0, alreadyOwned: 0, skipped: 0, failed: 0, remaining: null, results: [] }
 }
 
-function add(run: ReassignRun, page: ReassignResponse, results: ReassignResult[]) {
+function add(run: ReassignRun, page: ReassignResponse, results: ReassignResult[], retried = 0) {
   run.moved += page.moved
   run.alreadyOwned += page.already_owned
-  run.skipped += page.skipped
+  run.skipped += page.skipped - retried
   run.failed += page.failed
   run.remaining = page.remaining_owned
   run.results.push(...results)
@@ -47,12 +47,14 @@ async function explicit(
       artifact_ids: chunk,
     })
     const waiting = page.results.filter((result) => result.outcome === 'not_attempted')
+    const stalled = waiting.length === chunk.length
     add(
       run,
       page,
       page.results.filter((result) => result.outcome !== 'not_attempted'),
+      stalled ? 0 : waiting.length,
     )
-    if (waiting.length === chunk.length) {
+    if (stalled) {
       run.results.push(...waiting)
       run.error = 'The server stopped before it started on the rest. Run the reassign again.'
       return

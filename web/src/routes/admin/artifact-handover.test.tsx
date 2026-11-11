@@ -124,7 +124,7 @@ describe('AdminArtifactHandoverPage', () => {
   it('lists deactivated owners and says why a protected account cannot be moved', async () => {
     mount()
     await screen.findByText('Lee Ver')
-    expect(screen.getByText(/Needs a super admin/)).toBeInTheDocument()
+    expect(screen.getByText('Super admin only')).toBeInTheDocument()
   })
 
   it('warns about every artifact the person owns before it reassigns all of them', async () => {
@@ -163,15 +163,38 @@ describe('AdminArtifactHandoverPage', () => {
     expect(within(dialog).getByText('Private artifact')).toBeInTheDocument()
     await user.type(within(dialog).getByRole('combobox', { name: 'New owner' }), 'nina')
     await user.click(await screen.findByRole('option', { name: /Nina Next/ }))
-    await user.click(within(dialog).getByRole('button', { name: 'Reassign all (2)' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Hand over all (2)' }))
     expect(
       await within(dialog).findByText(/will be paused and lose its triggers/),
     ).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Reassign 2 artifacts' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Hand over 2 artifacts' }))
     expect(await within(dialog).findByText(/audience too wide/)).toBeInTheDocument()
     expect(within(dialog).getByText(/1 artifact is still owned/)).toBeInTheDocument()
     const post = calls.find((c) => c.method === 'POST')
     expect(post?.body).toEqual({ from_user_id: 'u1', new_owner_user_id: 'u2' })
+  })
+
+  it('opens a deactivated person from Find a person, and does not let one be the new owner', async () => {
+    mount({
+      'GET /api/users': () =>
+        json([
+          SUCCESSOR,
+          { id: 'u1', email: 'leaver@example.com', name: 'Lee Ver', active: false },
+        ]),
+    })
+    const user = userEvent.setup()
+    await screen.findByText('Super admin only')
+    await user.type(screen.getByRole('combobox', { name: 'Find a person' }), 'lee')
+    const option = await screen.findByRole('option', { name: /Lee Ver/ })
+    expect(option).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(option)
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Revenue board')
+    await user.type(within(dialog).getByRole('combobox', { name: 'New owner' }), 'lee')
+    expect(await screen.findByRole('option', { name: /Deactivated/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('keeps draining while the server hands back a cursor', async () => {
@@ -204,8 +227,8 @@ describe('AdminArtifactHandoverPage', () => {
     await within(dialog).findByText('Revenue board')
     await user.type(within(dialog).getByRole('combobox', { name: 'New owner' }), 'nina')
     await user.click(await screen.findByRole('option', { name: /Nina Next/ }))
-    await user.click(within(dialog).getByRole('button', { name: 'Reassign all (2)' }))
-    await user.click(within(dialog).getByRole('button', { name: 'Reassign 2 artifacts' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Hand over all (2)' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Hand over 2 artifacts' }))
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2))
     expect(calls.filter((c) => c.method === 'POST')[1]?.body).toMatchObject({ after: 'a1' })
   })
