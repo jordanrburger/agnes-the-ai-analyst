@@ -114,7 +114,8 @@ def _no_email(monkeypatch) -> None:
 
 
 class _LockedRowStub:
-    def execute(self, *args, **kwargs):
+    def execute(self, statement, *args, **kwargs):
+        assert str(statement).lstrip().upper().startswith("SELECT") and "FOR UPDATE" in str(statement).upper()
         return self
 
     def first(self):
