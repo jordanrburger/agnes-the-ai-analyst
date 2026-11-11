@@ -4147,6 +4147,19 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.ownership.transfer": AuditEvent(
         "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
     ),
+    "artifact.ownership.bulk_reassign": AuditEvent(
+        "artifact.ownership.bulk_reassign",
+        "mutation",
+        "An admin reassigned some or all of one person's artifacts to another owner in one request (summary row; each moved artifact also has its own artifact.ownership.transfer row).",
+    ),
+    "artifact.ownership.owned_list": AuditEvent(
+        "artifact.ownership.owned_list", "read", "An admin listed the artifacts one person owns."
+    ),
+    "artifact.ownership.deactivated_owners": AuditEvent(
+        "artifact.ownership.deactivated_owners",
+        "read",
+        "An admin listed deactivated people who still own artifacts.",
+    ),
     "artifact.data_settings.update": AuditEvent(
         "artifact.data_settings.update",
         "mutation",

@@ -249,6 +249,7 @@ def test_declared_keys_are_accepted_by_the_save_validator() -> None:
         "follows": admin._ARTIFACTS_EDITABLE_FOLLOWS_KEYS,
         "engagement": admin._ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS,
         "live_cursors": admin._ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS,
+        "handover": admin._ARTIFACTS_EDITABLE_HANDOVER_KEYS,
     }
     missing = []
     for path in _declared_paths():

@@ -1046,6 +1046,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
     },
+    "artifacts.handover.request_budget_s": {
+        "label": "Time one bulk reassign request may run",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A request that hands a person's artifacts to another owner stops starting new artifacts after "
+        "this long and reports the rest as not attempted. 1 to 60.",
+    },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",
         "area": "integrations",

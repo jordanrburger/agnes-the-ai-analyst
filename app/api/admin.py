@@ -2422,6 +2422,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "follows",
         "engagement",
         "live_cursors",
+        "handover",
     }
 )
 
@@ -2434,6 +2435,8 @@ _ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
     "events_retention_days": (1, 3650),
     "feed_scan_limit": (1, 100000),
 }
+
+_ARTIFACTS_EDITABLE_HANDOVER_KEYS: dict[str, tuple[int, int]] = {"request_budget_s": (1, 60)}
 
 _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
     "idle_seconds": (5, 3600),
@@ -2714,6 +2717,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_engagement(patch["engagement"])
     if "live_cursors" in patch:
         _validate_artifacts_live_cursors(patch["live_cursors"])
+    if "handover" in patch:
+        _validate_artifacts_handover(patch["handover"])
     if "reports" in patch:
         _validate_artifacts_reports(patch["reports"])
     if "follows" in patch:
@@ -2802,6 +2807,25 @@ def _validate_artifacts_live_cursors(live_cursors: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.live_cursors.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_handover(handover: Any) -> None:
+    if not isinstance(handover, dict):
+        raise HTTPException(status_code=422, detail="artifacts.handover must be an object")
+    for key, value in handover.items():
+        if key not in _ARTIFACTS_EDITABLE_HANDOVER_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.handover.{key} cannot be changed here; only "
+                    f"{', '.join(_ARTIFACTS_EDITABLE_HANDOVER_KEYS)} are."
+                ),
+            )
+        low, high = _ARTIFACTS_EDITABLE_HANDOVER_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.handover.{key} must be an integer from {low} to {high}"
             )
 
 
@@ -4664,7 +4688,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
         "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
         "artifacts.limits.max_html_bytes (the largest built page or Markdown source of one version) and "
-        "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
+        "artifacts.reports.* (the recommended report design and content system) and "
+        "artifacts.handover.request_budget_s (the time budget of one bulk reassign request); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
     ),
@@ -4764,6 +4789,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("live_cursors", "max_sockets_per_room"),
         ("live_cursors", "max_sockets_per_process"),
         ("live_cursors", "max_unauthenticated_sockets"),
+        ("handover", "request_budget_s"),
     ),
     "observability": (("otlp", "endpoint"),),
     "agents": (
@@ -7487,6 +7513,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 1000,
                     "hint": "Most events one feed read scans before it returns. Read per call.",
+                },
+            },
+        },
+        "handover": {
+            "kind": "object",
+            "hint": "Reassigning a person's artifacts to another owner in bulk.",
+            "fields": {
+                "request_budget_s": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": (
+                        "Seconds one reassign request keeps starting new artifacts; the rest are "
+                        "reported as not attempted. Read per call, so a save applies immediately."
+                    ),
                 },
             },
         },
