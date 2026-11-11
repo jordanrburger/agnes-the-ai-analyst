@@ -199,7 +199,7 @@ def _count(tally: dict[str, Any], outcome: str) -> None:
 def run_now(
     provider: str | None = None, limit: int = 100, *, budget_seconds: float = RUN_BUDGET_SECONDS
 ) -> dict[str, Any]:
-    from app.auth.group_resync import resync_user
+    from app.auth.group_resync import RESYNC_INTERVAL_SECONDS, resync_user
     from src.repositories import directory_repo
 
     if provider is not None and provider not in PROVIDERS:
@@ -228,7 +228,7 @@ def run_now(
                 logger.warning("%s directory sync: run failed for user %s", name, row["id"], exc_info=True)
                 outcome = "unavailable:error"
             _count(tally, outcome)
-        tally["remaining"] = max(0, directory_repo().count_due(clock) - tally["read"])
+        tally["remaining"] = directory_repo().count_due(clock, RESYNC_INTERVAL_SECONDS)
     state = directory_repo().sync_state() if any(not t["skipped"] for t in tallies) else {}
     for tally in tallies:
         if not tally["skipped"]:

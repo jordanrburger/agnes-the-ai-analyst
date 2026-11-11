@@ -743,7 +743,7 @@ class DirectoryPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def count_due(self, clock_source: str) -> int:
+    def count_due(self, clock_source: str, older_than_seconds: float) -> int:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
@@ -751,8 +751,10 @@ class DirectoryPgRepository:
                         """SELECT count(*) FROM users u
                            LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
                            WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human'
-                             AND u.email IS NOT NULL"""
+                             AND u.email IS NOT NULL
+                             AND (s.attempted_at IS NULL
+                                  OR s.attempted_at < now() - make_interval(secs => :older_than))"""
                     ),
-                    {"clock": clock_source},
+                    {"clock": clock_source, "older_than": float(older_than_seconds)},
                 ).scalar_one()
             )
