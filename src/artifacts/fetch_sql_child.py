@@ -66,9 +66,9 @@ def connect() -> duckdb.DuckDBPyConnection:
             "allow_community_extensions": False,
             "allow_unsigned_extensions": False,
             "python_enable_replacements": False,
-            "enable_external_access": False,
         },
     )
+    con.execute("SET enable_external_access = false")
     con.execute("SET lock_configuration = true")
     names = list(_EXPECTED_SETTINGS)
     placeholders = ", ".join("?" for _ in names)
@@ -215,7 +215,10 @@ def main(argv: list[str]) -> int:
         budget = [int(payload["max_total_bytes"])]
         if not isinstance(tables, list) or not isinstance(queries, list):
             raise ChildFailure("fetch_sql_invalid_input", "the input is malformed")
-        con = connect()
+        try:
+            con = connect()
+        except duckdb.Error as exc:
+            raise ChildFailure("sql_isolation_unavailable", _message(exc)) from None
         try:
             load_tables(con, tables)
         except duckdb.OutOfMemoryException as exc:
