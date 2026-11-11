@@ -248,7 +248,7 @@ def _urls(path, world):
     agent_ids = world.agent_ids if "{agent_id}" in path else (world.ids["agent_id"],)
     for agent_id in agent_ids:
         values = {**world.ids, "agent_id": agent_id}
-        yield re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), "missing"), path)
+        yield re.sub(r"\{(\w+)\}", lambda m, values=values: values.get(m.group(1), "missing"), path)
 
 
 def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world, monkeypatch):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -227,9 +228,9 @@ def _profile_apply(agent: dict[str, Any], value: dict[str, Any], ctx: Ctx) -> No
 
 
 def _raised(new: Any, old: Any) -> bool:
-    if new == old:
-        return False
-    return new is None or old is None or new > old
+    effective_new = math.inf if new is None else new
+    effective_old = math.inf if old is None else old
+    return effective_new > effective_old
 
 
 def _profile_widens(new: Any, old: Any) -> bool:

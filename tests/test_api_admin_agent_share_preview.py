@@ -467,7 +467,7 @@ def test_summary_lines_come_from_the_server(world, monkeypatch):
     assert s["who"] == {"people": 0, "group_name": "Sales", "is_everyone": False}
     assert s["whose_login"]["owner_connections"] == []
     assert s["whose_login"]["each_person"] is True
-    assert s["can_change"] == [f"Tracker · write"]
+    assert s["can_change"] == ["Tracker · write"]
     _owner_login(monkeypatch, world)
     s = _get(world, world["sales"]).json()["summary"]
     assert s["whose_login"]["owner_connections"] == ["Tracker"]

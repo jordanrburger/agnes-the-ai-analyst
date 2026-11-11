@@ -20248,6 +20248,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Data App Jobs
+         * @description The jobs the app's deployed `agnes-config/jobs.json` declares, each with its last run.
+         *
+         *     The app's owner, its Collaborators and admins. The list follows the deployed version: a deploy or a rollback
+         *     replaces it with the jobs of the code it deploys.
+         */
+        get: operations["list_data_app_jobs_api_data_apps__slug__jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/jobs/{name}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Data App Job Runs
+         * @description A job's runs, newest first; the last 50 runs of each job are kept.
+         *
+         *     The app's owner, its Collaborators and admins. Each run carries its state, exit code and the last line it
+         *     printed; `GET .../runs/{run_id}` adds what it printed.
+         */
+        get: operations["list_data_app_job_runs_api_data_apps__slug__jobs__name__runs_get"];
+        put?: never;
+        /**
+         * Start Data App Job Run
+         * @description Start one run of a job now, outside its schedule.
+         *
+         *     The app's owner, its Collaborators and admins. Answers `202` with the run while its container starts; read it
+         *     back with `GET .../runs/{run_id}`, which shows it finished within about a minute of its container exiting.
+         *     `409 data_app_job_running` while a run of the job is running, `409 data_app_jobs_disabled` while the App jobs
+         *     switch is off, `409 data_app_not_deployed` before the app's first deploy, `409 data_app_not_running` while the app is stopped or failed, `409 service_account_unavailable`
+         *     when the app runs as a deactivated service account.
+         */
+        post: operations["start_data_app_job_run_api_data_apps__slug__jobs__name__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/jobs/{name}/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data App Job Run
+         * @description One run of a job with the last 64 KiB it printed.
+         *
+         *     The app's owner, its Collaborators and admins.
+         */
+        get: operations["get_data_app_job_run_api_data_apps__slug__jobs__name__runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/labels": {
         parameters: {
             query?: never;
@@ -44305,6 +44383,11 @@ export interface components {
             filters?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Max Wait S
+             * @description On a 202 from the POST: how long the run may stay in flight, queue wait included; poll until then.
+             */
+            max_wait_s?: number | null;
             /** Mode */
             mode?: string | null;
             /** Name */
@@ -52449,6 +52532,11 @@ export interface components {
         CreateServiceAccountRequest: {
             /** Create Group */
             create_group?: boolean | null;
+            /**
+             * Job Scopes
+             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
+             */
+            job_scopes?: string[] | null;
             /** Name */
             name: string;
             /** Owner Group Id */
@@ -52946,6 +53034,13 @@ export interface components {
             } | null;
             /** Deployed Sha */
             deployed_sha: string;
+            /**
+             * Jobs
+             * @description What the deploy did with the app's `agnes-config/jobs.json`: `status` `applied`, `skipped` (no file, an external repository or a draft) or `error` (the file was refused and the app has no jobs), the jobs it now has and which were added, changed, removed or left unchanged, and `enabled`, whether new job runs start on this instance.
+             */
+            jobs?: {
+                [key: string]: unknown;
+            } | null;
             /** Ready */
             ready: boolean;
             /**
@@ -53275,6 +53370,199 @@ export interface components {
             bucket_configured: boolean;
             /** Secrets */
             secrets: components["schemas"]["DataAppFilesSecretStatus"][];
+        };
+        /**
+         * DataAppJobOut
+         * @description One job an app's deployed `agnes-config/jobs.json` declares.
+         */
+        DataAppJobOut: {
+            /**
+             * Command
+             * @description What the job's container runs with its shell, in the app's code directory.
+             */
+            command: string;
+            /**
+             * Defined At
+             * Format: date-time
+             * @description When the job first appeared with this schedule.
+             */
+            defined_at: string;
+            /**
+             * Deployment Id
+             * @description The deployment that last applied the job.
+             */
+            deployment_id?: string | null;
+            last_run?: components["schemas"]["DataAppJobRunOut"] | null;
+            /** Name */
+            name: string;
+            /**
+             * Next Run At
+             * @description When the schedule starts it next, a hint; null for a `manual` job, while jobs are switched off or while the app is stopped, failed or not deployed.
+             */
+            next_run_at?: string | null;
+            /**
+             * Schedule
+             * @description When it runs: `every Nm`, `every Nh`, `daily HH:MM`, `cron ...` or `manual`.
+             */
+            schedule: string;
+            /**
+             * Schedule Words
+             * @description The schedule in words, for example `Every day at 05:00 UTC`.
+             */
+            schedule_words: string;
+            /** Timeout S */
+            timeout_s: number;
+        };
+        /**
+         * DataAppJobRunDetailOut
+         * @description One run of an App job with what it printed.
+         */
+        DataAppJobRunDetailOut: {
+            /** Container Name */
+            container_name: string;
+            /**
+             * Deployment Id
+             * @description The deployment whose code and jobs file it ran.
+             */
+            deployment_id?: string | null;
+            /**
+             * Exit Code
+             * @description The command's exit code once the run finished.
+             */
+            exit_code?: number | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Job
+             * @description The name of the job in the app's `agnes-config/jobs.json`.
+             */
+            job: string;
+            /**
+             * Log Tail
+             * @description The last 64 KiB the run printed on stdout and stderr.
+             */
+            log_tail: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @description `running`, `succeeded` (exit code 0), `failed`, `timed_out` (stopped at the job's `timeout_s`, exit code 124 when the time limit ended it) or `lost` (its container was gone before it finished).
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
+            /**
+             * Summary
+             * @description The last line the run printed, at most 200 characters, or why it did not start.
+             */
+            summary: string;
+            /**
+             * Timeout S
+             * @description How long the run may take before it is stopped, in seconds.
+             */
+            timeout_s: number;
+            /**
+             * Triggered By
+             * @description `schedule`, or the id of the person who started the run by hand.
+             */
+            triggered_by: string;
+            /**
+             * Triggered By Email
+             * @description The email of the person who started it.
+             */
+            triggered_by_email?: string | null;
+        };
+        /**
+         * DataAppJobRunOut
+         * @description One run of an App job: a one-off container started from the app's deployed code.
+         */
+        DataAppJobRunOut: {
+            /**
+             * Deployment Id
+             * @description The deployment whose code and jobs file it ran.
+             */
+            deployment_id?: string | null;
+            /**
+             * Exit Code
+             * @description The command's exit code once the run finished.
+             */
+            exit_code?: number | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Job
+             * @description The name of the job in the app's `agnes-config/jobs.json`.
+             */
+            job: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @description `running`, `succeeded` (exit code 0), `failed`, `timed_out` (stopped at the job's `timeout_s`, exit code 124 when the time limit ended it) or `lost` (its container was gone before it finished).
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
+            /**
+             * Summary
+             * @description The last line the run printed, at most 200 characters, or why it did not start.
+             */
+            summary: string;
+            /**
+             * Timeout S
+             * @description How long the run may take before it is stopped, in seconds.
+             */
+            timeout_s: number;
+            /**
+             * Triggered By
+             * @description `schedule`, or the id of the person who started the run by hand.
+             */
+            triggered_by: string;
+            /**
+             * Triggered By Email
+             * @description The email of the person who started it.
+             */
+            triggered_by_email?: string | null;
+        };
+        /**
+         * DataAppJobRunsOut
+         * @description One page of a job's runs, newest first.
+         */
+        DataAppJobRunsOut: {
+            /** Data */
+            data: components["schemas"]["DataAppJobRunOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * DataAppJobsOut
+         * @description An app's jobs, each with its last run.
+         */
+        DataAppJobsOut: {
+            /** Data */
+            data: components["schemas"]["DataAppJobOut"][];
+            /**
+             * Enabled
+             * @description Whether jobs run on this instance (the App jobs switch); while it is off the jobs are listed but none is started.
+             */
+            enabled: boolean;
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** DataAppLabelCount */
         DataAppLabelCount: {
@@ -77108,8 +77396,39 @@ export interface components {
              */
             warnings: string[];
         };
+        /** ServiceAccountAppJob */
+        ServiceAccountAppJob: {
+            /**
+             * Last Run At
+             * @description When its last run started.
+             */
+            last_run_at?: string | null;
+            /**
+             * Last Run Status
+             * @description `running`, `succeeded`, `failed`, `timed_out` or `lost`; null when the job has not run yet.
+             */
+            last_run_status?: string | null;
+            /**
+             * Last Run Summary
+             * @description The last line its last run printed.
+             * @default
+             */
+            last_run_summary: string;
+            /** Name */
+            name: string;
+            /**
+             * Schedule
+             * @description When the job runs, as its app's `agnes-config/jobs.json` says.
+             */
+            schedule: string;
+        };
         /** ServiceAccountBoundApp */
         ServiceAccountBoundApp: {
+            /**
+             * Jobs
+             * @description The app's jobs, each with its last run; they run as this account.
+             */
+            jobs?: components["schemas"]["ServiceAccountAppJob"][];
             /** Name */
             name: string;
             /** Slug */
@@ -77143,6 +77462,11 @@ export interface components {
             groups?: components["schemas"]["ServiceAccountGroup"][];
             /** Id */
             id: string;
+            /**
+             * Job Scopes
+             * @description What the jobs of the apps bound to this account may do beyond reading data.
+             */
+            job_scopes?: string[];
             /** Last Used At */
             last_used_at?: string | null;
             /** Name */
@@ -77195,6 +77519,11 @@ export interface components {
             group_id?: string | null;
             /** Id */
             id: string;
+            /**
+             * Job Scopes
+             * @description What the jobs of the apps bound to this account may do beyond reading data.
+             */
+            job_scopes?: string[];
             /** Last Used At */
             last_used_at?: string | null;
             /** Name */
@@ -84395,6 +84724,11 @@ export interface components {
         UpdateServiceAccountRequest: {
             /** Active */
             active?: boolean | null;
+            /**
+             * Job Scopes
+             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
+             */
+            job_scopes?: string[] | null;
             /** Owner Group Id */
             owner_group_id?: string | null;
             /** Purpose */
@@ -130057,6 +130391,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_data_app_jobs_api_data_apps__slug__jobs_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppJobsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_data_app_job_runs_api_data_apps__slug__jobs__name__runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppJobRunsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_data_app_job_run_api_data_apps__slug__jobs__name__runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppJobRunOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_app_job_run_api_data_apps__slug__jobs__name__runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                name: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppJobRunDetailOut"];
                 };
             };
             /** @description Not authenticated */

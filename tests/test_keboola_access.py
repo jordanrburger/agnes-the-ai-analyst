@@ -54,7 +54,7 @@ def test_access_escapes_single_quote_in_token(monkeypatch):
     monkeypatch.setattr(duckdb, "connect", lambda *a, **kw: FakeConn())
 
     acc = KeboolaAccess(url="x", token="bad'token")
-    with acc.duckdb_session() as conn:
+    with acc.duckdb_session():
         pass
     attach_sql = next(s for s in issued if "ATTACH" in s)
     # Doubled single-quote per SQL string-literal escaping.

@@ -4,7 +4,6 @@ The wrapping path (connectors.bigquery.extractor.materialize_query) only
 accepts BQ-native; pre-v24 rows would fail at materialize time without
 this conversion."""
 from __future__ import annotations
-import os
 import tempfile
 from pathlib import Path
 

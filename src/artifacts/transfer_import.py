@@ -1468,9 +1468,7 @@ class _Replay:
                 head_version=head_version,
             )
             self.repo.finish_import_pages(conn, self.artifact_id, pages)
-            newest = [
-                d for d in (art.original_updated_at, *(pg.original_updated_at for pg in manifest.pages)) if d
-            ]
+            newest = [d for d in (art.original_updated_at, *(pg.original_updated_at for pg in manifest.pages)) if d]
             self.repo.set_import_dates(
                 conn,
                 self.artifact_id,
@@ -1575,7 +1573,7 @@ def run_import(artifact_id: str) -> dict[str, Any]:
         reader = ArchiveReader(temp.path, limits)
         replay = _Replay(svc=svc, ctx=ctx, manifest=manifest, reader=reader, progress=progress)
         replay.run()
-        final = replay.complete()
+        replay.complete()
     except ImportAborted as exc:
         if exc.reason in SILENT_REASONS:
             return {"status": "abandoned", "reason": exc.reason}

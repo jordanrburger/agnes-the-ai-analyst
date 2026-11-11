@@ -7,15 +7,13 @@ import os
 import threading
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
 from connectors.bigquery.extractor import (
     materialize_query,
     MaterializeInFlightError,
-    _get_table_lock,
-    _LOCK_TTL_DEFAULT_SECONDS,
 )
 
 
@@ -158,7 +156,7 @@ def test_different_ids_run_in_parallel(tmp_path):
                 max_bytes=None,
             )
             captured.append((tid, r["rows"]))
-        except Exception as e:
+        except Exception:
             captured.append((tid, "ERROR"))
 
     threads = [threading.Thread(target=runner, args=(f"tab_{i}",)) for i in range(3)]

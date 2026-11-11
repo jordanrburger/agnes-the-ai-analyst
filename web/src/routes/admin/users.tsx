@@ -31,8 +31,11 @@ import {
 import { AudienceDialog, LinkDialog, SetPasswordDialog } from '../../features/admin-users/dialogs'
 import { serviceAccountApi } from '../../features/admin-service-account/api'
 import {
+  BoundAppsWarning,
   CreateServiceAccountDialog,
+  DeactivateAccountDialog,
   MintTokenDialog,
+  useBoundApps,
 } from '../../features/admin-service-account/dialogs'
 import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
@@ -72,6 +75,7 @@ function AdminUsersRoute() {
   const client = useMemo(() => adminUsersApi(api), [api])
   const accountsClient = useMemo(() => serviceAccountApi(api), [api])
   const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
   const [searchText, setSearchText] = useState('')
@@ -91,6 +95,8 @@ function AdminUsersRoute() {
   const [inviting, setInviting] = useState(false)
   const [inviteError, setInviteError] = useState<string | null>(null)
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
+  const endingPerson = deactivating ?? deleting
+  const personApps = useBoundApps(accountsClient.get, endingPerson?.id ?? null, accountsV2)
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
@@ -509,9 +515,12 @@ function AdminUsersRoute() {
         }
         confirmLabel="Deactivate"
         busy={setActive.isPending}
+        confirmDisabled={personApps.blocked}
         onCancel={() => setDeactivating(null)}
         onConfirm={() => deactivating && setActive.mutate({ user: deactivating, active: false })}
-      />
+      >
+        {deactivating && <BoundAppsWarning query={personApps.query} action="Deactivating" />}
+      </ConfirmAction>
       <ConfirmAction
         open={resetting !== null}
         title="Send a reset link?"
@@ -529,9 +538,12 @@ function AdminUsersRoute() {
         confirmLabel="Delete account"
         tone="danger"
         busy={remove.isPending}
+        confirmDisabled={personApps.blocked}
         onCancel={() => setDeleting(null)}
         onConfirm={() => deleting && remove.mutate({ user: deleting, withSyncGroups: false })}
-      />
+      >
+        {deleting && <BoundAppsWarning query={personApps.query} action="Deleting" />}
+      </ConfirmAction>
       <ConfirmAction
         open={deletingSyncGroups !== null}
         title="Delete its Power BI sync groups too?"
@@ -545,15 +557,10 @@ function AdminUsersRoute() {
           remove.mutate({ user: deletingSyncGroups.user, withSyncGroups: true })
         }
       />
-      <ConfirmAction
-        open={deactivatingAccount !== null}
-        title="Deactivate this service account?"
-        body={
-          deactivatingAccount
-            ? `Deactivate ${deactivatingAccount.email}? Every token it holds stops authenticating immediately.`
-            : undefined
-        }
-        confirmLabel="Deactivate"
+      <DeactivateAccountDialog
+        account={deactivatingAccount}
+        load={accountsClient.get}
+        checkApps={accountsV2}
         busy={toggleAccount.isPending}
         onCancel={() => setDeactivatingAccount(null)}
         onConfirm={() =>
@@ -583,6 +590,7 @@ function AdminUsersRoute() {
         busy={createAccount.isPending}
         error={createError}
         accountsV2={accountsV2}
+        jobsEnabled={jobsEnabled}
         groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}

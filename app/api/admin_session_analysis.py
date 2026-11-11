@@ -51,7 +51,6 @@ from app.instance_config import (
     get_session_analysis_clustering_config,
     get_session_analysis_config,
 )
-from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.agent_runs import TASK_STILL_WAITING, end_reason, public_end_detail, yielded_to_wait
 from src.ingest.embeddings import embedding_capability, embedding_model_name

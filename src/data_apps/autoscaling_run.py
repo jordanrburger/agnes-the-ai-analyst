@@ -140,7 +140,7 @@ def _history_fields(history: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _restore(repo: Any, row: dict, previous: str | None) -> None:
+def _restore(repo: Any, row: dict, previous: str | None) -> bool:
     from app.api.data_apps import _await_container_ready, _deploy_wait_seconds, redeploy_current
 
     try:
@@ -150,13 +150,16 @@ def _restore(repo: Any, row: dict, previous: str | None) -> None:
         readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
         if readiness == "failed":
             alerts.mark_error(repo, row["id"], "container exited after the autoscaling rollback")
-        elif readiness == "ready":
+            return False
+        if readiness == "ready":
             repo.set_state(row["id"], "running")
+        return True
     except Exception:
         logger.exception("autoscaling: rollback of %s to %s failed", row["slug"], previous)
         current = repo.get(row["id"])
         if current is None or current.get("state") != "error":
             alerts.mark_error(repo, row["id"], "autoscaling rollback failed")
+        return False
 
 
 def _stored_size(slug: str) -> str | None:
@@ -225,19 +228,16 @@ def _apply(row: dict, target: str, expected_size: str, expected_criticality: int
             redeploy_current(repo.get_by_slug(row["slug"]))
         except Exception:
             logger.exception("autoscaling: redeploy of %s at %s failed", row["slug"], target)
-            _restore(repo, fresh, previous)
-            return False, "redeploy_failed"
+            return False, "redeploy_failed" if _restore(repo, fresh, previous) else "rollback_failed"
         repo.set_state(fresh["id"], "deploying", "starting")
         readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
         if readiness == "failed":
             logger.warning("autoscaling: %s did not start at %s", row["slug"], target)
-            _restore(repo, fresh, previous)
-            return False, "app_failed_to_start"
+            return False, "app_failed_to_start" if _restore(repo, fresh, previous) else "rollback_failed"
         if readiness == "ready":
             if not _serving_after_resize(row["slug"]):
                 logger.warning("autoscaling: %s is not serving at %s", row["slug"], target)
-                _restore(repo, fresh, previous)
-                return False, "app_not_serving"
+                return False, "app_not_serving" if _restore(repo, fresh, previous) else "rollback_failed"
             repo.set_state(fresh["id"], "running")
         return True, "applied"
     finally:
@@ -255,12 +255,25 @@ def _admin_ids() -> list[str]:
     return [m["id"] for m in members if m.get("active", True) and m.get("kind") in (None, "person", "human")]
 
 
+_REVERTED_REASONS = frozenset({"app_failed_to_start", "app_not_serving"})
+
+
 def _wording(item: dict[str, Any], current_mode: str) -> str:
+    action = item["action"]
+    if item.get("attempted") and not item["applied"] and action != autoscaling.ACTION_NEEDS_HUMAN:
+        direction = "up" if action == autoscaling.ACTION_SCALE_UP else "down"
+        sizes_text = f" ({item['from_size']} to {item['to_size']})" if item["to_size"] else ""
+        reason = item["reason"].replace("_", " ")
+        if item["reason"] == "rollback_failed":
+            return f"{item['name']} tried to scale {direction}{sizes_text} and could not be put back to {item['from_size']}, it needs a person to look at it"
+        if item["reason"] in _REVERTED_REASONS:
+            return f"{item['name']} was scaled {direction}{sizes_text} and put back to {item['from_size']}: {reason}"
+        return f"{item['name']} could not be scaled {direction}{sizes_text}: {reason}"
     verb = {
         autoscaling.ACTION_SCALE_UP: "scaled up" if item["applied"] else "would scale up",
         autoscaling.ACTION_SCALE_DOWN: "scaled down" if item["applied"] else "would scale down",
         autoscaling.ACTION_NEEDS_HUMAN: "needs a person to look at",
-    }[item["action"]]
+    }[action]
     line = f"{item['name']} {verb}"
     if item["to_size"]:
         line += f" ({item['from_size']} to {item['to_size']})"
@@ -361,6 +374,7 @@ def _review_app(
     decision = autoscaling.decide(size_name, criticality, signals, current_policy)
 
     applied = False
+    attempted = False
     reason = decision.reason
     record = dict(
         app_id=row["id"],
@@ -375,6 +389,7 @@ def _review_app(
     )
     if decision.action in (autoscaling.ACTION_SCALE_UP, autoscaling.ACTION_SCALE_DOWN) and current_mode == MODE_AUTO:
         decision_id = decisions.add(**record, reason=reason, applied=True)
+        attempted = True
         try:
             applied, outcome = _apply(row, decision.target_size, size_name, criticality)
         except Exception:
@@ -408,6 +423,7 @@ def _review_app(
         "name": row.get("name") or row["slug"],
         "action": decision.action,
         "applied": applied,
+        "attempted": attempted,
         "reason": reason,
         "from_size": decision.current_size,
         "to_size": decision.target_size,

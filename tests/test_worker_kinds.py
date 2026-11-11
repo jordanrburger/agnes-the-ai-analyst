@@ -138,6 +138,7 @@ class TestRegisterAllKinds:
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
         "service-account-token-expiry",
+        "data-app-jobs-due",
         "sharepoint-origin-classify",
         "sp-acl-walk",
         "sp-membership-refresh",

@@ -74,7 +74,7 @@ kaiAgent = container "kai-agent engine" "External turn engine deployed next to A
     tags "Infrastructure"
 }
 
-dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy." "Docker" {
+dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy." "Docker" {
     tags "Ephemeral"
 }
 

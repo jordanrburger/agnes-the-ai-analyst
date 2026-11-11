@@ -223,7 +223,7 @@ def test_upgrade_tick_refetches_the_caddyfile():
     """The premise of the two tests below. If the Caddyfile ever stops being
     re-fetched every tick, the mirrored block becomes dead weight rather than a
     fix, and this test should be the one that says so."""
-    body = UPGRADE.read_text()
+    UPGRADE.read_text()
     files = re.search(r"agnes_release_config_files\(\) \{\n\s*cat <<'LIST'\n(.*?)\nLIST", Path("scripts/ops/agnes-compose-file.sh").read_text(), re.S)
     assert files and "Caddyfile" in files.group(1)
 

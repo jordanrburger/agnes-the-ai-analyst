@@ -350,7 +350,6 @@ def sync(
     col_time = 20
     col_rows = 10
     col_dur = 10
-    col_status = 8
     header = (
         f"  {'TABLE':<{col_table}}  {'SYNCED AT':<{col_time}}  {'ROWS':>{col_rows}}  {'DURATION':>{col_dur}}  STATUS"
     )

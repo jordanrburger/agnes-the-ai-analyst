@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+import duckdb
 import pytest
 
 
@@ -67,7 +68,7 @@ class TestStoreEntities:
     def test_unique_owner_name(self, db_conn):
         _make_user(db_conn, user_id="u1", email="u1@x")
         _create_entity(db_conn, owner_id="u1", owner_username="u1", name="dup")
-        with pytest.raises(Exception):
+        with pytest.raises(duckdb.ConstraintException):
             _create_entity(db_conn, owner_id="u1", owner_username="u1", name="dup")
 
     def test_different_owners_same_name_ok(self, db_conn):

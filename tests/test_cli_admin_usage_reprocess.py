@@ -10,7 +10,6 @@ import json
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock
 
 import pytest
 

@@ -1,0 +1,481 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import uuid
+
+import pytest
+import sqlalchemy as sa
+
+from src.auth_error_literals import AUTH_DETAIL_BY_REASON
+
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+UNKNOWN = AUTH_DETAIL_BY_REASON["pat_unknown"]
+JOBS = [
+    {"name": "sync", "command": "python sync.py --full", "schedule": "every 15m", "timeout_s": 600},
+    {"name": "report", "command": "python report.py", "schedule": "manual"},
+]
+MAPPING = {"columns": [{"name": "email", "type": "VARCHAR"}], "primary_key": ["email"]}
+
+
+class _Runner:
+    def __init__(self):
+        self.up_calls: list = []
+        self.jobs: dict[str, dict] = {}
+        self.removed: list[str] = []
+        self.stopped: list[str] = []
+
+    def up(self, slug, spec, config_json):
+        self.up_calls.append((slug, spec, config_json))
+        return {"status": "started"}
+
+    def stop(self, *a, **kw):
+        return {"status": "removed"}
+
+    def status(self, *a, **kw):
+        return {"container": "running", "ready": True}
+
+    def logs(self, *a, **kw):
+        return ""
+
+    def containers(self):
+        return [
+            {"name": job["spec"]["name"], "kind": "job", "slug": job["slug"], "run_id": rid}
+            for rid, job in self.jobs.items()
+        ]
+
+    def job_up(self, slug, run_id, spec, config_json):
+        self.jobs[run_id] = {
+            "slug": slug,
+            "spec": spec,
+            "config": config_json,
+            "container": "running",
+            "exit_code": None,
+        }
+        return {"status": "started", "name": spec["name"]}
+
+    def job_status(self, slug, run_id):
+        job = self.jobs.get(run_id)
+        if job is None:
+            return {"container": "absent", "exit_code": None}
+        return {"container": job["container"], "exit_code": job["exit_code"]}
+
+    def job_logs(self, slug, run_id, tail_bytes):
+        return self.jobs[run_id].get("logs", "")
+
+    def job_stop(self, slug, run_id):
+        self.stopped.append(run_id)
+        self.jobs[run_id].update(container="exited", exit_code=143, logs="row 40 of 90\n")
+        return {"status": "stopped"}
+
+    def job_rm(self, slug, run_id, config_dir):
+        self.removed.append(run_id)
+        return {"status": "removed" if self.jobs.pop(run_id, None) is not None else "absent"}
+
+    def exit(self, run_id, exit_code, logs):
+        self.jobs[run_id].update(container="exited", exit_code=exit_code, logs=logs)
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def env(state_backend, seeded_app_both, monkeypatch):
+    import app.api.data_apps as data_apps_api
+    from app import instance_config, switches
+    from app.auth.jwt import create_access_token
+    from app.coordination.factory import reset_coordination_for_tests
+    from src.repositories import (
+        data_apps_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+
+    real = switches.switch_value
+    flags = {
+        "data_app_jobs": True,
+        "service_accounts_v2": True,
+        "data_app_table_snapshots": True,
+        "data_app_service_identity": True,
+        "synced_row_rules": True,
+    }
+    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_VAULT_KEY", "Z3Vlc3Mtd2hhdC10aGlzLWlzLWEtZmVybmV0LWtleS0wMDE=")
+    instance_config._instance_config = None
+    reset_coordination_for_tests()
+    runner = _Runner()
+    monkeypatch.setattr(data_apps_api, "_runner", lambda: runner)
+
+    users_repo().create(id="owner1", email="owner@test.com", name="Owner")
+    authors = user_groups_repo().create(name="App authors", description="test")
+    user_group_members_repo().add_member("owner1", authors["id"], source="system_seed")
+    resource_grants_repo().create(
+        group_id=authors["id"], resource_type="data_app_authoring", resource_id="data_app_authoring"
+    )
+    app_id = data_apps_repo().create(slug="sync", name="Org sync", owner_user_id="owner1")
+    yield {
+        "client": seeded_app_both["client"],
+        "admin": _auth(seeded_app_both["admin_token"]),
+        "viewer": _auth(seeded_app_both["analyst_token"]),
+        "owner": _auth(create_access_token("owner1", "owner@test.com")),
+        "data_dir": seeded_app_both["data_dir"],
+        "app_id": app_id,
+        "runner": runner,
+        "flags": flags,
+    }
+    instance_config._instance_config = None
+
+
+def _commit(env, files: dict[str, str]) -> None:
+    from src.data_apps.git_repos import init_app_repo
+
+    repo_dir = init_app_repo("sync")
+    work = env["data_dir"] / f"work-{uuid.uuid4().hex[:8]}"
+    subprocess.run(["git", "clone", str(repo_dir), str(work)], check=True, capture_output=True)
+    for path, content in files.items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_text(content)
+    subprocess.run(["git", "-C", str(work), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(work), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "c"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(work), "push", "origin", "HEAD:main"], check=True, capture_output=True)
+
+
+def _deploy(env, jobs: object) -> dict:
+    _commit(env, {"agnes-config/jobs.json": jobs if isinstance(jobs, str) else json.dumps(jobs)})
+    deployed = env["client"].post("/api/data-apps/sync/deploy", json={}, headers=env["owner"])
+    assert deployed.status_code == 200, deployed.text
+    return deployed.json()
+
+
+def _sql(statement: str, **params) -> None:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text(statement), params)
+
+
+def _audit(action: str) -> list[tuple[str | None, dict]]:
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action=action, limit=20)
+    return [(r["user_id"], json.loads(r["params"]) if isinstance(r["params"], str) else r["params"]) for r in rows]
+
+
+def _sweep() -> dict:
+    from app.services.data_app_jobs import run_data_app_jobs_due
+
+    return run_data_app_jobs_due({})
+
+
+def _run(env, run_id: str, job: str = "sync") -> dict:
+    answered = env["client"].get(f"/api/data-apps/sync/jobs/{job}/runs/{run_id}", headers=env["owner"])
+    assert answered.status_code == 200, answered.text
+    return answered.json()
+
+
+def test_a_deploy_applies_the_jobs_file_and_a_rollback_restores_its_jobs(env):
+    client, owner = env["client"], env["owner"]
+
+    first = _deploy(env, JOBS)["jobs"]
+    assert (first["status"], first["jobs"], first["added"], first["enabled"]) == (
+        "applied",
+        ["sync", "report"],
+        ["sync", "report"],
+        True,
+    )
+    listed = client.get("/api/data-apps/sync/jobs", headers=owner).json()
+    assert [(j["name"], j["schedule"], j["timeout_s"], j["last_run"]) for j in listed["data"]] == [
+        ("sync", "every 15m", 600, None),
+        ("report", "manual", 3600, None),
+    ]
+    assert (listed["enabled"], listed["data"][1]["next_run_at"]) == (True, None)
+    deployment = client.get("/api/data-apps/sync/deployments", headers=owner).json()["deployments"][0]["id"]
+
+    refused = _deploy(env, [{**JOBS[0], "schedule": "every 2m"}])["jobs"]
+    assert (refused["status"], refused["error"], refused["removed"]) == (
+        "error",
+        "job_schedule_too_frequent",
+        ["report", "sync"],
+    )
+    assert client.get("/api/data-apps/sync/jobs", headers=owner).json()["data"] == []
+    for broken, code in (
+        ("[{", "jobs_file_invalid_json"),
+        ('[{"name": "Sync", "command": "x", "schedule": "manual"}]', "job_name_invalid"),
+    ):
+        assert _deploy(env, broken)["jobs"]["error"] == code
+
+    assert (
+        client.post(f"/api/data-apps/sync/deployments/{deployment}/approve", json={}, headers=owner).status_code == 200
+    )
+    rolled = client.post(f"/api/data-apps/sync/deployments/{deployment}/rollback", json={}, headers=owner)
+    assert rolled.status_code == 200, rolled.text
+    assert rolled.json()["jobs"]["added"] == ["sync", "report"]
+    assert [j["name"] for j in client.get("/api/data-apps/sync/jobs", headers=owner).json()["data"]] == [
+        "sync",
+        "report",
+    ]
+    applied = _audit("data_app.jobs_apply")
+    assert [(actor, params["status"]) for actor, params in applied][-1] == ("owner1", "applied")
+
+    assert client.get("/api/data-apps/sync/jobs", headers=env["viewer"]).status_code == 403
+
+
+def test_a_run_by_hand_starts_a_one_off_container_and_the_sweep_records_how_it_ended(env):
+    from src.repositories import access_token_repo, data_app_jobs_repo
+
+    client, owner, runner = env["client"], env["owner"], env["runner"]
+    _deploy(env, JOBS)
+
+    assert client.post("/api/data-apps/sync/jobs/sync/runs", headers=env["viewer"]).status_code == 403
+    assert client.post("/api/data-apps/sync/jobs/nope/runs", headers=owner).status_code == 404
+    started = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner)
+    assert started.status_code == 202, started.text
+    run = started.json()
+    assert (run["status"], run["triggered_by"], run["triggered_by_email"]) == ("running", "owner1", "owner@test.com")
+    again = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner)
+    assert (again.status_code, again.json()["detail"]["error"]) == (409, "data_app_job_running")
+
+    container = runner.jobs[run["id"]]
+    spec = container["spec"]
+    assert spec["name"] == f"agnes-dataapp-sync_job-{run['id']}"
+    assert (spec["env"]["AGNES_JOB_COMMAND"], spec["env"]["PYTHONUNBUFFERED"], spec["entrypoint"][:3]) == (
+        "python sync.py --full",
+        "1",
+        ["/usr/bin/timeout", "--kill-after=30", "600"],
+    )
+    assert spec["labels"]["agnes.data-app-job-run"] == run["id"]
+    token = container["config"]["dataApp"]["secrets"]["AGNES_TOKEN"]
+    credentials = data_app_jobs_repo().running_runs(env["app_id"])[0]["credential_ids"]
+    minted = access_token_repo().get_by_id(credentials[0])
+    assert (minted["user_id"], minted["name"]) == ("owner1", "data-app-job:sync")
+    assert client.get("/api/data-apps/sync/tables", headers=_auth(token)).status_code == 200
+
+    runner.exit(run["id"], 0, "starting\n\x1b[32mpushed 3 rows\x1b[0m\n\n")
+    assert _sweep()["reaped"]["finished"] == 1
+    done = _run(env, run["id"])
+    assert (done["status"], done["exit_code"], done["summary"]) == ("succeeded", 0, "pushed 3 rows")
+    assert "starting" in done["log_tail"]
+    assert run["id"] in runner.removed
+    assert [access_token_repo().get_by_id(token_id) for token_id in credentials] == [None, None]
+    assert client.get("/api/data-apps/sync/tables", headers=_auth(token)).json()["detail"] == UNKNOWN
+
+    second = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    runner.exit(second["id"], 3, "Traceback\nValueError: no rows\n")
+    _sweep()
+    assert (_run(env, second["id"])["status"], _run(env, second["id"])["exit_code"]) == ("failed", 3)
+    page = client.get("/api/data-apps/sync/jobs/sync/runs?limit=1", headers=owner).json()
+    assert ([r["id"] for r in page["data"]], page["has_more"], page["next_cursor"]) == (
+        [second["id"]],
+        True,
+        second["id"],
+    )
+    rest = client.get(f"/api/data-apps/sync/jobs/sync/runs?limit=1&cursor={page['next_cursor']}", headers=owner).json()
+    assert [r["id"] for r in rest["data"]] == [run["id"]]
+    listed = client.get("/api/data-apps/sync/jobs", headers=owner).json()["data"][0]
+    assert (listed["last_run"]["status"], listed["last_run"]["summary"]) == ("failed", "ValueError: no rows")
+    starts = [
+        (actor, params["triggered_by"], params["outcome"])
+        for actor, params in _audit("data_app.job_run")
+        if "triggered_by" in params
+    ]
+    assert starts == [("owner1", "owner1", "started")] * 2
+
+    third = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    assert client.delete("/api/data-apps/sync", headers=owner).status_code == 204
+    assert third["id"] in runner.removed
+    assert data_app_jobs_repo().running_runs() == []
+
+
+def test_the_sweep_starts_due_jobs_stops_a_run_past_its_time_and_marks_a_lost_one(env):
+    from src.repositories import data_app_jobs_repo
+
+    runner = env["runner"]
+    _deploy(env, JOBS)
+    assert _sweep()["started"] == 0
+
+    _sql("UPDATE data_app_jobs SET defined_at = now() - interval '1 hour'")
+    assert _sweep()["started"] == 1
+    [scheduled] = data_app_jobs_repo().running_runs()
+    assert (scheduled["job_name"], scheduled["triggered_by"]) == ("sync", "schedule")
+    assert [(actor, params["triggered_by"]) for actor, params in _audit("data_app.job_run")] == [(None, "schedule")]
+    assert _sweep() == {
+        "reaped": {"finished": 0, "timed_out": 0, "lost": 0, "unreachable": 0, "orphans": 0},
+        "started": 0,
+    }
+
+    _sql("UPDATE data_app_job_runs SET started_at = now() - interval '2 hours'")
+    assert _sweep()["reaped"]["timed_out"] == 1
+    timed_out = _run(env, scheduled["id"])
+    assert (timed_out["status"], timed_out["exit_code"], timed_out["summary"]) == ("timed_out", 143, "row 40 of 90")
+    assert runner.stopped == [scheduled["id"]]
+
+    _sql("UPDATE data_app_job_runs SET started_at = now() - interval '2 hours'")
+    assert _sweep()["started"] == 1
+    [next_run] = data_app_jobs_repo().running_runs()
+    runner.jobs.pop(next_run["id"])
+    runner.jobs["0" * 32] = {"slug": "sync", "spec": {"name": "agnes-dataapp-sync_job-" + "0" * 32}}
+    _sql("UPDATE data_app_job_runs SET started_at = now() - interval '1 hour' WHERE id = :id", id=next_run["id"])
+    swept = _sweep()
+    assert (swept["reaped"]["lost"], swept["reaped"]["orphans"]) == (1, 1)
+    assert _run(env, next_run["id"])["status"] == "lost"
+    assert "0" * 32 in runner.removed
+
+
+def test_off_no_run_starts_but_a_running_one_is_still_recorded_and_its_tokens_deleted(env):
+    from services.scheduler.__main__ import _data_app_jobs_due_schedule
+    from src.repositories import access_token_repo, data_app_jobs_repo
+
+    client, owner, runner = env["client"], env["owner"], env["runner"]
+    _deploy(env, JOBS)
+    run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    credentials = data_app_jobs_repo().running_runs(env["app_id"])[0]["credential_ids"]
+
+    env["flags"]["data_app_jobs"] = False
+    assert _data_app_jobs_due_schedule() == "every 1m"
+    assert client.get("/api/data-apps/sync/jobs", headers=owner).json()["enabled"] is False
+    off = client.post("/api/data-apps/sync/jobs/report/runs", headers=owner)
+    assert (off.status_code, off.json()["detail"]["error"]) == (409, "data_app_jobs_disabled")
+    assert off.json()["detail"]["setting_href"].endswith("#setting-features-data-app-jobs")
+    _sql("UPDATE data_app_jobs SET defined_at = now() - interval '1 hour'")
+
+    runner.exit(run["id"], 0, "pushed 3 rows\n")
+    swept = _sweep()
+    assert (swept["reaped"]["finished"], swept["started"]) == (1, 0)
+    assert _run(env, run["id"])["status"] == "succeeded"
+    assert run["id"] in runner.removed
+    assert [access_token_repo().get_by_id(token_id) for token_id in credentials] == [None, None]
+    assert _sweep() == {"reaped": {}, "started": 0}
+
+
+def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env):
+    from app.services.data_app_jobs import problem_source
+    from app.services.service_problems import EVENT_PREFIX, KIND
+    from src.repositories import access_token_repo, data_app_jobs_repo, notifications_inbox_repo
+
+    client, owner, admin, runner = env["client"], env["owner"], env["admin"], env["runner"]
+    _deploy(env, JOBS)
+    account = client.post("/api/admin/service-accounts", json={"name": "Sync HR", "slug": "sync-hr"}, headers=admin)
+    assert account.status_code == 201, account.text
+    account_id = account.json()["id"]
+    bound = client.patch("/api/data-apps/sync", json={"data_identity": f"service_account:{account_id}"}, headers=admin)
+    assert bound.status_code == 200, bound.text
+
+    def open_problems() -> list[str]:
+        prefix = f"{EVENT_PREFIX}{problem_source('sync')}:"
+        return sorted({str(r["event_key"]) for r in notifications_inbox_repo().open_by_event_prefix(KIND, prefix)})
+
+    run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    assert runner.jobs[run["id"]]["spec"]["env"]["AGNES_DATA_IDENTITY"] == "service_account"
+    credentials = data_app_jobs_repo().running_runs()[0]["credential_ids"]
+    assert access_token_repo().get_by_id(credentials[0])["user_id"] == account_id
+    token = _auth(runner.jobs[run["id"]]["config"]["dataApp"]["secrets"]["AGNES_TOKEN"])
+    assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 200
+    assert client.get("/api/admin/service-accounts", headers=token).status_code == 401
+    runner.exit(run["id"], 3, "ValueError: Power BI said 401\n")
+    _sweep()
+    assert open_problems() == [f"{EVENT_PREFIX}job:sync:sync"]
+
+    retry = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+    other = client.post("/api/data-apps/sync/jobs/report/runs", headers=owner).json()
+    runner.exit(other["id"], 0, "ok\n")
+    _sweep()
+    assert open_problems() == [f"{EVENT_PREFIX}job:sync:sync"]
+
+    unbound = client.patch("/api/data-apps/sync", json={"data_identity": "owner"}, headers=admin)
+    assert unbound.status_code == 200, unbound.text
+    assert [access_token_repo().get_by_id(t) for t in data_app_jobs_repo().running_runs()[0]["credential_ids"]] == [
+        None,
+        None,
+    ]
+    assert open_problems() == []
+    runner.exit(retry["id"], 0, "pushed 1 row\n")
+    _sweep()
+
+    rebound = client.patch(
+        "/api/data-apps/sync", json={"data_identity": f"service_account:{account_id}"}, headers=admin
+    )
+    assert rebound.status_code == 200, rebound.text
+    detail = client.get(f"/api/admin/service-accounts/{account_id}", headers=admin).json()
+    [app] = detail["bound_apps"]
+    assert [(j["name"], j["last_run_status"], j["last_run_summary"]) for j in app["jobs"]] == [
+        ("sync", "succeeded", "pushed 1 row"),
+        ("report", "succeeded", "ok"),
+    ]
+
+
+def test_a_job_token_reaches_only_its_app_and_the_job_rights_of_its_account(env):
+    import jwt as pyjwt
+
+    from src.repositories import data_app_jobs_repo
+
+    client, owner, admin, runner = env["client"], env["owner"], env["admin"], env["runner"]
+    refused = client.post(
+        "/api/admin/service-accounts",
+        json={"name": "Bad", "slug": "bad", "job_scopes": ["read:data"]},
+        headers=admin,
+    )
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (422, "job_scope_invalid")
+    plain = client.post("/api/admin/service-accounts", json={"name": "Plain", "slug": "plain"}, headers=admin).json()
+    assert plain["job_scopes"] == []
+    granted = client.post(
+        "/api/admin/service-accounts",
+        json={"name": "Sync", "slug": "sync-acct", "job_scopes": ["write:sync-groups"]},
+        headers=admin,
+    ).json()
+    assert granted["job_scopes"] == ["write:sync-groups"]
+    _deploy(env, JOBS)
+
+    def job_token(account_id: str | None) -> tuple[dict, dict]:
+        identity = f"service_account:{account_id}" if account_id else "owner"
+        assert client.patch("/api/data-apps/sync", json={"data_identity": identity}, headers=admin).status_code == 200
+        run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+        token = runner.jobs[run["id"]]["config"]["dataApp"]["secrets"]["AGNES_TOKEN"]
+        return run, _auth(token)
+
+    run, token = job_token(granted["id"])
+    claims = pyjwt.decode(token["Authorization"].split()[1], options={"verify_signature": False})
+    assert (claims["scopes"], claims["job_run"]) == (["data-app:sync", "write:sync-groups"], run["id"])
+    assert client.get("/api/sync/groups", headers=token).status_code == 200
+    assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 200
+    assert client.get("/api/data-apps/other/tables", headers=token).status_code == 401
+    assert client.get("/api/admin/service-accounts", headers=token).status_code == 401
+    assert client.post("/auth/tokens", json={"name": "x", "expires_in_days": 1}, headers=token).status_code == 401
+    web = runner.up_calls[-1][2]["dataApp"]["secrets"]["AGNES_TOKEN"]
+    assert "scopes" not in pyjwt.decode(web, options={"verify_signature": False})
+    assert client.get("/api/sync/groups", headers=_auth(web)).status_code == 401
+    _sql("UPDATE data_app_job_runs SET status = 'succeeded' WHERE id = :id", id=run["id"])
+    assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 401
+
+    run, token = job_token(plain["id"])
+    assert client.get("/api/sync/groups", headers=token).status_code == 401
+    assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 200
+    _sql("UPDATE data_app_job_runs SET status = 'succeeded' WHERE id = :id", id=run["id"])
+
+    run, token = job_token(None)
+    claims = pyjwt.decode(token["Authorization"].split()[1], options={"verify_signature": False})
+    assert claims["scopes"] == ["data-app:sync"]
+    assert client.get("/api/sync/groups", headers=token).status_code == 401
+    assert data_app_jobs_repo().running_runs()[0]["id"] == run["id"]
+
+    changed = client.patch(
+        f"/api/admin/service-accounts/{plain['id']}", json={"job_scopes": ["write:service-problems"]}, headers=admin
+    )
+    assert changed.json()["job_scopes"] == ["write:service-problems"]
+    _sql("UPDATE data_app_job_runs SET status = 'succeeded' WHERE id = :id", id=run["id"])
+    run, token = job_token(granted["id"])
+    assert client.get("/api/sync/groups", headers=token).status_code == 200
+    taken = client.patch(f"/api/admin/service-accounts/{granted['id']}", json={"job_scopes": []}, headers=admin)
+    assert taken.json()["job_scopes"] == []
+    assert client.get("/api/sync/groups", headers=token).status_code == 401
+    env["flags"]["data_app_jobs"] = False
+    off = client.patch(f"/api/admin/service-accounts/{plain['id']}", json={"job_scopes": []}, headers=admin)
+    assert (off.status_code, off.json()["detail"]["error"]) == (409, "data_app_jobs_disabled")

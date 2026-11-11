@@ -84,6 +84,16 @@ def _parse_ttl(ttl: str) -> dict[str, int]:
     return {"expires_in_days": amount} if m.group(2) == "d" else {"ttl_seconds": amount * 3600}
 
 
+_JOB_RIGHT_HELP = (
+    "What the jobs of apps bound to the account may do beyond reading data, repeatable: "
+    "write:sync-groups (manage its own groups), write:service-problems (report service problems to admins)"
+)
+
+
+def _job_rights_words(data: dict) -> str:
+    return ", ".join(data.get("job_scopes") or []) or "-"
+
+
 @service_account_app.command("create")
 def create(
     name: str = typer.Argument(..., help="Display name (e.g. 'CI Bot')"),
@@ -93,6 +103,7 @@ def create(
         None, "--owner-group", help="Group answerable for the account, by name or id (default: Admin)"
     ),
     no_group: bool = typer.Option(False, "--no-group", help="Do not create the account's own group svc:<slug>"),
+    job_right: list[str] | None = typer.Option(None, "--job-right", help=_JOB_RIGHT_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a service account.
@@ -108,6 +119,8 @@ def create(
         body["owner_group_id"] = _resolve_group_id(owner_group)
     if no_group:
         body["create_group"] = False
+    if job_right:
+        body["job_scopes"] = list(job_right)
     resp = api_post("/api/admin/service-accounts", json=body)
     if resp.status_code != 201:
         _fail(resp)
@@ -172,6 +185,7 @@ def show(
     typer.echo(f"  active:  {data['active']}")
     typer.echo(f"  owner:   {data.get('owner_group_name') or '-'}")
     typer.echo(f"  purpose: {data.get('purpose') or '-'}")
+    typer.echo(f"  job rights: {_job_rights_words(data)}")
     _section(
         "Groups",
         [f"{g['name']}{'  (its own group)' if g['is_own_group'] else ''}" for g in data.get("groups") or []],
@@ -195,7 +209,19 @@ def show(
             for t in data.get("tokens") or []
         ],
     )
-    _section("Apps", [f"{a['slug']:20s} {a['name']}  {a['state_label']}" for a in data.get("bound_apps") or []])
+    _section(
+        "Apps",
+        [
+            line
+            for a in data.get("bound_apps") or []
+            for line in [f"{a['slug']:20s} {a['name']}  {a['state_label']}"]
+            + [
+                f"  job {j['name']:18s} {j.get('last_run_status') or 'not run yet':10s} {j.get('last_run_at') or '-'}"
+                f"  {j.get('last_run_summary') or ''}".rstrip()
+                for j in a.get("jobs") or []
+            ]
+        ],
+    )
     typer.echo("")
     typer.echo("source: server")
 
@@ -207,16 +233,24 @@ def update(
     owner_group: str | None = typer.Option(
         None, "--owner-group", help="Group answerable for the account, by name or id; an empty value gives it to Admin"
     ),
+    job_right: list[str] | None = typer.Option(None, "--job-right", help=_JOB_RIGHT_HELP + "; replaces the list"),
+    no_job_rights: bool = typer.Option(False, "--no-job-rights", help="Take every job right away"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change a service account's purpose or owner group."""
+    """Change a service account's purpose, owner group or job rights."""
     body: dict = {}
+    if job_right and no_job_rights:
+        raise typer.BadParameter("Pass --job-right or --no-job-rights, not both.")
+    if job_right:
+        body["job_scopes"] = list(job_right)
+    if no_job_rights:
+        body["job_scopes"] = []
     if purpose is not None:
         body["purpose"] = purpose
     if owner_group is not None:
         body["owner_group_id"] = _resolve_group_id(owner_group) if owner_group.strip() else None
     if not body:
-        raise typer.BadParameter("Pass --purpose, --owner-group or both.")
+        raise typer.BadParameter("Pass --purpose, --owner-group, --job-right or --no-job-rights.")
     account_id = _resolve_service_account_id(ref)
     resp = api_patch(f"/api/admin/service-accounts/{account_id}", json=body)
     if resp.status_code != 200:
@@ -228,6 +262,7 @@ def update(
     typer.echo(f"Updated {ref}")
     typer.echo(f"  owner:   {data.get('owner_group_name') or '-'}")
     typer.echo(f"  purpose: {data.get('purpose') or '-'}")
+    typer.echo(f"  job rights: {_job_rights_words(data)}")
 
 
 @service_account_app.command("token")

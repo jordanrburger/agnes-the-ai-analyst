@@ -4293,7 +4293,7 @@ def test_spawn_live_passes_previously_profiled_when_row_profile_resolves_to_none
                 return real_prepare(*args, **kwargs)
 
             manager._workdir_mgr.prepare_session_dir = _spy
-            live = await manager._spawn_live(s)
+            await manager._spawn_live(s)
             try:
                 assert captured.get("profile") is None
                 assert captured.get("previously_profiled") is True
@@ -5596,7 +5596,7 @@ def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path, caplog):
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
             ws = FakeWS()
             attach_tasks.append(asyncio.create_task(mgr.attach(s.id, ws)))
-            await _wait_until(lambda sid=s.id: _ws_seated(mgr, sid, ws))
+            await _wait_until(lambda sid=s.id, ws=ws: _ws_seated(mgr, sid, ws))
             sessions.append(s)
 
         drained: list[str] = []

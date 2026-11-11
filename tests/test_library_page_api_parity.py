@@ -31,15 +31,11 @@ Two checks, per the fix-round ruling:
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 import pytest
 
-from app.auth_context import build_auth_context
-from app.library_model import LibraryQuery, build_library_model
-from tests.fixtures.library_page.lib_row_normalize import normalized_rows
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "library_page"
 

@@ -10,7 +10,6 @@ CONTRACT (id shape, scoping, only-the-hash storage) is
 
 from __future__ import annotations
 
-import hashlib
 from typing import Any
 
 import pytest

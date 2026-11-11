@@ -41,6 +41,7 @@ semantic_model_app = typer.Typer(
 )
 
 _SEMANTIC_TYPES = ("dataset", "metric", "relationship")
+_SEMANTIC_TYPES_LIST = ", ".join(_SEMANTIC_TYPES)
 
 _SEARCH_PATH = "/api/semantic-models/search"
 # The public search endpoint caps `limit` server-side; `show` resolves a slug
@@ -434,7 +435,7 @@ def validate_query(
 @semantic_model_app.command("context")
 def context(
     semantic_type: list[str] = typer.Argument(
-        ..., help=f"One or more of: {', '.join(_SEMANTIC_TYPES)} — several types cost one round trip, not N."
+        ..., help=f"One or more of: {_SEMANTIC_TYPES_LIST} — several types cost one round trip, not N."
     ),
     id: list[str] | None = typer.Option(
         None, "--id", help="Specific object id/name — repeatable. Omit for every object of this type (compact)."
@@ -688,7 +689,7 @@ def cache_status(
 
 @semantic_model_app.command("schema")
 def schema(
-    semantic_type: list[str] = typer.Argument(..., help=f"One or more of: {', '.join(_SEMANTIC_TYPES)}"),
+    semantic_type: list[str] = typer.Argument(..., help=f"One or more of: {_SEMANTIC_TYPES_LIST}"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show the vendored Apache Ossie JSON Schema for one or more object types.

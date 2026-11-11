@@ -426,6 +426,23 @@ DATA_APP_SERVICE_SCOPE_PREFIX = "data-app:"
 DATA_APP_VIEWER_SCOPE_PREFIX = "data-app-viewer:"
 DATA_APP_VIEWER_TYP = "data_app_viewer"
 TOKEN_SCOPES_CLAIM = "scopes"
+JOB_RUN_CLAIM = "job_run"
+
+
+def _job_run_refused(payload: Mapping[str, Any]) -> bool:
+    run_id = payload.get(JOB_RUN_CLAIM)
+    if run_id is None:
+        return False
+    scope = str(payload.get("scope") or "")
+    if not isinstance(run_id, str) or not scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+        return True
+    from src.repositories import RequiresPostgresBackend, data_app_jobs_repo
+
+    try:
+        run = data_app_jobs_repo().get_run_by_id(run_id)
+    except RequiresPostgresBackend:
+        return True
+    return run is None or run["status"] != "running" or run["app_slug"] != scope[len(DATA_APP_SERVICE_SCOPE_PREFIX) :]
 
 # The API surface a hosted data app may reach.
 #
@@ -588,7 +605,8 @@ def resolve_token_to_user(
     if scope == TELEMETRY_SCOPE and not allow_telemetry_scope:
         return None, "pat_scope_forbidden"
 
-    if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+    token_scopes = payload.get(TOKEN_SCOPES_CLAIM)
+    if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX) and token_scopes is None:
         # Callers that omit `request` fall through to path="" — which matches
         # no prefix, so the service token is fail-closed rejected there, the
         # same way an agent PAT is (see `_AGENT_PAT_ALLOWED_PREFIXES` below).
@@ -607,7 +625,6 @@ def resolve_token_to_user(
             )
             return None, "pat_scope_forbidden"
 
-    token_scopes = payload.get(TOKEN_SCOPES_CLAIM)
     if token_scopes is not None:
         from app.auth.token_scopes import admits
 
@@ -886,7 +903,7 @@ def resolve_token_to_user(
 
     if pat_is_expired(record):
         return None, "pat_expired"
-    if _stored_scope_refused(record, user, payload):
+    if _stored_scope_refused(record, user, payload) or _job_run_refused(payload):
         return None, "pat_scope_forbidden"
 
     # Defense-in-depth: stored token_hash must match sha256(bearer JWT).
@@ -957,6 +974,8 @@ def resolve_token_to_user(
     user["pat_scope"] = scope
     if token_scopes:
         user["token_scopes"] = list(token_scopes)
+    if payload.get(JOB_RUN_CLAIM):
+        user["job_run_id"] = str(payload[JOB_RUN_CLAIM])
 
     if payload.get("typ") != "agent_pat":
         _schedule_group_resync(user)

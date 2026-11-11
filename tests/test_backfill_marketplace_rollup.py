@@ -1,9 +1,6 @@
 """Backfill of usage_marketplace_item_daily + _window from existing usage_events."""
 from __future__ import annotations
 
-import hashlib
-import subprocess
-import sys
 from datetime import datetime, timezone, timedelta
 
 import duckdb

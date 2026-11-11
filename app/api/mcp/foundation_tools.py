@@ -1473,6 +1473,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deployment_approve",
     "data_app_deployment_note",
     "data_app_deployment_unapprove",
+    "data_app_jobs_list",
+    "data_app_job_run",
+    "data_app_job_runs",
     # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-ONLY render
     # directives for the split-pane preview iframe (spec §7/§9): no REST/CLI
     # analogue exists or is planned (the fixed render-directive JSON these
@@ -1730,6 +1733,9 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deployment_approve",
     "data_app_deployment_note",
     "data_app_deployment_unapprove",
+    "data_app_jobs_list",
+    "data_app_job_run",
+    "data_app_job_runs",
     "agnes_data_app_preview",
     "agnes_data_app_refresh",
     "agnes_data_app_close",
@@ -12101,6 +12107,83 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 timeout=30,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def data_app_jobs_list(slug: str) -> dict:
+        """List a hosted app's jobs, the commands its deployed jobs file runs on a schedule, each with its last run.
+
+        Owner, Collaborator or Admin. The jobs come from the deployed ``agnes-config/jobs.json``, so a deploy or a
+        rollback replaces them; ``enabled`` is false while the App jobs switch is off and nothing runs.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"data": [{"name", "command", "schedule", "schedule_words", "timeout_s", "deployment_id",
+        "defined_at", "next_run_at", "last_run"}], "has_more", "next_cursor", "enabled"}``; ``last_run`` carries
+        the fields of ``data_app_job_runs``. Mirrors ``GET /api/data-apps/{slug}/jobs`` and ``agnes app jobs list``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, open_world=True)
+    async def data_app_job_run(slug: str, job: str) -> dict:
+        """Start one run of a hosted app's job now, in a one-off container from the app's deployed code.
+
+        Owner, Collaborator or Admin. The run starts outside the job's schedule and runs whatever the job's
+        command does, as the app's data identity. Refused with ``409 data_app_job_running`` while a run of the
+        job is running and ``409 data_app_jobs_disabled`` while the App jobs switch is off.
+
+        Args:
+            slug: The app's slug.
+            job:  The job's name from ``data_app_jobs_list``.
+
+        Returns the run, ``{"id", "job", "status": "running", "started_at", ...}``; read it back with
+        ``data_app_job_runs`` and its ``run_id``, which shows it finished within about a minute of its container
+        exiting. Mirrors ``POST /api/data-apps/{slug}/jobs/{name}/runs`` and ``agnes app jobs run``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs",
+                headers=headers_fn(),
+                timeout=120,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def data_app_job_runs(slug: str, job: str, run_id: str | None = None, limit: int | None = None) -> dict:
+        """List a hosted app job's recent runs, or read one run with the end of what it printed.
+
+        Owner, Collaborator or Admin. The last 50 runs of each job are kept.
+
+        Args:
+            slug:   The app's slug.
+            job:    The job's name from ``data_app_jobs_list``.
+            run_id: One run's id; returns that run with ``log_tail`` (the last 64 KiB it printed) and
+                    ``container_name`` instead of the list.
+            limit:  Max runs listed, newest first (default 20, max 50).
+
+        Returns ``{"data": [{"id", "job", "status", "started_at", "finished_at", "exit_code", "summary",
+        "triggered_by", "triggered_by_email", "deployment_id", "timeout_s"}], "has_more", "next_cursor"}``;
+        status is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``. Mirrors
+        ``GET /api/data-apps/{slug}/jobs/{name}/runs[/{run_id}]`` and ``agnes app jobs runs`` / ``show``.
+        """
+        base = f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs"
+        async with _self_call_client() as c:
+            if run_id is not None:
+                r = await c.get(f"{base}/{_app_segment(run_id, 'run_id')}", headers=headers_fn(), timeout=30)
+            else:
+                r = await c.get(
+                    base, params={"limit": limit} if limit is not None else {}, headers=headers_fn(), timeout=30
+                )
             _raise_for_status_with_detail(r)
             return r.json()
 

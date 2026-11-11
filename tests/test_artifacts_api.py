@@ -198,7 +198,7 @@ class FakeArtifactsRepo:
         """The owner typeahead's scoped owner set: the owners of what
         :meth:`list_view` would show, ignoring ``q``/``owner``/paging (the
         caller never passes them)."""
-        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters)
+        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters, include_everyone=True)
         seen: dict[str, dict] = {}
         for r in rows:
             seen.setdefault(

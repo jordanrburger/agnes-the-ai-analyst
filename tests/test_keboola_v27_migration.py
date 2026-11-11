@@ -7,7 +7,6 @@ can opt specific tables back to local + a sync_strategy. Existing
 field; the seven new columns are the per-strategy parameters.
 """
 import duckdb
-import pytest
 
 from src.db import _V26_TO_V27_MIGRATIONS
 

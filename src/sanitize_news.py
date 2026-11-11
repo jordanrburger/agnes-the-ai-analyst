@@ -19,7 +19,6 @@ trust the stored content — no second-pass sanitization on read.
 from __future__ import annotations
 
 import re
-from urllib.parse import urlparse
 
 import nh3
 

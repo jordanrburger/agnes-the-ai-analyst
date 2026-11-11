@@ -417,7 +417,7 @@ def test_a_sender_consent_covers_data_read_by_a_nested_child(svc, monkeypatch): 
 def test_an_invalid_newer_draft_does_not_block_consent_to_the_valid_active_version(svc, monkeypatch):  # noqa: F811
     import sqlalchemy as sa
 
-    from src.repositories import workflow_activations_repo, workflow_authority_repo, workflows_repo
+    from src.repositories import workflow_activations_repo, workflows_repo
 
     first = _definition(["$bindings.partner"])
     saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=first, artifacts_service=svc)

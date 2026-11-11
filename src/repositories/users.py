@@ -613,12 +613,18 @@ class UserRepository:
         owner_group_id: str | None = None,
         purpose: str | None = None,
         own_group_id: str | None = None,
+        job_scopes: list[str] | None = None,
     ) -> None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")
 
     def set_service_account_profile(self, user_id: str, owner_group_id: str | None, purpose: str | None) -> None:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def set_service_account_job_scopes(self, user_id: str, job_scopes: list[str]) -> None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")
