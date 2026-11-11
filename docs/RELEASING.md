@@ -1300,9 +1300,11 @@ than 7 days that runs at the same time as retention can lose its image.
 a gap of more than 7 days between main builds even the automatic rollback can
 pick such a build.
 
-A run deletes at most 5,000 versions. GitHub also limits writes to about 500
-an hour, so a run deletes until it hits that limit, waits as the response tells
-it to, and stops after 240 minutes. The next
+A run deletes at most 5,000 versions, one a second at most. GitHub may also
+limit writes to about 500 an hour; the run then waits as the response tells it
+to (up to 5 minutes at a time when it does not say) and stops after 240
+minutes, so a throttled run deletes about 2,000. A network error or a 5xx is
+retried 5 times before the run fails. The next
 day's run continues where it stopped; a run that stops early says so in its
 summary and still succeeds. Any other API error fails the run.
 
