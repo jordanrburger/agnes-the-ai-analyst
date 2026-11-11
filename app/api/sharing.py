@@ -1300,8 +1300,7 @@ def _validate_and_write_artifact_shares(
     if result is None:
         result = {"added": [], "removed": [], "pending_group_ids": [], "queued_group_ids": []}
     committed["levels_changed"] = levels_before is not None and _artifact_levels(resource_id) != levels_before
-    committed["end_changes"] = end_outcome.audit()
-    return {**result, **committed}, diff
+    return {**result, **committed, "end_changes": end_outcome.audit()}, diff
 
 
 def _write_access_ends(
