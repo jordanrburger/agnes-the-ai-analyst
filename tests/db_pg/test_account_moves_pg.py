@@ -77,3 +77,15 @@ def test_principal_ref_moves_only_user_principals(pg_engine_at_head):
         assert (result.before, result.moved, result.kept_conflict) == (1, 1, 0)
         rows = dict(conn.execute(sa.text("SELECT principal_type, principal_id FROM data_app_collaborators")).all())
         assert rows == {"user": "new", "group": "old"}
+
+
+def test_scan_unhandled_json_excludes_bare_table_names(pg_engine_at_head):
+    from src.accounts.moves import scan_unhandled_json
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("CREATE TEMP TABLE scan_probe (payload jsonb)"))
+        conn.execute(sa.text("""INSERT INTO scan_probe VALUES ('{"who": "a_b@example.com"}')"""))
+        cols = [("scan_probe", "payload")]
+        assert scan_unhandled_json(conn, ["a_b@example.com"], cols, set()) == {"scan_probe.payload": 1}
+        assert scan_unhandled_json(conn, ["a_b@example.com"], cols, {"scan_probe"}) == {}
+        assert scan_unhandled_json(conn, ["a_b@example.com"], cols, {"scan_probe.payload"}) == {}

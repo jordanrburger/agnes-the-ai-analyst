@@ -119,7 +119,7 @@ def scan_unhandled_json(
     params = {f"n{i}": _like_escape(needle) for i, needle in enumerate(needles)}
     found: dict[str, int] = {}
     for table, column in json_cols:
-        if table == "audit_log" or f"{table}.{column}" in exclude:
+        if table == "audit_log" or table in exclude or f"{table}.{column}" in exclude:
             continue
         cast = f"CAST({_quote(conn, column)} AS text)"
         predicate = " OR ".join(f"{cast} LIKE '%' || :{name} || '%'" for name in params)
