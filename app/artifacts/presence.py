@@ -1,11 +1,3 @@
-"""Live cursors on the reader host: credentials, access checks and tickets.
-
-The fan-out lives in :mod:`app.artifacts.presence_hub`; this module answers
-who may join which room. Everything here is re-taken from the database on
-every call, so a revoked grant, a trashed artifact, the per-artifact setting
-or the rollout switch ends presence on the next ticket and the next re-check.
-"""
-
 from __future__ import annotations
 
 import colorsys

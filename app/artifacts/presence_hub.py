@@ -1,12 +1,3 @@
-"""The live-cursor rooms of this app process.
-
-Rooms live in memory in one process; the proxy sends every presence route of
-the reader host to that process. Per room and per tick the changes are sent to
-each socket as one delta. Access and visibility are re-read in a worker thread
-at join and every ``RECHECK_SECONDS``; a socket whose last successful
-validation is older than ``VALIDATION_MAX_AGE_SECONDS`` is closed.
-"""
-
 from __future__ import annotations
 
 import asyncio

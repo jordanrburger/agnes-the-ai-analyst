@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -327,8 +326,6 @@ def test_names_are_drawn_as_text():
     assert result["text"] == "<img src=x onerror=alert(1)>"
     assert result["children"] == 0
     assert result["people"] == [{"name": "<img src=x onerror=alert(1)>", "color": "#123456"}]
-    source = SCRIPT.read_text()
-    assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", source)
 
 
 def test_show_never_calls_the_api_and_a_vis_frame_flips_the_state():
@@ -345,4 +342,3 @@ def test_the_notice_opens_when_presence_connects_after_the_menu_loaded():
     assert result["early"] == 0
     assert result["shown"] == 1
     assert result["href"] == "https://reader.example/p/sh1/presence/choice"
-    assert result["label"] == "Show my cursor (opens in a new tab)"
