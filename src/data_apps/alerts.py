@@ -287,7 +287,6 @@ def _emit(
     destinations = _destinations(repo, app, event, settings)
     if not destinations and reserved is None and event != EVENT_TEST:
         return []
-    bell_always = bell_always or shadowed
     repo.prune_events(app_id)
     recorded = reserved or repo.record_event(
         app_id,
