@@ -70,6 +70,10 @@ sandboxMetadataGuard = container "Sandbox metadata guard" "Short-lived container
     tags "Ephemeral"
 }
 
+fetchSqlRunner = container "Artifact fetch SQL runner" "Short-lived Python child process, one per artifact live-data run over MCP fetches: started by the api with a minimal environment, its own session and resource limits (address space, CPU to the deadline, no file writes), loads the fetched rows into a fresh in-memory DuckDB with external access off and its configuration locked, runs the artifact's SELECT queries one after another and exits; killed with its process group at the deadline. Fails closed when the limits cannot be applied." "Python, DuckDB" {
+    tags "Ephemeral"
+}
+
 kaiAgent = container "kai-agent engine" "External turn engine deployed next to Agnes and the default chat provider: its own agent loop and conversation store, calling back into Agnes with scoped tickets. services/kai_engine_stub is a development stand-in." "Node.js, external image" {
     tags "Infrastructure"
 }

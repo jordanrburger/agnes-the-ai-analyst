@@ -59,6 +59,9 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/artifacts/deactivated-owners": (
+        "artifacts_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers the typed 501"
+    ),
     "GET /api/admin/knowledge-repositories": (
         "knowledge_repositories_repo() is PG-only (0370_knowledge_repositories, A3 ratchet); see "
         "src/repositories/knowledge_repositories_pg.py"

@@ -1359,6 +1359,7 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
   - → `apiRemoteEngines` Remote engines — Validates remote references in a manifest [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — One JSON object per query for shared snapshots [in-process]
+  - → `fetchSqlRunner` Artifact fetch SQL runner — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
   - → `wkRuntime` Job runtime — Queues artifacts-refresh [job queue]
   - → `coordination` Coordination backend — Viewer-mode per-reader cache [Redis]
   - → `appState` App state — artifact_data snapshot rows [SQL]
@@ -3209,6 +3210,15 @@ Short-lived container from the chat sandbox image, one per docker-provider sandb
   - → `sandbox` Chat sandbox — Blackholes the cloud metadata routes in its network namespace, then releases its runner gate [netlink, abstract Unix socket]
 - Used by:
   - ← `appsRunner` apps-runner — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
+
+### Artifact fetch SQL runner — `fetchSqlRunner`
+
+*Container · Python, DuckDB*
+
+Short-lived Python child process, one per artifact live-data run over MCP fetches: started by the api with a minimal environment, its own session and resource limits (address space, CPU to the deadline, no file writes), loads the fetched rows into a fresh in-memory DuckDB with external access off and its configuration locked, runs the artifact's SELECT queries one after another and exits; killed with its process group at the deadline. Fails closed when the limits cannot be applied.
+
+- Used by:
+  - ← `apiArtifactsLiveData` Artifacts live data — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
 
 ### kai-agent engine — `kaiAgent`
 
