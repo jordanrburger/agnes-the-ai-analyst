@@ -253,8 +253,6 @@ def list_workflows(
 ) -> dict:
     """The workflows you can open, newest change first; `truncated` is true when the list may be incomplete."""
     rows, truncated = workflows.list_visible_workflows(user, limit)
-    shown = exposure.workflow_filter(user)
-    rows = [row for row in rows if shown(row)]
     people = people_info([row["owner_user_id"] for row in rows])
     return {
         "truncated": truncated,

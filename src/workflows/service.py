@@ -438,7 +438,9 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
     from app.artifacts.access import effective_level, human_id
     from app.auth.session_principal import PRINCIPAL_TYPES
     from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+    from src.workflows import exposure
 
+    shown = exposure.workflow_filter(user)
     person = None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
     deputy_of = workflow_authority_repo().deputy_artifact_ids(person, datetime.now(UTC)) if person else set()
     out: list[dict[str, Any]] = []
@@ -453,7 +455,7 @@ def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[lis
         artifacts = artifacts_repo().get_many([row["artifact_id"] for row in batch])
         for row in batch:
             artifact = artifacts.get(row["artifact_id"])
-            if artifact is None or artifact.get("status") == "trashed":
+            if artifact is None or artifact.get("status") == "trashed" or not shown(row):
                 continue
             if effective_level(user, artifact) is None and row["artifact_id"] not in deputy_of:
                 continue

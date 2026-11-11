@@ -198,6 +198,10 @@ def test_engine_only_shows_admins_only_instance_workflows_and_users_nothing(stat
     listed = c.get("/api/workflows", headers=admin)
     assert listed.status_code == 200, listed.text
     assert [row["artifact_id"] for row in listed.json()["data"]] == [instance]
+    assert [row["artifact_id"] for row in c.get("/api/workflows?limit=1", headers=admin).json()["data"]] == [instance]
+    refusal = "/api/page-data/refusal?path=/workflows/"
+    assert c.get(f"{refusal}{instance}", headers=admin).json()["error"] is None
+    assert c.get(f"{refusal}{personal}", headers=admin).json()["error"]["code"] == 404
     assert c.get(f"/api/workflows/{instance}", headers=admin).status_code == 200
     for method, path, body, tok in (
         ("get", f"/api/workflows/{personal}", None, admin),

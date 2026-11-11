@@ -1140,9 +1140,10 @@ def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
 
     from app.artifacts.access import effective_level
     from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+    from src.workflows import exposure
 
     artifact = artifacts_repo().get(artifact_id)
-    if artifact is None or workflows_repo().get(artifact_id) is None:
+    if artifact is None or not exposure.can_see(user, workflows_repo().get(artifact_id)):
         return False
     if effective_level(user, artifact) is not None:
         return True
