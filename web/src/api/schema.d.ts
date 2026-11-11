@@ -30535,6 +30535,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{user_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge User Accounts
+         * @description Merge a duplicate account (`merged_user_id`) into this one (the account that survives).
+         *
+         *     Everything the duplicate owns moves to this account; the duplicate is deactivated and cannot be
+         *     activated again. `keep_email` picks which address the surviving account ends up with. Unless
+         *     `dry_run`, the duplicate's running conversations are stopped first (and the survivor's too when its
+         *     address changes), and the duplicate's web sessions are revoked. Postgres only.
+         */
+        post: operations["merge_user_accounts_api_users__user_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{user_id}/reset-password": {
         parameters: {
             query?: never;
@@ -39894,6 +39919,65 @@ export interface components {
             status: "provisioning" | "active" | "provisioning_failed" | "failed" | "expired" | "revoked";
             /** Tools */
             tools: string[];
+        };
+        /** AccountMergeRequest */
+        AccountMergeRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Keep Email
+             * @default merged
+             * @enum {string}
+             */
+            keep_email: "survivor" | "merged";
+            /** Merged User Id */
+            merged_user_id: string;
+        };
+        /** AccountMergeResponse */
+        AccountMergeResponse: {
+            /** Dry Run */
+            dry_run: boolean;
+            /** Files */
+            files: {
+                [key: string]: string;
+            };
+            /** Files Status */
+            files_status: string;
+            /** Final Email */
+            final_email: string;
+            /** Identity Swaps */
+            identity_swaps: {
+                [key: string]: string;
+            };
+            /** Kept By Policy */
+            kept_by_policy: {
+                [key: string]: string;
+            };
+            /** Kept Email */
+            kept_email: string;
+            /** Merged Email */
+            merged_email: string;
+            /** Merged Id */
+            merged_id: string;
+            /** Moved */
+            moved: {
+                [key: string]: components["schemas"]["ColumnRewrite"];
+            };
+            /** Survivor Email */
+            survivor_email: string;
+            /** Survivor Id */
+            survivor_id: string;
+            /** Unhandled Json */
+            unhandled_json: {
+                [key: string]: number;
+            };
+            /** User Fields */
+            user_fields: {
+                [key: string]: string;
+            };
         };
         /** AckBody */
         AckBody: {
@@ -84815,6 +84899,8 @@ export interface components {
             is_sso_user: boolean;
             /** Last Pull At */
             last_pull_at?: string | null;
+            /** Merged Into */
+            merged_into?: string | null;
             /** Name */
             name: string | null;
             /** Role */
@@ -151911,6 +151997,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdentityRelinkResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_user_accounts_api_users__user_id__merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountMergeResponse"];
                 };
             };
             /** @description Not authenticated */

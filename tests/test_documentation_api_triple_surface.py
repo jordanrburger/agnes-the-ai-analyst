@@ -2958,6 +2958,11 @@ _EXEMPT: dict[str, str] = {
         "MCP-exposed: it changes which address an account signs in as and moves the person's data to it, "
         "so a prompt-injected session must not be able to call it"
     ),
+    "/api/users/{user_id}/merge": (
+        "admin merge of a duplicate account into the original — CLI-reachable via `agnes admin "
+        "merge-accounts`, never MCP-exposed: it moves everything one account owns to another and "
+        "deactivates the first, so a prompt-injected session must not be able to call it"
+    ),
     "/api/admin/sso/identities/{user_id}": (
         "admin unlink of one external identity — CLI-reachable via `agnes "
         "admin sso unlink`, deliberately never MCP-exposed: unlinking "

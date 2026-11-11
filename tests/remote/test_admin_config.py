@@ -41,8 +41,9 @@ SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
     "account_email_change_and_merge": (
-        "gates POST routes that change or merge another account; they need a super admin when super admin mode "
-        "is on, which the admin persona need not be, and a shared instance has no account the sweep may rename"
+        "gates the POST routes that change an account's email or merge two accounts; they need a super admin "
+        "when super admin mode is on, which the admin persona need not be, and a shared instance has no "
+        "account the sweep may rename or merge"
     ),
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",

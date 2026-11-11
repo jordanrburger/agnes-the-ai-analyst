@@ -2141,6 +2141,12 @@ CATALOG: dict[str, AuditEvent] = {
         "An account's email was changed (by an admin, or at SSO sign-in to follow the identity provider) and every "
         "record keyed by the old address moved to the new one; a dry run changed nothing.",
     ),
+    "user.merge": AuditEvent(
+        "user.merge",
+        "mutation",
+        "A duplicate account was merged into the original: everything it owned moved to the surviving account and "
+        "the duplicate was deactivated; a dry run changed nothing.",
+    ),
     "sso.identity_unlink": AuditEvent(
         "sso.identity_unlink", "mutation", "An admin unlinked a user's external SSO identity."
     ),

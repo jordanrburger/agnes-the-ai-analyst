@@ -3,6 +3,7 @@
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 import duckdb
 from argon2 import PasswordHasher
@@ -148,6 +149,16 @@ class UserResponse(BaseModel):
     # signal, and a browser-driven manifest peek is the only false positive.
     data_package_count: int = 0
     last_pull_at: str | None = None
+    merged_into: str | None = None
+
+
+def _merged_into(user_id: str) -> str | None:
+    from src.repositories import RequiresPostgresBackend, account_merges_repo
+
+    try:
+        return account_merges_repo().merged_into(user_id)
+    except RequiresPostgresBackend:
+        return None
 
 
 def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str:
@@ -275,6 +286,7 @@ def _to_response(
     pkg_grants: dict | None = None,
     domain_warning: str | None = None,
     viewer_super: bool = False,
+    merged_into: str | None = None,
 ) -> UserResponse:
     groups = _user_groups(u, viewer_super=viewer_super)
     # See UserResponse for why this is derived rather than stored, and why an
@@ -300,6 +312,7 @@ def _to_response(
         invite_email_sent=invite_email_sent,
         data_package_count=len(reachable),
         last_pull_at=str(u["last_pull_at"]) if u.get("last_pull_at") else None,
+        merged_into=merged_into,
     )
 
 
@@ -392,7 +405,7 @@ async def get_user(
     target = users_repo().get_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    return _to_response(target, viewer_super=is_super_admin_session(user))
+    return _to_response(target, viewer_super=is_super_admin_session(user), merged_into=_merged_into(user_id))
 
 
 @router.post("", response_model=UserResponse, status_code=201)
@@ -540,6 +553,11 @@ async def update_user(
         updates["name"] = normalize_display_name(payload.name)
 
     if payload.active is not None:
+        if payload.active and _merged_into(target["id"]):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_merged", "message": "this account was merged into another account"},
+            )
         guard_protected_account(target["id"], user, conn)
         if target["id"] == user["id"] and payload.active is False:
             raise HTTPException(status_code=409, detail="Cannot deactivate yourself")
@@ -1080,3 +1098,109 @@ async def change_user_email(
             status_code=refused.status, detail={"code": refused.code, "message": refused.message}
         ) from None
     return EmailChangeResponse(**asdict(report))
+
+
+def _revoke_web_sessions(user_id: str) -> None:
+    users_repo().revoke_sessions(user_id)
+
+
+class AccountMergeRequest(BaseModel):
+    merged_user_id: str = Field(min_length=1, max_length=200)
+    keep_email: Literal["survivor", "merged"] = "merged"
+    dry_run: bool = False
+
+
+class AccountMergeResponse(BaseModel):
+    survivor_id: str
+    merged_id: str
+    survivor_email: str
+    merged_email: str
+    final_email: str
+    kept_email: str
+    moved: dict[str, ColumnRewrite]
+    kept_by_policy: dict[str, str]
+    identity_swaps: dict[str, str]
+    user_fields: dict[str, str]
+    unhandled_json: dict[str, int]
+    files_status: str
+    files: dict[str, str]
+    dry_run: bool
+
+
+@router.post("/{user_id}/merge", response_model=AccountMergeResponse)
+async def merge_user_accounts(
+    user_id: str,
+    payload: AccountMergeRequest,
+    request: Request,
+    user: dict = Depends(require_account_changes),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Merge a duplicate account (`merged_user_id`) into this one (the account that survives).
+
+    Everything the duplicate owns moves to this account; the duplicate is deactivated and cannot be
+    activated again. `keep_email` picks which address the surviving account ends up with. Unless
+    `dry_run`, the duplicate's running conversations are stopped first (and the survivor's too when its
+    address changes), and the duplicate's web sessions are revoked. Postgres only."""
+    import asyncio
+    from dataclasses import asdict
+
+    from src.accounts.email_change import EMAIL_CHANGE_KILL_REASON
+    from src.accounts.errors import AccountChangeRefused
+    from src.accounts.merge import MERGE_KILL_REASON, check_merge, merge_accounts
+    from src.audit_helpers import log_safe
+    from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER, MERGE_CANCELLER
+
+    try:
+        survivor, merged = await asyncio.to_thread(
+            check_merge, user_id, payload.merged_user_id, payload.keep_email, actor_id=user["id"]
+        )
+        if not payload.dry_run:
+            await stop_user_sessions(
+                request,
+                conn,
+                merged["id"],
+                merged["email"],
+                actor_id=user["id"],
+                canceller=MERGE_CANCELLER,
+                kill_reason=MERGE_KILL_REASON,
+                fence_user_runs=True,
+            )
+            if payload.keep_email == "merged":
+                await stop_user_sessions(
+                    request,
+                    conn,
+                    survivor["id"],
+                    survivor["email"],
+                    actor_id=user["id"],
+                    canceller=ACCOUNT_EMAIL_CHANGE_CANCELLER,
+                    kill_reason=EMAIL_CHANGE_KILL_REASON,
+                    fence_user_runs=False,
+                )
+            await asyncio.to_thread(_revoke_web_sessions, merged["id"])
+        report = await asyncio.to_thread(
+            merge_accounts,
+            user_id,
+            payload.merged_user_id,
+            keep_email=payload.keep_email,
+            actor_id=user["id"],
+            dry_run=payload.dry_run,
+        )
+    except AccountChangeRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message}
+        ) from None
+    log_safe(
+        user_id=user["id"],
+        action="user.merge",
+        resource=f"user:{report.survivor_id}",
+        params={
+            "survivor_id": report.survivor_id,
+            "merged_id": report.merged_id,
+            "keep_email": report.kept_email,
+            "dry_run": report.dry_run,
+            "rows_moved": sum(result.moved for result in report.moved.values()),
+            "rows_kept": sum(result.kept_conflict for result in report.moved.values()),
+            "files_status": report.files_status,
+        },
+    )
+    return AccountMergeResponse(**asdict(report))

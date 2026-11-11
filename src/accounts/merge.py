@@ -338,6 +338,23 @@ def _move_files(report: MergeReport) -> MergeReport:
     return report
 
 
+def check_merge(
+    survivor_id: str, merged_id: str, keep_email: Literal["survivor", "merged"], *, actor_id: str | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    from src.repositories import account_merges_repo
+
+    if survivor_id == merged_id:
+        raise AccountChangeRefused("same_account", "an account cannot be merged into itself")
+    with _engine().connect() as conn:
+        record = account_merges_repo().get(merged_id)
+        if record is not None and record["survivor_user_id"] == survivor_id:
+            survivor, merged = _account(conn, survivor_id, lock=False), _account(conn, merged_id, lock=False)
+            if survivor is None or merged is None:
+                raise AccountChangeRefused("user_not_found", "no account has this id", 404)
+            return survivor, merged
+        return _refuse_pair(conn, survivor_id, merged_id, actor_id or "", lock=False)
+
+
 def merge_accounts(
     survivor_id: str,
     merged_id: str,

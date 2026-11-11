@@ -1910,6 +1910,67 @@ def change_email(
         )
 
 
+def _echo_merge_report(body: dict) -> None:
+    verb = "Would merge" if body["dry_run"] else "Merged"
+    typer.echo(f"{verb} {body['merged_id']} into {body['survivor_id']}; the account ends with {body['final_email']}")
+    for column, counts in sorted(body["moved"].items()):
+        typer.echo(f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}")
+    for table, outcome in sorted(body["identity_swaps"].items()):
+        typer.echo(f"  identity {table}: {outcome}")
+    for field, outcome in sorted(body["user_fields"].items()):
+        typer.echo(f"  field {field}: {outcome}")
+    for column, count in sorted(body["unhandled_json"].items()):
+        typer.echo(f"  unhandled mention in {column}: {count}")
+    for path, outcome in sorted(body["files"].items()):
+        typer.echo(f"  file {path}: {outcome}")
+    if not body["dry_run"] and body["files_status"] != "done":
+        typer.echo(f"Files step {body['files_status']}: repeat this command to finish it.", err=True)
+
+
+@admin_app.command("merge-accounts", rich_help_panel=_SECTION_USERS)
+def merge_accounts(
+    duplicate_ref: str = typer.Argument(..., help="The duplicate account to merge away (id or email)"),
+    into: str = typer.Option(..., "--into", help="The original account that survives (id or email)"),
+    keep_email: str = typer.Option(
+        "merged",
+        "--keep-email",
+        help="Which address the surviving account ends up with: 'merged' (the duplicate's, default) or 'survivor'.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change and change nothing."),
+    yes: bool = typer.Option(False, "--yes", help="Merge without asking for confirmation."),
+):
+    """Merge a duplicate account into the original.
+
+    Everything the duplicate owns moves to the original and the duplicate is
+    deactivated for good. Stops running conversations first. Without --yes the
+    command shows a dry run and asks before merging.
+    """
+    if keep_email not in ("merged", "survivor"):
+        typer.echo("--keep-email must be 'merged' or 'survivor'", err=True)
+        raise typer.Exit(2)
+    survivor_id = _resolve_user_id(into)
+    merged_id = _resolve_user_id(duplicate_ref)
+
+    def call(preview: bool) -> dict:
+        resp = api_post(
+            f"/api/users/{survivor_id}/merge",
+            json={"merged_user_id": merged_id, "keep_email": keep_email, "dry_run": preview},
+            timeout=600.0,
+        )
+        if resp.status_code != 200:
+            typer.echo(f"Failed: {error_detail(resp)}", err=True)
+            raise typer.Exit(1)
+        return resp.json()
+
+    if dry_run or not yes:
+        _echo_merge_report(call(True))
+        if dry_run:
+            return
+        if not typer.confirm("Merge now?"):
+            raise typer.Exit(1)
+    _echo_merge_report(call(False))
+
+
 @admin_app.command("set-name", rich_help_panel=_SECTION_USERS)
 def set_name(
     user_ref: str = typer.Argument(..., help="User id or email"),

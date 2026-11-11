@@ -800,6 +800,8 @@ def resolve_token_to_user(
     user = users_repo().get_by_id(payload.get("sub", ""))
     if not user:
         return None, "user_not_found"
+    if not bool(user.get("active", True)) and payload.get("typ") == "pat":
+        user = _merge_survivor(user, payload.get("jti", "")) or user
     if not bool(user.get("active", True)):
         return None, "deactivated"
 
@@ -962,6 +964,21 @@ def resolve_token_to_user(
         _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None
+
+
+def _merge_survivor(merged: dict, token_id: str) -> dict | None:
+    from src.repositories import RequiresPostgresBackend, access_token_repo, account_merges_repo, users_repo
+
+    try:
+        survivor_id = account_merges_repo().merged_into(merged["id"])
+    except RequiresPostgresBackend:
+        return None
+    if not survivor_id:
+        return None
+    record = access_token_repo().get_by_id(token_id)
+    if not record or record.get("user_id") != survivor_id:
+        return None
+    return users_repo().get_by_id(survivor_id)
 
 
 def _schedule_group_resync(user: dict) -> None:

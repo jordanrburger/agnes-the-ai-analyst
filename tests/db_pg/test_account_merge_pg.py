@@ -19,11 +19,16 @@ def env(tmp_path, monkeypatch, pg_engine):
     monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
     monkeypatch.delenv("SEED_ADMIN_EMAIL", raising=False)
     monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "session_data"))
-    build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     from src.repositories import users_repo
 
     users_repo().create(id="dup1", email=DUPLICATE, name="Duplicate")
-    return SimpleNamespace(data_dir=tmp_path, engine=pg_engine)
+    return SimpleNamespace(
+        data_dir=tmp_path,
+        engine=pg_engine,
+        client=client,
+        admin={"Authorization": f"Bearer {admin_token}"},
+    )
 
 
 @pytest.fixture
@@ -235,3 +240,47 @@ def test_merge_refuses_privileged_address(env):
     assert refused.value.code == "privileged_address"
     assert _account("analyst1") == (ORIGINAL, True)
     assert _account("dup1") == (DUPLICATE, True)
+
+
+def _switch_on(env) -> None:
+    body = {"sections": {"features": {"account_email_change_and_merge": True}}}
+    saved = env.client.post("/api/admin/server-config", json=body, headers=env.admin)
+    assert saved.status_code == 200, saved.text
+
+
+def _api_merge(env, **body):
+    payload = {"merged_user_id": "dup1", "keep_email": "survivor", **body}
+    return env.client.post("/api/users/analyst1/merge", json=payload, headers=env.admin)
+
+
+def test_merge_moves_pat_and_it_authenticates_as_survivor(env):
+    from app.auth.jwt import create_access_token
+
+    _switch_on(env)
+    session = create_access_token("dup1", DUPLICATE)
+    minted = env.client.post(
+        "/auth/tokens",
+        json={"name": "laptop", "expires_in_days": 30},
+        headers={"Authorization": f"Bearer {session}"},
+    )
+    assert minted.status_code == 201, minted.text
+
+    merged = _api_merge(env)
+
+    assert merged.status_code == 200, merged.text
+    me = env.client.get("/api/me", headers={"Authorization": f"Bearer {minted.json()['token']}"})
+    assert me.status_code == 200, me.text
+    assert me.json()["account_id"] == "analyst1"
+    shown = env.client.get("/api/users/dup1", headers=env.admin)
+    assert shown.json()["merged_into"] == "analyst1"
+
+
+def test_activate_refuses_merged_account(env):
+    _switch_on(env)
+    assert _api_merge(env).status_code == 200
+
+    refused = env.client.post("/api/users/dup1/activate", headers=env.admin)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "account_merged"
+    assert _account("dup1") == (TOMBSTONE, False)

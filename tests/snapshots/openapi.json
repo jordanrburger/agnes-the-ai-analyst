@@ -2015,6 +2015,131 @@
         "title": "AccessView",
         "type": "object"
       },
+      "AccountMergeRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "keep_email": {
+            "default": "merged",
+            "enum": [
+              "survivor",
+              "merged"
+            ],
+            "title": "Keep Email",
+            "type": "string"
+          },
+          "merged_user_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Merged User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "merged_user_id"
+        ],
+        "title": "AccountMergeRequest",
+        "type": "object"
+      },
+      "AccountMergeResponse": {
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "object"
+          },
+          "files_status": {
+            "title": "Files Status",
+            "type": "string"
+          },
+          "final_email": {
+            "title": "Final Email",
+            "type": "string"
+          },
+          "identity_swaps": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Identity Swaps",
+            "type": "object"
+          },
+          "kept_by_policy": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Kept By Policy",
+            "type": "object"
+          },
+          "kept_email": {
+            "title": "Kept Email",
+            "type": "string"
+          },
+          "merged_email": {
+            "title": "Merged Email",
+            "type": "string"
+          },
+          "merged_id": {
+            "title": "Merged Id",
+            "type": "string"
+          },
+          "moved": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ColumnRewrite"
+            },
+            "title": "Moved",
+            "type": "object"
+          },
+          "survivor_email": {
+            "title": "Survivor Email",
+            "type": "string"
+          },
+          "survivor_id": {
+            "title": "Survivor Id",
+            "type": "string"
+          },
+          "unhandled_json": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Unhandled Json",
+            "type": "object"
+          },
+          "user_fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "User Fields",
+            "type": "object"
+          }
+        },
+        "required": [
+          "survivor_id",
+          "merged_id",
+          "survivor_email",
+          "merged_email",
+          "final_email",
+          "kept_email",
+          "moved",
+          "kept_by_policy",
+          "identity_swaps",
+          "user_fields",
+          "unhandled_json",
+          "files_status",
+          "files",
+          "dry_run"
+        ],
+        "title": "AccountMergeResponse",
+        "type": "object"
+      },
       "AckBody": {
         "properties": {
           "lanes": {
@@ -135184,6 +135309,17 @@
             ],
             "title": "Last Pull At"
           },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Into"
+          },
           "name": {
             "anyOf": [
               {
@@ -238047,6 +238183,81 @@
           }
         },
         "summary": "Relink User Identity",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/{user_id}/merge": {
+      "post": {
+        "description": "Merge a duplicate account (`merged_user_id`) into this one (the account that survives).\n\nEverything the duplicate owns moves to this account; the duplicate is deactivated and cannot be\nactivated again. `keep_email` picks which address the surviving account ends up with. Unless\n`dry_run`, the duplicate's running conversations are stopped first (and the survivor's too when its\naddress changes), and the duplicate's web sessions are revoked. Postgres only.",
+        "operationId": "merge_user_accounts_api_users__user_id__merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountMergeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMergeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge User Accounts",
         "tags": [
           "users"
         ]
