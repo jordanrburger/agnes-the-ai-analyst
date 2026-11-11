@@ -1,4 +1,4 @@
-import { FormGroup, Label, Select } from '@keboola/design'
+import { Select } from '@keboola/design'
 import { useState } from 'react'
 import { APPROVAL_LEVEL_OPTIONS, approvalLevelOf } from '../me-profile/approvalLevelOptions'
 import type { AsksBefore } from './api'
@@ -14,8 +14,10 @@ export function AsksBeforeField({
 }) {
   const [saving, setSaving] = useState(false)
   return (
-    <FormGroup>
-      <Label htmlFor="agent-panel-asks-before">Asks before</Label>
+    <div className="agent-panel-field">
+      <label className="agent-panel-field__label" htmlFor="agent-panel-asks-before">
+        Asks before
+      </label>
       <Select
         id="agent-panel-asks-before"
         items={[
@@ -33,7 +35,7 @@ export function AsksBeforeField({
             .finally(() => setSaving(false))
         }}
       />
-      <FormGroup.Help>Applies to you only.</FormGroup.Help>
-    </FormGroup>
+      <span className="agent-panel-field__hint">Applies to you only.</span>
+    </div>
   )
 }

@@ -38,6 +38,7 @@
   gap: 6px;
   margin: -6px 0 14px;
   font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13);
   color: var(--ds-text-secondary);
 }
 

@@ -30,7 +30,7 @@
 [data-theme="paper"] body {
     font-family: var(--ds-font);
     font-size: var(--fs-15, 15px);
-    line-height: 1.55;
+    line-height: var(--lhr-15, 1.55);
     -webkit-font-smoothing: antialiased;
     background: var(--ds-bg);
     color: var(--ds-text-primary);
@@ -473,6 +473,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     display: block;
     margin-right: auto;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -542,6 +543,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__label {
     margin: 0;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -551,6 +553,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__hint {
     margin: 0;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
 }
 
@@ -571,6 +574,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     border-top: 1px solid var(--ds-border-light);
     border-radius: 0;
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
 }
 
 /* Shared label column. Each block already carries a heading in its first
@@ -590,6 +594,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     grid-row: 1;
     margin: 0;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -618,6 +623,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     flex: 0 0 calc(var(--manage-label-col) - 16px);
     margin-right: 16px;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -681,6 +687,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.blocked > h3 {
     margin: 0 0 6px;
     font-size: var(--fs-14, 14px);
+    line-height: var(--lhr-14);
     font-weight: var(--fw-600, 600);
     letter-spacing: 0;
     text-transform: none;
