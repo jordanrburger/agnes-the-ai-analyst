@@ -646,6 +646,31 @@ class ArtifactDataQuery(_Out):
             "resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`."
         ),
     )
+    over: str | None = Field(default=None, description='"fetches" for a query over the artifact\'s MCP tool fetches.')
+    complete: bool | None = Field(
+        default=None, description="False when the fetched data behind this query may be incomplete."
+    )
+    completeness: dict[str, Any] | None = Field(
+        default=None,
+        description="Your own last run: {complete, reason, fetches: {name: {complete, pages, rows, reason}}}.",
+    )
+    stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
+    run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    refusal: dict[str, Any] | None = Field(
+        default=None,
+        description="Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | "
+        "budget_exhausted, source, connect_url?}.",
+    )
+
+
+class ArtifactDataFetch(_Out):
+    name: str
+    source: str
+    tool: str
+    rows_path: str
+    columns: list[dict[str, Any]]
+    paging: dict[str, Any] | None = None
+    max_pages: int
 
 
 class ArtifactVerification(_Out):
@@ -700,6 +725,9 @@ class ArtifactDataResponse(_Out):
     refresh_min_interval_s: int
     can_refresh: bool
     next_allowed_at: str | None = None
+    fetches: list[ArtifactDataFetch] | None = Field(
+        default=None, description="The MCP tool fetches the queries over fetches read (viewer data mode only)."
+    )
     snapshots: dict[str, ArtifactDataSnapshot | None]
 
 

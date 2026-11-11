@@ -1952,7 +1952,16 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
-    manifest = live.manifest_for(pub)
+    parsed = live.manifest(pub) if pub.get("data_mode") in ("shared", "viewer") else None
+    from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
+
+    has_fetches = parsed is not None and bool(parsed.fetches) and fetches_enabled()
+    reader = user if has_fetches and pub.get("data_mode") == "viewer" and _plain_person(user) else None
+    manifest = live.manifest_for(pub, viewer=reader)
+    if has_fetches:
+        from src.artifacts.fetch_live import manifest_fetches
+
+        manifest["fetches"] = manifest_fetches(parsed)
     # Editors see each query's SQL (the detail page's Data table expands a
     # row to it); a reader gets names and freshness only, as on the reader host.
     if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
@@ -1973,6 +1982,16 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
                 (snapshot.get("verification") or {}).get("result_id"),
             )
     return {**manifest, "snapshots": snapshots}
+
+
+def _plain_person(user: Any) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    from src.source_access.principal import is_view_as
+
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id"):
+        return False
+    return not is_view_as(user)
 
 
 @router.post(
