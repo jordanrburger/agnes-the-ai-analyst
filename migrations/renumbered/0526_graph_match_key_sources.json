@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0525_artifact_owner_transfers"
+  ],
+  "stamp": "0527_graph_match_key_sources"
+}
