@@ -249,7 +249,7 @@ def test_an_agents_own_token_is_used_for_everyone_whatever_the_mode(seeded_app, 
         assert linear["exposed"] in _listed(principal)
         seen = {}
 
-        async def _upstream(source, name, arguments=None, *, caller_user_id=None, caller_agent_id=None, **_):
+        async def _upstream(source, name, arguments=None, *, caller_user_id=None, caller_agent_id=None, seen=seen, **_):
             seen["user"] = caller_user_id
             seen["credential"] = resolve_source_credential(
                 source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id

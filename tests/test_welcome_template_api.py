@@ -4,9 +4,7 @@ These tests cover the admin CRUD + preview endpoints for the Agent Setup Prompt.
 GET /api/welcome is handled by test_claude_md_api.py (Agent Workspace Prompt).
 """
 
-import duckdb
 
-from src.db import _ensure_schema
 from src.welcome_template import build_context
 
 

@@ -15,7 +15,6 @@ Batch 1: read-list endpoints that are clean pass/fail discriminators.
 """
 from __future__ import annotations
 
-import pytest
 
 
 def _auth(seeded_app_both, who="admin"):

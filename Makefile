@@ -17,7 +17,7 @@ help:
 	@echo "  make local-dev-down    Stop and remove the local-dev stack"
 	@echo "  make local-dev-logs    Tail logs from the local-dev stack"
 	@echo "  make local-dev-status  Show container health + recent errors/warnings from the local-dev stack"
-	@echo "  make lint              Run ruff linter (if installed)"
+	@echo "  make lint              Run ruff check over the whole tree (the rules CI blocks on)"
 
 test:
 	pytest tests/ -v --tb=short
@@ -54,7 +54,7 @@ local-dev-status: .env
 	@docker compose $(LOCAL_DEV_COMPOSE) logs --tail=200 2>&1 | grep -iE "error|warn|traceback" || echo "  (none)"
 
 lint:
-	@ruff check . 2>/dev/null || echo "ruff not installed: pip install ruff"
+	@$(PYTHON) -m ruff check .
 
 update-openapi-snapshot:
 	@# The SPA's API types are generated FROM the snapshot and CI's web job

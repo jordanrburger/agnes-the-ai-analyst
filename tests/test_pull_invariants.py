@@ -155,7 +155,7 @@ def _assert_invariants(local_dir: Path, expected_domains_in_stack: set[str]):
         # ``f`` resolves to the shared file via symlink; the on-disk
         # symlink path is what we compare against state.
         # Lookup by path string:
-        ref_set = {Path(r).resolve(strict=False) for r in [ref for ref, _, _ in _walk_refs(state)]}
+        {Path(r).resolve(strict=False) for r in [ref for ref, _, _ in _walk_refs(state)]}
         # If the disk ref's PARENT.name is the dir + ref name matches a
         # state-recorded ref, it's accounted for. Use path equality on the
         # original (non-resolved) ref path saved in state, since on POSIX

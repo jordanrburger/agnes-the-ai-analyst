@@ -189,7 +189,9 @@ def test_html_named_png_and_svg_are_stored_as_opaque_files(state_backend, seeded
         assert response.json()["media_class"] == "file"
 
 
-def test_oversized_body_stops_at_the_cap_leaves_nothing_behind(state_backend, seeded_app_both, monkeypatch, store, tmp_path):
+def test_oversized_body_stops_at_the_cap_leaves_nothing_behind(
+    state_backend, seeded_app_both, monkeypatch, store, tmp_path
+):
     c, tok = _env(state_backend, seeded_app_both, monkeypatch)
     aid = _artifact(c, tok)
     _limits(monkeypatch, max_asset_bytes=1000)
@@ -1037,7 +1039,6 @@ def test_uploading_an_unused_asset_again_restarts_its_grace_period(state_backend
     c, tok = _env(state_backend, seeded_app_both, monkeypatch)
     aid = _artifact(c, tok)
     data = _png(91)
-    sha = _sha(data)
     _upload(aid, data, store)
     _sql(
         "UPDATE artifact_assets SET unused_since = :old WHERE artifact_id = :a",

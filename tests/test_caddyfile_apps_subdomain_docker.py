@@ -88,7 +88,7 @@ def test_generated_caddyfile_parses(tmp_path):
     text = merged.read_text()
     # Global options block FIRST — Caddy rejects it anywhere else.
     assert text.lstrip().startswith("{"), text[:120]
-    assert "on_demand_tls" in text and f"*.{{$APPS_SUBDOMAIN_BASE}}" in text
+    assert "on_demand_tls" in text and "*.{$APPS_SUBDOMAIN_BASE}" in text
 
     r = _validate(merged)
     assert r.returncode == 0, f"caddy validate failed:\n{r.stdout}\n{r.stderr}"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from app.chat.history_list import answered, curate_history, read_heads
+from app.chat.history_list import curate_history
 from app.chat.types import ChatSession, ConversationHead, Surface
 
 T0 = datetime(2026, 10, 21, 20, 0, tzinfo=UTC)

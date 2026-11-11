@@ -6,8 +6,6 @@ extractor's strategy dispatcher (full_refresh | incremental |
 partitioned), so the deprecation marker has been removed. The
 profile_after_sync deprecation is unchanged.
 """
-import pytest
-from app.api.admin import UpdateTableRequest
 
 
 def test_register_endpoint_accepts_profile_after_sync_for_backcompat(seeded_app):

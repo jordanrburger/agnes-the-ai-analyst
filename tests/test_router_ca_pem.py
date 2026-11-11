@@ -12,7 +12,6 @@ setup prompt should inline it as a trust-bootstrap step. Tests cover:
 from __future__ import annotations
 
 import datetime as dt
-from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -47,7 +46,7 @@ def _ca_signed_pem(issuer_cn: str = "Made Up Private CA") -> bytes:
     first cert in the chain)."""
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer_cn)])
-    ca_cert = (
+    (
         x509.CertificateBuilder()
         .subject_name(ca_name)
         .issuer_name(ca_name)

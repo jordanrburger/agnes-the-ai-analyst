@@ -5,7 +5,6 @@ import csv
 import io
 import json
 
-import pytest
 
 
 def _seed_events(conn, n=3):

@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-import app.api.query as query_module
 from app.api.query import accumulate_session_bq_bytes, session_bq_bytes
 from app.coordination.factory import reset_coordination_for_tests
 

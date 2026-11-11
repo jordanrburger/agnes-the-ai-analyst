@@ -344,6 +344,8 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AgentActionTool",
+    "AgentConnectionSignIn",
     "AgentSettingsChange",
     "GraphMergeLog",
     "GraphMergeRetainedClaim",
@@ -398,6 +400,7 @@ __all__ = [
     "AgentAvatar",
     "AgentPause",
     "AgentRunShadow",
+    "AgentPriorities",
     "AgentSettingsVersion",
     "AgentQuestion",
     "CantAnswerReport",

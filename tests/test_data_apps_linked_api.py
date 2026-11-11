@@ -626,7 +626,7 @@ def test_a_sync_can_still_refresh_a_description_with_no_override(linked_env):
     from src.db import get_system_db
     from src.repositories.data_apps import DataAppsRepository
 
-    c, pats = linked_env["client"], linked_env["pats"]
+    _c, _pats = linked_env["client"], linked_env["pats"]
     conn = get_system_db()
     try:
         repo = DataAppsRepository(conn)

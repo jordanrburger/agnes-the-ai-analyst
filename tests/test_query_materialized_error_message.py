@@ -11,7 +11,6 @@ materialize-mode hint without having to decode DuckDB internals.
 """
 from __future__ import annotations
 
-import pytest
 
 from src.repositories.table_registry import TableRegistryRepository
 

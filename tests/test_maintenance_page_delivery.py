@@ -31,7 +31,7 @@ def test_dockerfile_bakes_maintenance_html_into_agnes_host():
 
 
 def test_auto_upgrade_config_files_includes_maintenance_html():
-    body = AUTO_UPGRADE.read_text()
+    AUTO_UPGRADE.read_text()
     m = re.search(r"agnes_release_config_files\(\) \{\n\s*cat <<'LIST'\n(.*?)\nLIST", Path("scripts/ops/agnes-compose-file.sh").read_text(), re.DOTALL)
     assert m, "agnes-compose-file.sh must declare agnes_release_config_files"
     assert "static/maintenance.html" in m.group(1), (

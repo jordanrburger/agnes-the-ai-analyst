@@ -1236,7 +1236,7 @@ class TestGroupSourcesSmoke:
                 if path.endswith("/key"):
                     fake = FakeOkta(public_jwk=resp.json()["public_jwk"])
                     okta.set_client_factory(
-                        lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client())
+                        lambda domain, client_id, key, fake=fake: OktaClient(domain, client_id, key, http=fake.client())
                     )
         finally:
             okta.set_client_factory(None)
