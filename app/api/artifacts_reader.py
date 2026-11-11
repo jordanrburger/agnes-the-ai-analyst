@@ -4397,7 +4397,7 @@ def data_snapshot(name: str, request: Request, ctx: DataContext = _DATA_READ, li
 
         raise hold_error(hold)
     if ctx.user is not None and (ctx.artifact.get("data_mode") or "none") == "viewer":
-        if live.manifest(ctx.artifact).fetches:
+        if getattr(live.manifest(ctx.artifact), "fetches", None):
             live.require_person_session(ctx.artifact, ctx.user, request)
     snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
     if snapshot is None:
@@ -4438,7 +4438,7 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
             from src.artifacts.code_review import hold_error
 
             raise hold_error(hold)
-        if live.manifest(ctx.artifact).fetches:
+        if getattr(live.manifest(ctx.artifact), "fetches", None):
             live.require_person_session(ctx.artifact, ctx.user, request)
         return _data_json(live.refresh_viewer(ctx.artifact, viewer=ctx.user))
     from src.artifacts.live_data import shared_refresh_pending

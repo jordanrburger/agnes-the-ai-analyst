@@ -1955,7 +1955,7 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     parsed = live.manifest(pub) if pub.get("data_mode") in ("shared", "viewer") else None
     from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
 
-    has_fetches = parsed is not None and bool(parsed.fetches) and fetches_enabled()
+    has_fetches = bool(getattr(parsed, "fetches", None)) and fetches_enabled()
     reader = user if has_fetches and pub.get("data_mode") == "viewer" and _plain_person(user) else None
     manifest = live.manifest_for(pub, viewer=reader)
     if has_fetches:

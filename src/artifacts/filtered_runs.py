@@ -173,7 +173,7 @@ class FilteredRuns:
         query = manifest.get(name)
         if query is None:
             raise ArtifactError("no_such_query", 404, f"this artifact has no query named {name!r}")
-        if query.over_fetches:
+        if getattr(query, "over_fetches", False):
             raise ArtifactError(
                 "not_filterable",
                 422,

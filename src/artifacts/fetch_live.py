@@ -33,6 +33,7 @@ SQL_TRANSIENT = frozenset(
     {"sql_timeout", "sql_resource_limit", "sql_output_too_large", "sql_isolation_unavailable", "sql_child_failed"}
 )
 INTERNAL_KEYS = ("fetch_binding", "run_key", "run_id", "artifact_id")
+_clock = time.monotonic
 
 
 def is_fetch_query(query: Any) -> bool:
@@ -364,7 +365,7 @@ def _entries(ctx: Context, run: Any) -> dict[str, dict]:
     failure = _first_failure(ctx.manifest, run)
     if failure is not None:
         return ctx.failed(failure, run)
-    if time.monotonic() >= ctx.deadline:
+    if _clock() >= ctx.deadline:
         return ctx.failed(Failure("deadline", "deadline", "the run reached its time limit"), run)
     try:
         results = _sql(ctx, run)
@@ -471,6 +472,7 @@ def _execute(ctx: Context) -> dict[str, dict]:
                 attribution=_attribution(ctx.artifact, ctx.run_id),
                 admit=_admit_fn(ctx.manifest),
                 limits=ctx.live.limits,
+                clock=_clock,
             )
         )
     )
@@ -494,7 +496,7 @@ def _timeout_s(live: Any) -> int:
 
 
 def _in_flight(ctx: Context, owner: str) -> dict[str, dict] | None:
-    cached = ctx.live._viewer_cached(ctx.artifact, ctx.viewer, fetch_part=ctx.plan.key_part) or {}
+    cached = ctx.live._viewer_cached(ctx.artifact, ctx.viewer, ctx.plan.key_part) or {}
     results = cached.get("results") or {}
     names = [q.name for q in fetch_queries(ctx.manifest)]
     found = {name: results.get(name) for name in names}
@@ -505,7 +507,7 @@ def _in_flight(ctx: Context, owner: str) -> dict[str, dict] | None:
 
 def _finisher(ctx: Context, entries: dict[str, dict]) -> Callable[[], dict[str, dict]]:
     def finish() -> dict[str, dict]:
-        if time.monotonic() >= ctx.deadline:
+        if _clock() >= ctx.deadline:
             return ctx.failed(
                 Failure("deadline", "deadline", "the run reached its time limit before its results were kept")
             )
@@ -556,7 +558,7 @@ def run(
     if not fetch_queries(manifest):
         return Batch({}, None)
     timeout = _timeout_s(live)
-    ctx.deadline = time.monotonic() + timeout
+    ctx.deadline = _clock() + timeout
     failure = _without_memo(lambda: gate_failure(manifest, viewer, artifact))
     if failure is not None:
         return Batch(ctx.failed(failure), fetch_plan.key_part)
@@ -567,18 +569,18 @@ def run(
             break
         owner = cache.lease_owner(lease)
         if owner is None:
-            if time.monotonic() >= ctx.deadline:
+            if _clock() >= ctx.deadline:
                 return Batch(
                     ctx.failed(Failure(BUSY, "in_flight", "these numbers were still being fetched; refresh again")),
                     fetch_plan.key_part,
                 )
             continue
-        while cache.lease_owner(lease) == owner and time.monotonic() < ctx.deadline:
+        while cache.lease_owner(lease) == owner and _clock() < ctx.deadline:
             time.sleep(WAIT_POLL_S)
         shared = _in_flight(ctx, owner)
         if shared is not None:
             return Batch(shared, fetch_plan.key_part)
-        if time.monotonic() >= ctx.deadline:
+        if _clock() >= ctx.deadline:
             return Batch(
                 ctx.failed(Failure(BUSY, "in_flight", "these numbers were still being fetched; refresh again shortly")),
                 fetch_plan.key_part,

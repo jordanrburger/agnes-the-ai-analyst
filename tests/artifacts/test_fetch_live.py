@@ -66,7 +66,9 @@ class Upstream:
     def __init__(self) -> None:
         self.calls: list[dict] = []
         self.answer: PassthroughOutcome = self.ok()
-        self.delay = 0.0
+        self.hold: threading.Event | None = None
+        self.entered = threading.Event()
+        self.on_call = None
         self.budget_ok = True
         self.check: PassthroughOutcome = PassthroughOutcome(OK, "admitted", source_id="src-gh")
         self.refused: dict[str, tuple[str, str]] = {}
@@ -85,8 +87,11 @@ class Upstream:
             if held is not None:
                 return held
         self.calls.append({"tool_id": tool_id, "arguments": dict(arguments), "user": ctx.authority.user_id})
-        if self.delay:
-            await asyncio.sleep(self.delay)
+        self.entered.set()
+        if self.on_call is not None:
+            self.on_call()
+        if self.hold is not None:
+            await asyncio.to_thread(self.hold.wait, 10)
         return self.answer
 
 
@@ -109,7 +114,7 @@ def upstream(monkeypatch):
     monkeypatch.setattr(fetch_live, "binding", lambda _manifest, user_id: f"{state.binding}:{user_id}")
     monkeypatch.setattr(mcp_fetch, "_default_call", state.call)
     monkeypatch.setattr(mcp_fetch, "resolve_tool_id", lambda _source, _tool: "t-search")
-    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda _artifact_id, _cap: state.budget_ok)
+    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda *_a, **_k: state.budget_ok)
     monkeypatch.setattr(
         mcp_fetch,
         "_default_context",
@@ -280,18 +285,29 @@ def test_a_run_before_midnight_is_kept_under_its_own_day(live, pub, upstream, mo
     assert live.snapshot(pub, "open_issues", viewer=VIEWER)["run_date"] == "2026-11-10"
 
 
-def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream):
-    upstream.delay = 1.0
+def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream, cache, monkeypatch):
+    upstream.hold = threading.Event()
+    waiting = threading.Event()
+    owner = cache.lease_owner
+
+    def watched(name):
+        if threading.current_thread().name == "second":
+            waiting.set()
+        return owner(name)
+
+    monkeypatch.setattr(cache, "lease_owner", watched)
     out: dict[str, dict] = {}
 
     def refresh(tag: str) -> None:
         out[tag] = _refresh(live, pub)["open_issues"]
 
-    first = threading.Thread(target=refresh, args=("a",))
-    second = threading.Thread(target=refresh, args=("b",))
+    first = threading.Thread(target=refresh, args=("a",), name="first")
+    second = threading.Thread(target=refresh, args=("b",), name="second")
     first.start()
-    time.sleep(0.3)
+    assert upstream.entered.wait(10)
     second.start()
+    assert waiting.wait(10)
+    upstream.hold.set()
     first.join(30)
     second.join(30)
 
@@ -299,14 +315,42 @@ def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream):
     assert out["a"]["rows"] == out["b"]["rows"] == [[2, 1800003]]
 
 
-def test_nothing_is_kept_after_the_deadline(live, pub, upstream, limits, cache):
-    limits["query_timeout_s"] = 1
-    upstream.delay = 2.5
+def test_nothing_is_kept_after_the_deadline(live, pub, upstream, cache, monkeypatch):
+    from src.artifacts import fetch_live
 
+    now = {"t": time.monotonic()}
+    monkeypatch.setattr(fetch_live, "_clock", lambda: now["t"])
+
+    def overrun() -> None:
+        now["t"] += 10_000
+
+    upstream.on_call = overrun
     results = _refresh(live, pub)
     assert results["open_issues"]["rows"] == [] and results["open_issues"]["refreshed_at"] is None
     stored = json.loads(cache.kv_get(live._viewer_cache_key(pub, VIEWER)))["results"]["open_issues"]
     assert stored["rows"] == [] and stored["refreshed_at"] is None and stored["state"] == "deadline"
+
+
+def test_results_finished_after_the_deadline_are_not_kept(live, pub, upstream, cache, monkeypatch):
+    from src.artifacts import fetch_live
+
+    _refresh(live, pub)
+    monkeypatch.setattr(live, "next_allowed_at", lambda *_a, **_k: None)
+    real_sql = fetch_live._sql
+    now = {"t": time.monotonic()}
+    monkeypatch.setattr(fetch_live, "_clock", lambda: now["t"])
+
+    def late_sql(ctx, run):
+        out = real_sql(ctx, run)
+        now["t"] += 10_000
+        return out
+
+    monkeypatch.setattr(fetch_live, "_sql", late_sql)
+    upstream.answer = Upstream.ok(incomplete=True)
+    again = _refresh(live, pub)["open_issues"]
+    assert again["state"] == "deadline" and again["stale"] is True
+    stored = json.loads(cache.kv_get(live._viewer_cache_key(pub, VIEWER)))["results"]["open_issues"]
+    assert stored["completeness"]["complete"] is True
 
 
 def test_ask_agnes_reads_fetched_numbers_from_the_cache_only(live, pub, upstream, runner, monkeypatch):

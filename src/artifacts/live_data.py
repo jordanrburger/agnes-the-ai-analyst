@@ -280,7 +280,7 @@ class LiveDataService:
                 "auto_refresh_due": query.name in due,
             }
             entry.update(self._reader_capability(query))
-            if query.over_fetches:
+            if getattr(query, "over_fetches", False):
                 entry["over"] = "fetches"
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
@@ -306,7 +306,7 @@ class LiveDataService:
                     last_error=result.get("error"),
                     last_attempt_at=result.get("last_attempt_at") or cached.get("refreshed_at"),
                 )
-                if query.over_fetches:
+                if getattr(query, "over_fetches", False):
                     from src.artifacts import fetch_live
 
                     entry.update(fetch_live.reader_fields(result))
@@ -819,7 +819,7 @@ class LiveDataService:
 
             fetch_plan = fetch_live.plan(self, artifact, manifest, viewer)
         fetch_part = fetch_plan.key_part if fetch_plan is not None else None
-        prior_cache = self._viewer_cached(artifact, viewer, fetch_part) or {}
+        prior_cache = self._cached_run(artifact, viewer, fetch_part) or {}
         previous = prior_cache.get("results") or {}
         started = datetime.now(UTC)
         attempt = started.isoformat()
@@ -842,7 +842,7 @@ class LiveDataService:
         busy = functools.partial(
             self._viewer_busy_entry, pid=pid, previous=previous, prior_cache=prior_cache, attempt=attempt
         )
-        queries = [query for query in manifest.queries if not query.over_fetches]
+        queries = [query for query in manifest.queries if not getattr(query, "over_fetches", False)]
         entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy)
         ran = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
         batch = None
@@ -895,7 +895,7 @@ class LiveDataService:
         # by a timer, so a stalled holder cannot lose it mid-write.
         with self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
-            latest = self._viewer_cached(artifact, viewer, fetch_part) or {}
+            latest = self._cached_run(artifact, viewer, fetch_part) or {}
             if str(latest.get("refreshed_at") or "") > attempt:
                 return {
                     "generation": 0,
@@ -1225,7 +1225,7 @@ class LiveDataService:
         query = manifest.get(str(binding.get("query")))
         if query is None:
             return "the query this result came from is no longer part of the report"
-        if query.over_fetches:
+        if getattr(query, "over_fetches", False):
             return "numbers fetched from MCP tools are not kept as results"
         if entry.get("enforcement_mode") != "passthrough" and self._enforcement_mode(artifact) == "passthrough":
             return "the source of these rows now answers per person; refresh to see what it allows you"
@@ -1270,7 +1270,7 @@ class LiveDataService:
     def _has_fetches(self, artifact: dict) -> bool:
         if (artifact.get("data_mode") or "none") == "none":
             return False
-        return bool(self.manifest(artifact).fetches)
+        return bool(getattr(self.manifest(artifact), "fetches", None))
 
     def _shared_bigquery_refused(self, artifact: dict) -> bool:
         return self._reads_passthrough_bigquery(artifact)
@@ -1821,7 +1821,7 @@ class LiveDataService:
             if query is None or not isinstance(result, dict):
                 checked[name] = result
                 continue
-            if query.over_fetches:
+            if getattr(query, "over_fetches", False):
                 from src.artifacts import fetch_live
 
                 if not result.get("rows") and result.get("refreshed_at") is None:
@@ -2002,7 +2002,7 @@ class LiveDataService:
         manifest = self.manifest(artifact)
         generation = int(artifact.get("share_generation") or 0)
         mode = artifact.get("data_mode") or "none"
-        if manifest.fetches:
+        if getattr(manifest, "fetches", None):
             from src.artifacts import fetch_live
 
             part = fetch_part or fetch_live.current_key_part(self, artifact, manifest, viewer)
@@ -2010,10 +2010,15 @@ class LiveDataService:
             return f"artdata:{artifact['id']}:{reader}:g{generation}:{mode}:{manifest.hash}:f{part}"
         return f"artdata:{artifact['id']}:{self._viewer_id(viewer)}:g{generation}:{mode}:{manifest.hash}"
 
+    def _cached_run(self, artifact: dict, viewer: dict, fetch_part: str | None) -> dict | None:
+        if fetch_part is None:
+            return self._viewer_cached(artifact, viewer)
+        return self._viewer_cached(artifact, viewer, fetch_part)
+
     def _viewer_cached(self, artifact: dict, viewer: dict | None, fetch_part: str | None = None) -> dict | None:
         if not viewer:
             return None
-        if self.manifest(artifact).fetches and not (isinstance(viewer, dict) and viewer.get("id")):
+        if getattr(self.manifest(artifact), "fetches", None) and not (isinstance(viewer, dict) and viewer.get("id")):
             return None
         raw = self.cache.kv_get(self._viewer_cache_key(artifact, viewer, fetch_part))
         if not raw:
