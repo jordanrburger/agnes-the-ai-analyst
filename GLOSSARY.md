@@ -1362,6 +1362,14 @@ _Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
 One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
 _Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
 
+**Account merge**:
+An admin folding a duplicate account of one person into the original, so the person has one account with all their chats, files, tokens and access. The report of a dry run shows what moves first. It cannot be undone, and it stops the person's running conversations (the conversations are kept).
+_Avoid_: Account linking, deduplication, account consolidation
+
+**Merged account**:
+The duplicate account left after an Account merge. It owns nothing, stays deactivated for good and cannot be reactivated; the original account carries everything.
+_Avoid_: Linked account, old account, deleted account
+
 **Retired table**:
 A registered table an admin has marked as replaced, optionally naming its successor and adding a short note. Every read of it answers that it was retired, naming the successor only to someone who can read that table, instead of saying it is not in the reader's stack. It stays registered until an admin unregisters it; admins reading with full access keep reading it.
 _Avoid_: Deprecated table, archived table, tombstone

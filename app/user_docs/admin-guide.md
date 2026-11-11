@@ -210,6 +210,48 @@ change has to be sent again.
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
 
+### When a person's email changes
+
+A person's address can change (a rename, a move to another identity provider).
+These tools keep their chats, files, tokens and access with them. Both need
+the `account_email_change_and_merge` switch on in **Instance settings** and an
+instance on Postgres. Run them from the CLI as an admin.
+
+1. **No account under the new address yet.** Before the person's first
+   sign-in under the new address, run
+   `agnes admin change-email <old address> <new address>`. Everything stored
+   under the old address follows, and the first sign-in attaches to the
+   original account. `--dry-run` shows what would move and changes nothing.
+2. **An account under the new address already exists** (the person signed in
+   before you renamed them). Run
+   `agnes admin merge-accounts <duplicate> --into <original> --keep-email merged --dry-run`,
+   read the report, then run it again without `--dry-run`. `merged` is the
+   usual choice: the surviving account ends with the duplicate's address,
+   which is the new one. `survivor` keeps the original's address.
+
+If your identity provider creates a new user for the person instead of
+renaming them, run `change-email` with `--relink`. It also removes the
+account's linked sign-in identity, so the next sign-in links the new one.
+
+What to know before you run them:
+
+- **A merge cannot be undone.** The merged account stays deactivated and
+  cannot be reactivated.
+- **Running conversations stop.** A rename or a merge stops the person's
+  running conversations; the conversations themselves are kept.
+- **Agent tokens.** An agent the duplicate owned keeps working only after you
+  create its token again, because tokens of the merged account stop
+  authenticating as an agent. Connected MCP clients of the duplicate sign in
+  again; their access tokens keep partly working only until they refresh.
+- **Row-level policies.** A policy that compares the caller's email
+  (`eq_caller_email`) sees the new address after a rename, so the person
+  sees rows that carry the new address and stops seeing rows that carry the
+  old one.
+- **Single sign-on follows by itself.** With the switch on, an account linked
+  to an identity provider takes the email that provider asserts at the next
+  sign-in. When another account already holds that address, the account keeps
+  its email and the audit log records why; merge the other account into it.
+
 ## 6. Add metrics and definitions
 
 Analysts and the agent look up canonical metric definitions before they

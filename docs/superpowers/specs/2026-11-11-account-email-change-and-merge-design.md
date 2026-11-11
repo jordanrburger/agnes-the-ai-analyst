@@ -456,3 +456,25 @@ The exact registry classification of each column; the list of `users`
 columns that carry an outside identity; JSON/embedded handlers; which caches
 to invalidate; error-code names; CLI argument resolution; how the switch-off
 answer looks; whether the merge needs a raised `statement_timeout`.
+
+## As built
+
+Where the build deviated from this design:
+
+- A rename or merge stops running conversations with its own canceller and
+  kill reason, not the account delete's. A rename fences only the person's
+  own conversations; a merge fences every run of the merged account and also
+  stops the survivor's sessions when the survivor's address changes.
+- A merge revokes the merged account's web sessions before the transaction.
+- A personal access token of a merged account resolves to the survivor (a
+  narrow resolver rule); agent tokens of agents the duplicate owned must be
+  minted again.
+- The identity swap keeps the most recently used identity, falling back to
+  link time.
+- `chat_sessions.shared_reads` lists are unioned on a merge.
+- `invalid_email` is a fourth reason of the `sso.identity.email_drift` audit
+  row, besides `email_taken`, `privileged_address` and `not_a_person`.
+- The workflow person-binding rewrite keeps the workflow's digest, so its
+  owner must save it again.
+- `telegram_links` is an identity table.
+- The SSO follow checks the guards again before it stops anything.

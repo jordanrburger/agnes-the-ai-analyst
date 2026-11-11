@@ -227,7 +227,7 @@ that contained:
   the account carries the new email moments later (a failed rename is
   retried at the next sign-in). Otherwise the account keeps its email and the
   admin sees an `sso.identity.email_drift` audit row whose `reason`
-  (`email_taken`, `privileged_address`, `not_a_person`) says why;
+  (`email_taken`, `privileged_address`, `not_a_person`, `invalid_email`) says why;
   `email_taken` means a second account holds the address, and the fix is to
   merge it into this one. With the switch off the drift is only logged. A
   *different* principal resolving to the same mailbox (canonically: email
