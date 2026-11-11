@@ -13180,6 +13180,17 @@
             "description": "Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.",
             "title": "Cover"
           },
+          "data_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CreateDataSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or 'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing."
+          },
           "design_system": {
             "anyOf": [
               {
@@ -40796,6 +40807,73 @@
           "slug"
         ],
         "title": "CreateDataPackageRequest",
+        "type": "object"
+      },
+      "CreateDataSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "data_identity_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Identity User Id"
+          },
+          "data_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "shared",
+                  "viewer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
+          "public_snapshot_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Snapshot Allowed"
+          },
+          "refresh_min_interval_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Min Interval S"
+          },
+          "remote_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Allowed"
+          }
+        },
+        "title": "CreateDataSettings",
         "type": "object"
       },
       "CreateDraftRequest": {

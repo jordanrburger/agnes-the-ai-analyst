@@ -1304,7 +1304,7 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
@@ -1434,6 +1434,7 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
   - → `apiRemoteEngines` Remote engines — Validates remote references in a manifest [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — One JSON object per query for shared snapshots [in-process]
+  - → `fetchSqlRunner` Artifact fetch SQL runner — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
   - → `wkRuntime` Job runtime — Queues artifacts-refresh [job queue]
   - → `coordination` Coordination backend — Viewer-mode per-reader cache [Redis]
   - → `appState` App state — artifact_data snapshot rows [SQL]
@@ -3298,6 +3299,15 @@ Short-lived container from the chat sandbox image, one per docker-provider sandb
   - → `sandbox` Chat sandbox — Blackholes the cloud metadata routes in its network namespace, then releases its runner gate [netlink, abstract Unix socket]
 - Used by:
   - ← `appsRunner` apps-runner — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
+
+### Artifact fetch SQL runner — `fetchSqlRunner`
+
+*Container · Python, DuckDB*
+
+Short-lived Python child process, one per artifact live-data run over MCP fetches: started by the api with a minimal environment, its own session and resource limits (address space, CPU to the deadline, no file writes), loads the fetched rows into a fresh in-memory DuckDB with external access off and its configuration locked, runs the artifact's SELECT queries one after another and exits; killed with its process group at the deadline. Fails closed when the limits cannot be applied.
+
+- Used by:
+  - ← `apiArtifactsLiveData` Artifacts live data — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
 
 ### kai-agent engine — `kaiAgent`
 

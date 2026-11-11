@@ -44174,6 +44174,8 @@ export interface components {
              * @description Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.
              */
             cover?: string | null;
+            /** @description Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or 'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing. */
+            data_settings?: components["schemas"]["CreateDataSettings"] | null;
             /** Design System */
             design_system?: string | null;
             /** Html */
@@ -52918,6 +52920,19 @@ export interface components {
             when_not_to_use?: string[] | null;
             /** When To Use */
             when_to_use?: string[] | null;
+        };
+        /** CreateDataSettings */
+        CreateDataSettings: {
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: ("none" | "shared" | "viewer") | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
         };
         /** CreateDraftRequest */
         CreateDraftRequest: {

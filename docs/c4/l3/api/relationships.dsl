@@ -359,6 +359,7 @@ apiArtifactsSharing -> wkDeliveries "Sends grant and access-request notices to l
 apiArtifactsLiveData -> apiQuery "run_catalog_query with RBAC, policies and engine caps" "in-process"
 apiArtifactsLiveData -> apiRemoteEngines "Validates remote references in a manifest" "in-process"
 apiArtifactsLiveData -> apiArtifactsBlobStore "One JSON object per query for shared snapshots" "in-process"
+apiArtifactsLiveData -> fetchSqlRunner "Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout" "subprocess, stdio"
 apiArtifactsLiveData -> wkRuntime "Queues artifacts-refresh" "job queue"
 apiArtifactsLiveData -> coordination "Viewer-mode per-reader cache" "Redis"
 apiArtifactsLiveData -> appState "artifact_data snapshot rows" "SQL"
