@@ -10,7 +10,7 @@ BASELINE = REPO / "tests" / "colour_ratchet_baseline.json"
 ROOTS = (REPO / "app" / "web" / "static", REPO / "app" / "web" / "templates", REPO / "web" / "src")
 SUFFIXES = {".css", ".html", ".js", ".ts", ".tsx"}
 SKIP_DIRS = {"spa", "vendor", "node_modules", "fonts"}
-GENERATED = {REPO / "app" / "web" / "static" / "css" / "colour-scales.css"}
+GENERATED = {REPO / "app" / "web" / "static" / "css" / "color-scales.css"}
 
 LITERAL = re.compile(
     r"(?<![&\w-])#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{1}|[0-9a-fA-F]{3}|[0-9a-fA-F]{5})?\b"

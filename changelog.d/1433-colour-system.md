@@ -5,7 +5,7 @@
   stronger text colour it was written for.
 
 ### Internal
-- **A colour role layer for new UI.** `colour-roles.css` names what a colour
+- **A colour role layer for new UI.** `color-roles.css` names what a colour
   is for (action, accent, AI, status, kind family, chart) and points each role
   at today's colours, so nothing changes on screen. It loads wherever the
   app's tokens load: the app, signed-out pages, the Space map and Storybook.

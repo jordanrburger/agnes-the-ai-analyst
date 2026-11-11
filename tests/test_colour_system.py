@@ -54,17 +54,17 @@ def test_hard_coded_colours_only_go_down() -> None:
     current = ratchet.counts()
     grew = {path: (baseline[path], n) for path, n in current.items() if path in baseline and n > baseline[path]}
     assert not grew, (
-        f"hard-coded colours added (baseline, now): {grew}. Read a role token from colour-roles.css instead."
+        f"hard-coded colours added (baseline, now): {grew}. Read a role token from color-roles.css instead."
     )
     added = {path: n for path, n in current.items() if path not in baseline}
     vanished = sum(n for path, n in baseline.items() if path not in current)
     assert sum(added.values()) <= vanished, (
-        f"hard-coded colours in files the baseline doesn't know: {added}. Read a role token from colour-roles.css "
+        f"hard-coded colours in files the baseline doesn't know: {added}. Read a role token from color-roles.css "
         "instead (a renamed file keeps its count from the file it replaced)."
     )
     total, ceiling = sum(current.values()), sum(baseline.values())
     assert total <= ceiling, (
-        f"{total} hard-coded colours, above the baseline of {ceiling}. Read a role token from colour-roles.css "
+        f"{total} hard-coded colours, above the baseline of {ceiling}. Read a role token from color-roles.css "
         "instead; after removing some, lock the gain in with: python scripts/colour_ratchet.py --write"
     )
 
@@ -83,13 +83,13 @@ def test_every_page_that_loads_tokens_also_loads_roles() -> None:
     missing = [
         str(path.relative_to(REPO))
         for path in loaders
-        if not all(name in path.read_text(encoding="utf-8") for name in ("colour-scales.css", "colour-roles.css"))
+        if not all(name in path.read_text(encoding="utf-8") for name in ("color-scales.css", "color-roles.css"))
     ]
-    assert not missing, f"load colour-scales.css and colour-roles.css next to design-tokens.css in: {missing}"
+    assert not missing, f"load color-scales.css and color-roles.css next to design-tokens.css in: {missing}"
 
 
 def test_only_the_role_layer_reads_scale_steps() -> None:
-    allowed = {REPO / "app" / "web" / "static" / "css" / "colour-roles.css"}
+    allowed = {REPO / "app" / "web" / "static" / "css" / "color-roles.css"}
     readers = sorted(
         str(path.relative_to(REPO))
         for path in _sources()
@@ -117,12 +117,14 @@ def test_duplicate_colour_names_are_not_read_by_new_code() -> None:
 
 
 def test_generated_scales_are_fresh() -> None:
-    import subprocess
-    import sys
+    import importlib.util
 
-    result = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "generate_colour_scales.py"), "--check"], capture_output=True, text=True
+    spec = importlib.util.spec_from_file_location(
+        "generate_colour_scales", REPO / "scripts" / "generate_colour_scales.py"
     )
-    assert result.returncode == 0, (
-        f"regenerate with: python scripts/generate_colour_scales.py ({result.stdout}{result.stderr})"
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    assert module.CSS_OUT.read_text() == module.css(module.palette()), (
+        "regenerate with: python scripts/generate_colour_scales.py"
     )

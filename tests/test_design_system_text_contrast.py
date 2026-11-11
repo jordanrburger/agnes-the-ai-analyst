@@ -10,8 +10,8 @@ TOKENS = CSS / "design-tokens.css"
 LOOK_NEXT = CSS / "look-next.css"
 LIVE = ':root[data-look="next"][data-palette="next"]'
 LIVE_DARK = f'{LIVE}[data-theme="dark"]'
-SCALES = CSS / "colour-scales.css"
-ROLES = CSS / "colour-roles.css"
+SCALES = CSS / "color-scales.css"
+ROLES = CSS / "color-roles.css"
 
 THEME_SELECTORS = {
     "navy": (),

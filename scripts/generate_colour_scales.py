@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CSS_OUT = REPO / "app" / "web" / "static" / "css" / "colour-scales.css"
+CSS_OUT = REPO / "app" / "web" / "static" / "css" / "color-scales.css"
 
 LIGHT_L = (0.993, 0.982, 0.962, 0.938, 0.912, 0.882, 0.842, 0.782, None, None, 0.5, 0.24)
 DARK_L = (0.175, 0.205, 0.25, 0.28, 0.31, 0.35, 0.405, 0.48, None, None, 0.8, 0.93)
