@@ -1864,6 +1864,52 @@ def relink_identity(user_ref: str = typer.Argument(..., help="User id or email")
     )
 
 
+@admin_app.command("change-email", rich_help_panel=_SECTION_USERS)
+def change_email(
+    user_ref: str = typer.Argument(..., help="User id or current email"),
+    new_email: str = typer.Argument(..., help="The account's new email address"),
+    relink: bool = typer.Option(
+        False,
+        "--relink",
+        help="The identity provider created a new user for this person: also remove the account's linked SSO "
+        "identity, group-sync links and SharePoint membership snapshot, so the next sign-in links the new one.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change and change nothing."),
+):
+    """Change an account's email and move everything keyed by the old address.
+
+    Chats, uploads, the chat workspace and the other records stored under the
+    email follow the account. Stops the person's running conversations first.
+    """
+    uid = _resolve_user_id(user_ref)
+    resp = api_post(
+        f"/api/users/{uid}/email",
+        json={"email": new_email, "relink": relink, "dry_run": dry_run},
+        timeout=300.0,
+    )
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    verb = "Would change" if body["dry_run"] else "Changed"
+    typer.echo(f"{verb} {body['old_email']} -> {body['new_email']}")
+    for column, counts in sorted(body["rewritten"].items()):
+        if counts["before"] or counts["moved"] or counts["kept_conflict"]:
+            typer.echo(f"  {column}: moved {counts['moved']} of {counts['before']}, kept {counts['kept_conflict']}")
+    if body["orphans_replaced"]:
+        typer.echo(f"  replaced {body['orphans_replaced']} orphaned row(s) already under the new address")
+    for path, outcome in sorted(body["files"].items()):
+        typer.echo(f"  file {path}: {outcome}")
+    if body["relinked"]:
+        typer.echo("  linked SSO identity removed; the next sign-in links the identity it asserts")
+    if body["linked_identity_warning"]:
+        typer.echo(
+            "Warning: this account has a linked SSO identity; its next SSO sign-in sets the email the "
+            "identity provider asserts.",
+            err=True,
+        )
+
+
 @admin_app.command("set-name", rich_help_panel=_SECTION_USERS)
 def set_name(
     user_ref: str = typer.Argument(..., help="User id or email"),

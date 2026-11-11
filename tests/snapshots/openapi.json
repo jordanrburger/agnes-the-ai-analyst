@@ -28546,6 +28546,31 @@
         "title": "ChainStep",
         "type": "object"
       },
+      "ChangeEmailRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "email": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Email",
+            "type": "string"
+          },
+          "relink": {
+            "default": false,
+            "title": "Relink",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "ChangeEmailRequest",
+        "type": "object"
+      },
       "ChangesOut": {
         "properties": {
           "channel_id": {
@@ -34833,6 +34858,29 @@
           "columns"
         ],
         "title": "ColumnMetadataSave",
+        "type": "object"
+      },
+      "ColumnRewrite": {
+        "properties": {
+          "before": {
+            "title": "Before",
+            "type": "integer"
+          },
+          "kept_conflict": {
+            "title": "Kept Conflict",
+            "type": "integer"
+          },
+          "moved": {
+            "title": "Moved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "before",
+          "moved",
+          "kept_conflict"
+        ],
+        "title": "ColumnRewrite",
         "type": "object"
       },
       "CommandEntry": {
@@ -51568,6 +51616,65 @@
           "paused"
         ],
         "title": "ElevationResponse",
+        "type": "object"
+      },
+      "EmailChangeResponse": {
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "object"
+          },
+          "linked_identity_warning": {
+            "title": "Linked Identity Warning",
+            "type": "boolean"
+          },
+          "new_email": {
+            "title": "New Email",
+            "type": "string"
+          },
+          "old_email": {
+            "title": "Old Email",
+            "type": "string"
+          },
+          "orphans_replaced": {
+            "title": "Orphans Replaced",
+            "type": "integer"
+          },
+          "relinked": {
+            "title": "Relinked",
+            "type": "boolean"
+          },
+          "rewritten": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ColumnRewrite"
+            },
+            "title": "Rewritten",
+            "type": "object"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "old_email",
+          "new_email",
+          "rewritten",
+          "orphans_replaced",
+          "files",
+          "relinked",
+          "linked_identity_warning",
+          "dry_run"
+        ],
+        "title": "EmailChangeResponse",
         "type": "object"
       },
       "EmbedCodesBody": {
@@ -237789,6 +237896,81 @@
           }
         },
         "summary": "Deactivate User",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/{user_id}/email": {
+      "post": {
+        "description": "Change an account's email and move everything keyed by the old address to the new one.\n\nStops the person's running conversations first unless `dry_run`. `relink` also removes the account's\nlinked SSO identity, group-sync links and SharePoint membership snapshot. Postgres only.",
+        "operationId": "change_user_email_api_users__user_id__email_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailChangeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change User Email",
         "tags": [
           "users"
         ]

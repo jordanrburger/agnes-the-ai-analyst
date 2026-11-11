@@ -2129,6 +2129,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin removed a user's linked SSO identity and SharePoint membership snapshot so the next sign-in relinks.",
     ),
+    "user.email_change": AuditEvent(
+        "user.email_change",
+        "mutation",
+        "An account's email was changed (by an admin, or at SSO sign-in to follow the identity provider) and every "
+        "record keyed by the old address moved to the new one; a dry run changed nothing.",
+    ),
     "sso.identity_unlink": AuditEvent(
         "sso.identity_unlink", "mutation", "An admin unlinked a user's external SSO identity."
     ),

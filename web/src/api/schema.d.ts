@@ -30489,6 +30489,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{user_id}/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change User Email
+         * @description Change an account's email and move everything keyed by the old address to the new one.
+         *
+         *     Stops the person's running conversations first unless `dry_run`. `relink` also removes the account's
+         *     linked SSO identity, group-sync links and SharePoint membership snapshot. Postgres only.
+         */
+        post: operations["change_user_email_api_users__user_id__email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{user_id}/identity-relink": {
         parameters: {
             query?: never;
@@ -48303,6 +48326,21 @@ export interface components {
             /** To Agent */
             to_agent: string;
         };
+        /** ChangeEmailRequest */
+        ChangeEmailRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** Email */
+            email: string;
+            /**
+             * Relink
+             * @default false
+             */
+            relink: boolean;
+        };
         /** ChangesOut */
         ChangesOut: {
             /** Channel Id */
@@ -50390,6 +50428,15 @@ export interface components {
         ColumnMetadataSave: {
             /** Columns */
             columns: components["schemas"]["ColumnMetadataItem"][];
+        };
+        /** ColumnRewrite */
+        ColumnRewrite: {
+            /** Before */
+            before: number;
+            /** Kept Conflict */
+            kept_conflict: number;
+            /** Moved */
+            moved: number;
         };
         /** CommandEntry */
         CommandEntry: {
@@ -55917,6 +55964,31 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /** EmailChangeResponse */
+        EmailChangeResponse: {
+            /** Dry Run */
+            dry_run: boolean;
+            /** Files */
+            files: {
+                [key: string]: string;
+            };
+            /** Linked Identity Warning */
+            linked_identity_warning: boolean;
+            /** New Email */
+            new_email: string;
+            /** Old Email */
+            old_email: string;
+            /** Orphans Replaced */
+            orphans_replaced: number;
+            /** Relinked */
+            relinked: boolean;
+            /** Rewritten */
+            rewritten: {
+                [key: string]: components["schemas"]["ColumnRewrite"];
+            };
+            /** User Id */
+            user_id: string;
         };
         /** EmbedCodesBody */
         EmbedCodesBody: {
@@ -151739,6 +151811,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_user_email_api_users__user_id__email_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailChangeResponse"];
                 };
             };
             /** @description Not authenticated */

@@ -736,8 +736,14 @@ def _disarm_wallet(user_id: str, actor_id: str) -> None:
         ) from None
 
 
-async def _stop_before_purge(
-    request, conn: duckdb.DuckDBPyConnection, user_id: str, user_email: str, *, actor_id: str
+async def stop_user_sessions(
+    request,
+    conn: duckdb.DuckDBPyConnection,
+    user_id: str,
+    user_email: str,
+    *,
+    actor_id: str,
+    disarm_wallet: bool = False,
 ) -> None:
     import asyncio
 
@@ -748,7 +754,8 @@ async def _stop_before_purge(
         s.id for s in ChatRepository(conn).list_sessions(user_email, include_archived=True, include_profiled=True)
     ]
     await asyncio.to_thread(fence_runs_before_teardown, chat_ids, user_id=user_id)
-    await asyncio.to_thread(_disarm_wallet, user_id, actor_id)
+    if disarm_wallet:
+        await asyncio.to_thread(_disarm_wallet, user_id, actor_id)
     for chat_id in chat_ids:
         torn_down, why = await tear_down_for_purge(request, chat_id)
         if not torn_down:
@@ -756,7 +763,7 @@ async def _stop_before_purge(
                 status_code=503,
                 detail={
                     "code": "session_teardown_failed",
-                    "message": "a conversation of this user could not be stopped, so nothing was deleted; retry",
+                    "message": "a conversation of this user could not be stopped, so nothing was changed; retry",
                     "session_id": chat_id,
                     "reason": why,
                 },
@@ -828,7 +835,7 @@ async def delete_user(
         raise _owned_content_conflict(owned)
     target_email = target["email"]
     if hard:
-        await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
+        await stop_user_sessions(request, conn, target["id"], target_email, actor_id=user["id"], disarm_wallet=True)
     if sync_group_count:
         sync_groups.delete_all_for_owner(target["id"], user["id"])
     try:
@@ -969,3 +976,79 @@ def relink_user_identity(user_id: str, user: dict = Depends(require_super_admin)
         params={"identity_removed": removed, "snapshot_dropped": dropped},
     )
     return IdentityRelinkResponse(user_id=user_id, identity_removed=removed, snapshot_dropped=dropped)
+
+
+def require_account_changes(user: dict = Depends(require_super_admin)) -> dict:
+    from src.accounts import feature_on
+
+    if not feature_on():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "feature_disabled",
+                "message": "changing an account's email and merging accounts are turned off on this instance",
+            },
+        )
+    return user
+
+
+class ChangeEmailRequest(BaseModel):
+    email: str = Field(min_length=1, max_length=320)
+    relink: bool = False
+    dry_run: bool = False
+
+
+class ColumnRewrite(BaseModel):
+    before: int
+    moved: int
+    kept_conflict: int
+
+
+class EmailChangeResponse(BaseModel):
+    user_id: str
+    old_email: str
+    new_email: str
+    rewritten: dict[str, ColumnRewrite]
+    orphans_replaced: int
+    files: dict[str, str]
+    relinked: bool
+    linked_identity_warning: bool
+    dry_run: bool
+
+
+@router.post("/{user_id}/email", response_model=EmailChangeResponse)
+async def change_user_email(
+    user_id: str,
+    payload: ChangeEmailRequest,
+    request: Request,
+    user: dict = Depends(require_account_changes),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Change an account's email and move everything keyed by the old address to the new one.
+
+    Stops the person's running conversations first unless `dry_run`. `relink` also removes the account's
+    linked SSO identity, group-sync links and SharePoint membership snapshot. Postgres only."""
+    import asyncio
+    from dataclasses import asdict
+
+    from src.accounts.email_change import change_account_email, check_email_change
+    from src.accounts.errors import AccountChangeRefused
+
+    try:
+        target = await asyncio.to_thread(check_email_change, user_id, payload.email)
+        if not payload.dry_run:
+            await stop_user_sessions(request, conn, user_id, target["email"], actor_id=user["id"])
+        report = await asyncio.to_thread(
+            change_account_email,
+            user_id,
+            payload.email,
+            actor_id=user["id"],
+            source="admin",
+            relink=payload.relink,
+            dry_run=payload.dry_run,
+        )
+    except AccountChangeRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message}
+        ) from None
+    return EmailChangeResponse(**asdict(report))
