@@ -40,6 +40,9 @@ export const pageDescription = (page: CollectionPage): string =>
     ? 'One file in your library — add more to build a collection.'
     : 'The files in this collection, indexed so your agents can search them.')
 
+export const filesNotReady = (page: CollectionPage): number =>
+  page.files_total_all - page.files_indexed_total
+
 export const filesCount = (n: number): string => `${n} file${n === 1 ? '' : 's'}`
 
 export const headerMeta = (page: CollectionPage): string =>
@@ -52,6 +55,15 @@ export const fileMeta = (file: CollectionFile): string => {
     return `archive · ${file.bundle_children} files · ${file.bundle_indexed ?? 0} indexed`
   if (file.from_archive) return `${file.file_type || 'file'} · from archive`
   return file.file_type || 'file'
+}
+
+export const folderLabel = (file: CollectionFile): string => (file.path_segments ?? []).join(' / ')
+
+export const fileNote = (file: CollectionFile): string => {
+  const status = file.processing_status
+  if (status === 'pending' || status === 'processing') return ''
+  if (status === 'indexed' && fileKind(file.file_type) === 'table') return ''
+  return file.reason ?? ''
 }
 
 export const fileKind = (fileType: string): 'table' | 'image' | 'doc' => {
@@ -75,7 +87,7 @@ export const filterNote = (page: CollectionPage): string => {
 export const shareNote = (page: CollectionPage): string =>
   isSingle(page)
     ? 'Sharing covers this file. If it grows into a collection, the same sharing covers every file added to it.'
-    : 'Sharing the collection shares every file in it. Individual files can also be shared on their own from their own page.'
+    : 'Covers every file in it. A file can also be shared on its own from its page.'
 
 export const deleteFileMessage = 'It stops being searchable immediately, and this cannot be undone.'
 

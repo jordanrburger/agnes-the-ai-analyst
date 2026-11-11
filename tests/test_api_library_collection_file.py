@@ -33,6 +33,11 @@ def test_the_file_page_api_and_the_shell_follow_one_access_rule(seeded_app):
     assert body["processing_status"] == "indexed"
     assert body["can_delete"] is True
     assert body["download_href"].endswith("/raw?download=true")
+    assert body["collection_single"] is True
+    assert body["via_collection"] is True
+    assert body["collection_visibility"] == body["visibility"] == "private"
+    assert body["folder_segments"] == []
+    assert body["can_reingest"] is True
     assert client.get(f"/api/library/collections/api-file-collection/files/{file_id}/graph", headers=admin).json() == {
         "card": None
     }

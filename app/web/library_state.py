@@ -87,6 +87,12 @@ def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyCo
         file_size_display=_human_size(size) if size else None,
         file_source_url=source_urls_for_files(url_scope, [file_id]).get(file_id),
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
+        collection_visibility=visibility_for(ResourceType.COLLECTION.value, col["id"]),
+        via_collection=can_parent,
+        collection_single=can_parent and corpus_files_repo().count_for_corpus(col["id"]) == 1,
+        folder_root=(
+            _folder_start(corpus_files_repo(), col["id"], url_scope)[0] if can_parent and row.get("path") else ""
+        ),
         can_share=_manages(is_admin, col.get("created_by"), user, conn),
         can_manage=_manages(is_admin, col.get("created_by"), user, conn),
         can_edit=can_user_edit_collection(user, col["id"], conn),
@@ -201,6 +207,23 @@ def readable_collection_by_slug(
     return col, is_admin
 
 
+FOLDER_DESCENT_LIMIT = 8
+
+
+def _folder_start(cf_repo, corpus_id: str, scope: ReadScope) -> tuple[str, list[dict[str, Any]]]:
+    """Where browsing a collection starts, and the folders there: a collection
+    whose files all sit under one folder chain opens at the first level that
+    holds files or more than one folder."""
+    start = ""
+    subs = cf_repo.subfolders(corpus_id, start, scope=scope)
+    for _ in range(FOLDER_DESCENT_LIMIT):
+        if len(subs) != 1 or cf_repo.count_for_corpus(corpus_id, scope=scope, folder=start):
+            break
+        start = subs[0]["path"]
+        subs = cf_repo.subfolders(corpus_id, start, scope=scope)
+    return start, subs
+
+
 def collection_page_state(
     slug: str,
     user: dict,
@@ -211,6 +234,7 @@ def collection_page_state(
     files_page: int = 1,
     q: str | None = None,
     status: str | None = None,
+    folder: str | None = None,
 ) -> dict[str, Any]:
     from app.api.store import _resolve_owner_display
     from app.auth.access import can_user_edit_collection
@@ -239,7 +263,17 @@ def collection_page_state(
     if files_total_all:
         status_counts = {s: cf_repo.count_for_corpus(col["id"], status=s, scope=scope) for s in CORPUS_FILE_STATUSES}
 
-    files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm, scope=scope)
+    browsing = q_norm is None and status_norm is None and files_total_all > 0
+    folder_root = ""
+    folder_norm: str | None = None
+    subfolders: list[dict[str, Any]] = []
+    if browsing:
+        folder_root, subfolders = _folder_start(cf_repo, col["id"], scope)
+        folder_norm = (folder or "").strip("/") or folder_root
+        if folder_norm != folder_root:
+            subfolders = cf_repo.subfolders(col["id"], folder_norm, scope=scope)
+
+    files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm, scope=scope, folder=folder_norm)
     files_last_page = max(1, -(-files_total // FILES_SECTION_PAGE_SIZE)) if files_total else 1
     files_page_clamped = max(1, min(files_page, files_last_page))
     files = cf_repo.list_for_corpus(
@@ -248,8 +282,9 @@ def collection_page_state(
         offset=(files_page_clamped - 1) * FILES_SECTION_PAGE_SIZE,
         q=q_norm,
         status=status_norm,
-        order="newest",
+        order="name" if browsing else "newest",
         scope=scope,
+        folder=folder_norm,
     )
 
     owner_id = col.get("created_by")
@@ -307,8 +342,12 @@ def collection_page_state(
         is_admin=is_admin,
         collection=col,
         folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link, scope),
+        folder=folder_norm,
+        folder_root=folder_root,
+        subfolders=subfolders,
         folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
+        opens_as_file=files_total_all == 1 and cf_repo.count_for_corpus(col["id"]) == 1,
         files_total=files_total,
         files_total_all=files_total_all,
         files_indexed_total=files_indexed_total,

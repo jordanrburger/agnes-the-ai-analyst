@@ -159,14 +159,26 @@ class CorpusFilesPgRepository:
         readable = scope.readable_files("cf")
         return readable.text, dict(readable.params)
 
-    def _filter_clause(self, corpus_id: str, q: str | None, status: str | None) -> tuple[str, dict[str, Any]]:
-        """Shared WHERE-clause builder for ``list_for_corpus``/``count_for_corpus``.
+    _PATH_SQL = "LTRIM(COALESCE(path, ''), '/')"
 
-        Blank (``None``/empty/whitespace-only) ``q``/``status`` means "no
-        filter" — never "match nothing".
-        """
+    def _filter_clause(
+        self, corpus_id: str, q: str | None, status: str | None, folder: str | None = None
+    ) -> tuple[str, dict[str, Any]]:
+        """Mirrors the DuckDB sibling — see its docstring."""
         where = ["corpus_id = :corpus_id"]
         params: dict[str, Any] = {"corpus_id": corpus_id}
+        if folder is not None:
+            folder_norm = folder.strip("/")
+            if folder_norm:
+                where.append(
+                    f"{self._PATH_SQL} LIKE :folder_in ESCAPE '\\' "
+                    f"AND {self._PATH_SQL} NOT LIKE :folder_deeper ESCAPE '\\'"
+                )
+                prefix = self._escape_like(folder_norm) + "/"
+                params["folder_in"] = f"{prefix}%"
+                params["folder_deeper"] = f"{prefix}%/%"
+            else:
+                where.append(f"strpos({self._PATH_SQL}, '/') = 0")
         q_norm = q.strip() if q else ""
         if q_norm:
             pattern = f"%{self._escape_like(q_norm)}%"
@@ -188,6 +200,7 @@ class CorpusFilesPgRepository:
         status: str | None = None,
         order: str = "oldest",
         scope: ReadScope | None = None,
+        folder: str | None = None,
     ) -> list[dict[str, Any]]:
         """Files for a given corpus, paginated/filtered/ordered.
 
@@ -197,7 +210,7 @@ class CorpusFilesPgRepository:
         a reader passes ``scope``; only system jobs omit it.
         """
         source_sql, source_params = self._source(scope)
-        where_sql, params = self._filter_clause(corpus_id, q, status)
+        where_sql, params = self._filter_clause(corpus_id, q, status, folder)
         params.update(source_params)
         order_sql = self._ORDER_SQL.get(order, self._ORDER_SQL["oldest"])
         sql = f"SELECT * FROM {source_sql} WHERE {where_sql} ORDER BY {order_sql}"
@@ -218,11 +231,12 @@ class CorpusFilesPgRepository:
         q: str | None = None,
         status: str | None = None,
         scope: ReadScope | None = None,
+        folder: str | None = None,
     ) -> int:
-        """Row count for ``list_for_corpus`` under the same ``q``/``status``
-        filters (and nothing else — no limit/offset applies to a count)."""
+        """Row count for ``list_for_corpus`` under the same ``q``/``status``/
+        ``folder`` filters (and nothing else — no limit/offset applies to a count)."""
         source_sql, source_params = self._source(scope)
-        where_sql, params = self._filter_clause(corpus_id, q, status)
+        where_sql, params = self._filter_clause(corpus_id, q, status, folder)
         params.update(source_params)
         with self._engine.connect() as conn:
             row = (
@@ -231,6 +245,34 @@ class CorpusFilesPgRepository:
                 .first()
             )
         return int(row["n"]) if row else 0
+
+    def subfolders(
+        self, corpus_id: str, folder: str = "", *, limit: int = 500, scope: ReadScope | None = None
+    ) -> list[dict[str, Any]]:
+        """Mirrors the DuckDB sibling — see its docstring."""
+        source_sql, source_params = self._source(scope)
+        folder_norm = folder.strip("/")
+        prefix = f"{folder_norm}/" if folder_norm else ""
+        rest = f"substr({self._PATH_SQL}, {len(prefix) + 1})"
+        params: dict[str, Any] = {
+            "corpus_id": corpus_id,
+            "prefix": f"{self._escape_like(prefix)}%",
+            "limit": limit,
+            **source_params,
+        }
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT split_part({rest}, '/', 1) AS name, COUNT(*) AS files, MAX(created_at) AS updated_at "
+                    f"FROM {source_sql} WHERE corpus_id = :corpus_id AND {self._PATH_SQL} LIKE :prefix ESCAPE '\\' "
+                    f"AND strpos({rest}, '/') > 1 GROUP BY 1 ORDER BY LOWER(split_part({rest}, '/', 1)), 1 LIMIT :limit"
+                ),
+                params,
+            ).all()
+        return [
+            {"name": name, "path": f"{prefix}{name}", "files": int(n), "updated_at": updated}
+            for name, n, updated in rows
+        ]
 
     def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
         source_sql, source_params = ("corpus_files", {}) if not scope.sp_active else self._source(scope)

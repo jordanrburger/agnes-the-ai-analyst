@@ -29333,9 +29333,28 @@
             "title": "Can Delete",
             "type": "boolean"
           },
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          },
+          "can_reingest": {
+            "title": "Can Reingest",
+            "type": "boolean"
+          },
           "can_share": {
             "title": "Can Share",
             "type": "boolean"
+          },
+          "collection_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Description"
           },
           "collection_id": {
             "title": "Collection Id",
@@ -29345,8 +29364,16 @@
             "title": "Collection Name",
             "type": "string"
           },
+          "collection_single": {
+            "title": "Collection Single",
+            "type": "boolean"
+          },
           "collection_slug": {
             "title": "Collection Slug",
+            "type": "string"
+          },
+          "collection_visibility": {
+            "title": "Collection Visibility",
             "type": "string"
           },
           "created_at": {
@@ -29383,6 +29410,19 @@
           "filename": {
             "title": "Filename",
             "type": "string"
+          },
+          "folder_root": {
+            "default": "",
+            "title": "Folder Root",
+            "type": "string"
+          },
+          "folder_segments": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Folder Segments",
+            "type": "array"
           },
           "graph_available": {
             "title": "Graph Available",
@@ -29430,6 +29470,10 @@
             ],
             "title": "Source Url"
           },
+          "via_collection": {
+            "title": "Via Collection",
+            "type": "boolean"
+          },
           "visibility": {
             "title": "Visibility",
             "type": "string"
@@ -29446,7 +29490,12 @@
           "reingest_will_not_help",
           "download_label",
           "visibility",
+          "collection_visibility",
+          "via_collection",
+          "collection_single",
           "can_share",
+          "can_manage",
+          "can_reingest",
           "can_delete",
           "publishable",
           "public_links",
@@ -29641,6 +29690,18 @@
             ],
             "title": "Bundle Indexed"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
           "download_href": {
             "anyOf": [
               {
@@ -29801,6 +29862,17 @@
             "title": "Files Total Pages",
             "type": "integer"
           },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
           "folder_link_refused": {
             "title": "Folder Link Refused",
             "type": "boolean"
@@ -29815,6 +29887,11 @@
               }
             ]
           },
+          "folder_root": {
+            "default": "",
+            "title": "Folder Root",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -29826,6 +29903,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "opens_as_file": {
+            "default": false,
+            "title": "Opens As File",
+            "type": "boolean"
           },
           "owner_name": {
             "anyOf": [
@@ -29903,6 +29985,14 @@
             "title": "Status Counts",
             "type": "array"
           },
+          "subfolders": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CollectionSubfolder"
+            },
+            "title": "Subfolders",
+            "type": "array"
+          },
           "visibility": {
             "title": "Visibility",
             "type": "string"
@@ -29956,6 +30046,41 @@
           "count"
         ],
         "title": "CollectionStatusCount",
+        "type": "object"
+      },
+      "CollectionSubfolder": {
+        "properties": {
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "files"
+        ],
+        "title": "CollectionSubfolder",
         "type": "object"
       },
       "ColumnMetadataItem": {
@@ -189502,7 +189627,7 @@
     },
     "/api/library/collections/{slug}": {
       "get": {
-        "description": "What the collection page shows to this caller: its files (searched by name\nor folder with `q`, narrowed by processing `status`, paged by `files_page`),\nthe counts, sharing, what the caller may change and the folder reindex panel.\n404 for a missing collection and for one the caller cannot open.",
+        "description": "What the collection page shows to this caller: its files (searched by name\nor folder with `q`, narrowed by processing `status`, paged by `files_page`),\nthe counts, sharing, what the caller may change and the folder reindex panel.\nWithout `q` and `status` the files are browsed by folder: `folder` (default:\nwhere browsing starts, `folder_root`) lists its own files and `subfolders`.\n404 for a missing collection and for one the caller cannot open.",
         "operationId": "get_collection_page_api_library_collections__slug__get",
         "parameters": [
           {
@@ -189554,6 +189679,22 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder"
             }
           },
           {

@@ -47,3 +47,41 @@ def test_the_page_api_and_the_shell_follow_one_access_rule(seeded_app):
     assert client.get("/library/api-collection", headers=analyst).status_code == 404
     assert client.get("/api/library/collections/api-collection", headers=analyst).status_code == 404
     assert client.get("/library/no-such-collection", headers=admin).status_code == 404
+
+
+def test_the_page_browses_by_folder_and_starts_below_a_lone_root(seeded_app):
+    from src.repositories import corpus_files_repo
+
+    client = seeded_app["client"]
+    corpus_id = _collection("api-folders")
+    for name, path in (("a.md", "Reports/2026/a.md"), ("b.md", "Reports/2025/b.md"), ("c.md", "Reports/2025/q4/c.md")):
+        corpus_files_repo().add(
+            corpus_id=corpus_id,
+            filename=name,
+            sha256=f"sha_{name}",
+            file_type="md",
+            size_bytes=1,
+            storage_path=None,
+            path=path,
+        )
+    admin = _auth(seeded_app["admin_token"])
+
+    start = client.get("/api/library/collections/api-folders", headers=admin).json()
+    assert start["folder"] == "Reports"
+    assert start["folder_root"] == "Reports"
+    assert start["files"] == []
+    assert [(f["name"], f["path"], f["files"]) for f in start["subfolders"]] == [
+        ("2025", "Reports/2025", 2),
+        ("2026", "Reports/2026", 2),
+    ]
+
+    inside = client.get("/api/library/collections/api-folders?folder=Reports/2025", headers=admin).json()
+    assert [f["filename"] for f in inside["files"]] == ["b.md"]
+    assert [f["name"] for f in inside["subfolders"]] == ["q4"]
+    assert inside["files"][0]["created_at"]
+
+    searched = client.get("/api/library/collections/api-folders?q=.md", headers=admin).json()
+    assert searched["folder"] is None
+    assert searched["subfolders"] == []
+    assert searched["files_total"] == 3
+    assert start["opens_as_file"] is False

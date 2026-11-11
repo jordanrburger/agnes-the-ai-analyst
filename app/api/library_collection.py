@@ -30,6 +30,14 @@ class CollectionPageFile(BaseModel):
     path: str | None = None
     path_segments: list[str] = []
     download_href: str | None = None
+    created_at: datetime | None = None
+
+
+class CollectionSubfolder(BaseModel):
+    name: str
+    path: str
+    files: int
+    updated_at: datetime | None = None
 
 
 class CollectionStatusCount(BaseModel):
@@ -55,6 +63,7 @@ class CollectionPageResponse(BaseModel):
     files_total_all: int
     files_indexed_total: int
     single_file: CollectionPageFile | None = None
+    opens_as_file: bool = False
     files: list[CollectionPageFile]
     files_total: int
     files_page: int
@@ -62,6 +71,9 @@ class CollectionPageResponse(BaseModel):
     files_total_pages: int
     q: str
     status: str
+    folder: str | None = None
+    folder_root: str = ""
+    subfolders: list[CollectionSubfolder] = []
     status_counts: list[CollectionStatusCount]
     folder_link_refused: bool
     folder_reindex: CollectionFolderReindex | None = None
@@ -149,6 +161,7 @@ def _file_out(collection: dict, f: dict) -> CollectionPageFile:
         path=path,
         path_segments=segments,
         download_href=download,
+        created_at=f.get("created_at"),
     )
 
 
@@ -167,6 +180,7 @@ def _page_out(state: dict[str, Any]) -> CollectionPageResponse:
         files_total_all=state["files_total_all"],
         files_indexed_total=state["files_indexed_total"],
         single_file=_file_out(col, single) if single else None,
+        opens_as_file=bool(state.get("opens_as_file")),
         files=files,
         files_total=state["files_total"],
         files_page=state["files_page"],
@@ -174,6 +188,9 @@ def _page_out(state: dict[str, Any]) -> CollectionPageResponse:
         files_total_pages=state["files_total_pages"],
         q=state["files_q"],
         status=state["files_status"],
+        folder=state.get("folder"),
+        folder_root=state.get("folder_root") or "",
+        subfolders=[CollectionSubfolder(**f) for f in state.get("subfolders") or []],
         status_counts=[CollectionStatusCount(status=s, count=n) for s, n in state["files_status_counts"].items()],
         folder_link_refused=state["folder_link_refused"],
         folder_reindex=(
@@ -254,6 +271,7 @@ def get_collection_page(
     files_page: int = Query(1),
     q: str | None = None,
     status: str | None = None,
+    folder: str | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     scope: ReadScope = Depends(get_read_scope),
@@ -261,10 +279,14 @@ def get_collection_page(
     """What the collection page shows to this caller: its files (searched by name
     or folder with `q`, narrowed by processing `status`, paged by `files_page`),
     the counts, sharing, what the caller may change and the folder reindex panel.
+    Without `q` and `status` the files are browsed by folder: `folder` (default:
+    where browsing starts, `folder_root`) lists its own files and `subfolders`.
     404 for a missing collection and for one the caller cannot open."""
     from app.web.library_state import collection_page_state
 
-    return _page_out(collection_page_state(slug, user, conn, scope, files_page=files_page, q=q, status=status))
+    return _page_out(
+        collection_page_state(slug, user, conn, scope, files_page=files_page, q=q, status=status, folder=folder)
+    )
 
 
 @router.get("/{slug}/facts", response_model=CollectionFactsResponse)

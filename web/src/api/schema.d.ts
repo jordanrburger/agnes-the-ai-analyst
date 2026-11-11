@@ -21665,6 +21665,8 @@ export interface paths {
          * @description What the collection page shows to this caller: its files (searched by name
          *     or folder with `q`, narrowed by processing `status`, paged by `files_page`),
          *     the counts, sharing, what the caller may change and the folder reindex panel.
+         *     Without `q` and `status` the files are browsed by folder: `folder` (default:
+         *     where browsing starts, `folder_root`) lists its own files and `subfolders`.
          *     404 for a missing collection and for one the caller cannot open.
          */
         get: operations["get_collection_page_api_library_collections__slug__get"];
@@ -45587,14 +45589,24 @@ export interface components {
         CollectionFilePageResponse: {
             /** Can Delete */
             can_delete: boolean;
+            /** Can Manage */
+            can_manage: boolean;
+            /** Can Reingest */
+            can_reingest: boolean;
             /** Can Share */
             can_share: boolean;
+            /** Collection Description */
+            collection_description?: string | null;
             /** Collection Id */
             collection_id: string;
             /** Collection Name */
             collection_name: string;
+            /** Collection Single */
+            collection_single: boolean;
             /** Collection Slug */
             collection_slug: string;
+            /** Collection Visibility */
+            collection_visibility: string;
             /** Created At */
             created_at?: string | null;
             /** Download Href */
@@ -45605,6 +45617,16 @@ export interface components {
             file_type: string;
             /** Filename */
             filename: string;
+            /**
+             * Folder Root
+             * @default
+             */
+            folder_root: string;
+            /**
+             * Folder Segments
+             * @default []
+             */
+            folder_segments: string[];
             /** Graph Available */
             graph_available: boolean;
             /** Id */
@@ -45621,6 +45643,8 @@ export interface components {
             size_label?: string | null;
             /** Source Url */
             source_url?: string | null;
+            /** Via Collection */
+            via_collection: boolean;
             /** Visibility */
             visibility: string;
         };
@@ -45671,6 +45695,8 @@ export interface components {
             bundle_children?: number | null;
             /** Bundle Indexed */
             bundle_indexed?: number | null;
+            /** Created At */
+            created_at?: string | null;
             /** Download Href */
             download_href?: string | null;
             /** File Type */
@@ -45728,15 +45754,27 @@ export interface components {
             files_total_all: number;
             /** Files Total Pages */
             files_total_pages: number;
+            /** Folder */
+            folder?: string | null;
             /** Folder Link Refused */
             folder_link_refused: boolean;
             folder_reindex?: components["schemas"]["CollectionFolderReindex"] | null;
+            /**
+             * Folder Root
+             * @default
+             */
+            folder_root: string;
             /** Id */
             id: string;
             /** Is Admin */
             is_admin: boolean;
             /** Name */
             name: string;
+            /**
+             * Opens As File
+             * @default false
+             */
+            opens_as_file: boolean;
             /** Owner Name */
             owner_name?: string | null;
             /** Q */
@@ -45754,6 +45792,11 @@ export interface components {
             status: string;
             /** Status Counts */
             status_counts: components["schemas"]["CollectionStatusCount"][];
+            /**
+             * Subfolders
+             * @default []
+             */
+            subfolders: components["schemas"]["CollectionSubfolder"][];
             /** Visibility */
             visibility: string;
         };
@@ -45766,6 +45809,17 @@ export interface components {
              * @enum {string}
              */
             status: "indexed" | "processing" | "pending" | "needs_review" | "rejected";
+        };
+        /** CollectionSubfolder */
+        CollectionSubfolder: {
+            /** Files */
+            files: number;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** ColumnMetadataItem */
         ColumnMetadataItem: {
@@ -122562,6 +122616,7 @@ export interface operations {
                 files_page?: number;
                 q?: string | null;
                 status?: string | null;
+                folder?: string | null;
             };
             header?: {
                 authorization?: string | null;

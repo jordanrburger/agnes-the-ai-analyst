@@ -43,7 +43,12 @@ export const collectionApi = (api: ApiClient) => ({
       api.GET('/api/library/collections/{slug}', {
         params: {
           path: { slug },
-          query: { q: search.q, status: search.status, files_page: search.files_page },
+          query: {
+            q: search.q,
+            status: search.status,
+            folder: search.folder,
+            files_page: search.files_page,
+          },
         },
       }),
     ),
