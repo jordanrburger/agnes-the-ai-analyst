@@ -191,14 +191,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
+  gap: 2px 14px;
   min-width: 0;
+  overflow: hidden;
   color: var(--ds-text-muted);
   font-size: 12.5px;
   line-height: 18px;
 }
 
 .artifact-card__part {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -209,6 +211,11 @@
 
 .artifact-card__part:first-child {
   min-width: 0;
+}
+
+.artifact-card__dot {
+  position: absolute;
+  left: -9px;
 }
 
 .artifact-card__owner {

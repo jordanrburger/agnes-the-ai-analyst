@@ -90,39 +90,19 @@ export function ArtifactPreview({
   staticOnly?: boolean
 }) {
   const next = useLookNext()
-  if (row.is_space) return <SpaceCover row={row} api={api} />
   const cover = coverImageUrl(row)
   if (cover) return <CoverImage url={cover} title={row.title} next={next} />
+  if (row.is_space) return <SpaceCover row={row} />
   if (staticOnly) return <PlaceholderPreview row={row} next={next} />
   return <LivePreview row={row} api={api} next={next} />
 }
 
-function SpaceCover({
-  row,
-  api,
-  ratio = PREVIEW_RATIO,
-}: {
-  row: ArtifactRowData
-  api: FiltersApi
-  ratio?: string
-}) {
-  const members = useQuery({
-    queryKey: [...KEYS.all, 'space-stack', row.id],
-    queryFn: () => api.spaceMembers(row.id),
-    enabled: (row.space_member_count ?? 0) > 0,
-    staleTime: 60_000,
-  })
-  const count = row.space_member_count ?? 0
-  const loading = members.isPending && count > 0
-  const covers = loading
-    ? Array.from({ length: Math.min(count, 3) }, (_, index) => ({
-        id: `pending-${index}`,
-        title: '',
-      }))
-    : (members.data?.data ?? [])
-        .slice(0, 3)
-        .map((member) => ({ id: member.id, title: member.title }))
-  return <SpaceStack covers={covers} ratio={ratio} loading={loading} />
+function SpaceCover({ row, ratio = PREVIEW_RATIO }: { row: ArtifactRowData; ratio?: string }) {
+  const covers = (row.space_preview ?? []).map((title, index) => ({
+    id: `${row.id}-${index}`,
+    title,
+  }))
+  return <SpaceStack covers={covers} ratio={ratio} />
 }
 
 const CLASSIC_FRAME = {

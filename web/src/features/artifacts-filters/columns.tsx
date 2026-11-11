@@ -1051,7 +1051,11 @@ function CoverCard({
           <span className="artifact-card__meta">
             {parts.map((part, i) => (
               <span key={part.key} className="artifact-card__part">
-                {i > 0 && <span aria-hidden>·</span>}
+                {i > 0 && (
+                  <span aria-hidden className="artifact-card__dot">
+                    ·
+                  </span>
+                )}
                 {part.node}
               </span>
             ))}

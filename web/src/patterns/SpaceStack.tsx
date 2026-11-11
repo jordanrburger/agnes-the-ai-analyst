@@ -9,12 +9,11 @@ export interface SpaceStackCover {
 export interface SpaceStackProps {
   covers: SpaceStackCover[]
   ratio?: string
-  loading?: boolean
 }
 
 const LINES = [92, 100, 84, 96, 58]
 
-export function SpaceStack({ covers, ratio = '16 / 10', loading = false }: SpaceStackProps) {
+export function SpaceStack({ covers, ratio = '16 / 10' }: SpaceStackProps) {
   const shown = covers.slice(0, 3)
   return (
     <div className="space-stack" aria-hidden="true" style={{ aspectRatio: ratio }}>
@@ -28,9 +27,7 @@ export function SpaceStack({ covers, ratio = '16 / 10', loading = false }: Space
           {shown
             .map((cover, index) => (
               <span key={cover.id} className="space-stack__sheet" data-depth={index}>
-                <span className="space-stack__title">
-                  {loading ? '' : cover.title || 'Untitled artifact'}
-                </span>
+                <span className="space-stack__title">{cover.title || 'Untitled artifact'}</span>
                 <span className="space-stack__lines">
                   {LINES.map((width, line) => (
                     <span key={line} className="space-stack__line" style={{ width: `${width}%` }} />

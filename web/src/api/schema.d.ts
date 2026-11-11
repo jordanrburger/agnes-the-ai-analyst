@@ -14393,8 +14393,9 @@ export interface paths {
          *     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
          *     With Spaces on, ``space`` keeps the members of one space (each still under
          *     its own access) and ``is_space`` keeps or drops spaces; each row adds
-         *     ``is_space``, ``space_member_count`` and ``spaces`` (the spaces it sits in
-         *     that the caller can read, as ``{id, title}``).
+         *     ``is_space``, ``space_member_count``, ``space_preview`` (the titles of a
+         *     space's first three members the caller can read, in the space's order) and
+         *     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
          */
         get: operations["list_artifacts_api_artifacts_get"];
         put?: never;
@@ -45036,6 +45037,8 @@ export interface components {
             source_type?: string | null;
             /** Space Member Count */
             space_member_count?: number | null;
+            /** Space Preview */
+            space_preview?: string[] | null;
             /** Spaces */
             spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             /** Status */
