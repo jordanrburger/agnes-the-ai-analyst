@@ -34,6 +34,7 @@ SEAT_WAIT_SECONDS = 10.0
 PREPARING_TYPING_MAX_SECONDS = LIVE_WAIT_SECONDS
 NEW_COMMANDS = frozenset({"new", "/new"})
 _background_tasks: set[asyncio.Task[None]] = set()
+_sink_locks: dict[str, asyncio.Lock] = {}
 
 
 class _WorkingNote:
@@ -348,7 +349,7 @@ def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
 
 async def _drop_other_sinks(mgr: Any, chat_id: str, keep: TeamsSinkBridge) -> None:
     for sink in _teams_sinks(mgr, chat_id):
-        if sink is keep:
+        if sink is keep or (sink.conversation_id == keep.conversation_id and not sink.closed):
             continue
         await mgr.detach_sink(chat_id, sink)
         await sink.close()
@@ -636,12 +637,13 @@ async def _deliver(
             ),
         )
         return
-    sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
-    if sink is None:
-        sink = await _attach_sink(mgr, activity, chat_id, email)
+    async with _sink_locks.setdefault(chat_id, asyncio.Lock()):
+        sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
         if sink is None:
-            return
-    await _drop_other_sinks(mgr, chat_id, sink)
+            sink = await _attach_sink(mgr, activity, chat_id, email)
+            if sink is None:
+                return
+        await _drop_other_sinks(mgr, chat_id, sink)
     if note is not None:
         note.hand_to(sink)
     sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
