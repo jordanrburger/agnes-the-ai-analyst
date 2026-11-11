@@ -1,3 +1,4 @@
+import { Card } from '@keboola/design'
 import type { ButtonHTMLAttributes, CSSProperties, MouseEvent, ReactNode, Ref } from 'react'
 import { AppLink } from './AppLink'
 
@@ -24,6 +25,7 @@ interface ListRowBase {
   tooltip?: string
   size?: 'large' | 'hero'
   unread?: boolean
+  card?: boolean
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void
 }
 
@@ -43,6 +45,7 @@ export interface ListRowLinkProps extends ListRowBase {
   href: string
   newTab?: boolean
   'aria-label'?: string
+  tabIndex?: number
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
   ref?: Ref<HTMLAnchorElement>
   [data: `data-${string}`]: string | undefined
@@ -96,6 +99,7 @@ function Shell({
   actionReveal,
   size,
   unread,
+  card,
   onContextMenu,
   presentational,
   inert,
@@ -110,13 +114,14 @@ function Shell({
   | 'actionReveal'
   | 'size'
   | 'unread'
+  | 'card'
   | 'onContextMenu'
 > & {
   presentational?: boolean
   inert?: boolean
   children: ReactNode
 }) {
-  return (
+  const row = (
     <div
       className="list-row"
       role={presentational ? 'presentation' : undefined}
@@ -129,11 +134,19 @@ function Shell({
       data-inert={inert || undefined}
       data-size={size}
       data-unread={unread || undefined}
+      data-card={card || undefined}
       onContextMenu={onContextMenu}
     >
       {children}
       {action != null && <span className="list-row__action">{action}</span>}
     </div>
+  )
+  return card ? (
+    <Card bordered padding="none">
+      {row}
+    </Card>
+  ) : (
+    row
   )
 }
 
@@ -146,6 +159,7 @@ function LinkRow({
   selected,
   tooltip,
   'aria-label': label,
+  tabIndex,
   onClick,
   ref,
   ...row
@@ -161,6 +175,7 @@ function LinkRow({
         className="list-row__main"
         aria-current={selected ? 'page' : undefined}
         aria-label={label}
+        tabIndex={tabIndex}
         title={tooltip}
         onClick={onClick}
       >
@@ -190,6 +205,7 @@ function ButtonRow({
   tooltip,
   size,
   unread,
+  card,
   onContextMenu,
   interactive = true,
   role,
@@ -221,6 +237,7 @@ function ButtonRow({
       actionReveal={actionReveal}
       size={size}
       unread={unread}
+      card={card}
       onContextMenu={onContextMenu}
       inert={!interactive}
       presentational={interactive}
