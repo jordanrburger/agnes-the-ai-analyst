@@ -771,19 +771,38 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
     assert _scalar(env, "SELECT bool_or(enabled) FROM agent_triggers WHERE agent_id = :a", a=default) is False
 
 
-def _join_admin_group(user_id: str) -> None:
+def _join_admin_group(user_id: str) -> str:
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo
 
     group = next(group for group in user_groups_repo().list_all() if group["name"] == SYSTEM_ADMIN_GROUP)
     user_group_members_repo().add_member(user_id, group["id"], source="admin")
+    return str(group["id"])
 
 
 def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(env):
     from app.auth.access import is_user_admin
+    from app.chat.types import Surface
+    from src.repositories import chat_session_participants_repo, chat_session_repo
 
     _switch_on(env)
-    _join_admin_group("dup1")
+    admin_group = _join_admin_group("dup1")
+    _agent("admin1")
+    other = chat_session_repo().create_session(user_email="someone@example.com", surface=Surface.WEB)
+    chat_session_participants_repo().add_session_participant(
+        session_id=other.id, user_email=DUPLICATE, user_id="dup1", role="collaborator"
+    )
+    with env.engine.begin() as conn:
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        for sql in (
+            "INSERT INTO workflow_approvals (id, root_run_id, invocation_id, policy, payload_hash, evidence_digest, "
+            "policy_digest, authority_epoch, assignee_user_id, expires_at) "
+            "VALUES ('ap1', 'r1', 'i1', 'person', 'h', 'd', 'pd', 0, 'dup1', now() + interval '1 day')",
+            "INSERT INTO issue_participants (issue_id, user_id) VALUES ('iss1', 'dup1')",
+            "INSERT INTO agent_exchange_policies (owner_user_id, agent_id, allowed_emails) "
+            "VALUES ('admin1', 'agent-dup', CAST('[\"new@example.com\"]' AS jsonb))",
+        ):
+            conn.execute(sa.text(sql))
     with env.engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -808,22 +827,38 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
     merged = _api_merge(env)
 
     assert merged.status_code == 200, merged.text
-    kept = {"group Admin (privileged)", "artifact a2 (read)", "source connection credential conn1"}
+    kept = {
+        f"group Admin ({admin_group}) (privileged)",
+        "artifact a2 (read)",
+        "source connection credential conn1",
+        f"chat session {other.id} (collaborator)",
+        "workflow approval ap1",
+        "issue iss1",
+        "agent exchange allow-list of admin1",
+    }
     assert kept <= set(merged.json()["access_kept"])
     assert merged.json()["groups_brought"] == {}
     assert not is_user_admin("analyst1")
     assert _scalar(env, "SELECT count(*) FROM artifact_user_grants WHERE user_id = 'analyst1'") == 0
     assert _scalar(env, "SELECT user_id FROM source_user_credentials WHERE connection_key = 'conn1'") == "dup1"
+    assert _scalar(
+        env, "SELECT string_agg(user_id, ',') FROM chat_session_participants WHERE session_id = :s", s=other.id
+    ) == ("dup1")
+    assert _scalar(env, "SELECT assignee_user_id FROM workflow_approvals WHERE id = 'ap1'") == "dup1"
+    assert _scalar(env, "SELECT user_id FROM issue_participants WHERE issue_id = 'iss1'") == "dup1"
+    assert _scalar(env, "SELECT allowed_emails FROM agent_exchange_policies WHERE owner_user_id = 'admin1'") == [
+        TOMBSTONE
+    ]
 
 
 def test_merge_dry_run_flags_a_privileged_group_the_duplicate_brings(env):
     _switch_on(env)
-    _join_admin_group("dup1")
+    admin_group = _join_admin_group("dup1")
 
     preview = _api_merge(env, dry_run=True)
 
     assert preview.status_code == 200, preview.text
-    assert preview.json()["groups_brought"] == {"Admin": True}
+    assert preview.json()["groups_brought"] == {admin_group: {"name": "Admin", "privileged": True}}
     assert preview.json()["access_kept"] == []
 
 

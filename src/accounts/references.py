@@ -428,6 +428,25 @@ def _replace_email(value: Any, old: str, new: str) -> Any:
     return new if isinstance(value, str) and normalize_email(value) == old else value
 
 
+def names_person(definition: Any, address: str) -> bool:
+    if not isinstance(definition, dict):
+        return False
+    entries = [*(definition.get("bindings") or {}).values(), *(definition.get("consents") or [])]
+    return any(
+        isinstance(entry, dict) and isinstance(entry.get("person"), str) and normalize_email(entry["person"]) == address
+        for entry in entries
+    )
+
+
+def connection_owner(config: Any) -> str | None:
+    try:
+        parsed = json.loads(config)
+    except (TypeError, ValueError):
+        return None
+    owner = parsed.get("user_email") if isinstance(parsed, dict) else None
+    return normalize_email(owner) if isinstance(owner, str) else None
+
+
 def _agent_exchange_allowed_emails(conn: Connection, old: str, new: str) -> tuple[int, int]:
     old_key, new_key = normalize_email(old), normalize_email(new)
     rows = conn.execute(

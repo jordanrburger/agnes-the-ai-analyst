@@ -66,7 +66,23 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     "ORDER BY id",
     ("metric_owners", "owner_user_id"): "SELECT 'metric owner ' || metric_id FROM metric_owners "
     "WHERE owner_user_id = :id ORDER BY metric_id",
+    ("chat_session_participants", "user_id"): "SELECT 'chat session ' || session_id || ' (' || role || ')' "
+    "FROM chat_session_participants WHERE user_id = :id AND left_at IS NULL ORDER BY session_id",
+    ("workflow_approvals", "assignee_user_id"): "SELECT 'workflow approval ' || id FROM workflow_approvals "
+    "WHERE assignee_user_id = :id AND state = 'pending' ORDER BY id",
+    ("workflow_human_tasks", "assignee_user_id"): "SELECT 'workflow task ' || id FROM workflow_human_tasks "
+    "WHERE assignee_user_id = :id AND state = 'open' ORDER BY id",
+    ("issue_participants", "user_id"): "SELECT 'issue ' || issue_id FROM issue_participants WHERE user_id = :id "
+    "ORDER BY issue_id",
+    ("spending_mandates", "funding_user_id"): "SELECT 'spending mandate ' || id || ' (funding)' "
+    "FROM spending_mandates WHERE funding_user_id = :id ORDER BY id",
 }
+EMAIL_GRANTS = (
+    "chat_session_participants.user_email",
+    "agent_exchange_policies.allowed_emails",
+    "workflow_versions.definition",
+    "source_connections.config",
+)
 CREDENTIAL_KEPT = "own credential to an outside system of an account deactivated before the merge"
 CREDENTIAL_LABELS: dict[tuple[str, str], str] = {
     ("source_user_credentials", "user_id"): "SELECT 'source connection credential ' || connection_key "
@@ -83,6 +99,7 @@ CREDENTIAL_LABELS: dict[tuple[str, str], str] = {
 ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS})
 KEPT_WHEN_INACTIVE = {
     **{f"{table}.{column}": GRANT_KEPT for table, column in sorted(ACCESS_GRANTS)},
+    **{column: GRANT_KEPT for column in EMAIL_GRANTS},
     **{f"{table}.{column}": CREDENTIAL_KEPT for table, column in sorted(CREDENTIAL_LABELS)},
 }
 
@@ -101,7 +118,7 @@ class MergeReport:
     user_fields: dict[str, str]
     unhandled_json: dict[str, int]
     access_kept: list[str]
-    groups_brought: dict[str, bool]
+    groups_brought: dict[str, dict[str, Any]]
     oauth_tokens_revoked: int
     deactivated_credentials_revoked: dict[str, int]
     phone_numbers_kept: int
@@ -279,7 +296,7 @@ def _privileged_group(group: dict[str, Any]) -> bool:
     return str(group.get("name") or "").casefold() in names or is_protected_group(group)
 
 
-def _new_groups(conn: Connection, merged_id: str, survivor_id: str) -> dict[str, bool]:
+def _new_groups(conn: Connection, merged_id: str, survivor_id: str) -> dict[str, dict[str, Any]]:
     from app.auth.super_admin import group_display_name
 
     rows = conn.execute(
@@ -291,14 +308,52 @@ def _new_groups(conn: Connection, merged_id: str, survivor_id: str) -> dict[str,
         ),
         {"merged": merged_id, "survivor": survivor_id},
     ).mappings()
-    return {group_display_name(dict(row)): _privileged_group(dict(row)) for row in rows}
+    return {
+        str(row["id"]): {"name": group_display_name(dict(row)), "privileged": _privileged_group(dict(row))}
+        for row in rows
+    }
 
 
-def _access_kept(conn: Connection, merged_id: str, groups: dict[str, bool]) -> list[str]:
-    labels = [f"group {name}{' (privileged)' if privileged else ''}" for name, privileged in groups.items()]
+def _email_grants(conn: Connection, address: str) -> list[str]:
+    from src.accounts.references import connection_owner, names_person
+
+    labels = [
+        f"agent exchange allow-list of {owner}"
+        for owner in conn.execute(
+            sa.text(
+                "SELECT owner_user_id FROM agent_exchange_policies WHERE allowed_emails @> CAST(:needle AS jsonb) "
+                "ORDER BY owner_user_id"
+            ),
+            {"needle": json.dumps([address])},
+        ).scalars()
+    ]
+    bound = conn.execute(
+        sa.text(
+            "SELECT artifact_id, definition FROM workflow_versions "
+            "WHERE strpos(lower(CAST(definition AS text)), :address) > 0"
+        ),
+        {"address": address},
+    ).all()
+    labels.extend(
+        f"workflow person binding {artifact_id}"
+        for artifact_id in sorted({row.artifact_id for row in bound if names_person(row.definition, address)})
+    )
+    connections = conn.execute(
+        sa.text("SELECT id, config FROM source_connections WHERE strpos(lower(config), :address) > 0 ORDER BY id"),
+        {"address": address},
+    ).all()
+    labels.extend(f"source connection owner {row.id}" for row in connections if connection_owner(row.config) == address)
+    return labels
+
+
+def _access_kept(conn: Connection, merged_id: str, address: str, groups: dict[str, dict[str, Any]]) -> list[str]:
+    labels = [
+        f"group {group['name']} ({group_id}){' (privileged)' if group['privileged'] else ''}"
+        for group_id, group in groups.items()
+    ]
     for sql in (*GRANT_LABELS.values(), *CREDENTIAL_LABELS.values()):
         labels.extend(str(label) for label in conn.execute(sa.text(sql), {"id": merged_id}).scalars())
-    return labels
+    return labels + _email_grants(conn, address)
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -471,7 +526,7 @@ def _merge_rows(
         {"email": final, "now": now, "id": survivor_id},
     )
     groups = _new_groups(conn, merged_id, survivor_id)
-    access_kept = _access_kept(conn, merged_id, groups) if inactive else []
+    access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
     refs = [
         ref
         for ref in id_refs(conn)
@@ -483,12 +538,13 @@ def _merge_rows(
     }
     agents_paused = _moved_to(conn, paused_agents, survivor_id)
     email_refs = email_live_refs()
-    joined = move_all(conn, email_refs, tombstone, final)
+    joined_refs = [ref for ref in email_refs if not (inactive and f"{ref.table}.{ref.column}" in KEPT_WHEN_INACTIVE)]
+    joined = move_all(conn, joined_refs, tombstone, final)
     swaps = _swap_identities(conn, survivor_id, merged_id)
     fields = _move_link_fields(conn, survivor, merged)
     checks = [
         ("merged account id", refs, merged_id, by_id),
-        ("tombstone address", email_refs, tombstone, joined),
+        ("tombstone address", joined_refs, tombstone, joined),
     ]
     if final != merged_email:
         checks.append(("merged account's former address", email_refs, merged_email, freed))

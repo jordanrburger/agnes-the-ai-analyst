@@ -1941,10 +1941,10 @@ def _echo_merge_report(body: dict) -> None:
     for column, count in sorted(body["unhandled_json"].items()):
         typer.echo(f"  unhandled mention in {column}: {count}")
     preview = body["dry_run"] and not replay
-    for group, privileged in sorted((body.get("groups_brought") or {}).items()):
+    for group_id, group in sorted((body.get("groups_brought") or {}).items(), key=lambda item: item[1]["name"]):
         typer.echo(
-            f"  group the duplicate {'would bring' if preview else 'brought'}{origin}: {group}"
-            f"{' (privileged)' if privileged else ''}"
+            f"  group the duplicate {'would bring' if preview else 'brought'}{origin}: {group['name']} ({group_id})"
+            f"{' (privileged)' if group['privileged'] else ''}"
         )
     for access in body.get("access_kept") or []:
         typer.echo(
@@ -1979,7 +1979,7 @@ def _echo_merge_report(body: dict) -> None:
     if replay and body["files"]:
         typer.echo("Moved by this run:")
     for path, outcome in sorted(body["files"].items()):
-        typer.echo(f"  file {path}: {outcome}")
+        typer.echo(f"  {path if path in ('files', 'merge_record') else f'file {path}'}: {outcome}")
     if replay and not body["files"] and not body["dry_run"]:
         typer.echo("  this run moved no files")
     if not body["dry_run"] and body["files_status"] != "done":

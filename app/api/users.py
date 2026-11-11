@@ -1123,6 +1123,11 @@ class AccountMergeRequest(BaseModel):
     dry_run: bool = False
 
 
+class GroupBrought(BaseModel):
+    name: str
+    privileged: bool
+
+
 class AccountMergeResponse(BaseModel):
     survivor_id: str
     merged_id: str
@@ -1137,17 +1142,20 @@ class AccountMergeResponse(BaseModel):
     unhandled_json: dict[str, int]
     access_kept: list[str] = Field(
         description="When the merged account was already deactivated before the merge: the access it held that stays "
-        "with it instead of moving, by name (`group <name>`, marked `(privileged)` for Admin, Super admin and any "
-        "group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, "
-        "`data app <slug> (<role>)`, `chat channel <id> (<role>)`, `workflow deputy <id>`, `spending mandate <id>`, "
-        "`wallet allowance <id>`, `metric owner <id>`, then its own credentials to outside systems by type and id, "
+        "with it instead of moving, by name (`group <name> (<id>)`, marked `(privileged)` for Admin, Super admin and "
+        "any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, "
+        "`data app <slug> (<role>)`, `chat channel <id> (<role>)`, `chat session <id> (<role>)`, `workflow approval "
+        "<id>`, `workflow task <id>`, `issue <id>`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance "
+        "<id>`, `metric owner <id>`, rights named by its address such as `agent exchange allow-list of <owner id>`, "
+        "`workflow person binding <id>` or `source connection owner <id>`, then its own credentials to outside "
+        "systems by type and id, "
         "never their values, such as `source connection credential <key>` or `MCP source secret <id>`). Add any of "
         "them to the surviving account deliberately."
     )
-    groups_brought: dict[str, bool] = Field(
+    groups_brought: dict[str, GroupBrought] = Field(
         description="When the merged account is active: the groups its memberships bring to the surviving account "
-        "(groups the survivor was not in), each `true` when the group is privileged (Admin, Super admin, or a group "
-        "that grants transcript or audit log access)."
+        "(groups the survivor was not in), keyed by group id, each with its display `name` and `privileged: true` "
+        "for Admin, Super admin, or a group that grants transcript or audit log access."
     )
     oauth_tokens_revoked: int = Field(
         description="MCP OAuth access tokens of the merged account issued before its sessions were last revoked "
@@ -1262,7 +1270,9 @@ async def merge_user_accounts(
                     "workflow_versions_rebound": workflow_versions_rebound(recorded),
                     "access_kept": len(recorded.access_kept),
                     "groups_brought": len(recorded.groups_brought),
-                    "privileged_groups_brought": sum(recorded.groups_brought.values()),
+                    "privileged_groups_brought": sum(
+                        1 for group in recorded.groups_brought.values() if group["privileged"]
+                    ),
                     "oauth_tokens_revoked": recorded.oauth_tokens_revoked,
                     "deactivated_credentials_revoked": sum(recorded.deactivated_credentials_revoked.values()),
                     "phone_numbers_kept": recorded.phone_numbers_kept,

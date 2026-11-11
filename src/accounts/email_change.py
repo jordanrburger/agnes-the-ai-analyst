@@ -19,7 +19,7 @@ from src.accounts.guards import (
     valid_address,
 )
 from src.accounts.moves import ColumnResult, move_all, remaining
-from src.accounts.references import WORKFLOW_BINDINGS, email_live_refs
+from src.accounts.references import WORKFLOW_BINDINGS, connection_owner, email_live_refs, names_person
 from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -130,34 +130,16 @@ def _json_handler_occurrences(conn: Connection, address: str) -> dict[str, int]:
         ).scalar()
         or 0,
     )
-    versions = 0
-    for row in conn.execute(
+    versions = conn.execute(
         sa.text("SELECT definition FROM workflow_versions WHERE strpos(lower(CAST(definition AS text)), :needle) > 0"),
         {"needle": address},
-    ):
-        definition = row.definition if isinstance(row.definition, dict) else {}
-        entries = [*(definition.get("bindings") or {}).values(), *(definition.get("consents") or [])]
-        if any(
-            isinstance(entry, dict)
-            and isinstance(entry.get("person"), str)
-            and normalize_email(entry["person"]) == address
-            for entry in entries
-        ):
-            versions += 1
-    add("workflow_versions.definition", versions)
-    connections = 0
-    for row in conn.execute(
+    ).scalars()
+    add("workflow_versions.definition", sum(1 for definition in versions if names_person(definition, address)))
+    configs = conn.execute(
         sa.text("SELECT config FROM source_connections WHERE strpos(lower(config), :needle) > 0"),
         {"needle": address},
-    ):
-        try:
-            config = json.loads(row.config)
-        except (TypeError, ValueError):
-            continue
-        owner = config.get("user_email") if isinstance(config, dict) else None
-        if isinstance(owner, str) and normalize_email(owner) == address:
-            connections += 1
-    add("source_connections.config", connections)
+    ).scalars()
+    add("source_connections.config", sum(1 for config in configs if connection_owner(config) == address))
     return found
 
 
