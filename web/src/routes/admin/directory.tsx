@@ -11,7 +11,7 @@ import {
   byUrgency,
   type NoteItem,
 } from '../../patterns'
-import { pluralize } from '../../patterns/pluralize'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import {
   adminDirectoryApi,
@@ -52,7 +52,9 @@ function orphanDetail(rows: readonly OrphanAgent[]): string {
   const names = rows.slice(0, 3).map((row) => row.agent.name)
   const more = rows.length > 3 ? ` and ${pluralize(rows.length - 3, 'other')}` : ''
   const owners = [...new Set(rows.map((row) => personName(row.owner)))]
-  return `${names.join(', ')}${more} still run under the authority of ${owners.join(', ')} until they are transferred.`
+  const verb = pluralWord(rows.length, 'runs', 'run')
+  const them = pluralWord(rows.length, 'it is', 'they are')
+  return `${names.join(', ')}${more} still ${verb} under the authority of ${owners.join(', ')} until ${them} transferred.`
 }
 
 export const Route = createFileRoute('/admin/directory')({
@@ -103,7 +105,7 @@ function AdminDirectoryRoute() {
     items.push({
       id: 'adm-dir-orphans',
       tone: 'warn',
-      title: `${pluralize(orphanRows.length, 'agent')} have no active accountable person`,
+      title: `${pluralize(orphanRows.length, 'agent')} ${pluralWord(orphanRows.length, 'has', 'have')} no active accountable person`,
       detail: orphanDetail(orphanRows),
       action: { label: 'Transfer', onClick: () => setTransferring(true) },
     })
