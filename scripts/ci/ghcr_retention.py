@@ -69,12 +69,14 @@ def plan(
     versions = list(versions)
     kept = {v.id: v for v in versions if policy.keeps(v)}
     referenced: set[str] = set()
+    inspected: set[int] = set()
     pending = list(kept.values())
     while pending:
+        inspected.update(v.id for v in pending)
         for digests in children_of(pending).values():
             referenced |= digests
-        pending = [v for v in versions if v.tags and v.id not in kept and v.digest in referenced]
-        kept.update({v.id: v for v in pending})
+        pending = [v for v in versions if v.id not in inspected and v.digest in referenced]
+        kept.update({v.id: v for v in pending if v.tags})
     oldest_first = sorted((v for v in versions if v.id not in kept), key=lambda v: v.created_at)
     delete_tagged = tuple(v for v in oldest_first if v.tags)
     delete_untagged = tuple(
@@ -126,7 +128,7 @@ class GitHub:
                 self._wait(float(lowered["retry-after"]))
             elif lowered.get("x-ratelimit-remaining") == "0":
                 self._wait(max(float(lowered.get("x-ratelimit-reset", "0")) - time.time(), 0) + 5)
-            elif b"rate limit" in body.lower():
+            elif status == 429 or b"rate limit" in body.lower():
                 self._wait(60 * attempt)
             else:
                 return status, lowered, body
@@ -172,6 +174,8 @@ class GitHub:
     def children(self, version: Version) -> set[str]:
         url = f"{REGISTRY}/v2/{self.org}/{self.package}/manifests/{version.digest}"
         for _ in range(3):
+            if time.monotonic() > self.deadline:
+                raise BudgetExhausted("the deadline passed while reading manifests")
             headers = {"Authorization": f"Bearer {self._registry_auth()}", "Accept": MANIFEST_ACCEPT}
             status, _, body = self._request("GET", url, headers)
             if status == 200:
@@ -186,12 +190,26 @@ class GitHub:
         with ThreadPoolExecutor(max_workers=8) as pool:
             return dict(zip((v.digest for v in versions), pool.map(self.children, versions), strict=True))
 
+    def current_tags(self, version: Version) -> tuple[str, ...] | None:
+        status, _, body = self._api("GET", f"/orgs/{self.org}/packages/container/{self.package}/versions/{version.id}")
+        if status == 404:
+            return None
+        if status != 200:
+            raise RetentionError(f"reading version {version.id} failed with HTTP {status}")
+        return tuple(json.loads(body)["metadata"]["container"]["tags"])
+
     def delete(self, version: Version) -> bool:
         pause = self.min_interval - (time.monotonic() - self.last_delete)
         if pause > 0:
             self._wait(pause)
         if time.monotonic() > self.deadline:
             raise BudgetExhausted("the deadline passed")
+        tags = self.current_tags(version)
+        if tags is None:
+            return False
+        if set(tags) != set(version.tags):
+            print(f"skipping {version.id}: its tags changed since the listing ({','.join(tags) or '<untagged>'})")
+            return False
         status, _, body = self._api(
             "DELETE", f"/orgs/{self.org}/packages/container/{self.package}/versions/{version.id}"
         )
@@ -243,26 +261,25 @@ def main(argv: list[str] | None = None) -> int:
         protected_tags=frozenset(args.protected_tags.split()),
         protected_prefixes=tuple(args.protected_tag_prefixes.split()),
     )
-    versions = github.versions()
-    result = plan(versions, policy, github.children_of)
-    lines = [
-        f"package: ghcr.io/{args.org}/{args.package}, cutoff {policy.cutoff:%Y-%m-%d %H:%M} UTC",
-        f"versions: {len(versions)}, kept: {len(result.kept)}",
-        f"to delete: {len(result.delete_tagged)} tagged, {len(result.delete_untagged)} untagged",
-    ]
-    if args.dry_run:
-        for version in [*result.delete_tagged, *result.delete_untagged][:50]:
-            print(f"would delete {version.id} {version.created_at:%Y-%m-%d} {','.join(version.tags) or '<untagged>'}")
-        summarize([*lines, "dry run: nothing deleted"])
-        return 0
-
+    lines = [f"package: ghcr.io/{args.org}/{args.package}, cutoff {policy.cutoff:%Y-%m-%d %H:%M} UTC"]
     deleted = 0
-    attempted = 0
     try:
-        for version in [*result.delete_tagged, *result.delete_untagged]:
+        versions = github.versions()
+        result = plan(versions, policy, github.children_of)
+        lines += [
+            f"versions: {len(versions)}, kept: {len(result.kept)}",
+            f"to delete: {len(result.delete_tagged)} tagged, {len(result.delete_untagged)} untagged",
+        ]
+        if args.dry_run:
+            for version in [*result.delete_tagged, *result.delete_untagged][:50]:
+                print(
+                    f"would delete {version.id} {version.created_at:%Y-%m-%d} {','.join(version.tags) or '<untagged>'}"
+                )
+            summarize([*lines, "dry run: nothing deleted"])
+            return 0
+        for attempted, version in enumerate([*result.delete_tagged, *result.delete_untagged]):
             if attempted >= args.max_deletes:
                 raise BudgetExhausted(f"reached the limit of {args.max_deletes} deletions per run")
-            attempted += 1
             deleted += github.delete(version)
     except BudgetExhausted as stop:
         summarize([*lines, f"deleted: {deleted}", f"stopped early: {stop}; the next run continues"])

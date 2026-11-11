@@ -1284,10 +1284,12 @@ Cron `30 4 * * *` (04:30 UTC) + `workflow_dispatch`. Runs
   untagged children, and deleting a child breaks the index that is still
   tagged.
 
-Tagged versions go first, oldest first. Untagged versions go only after every
-tagged version due for deletion is gone, so a child is never deleted while its
-index is still tagged. A manifest the run cannot read stops it before anything
-is deleted.
+A version that a kept version references, directly or through another index,
+is never deleted. A manifest the run cannot read stops it before anything is
+deleted. Tagged versions go first, oldest first, then untagged ones. Right
+before each deletion the run reads the version again and skips it if its tags
+changed since the listing, so a build that `rollback.yml` or
+`promote-daily.yml` re-tags during the run stays.
 
 A run deletes at most 5,000 versions. GitHub also limits writes to about 500
 an hour, so a run deletes until it hits that limit, waits as the response tells
