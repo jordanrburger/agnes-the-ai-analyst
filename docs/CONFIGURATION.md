@@ -555,6 +555,22 @@ probe cannot read the live limit, the CLI uses 1 MiB for that run and may
 skip a file the server would accept; retry once the health probe recovers.
 Dry-run reports the same size-based skip.
 
+### Disk guard: `disk_guard`
+
+The `disk_guard` section holds the settings of the disk guard, which holds a
+table sync back while the data disk is below the disk floor. The rollout switch
+`features.disk_guard` is off by default and nothing reads these values yet.
+Every key is read on every call and editable in `/admin/server-config`
+without a restart; an invalid stored value falls back to its default.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `disk_guard.floor_gib` | `2` | Free space in GiB the data disk should keep. A number above 0. |
+| `disk_guard.floor_pct` | `10` | Free space as a percentage of the data disk it should keep. A number above 0, up to 100. |
+| `disk_guard.transient_backoff_minutes` | `[5, 15, 60]` | Minutes to wait before each successive retry. Whole numbers above 0. |
+| `disk_guard.max_wait_minutes` | `60` | Longest any wait for disk lasts: a waiting table is checked again at least this often. A whole number above 0. |
+| `disk_guard.alert_reminder_hours` | `24` | Hours between reminders to admins while a shortage lasts. A whole number above 0. |
+
 ### SQL execution time
 
 `query.timeout_s` limits execution of queries sent to `POST /api/query`.
