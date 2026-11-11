@@ -166,6 +166,33 @@ shift  # tag
 echo "logger: $*" >> "$TRANSCRIPT"
 FAKE
     chmod +x "$dir/logger"
+
+    cat > "$dir/findmnt" <<'FAKE'
+#!/usr/bin/env bash
+echo "findmnt $*" >> "$TRANSCRIPT"
+[ -n "${FAKE_MOUNT_SRC:-}" ] || exit 1
+echo "$FAKE_MOUNT_SRC"
+FAKE
+    cat > "$dir/blkid" <<'FAKE'
+#!/usr/bin/env bash
+echo "${FAKE_BLKID_TYPE:-}"
+FAKE
+    cat > "$dir/blockdev" <<'FAKE'
+#!/usr/bin/env bash
+echo "${FAKE_DEV_BYTES:-0}"
+FAKE
+    cat > "$dir/tune2fs" <<'FAKE'
+#!/usr/bin/env bash
+echo "Block count:              ${FAKE_FS_BLOCKS:-0}"
+echo "Block size:               ${FAKE_FS_BSIZE:-4096}"
+FAKE
+    cat > "$dir/resize2fs" <<'FAKE'
+#!/usr/bin/env bash
+echo "resize2fs $*" >> "$TRANSCRIPT"
+[ "${FAKE_RESIZE_EXIT:-0}" -eq 0 ] || echo "resize2fs: New size smaller than minimum"
+exit "${FAKE_RESIZE_EXIT:-0}"
+FAKE
+    chmod +x "$dir/findmnt" "$dir/blkid" "$dir/blockdev" "$dir/tune2fs" "$dir/resize2fs"
 }
 
 # --- Sandbox builder ------------------------------------------------------
@@ -179,6 +206,8 @@ make_sandboxed_script() {
     local sandboxed=$tmp/agnes-watchdog.sh
     sed \
         -e "s|STATE=/var/lib/agnes-watchdog|STATE=$tmp/var/lib/agnes-watchdog|" \
+        -e "s|DATA_DEV=/dev/disk/by-id/google-data|DATA_DEV=$tmp/google-data|" \
+        -e "s|DATA_MNT=/data|DATA_MNT=$tmp/data|" \
         -e "s|/etc/agnes-watchdog.env|$tmp/etc/agnes-watchdog.env|g" \
         -e "s|>> /var/log/agnes-watchdog.log|>> $tmp/var/log/agnes-watchdog.log|" \
         "$script" > "$sandboxed"
@@ -439,6 +468,63 @@ log_file | grep -qF "JOB-FAILED[agnes-migrate-1]: one-shot job exited 255" \
 log_file | grep -qF "ResolutionError" \
     || fail "H: the alert must carry the cause"
 echo "OK: H — failing migrate behind a healthy fleet alerts instead of going silent"
+rm -rf "$tmp"
+
+run_grow_scenario() {
+    TRANSCRIPT="$transcript" FAKE_LOGS_DIR="$fake_logs_dir" \
+        FAKE_TOPOLOGY=single \
+        AGNES_WATCHDOG_COMPOSE_DIR="$tmp" \
+        PATH="$fake_bin:$PATH" \
+        bash "$sandboxed"
+}
+
+run_scenario I
+FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=ext4 \
+    FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
+    run_grow_scenario
+grep -qF "resize2fs $tmp/google-data" "$transcript" \
+    || fail "I: a device larger than its filesystem must be grown"
+log_file | grep -qF "DISK: $tmp/data grew from 20480 MiB to 51200 MiB" \
+    || fail "I: the growth must be reported once as an info line"
+echo "OK: I — a device larger than its filesystem is grown online and reported"
+rm -rf "$tmp"
+
+run_scenario J
+FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=ext4 \
+    FAKE_DEV_BYTES=$((20 * 1073741824 + 1048576)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
+    run_grow_scenario
+grep -qF "resize2fs" "$transcript" \
+    && fail "J: a filesystem within the slack of its device must not be touched"
+echo "OK: J — sizes that agree within the slack leave resize2fs alone"
+rm -rf "$tmp"
+
+run_scenario K
+FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=ext4 \
+    FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
+    FAKE_RESIZE_EXIT=1 run_grow_scenario
+log_file | grep -qF "DISK-GROW: resize2fs failed on $tmp/google-data" \
+    || fail "K: a failing resize2fs must alert, naming the device"
+log_file | grep -qF "New size smaller than minimum" \
+    || fail "K: the alert must carry resize2fs's own last line"
+[ -f "$tmp/var/lib/agnes-watchdog/markers/disk-grow" ] \
+    || fail "K: the failure must write the disk-grow marker"
+echo "OK: K — a failing resize2fs alerts with its message and writes the marker; the tick completes"
+rm -rf "$tmp"
+
+run_scenario L
+FAKE_MOUNT_SRC="$tmp/other-device" FAKE_BLKID_TYPE=ext4 \
+    FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
+    run_grow_scenario
+grep -qF "resize2fs" "$transcript" \
+    && fail "L: /data mounted from another device must never be resized"
+rm -rf "$tmp"
+run_scenario L
+FAKE_MOUNT_SRC="$tmp/google-data" FAKE_BLKID_TYPE=xfs \
+    FAKE_DEV_BYTES=$((50 * 1073741824)) FAKE_FS_BLOCKS=$((20 * 262144)) FAKE_FS_BSIZE=4096 \
+    run_grow_scenario
+grep -qF "resize2fs" "$transcript" \
+    && fail "L: a device that is not ext4 must never be resized"
+echo "OK: L — a foreign mount source or a non-ext4 device is never resized"
 rm -rf "$tmp"
 
 echo "OK"

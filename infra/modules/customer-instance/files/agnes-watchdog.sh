@@ -55,6 +55,9 @@
 set -u
 
 STATE=/var/lib/agnes-watchdog
+DATA_DEV=/dev/disk/by-id/google-data
+DATA_MNT=/data
+GROW_SLACK_BYTES=67108864
 mkdir -p "$STATE"
 # One marker file per incident signature, for an external monitoring agent that
 # can read a file's mtime but has no way to read this script's alert array. A
@@ -335,6 +338,27 @@ fi
 
 s500=$(docker logs agnes-scheduler-1 --since "$SINCE" 2>&1 | grep -c "HTTP 500")
 [ "$s500" -ge 3 ] && add "SCHEDULER: ${s500} job calls returned HTTP 500 since $SINCE" scheduler
+
+grow_data_fs() {
+    local dev size blocks bsize fs_bytes out
+    dev=$(readlink -f "$DATA_DEV" 2>/dev/null) || return 0
+    [ "$(readlink -f "$(findmnt -n -o SOURCE "$DATA_MNT" 2>/dev/null)" 2>/dev/null)" = "$dev" ] || return 0
+    [ "$(blkid -p -o value -s TYPE "$dev" 2>/dev/null)" = "ext4" ] || return 0
+    size=$(blockdev --getsize64 "$dev" 2>/dev/null) || return 0
+    blocks=$(tune2fs -l "$dev" 2>/dev/null | awk -F: '/^Block count:/ {gsub(/[[:space:]]/, "", $2); print $2}')
+    bsize=$(tune2fs -l "$dev" 2>/dev/null | awk -F: '/^Block size:/ {gsub(/[[:space:]]/, "", $2); print $2}')
+    [ -n "$blocks" ] && [ -n "$bsize" ] || return 0
+    fs_bytes=$((blocks * bsize))
+    [ $((size - fs_bytes)) -gt "$GROW_SLACK_BYTES" ] || return 0
+    if out=$(LC_ALL=C timeout 120 resize2fs "$dev" 2>&1); then
+        info "DISK: $DATA_MNT grew from $((fs_bytes / 1048576)) MiB to $((size / 1048576)) MiB"
+    else
+        out=${out##*$'\n'}
+        add "DISK-GROW: resize2fs failed on $dev, $DATA_MNT stays at $((fs_bytes / 1048576)) MiB of $((size / 1048576)) MiB: ${out:0:200}" disk-grow
+    fi
+}
+
+grow_data_fs
 
 duse=$(df --output=pcent /data 2>/dev/null | tail -1 | tr -dc 0-9)
 [ -n "$duse" ] && [ "$duse" -ge 85 ] && add "DISK: /data at ${duse}%" disk
