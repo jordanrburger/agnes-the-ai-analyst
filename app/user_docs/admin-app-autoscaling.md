@@ -20,7 +20,10 @@ nothing. Choose the mode in **data_app_autoscaling_mode**:
 - **dry_run**: records each decision.
 - **notify_only**: also sends every Admin a notification in Agnes.
 - **auto**: also changes the App's size by one step and redeploys it. If the
-  redeploy fails, the old size is put back.
+  redeploy fails, or the App does not answer within about 90 seconds of
+  starting, the old size is put back. The decision then shows as not applied
+  with the reason `app_not_serving`, and the notification says the size was put
+  back.
 
 It runs once a day by default. Change **data_app_autoscaling_interval_minutes**
 (5 to 1440) to run it more often. **data_app_autoscaling_cooldown_minutes**
