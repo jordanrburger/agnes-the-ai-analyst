@@ -21,8 +21,6 @@ EVERYONE = "everyone"
 GROUP = "group"
 USER = "user"
 
-#: An end instruction left out of a request: the stored end is untouched.
-#: ``None`` is the explicit clear, which is a different thing.
 UNSET: Any = object()
 
 _MAX_LEN = 64
