@@ -134,9 +134,14 @@ def _reaches_everyone(user_id: str) -> bool:
 def _target_ended(artifact: dict, flag: str, kind: str) -> bool:
     if flag in artifact:
         return bool(artifact[flag])
-    from src.repositories import artifact_access_ends_repo
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
 
-    return bool(artifact_access_ends_repo().is_ended(str(artifact["id"]), kind))
+    if not artifact.get("id"):
+        return False
+    try:
+        return bool(artifact_access_ends_repo().is_ended(str(artifact["id"]), kind))
+    except RequiresPostgresBackend:
+        return False
 
 
 def public_link_ended(artifact: dict) -> bool:
