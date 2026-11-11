@@ -144,11 +144,14 @@ TWO_FETCHES["fetches"].append({**copy.deepcopy(BUNDLE["fetches"][0]), "name": "p
 def registry(repos, upstream, monkeypatch):
     from types import SimpleNamespace
 
+    from cryptography.fernet import Fernet
+
     from src.artifacts import fetch_live, mcp_fetch, mcp_fetch_admission
     from src.repositories.mcp_sources_pg import MCPSourcePgRepository
     from src.repositories.mcp_user_oauth_tokens_pg import MCPUserOAuthTokenPgRepository
     from src.repositories.tool_registry_pg import ToolRegistryPgRepository
 
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     engine = repos["data"].engine
     sources = MCPSourcePgRepository(engine)
     tools = ToolRegistryPgRepository(engine)
