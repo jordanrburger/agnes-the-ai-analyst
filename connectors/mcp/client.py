@@ -116,10 +116,38 @@ class ToolCallResult:
     too_large: bool = False
 
 
+def _lower_bound_over(value: Any, limit: int) -> Optional[int]:
+    total = 0
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (str, bytes, bytearray)):
+            total += len(item)
+        elif isinstance(item, dict):
+            total += len(item)
+            if total <= limit:
+                for key, child in item.items():
+                    stack.append(key)
+                    stack.append(child)
+        elif isinstance(item, (list, tuple)):
+            total += len(item)
+            if total <= limit:
+                stack.extend(item)
+        else:
+            total += 1
+        if total > limit:
+            return total
+    return None
+
+
 def response_size(text: str, structured: Optional[Any], limit: Optional[int] = None) -> int:
     if limit is not None and len(text) > limit:
         return len(text)
     size = len(text.encode("utf-8"))
+    if structured is not None and limit is not None:
+        over = _lower_bound_over(structured, limit)
+        if over is not None:
+            return max(size, over)
     if structured is not None:
         total = 0
         for chunk in json.JSONEncoder(default=str).iterencode(structured):

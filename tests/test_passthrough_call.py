@@ -505,3 +505,16 @@ def test_a_source_grant_revoked_between_pages_is_seen_inside_an_active_request_m
         )
     result = run.fetches["issues"]
     assert (result.kind, result.reason, result.pages) == ("forbidden", "grant_denied", 1)
+
+
+def test_a_huge_scalar_is_refused_without_being_encoded(monkeypatch):
+    import json
+
+    import connectors.mcp.client as client
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("encoded a payload that was already over the cap")
+
+    monkeypatch.setattr(json.JSONEncoder, "iterencode", refuse)
+    size = client.response_size("", {"blob": "x" * 8_000_000}, limit=1024)
+    assert size > 1024

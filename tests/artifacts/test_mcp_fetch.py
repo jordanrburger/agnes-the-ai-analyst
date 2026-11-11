@@ -4,7 +4,6 @@ import asyncio
 import inspect
 import math
 import threading
-from concurrent.futures import ThreadPoolExecutor
 import time
 from datetime import date, datetime
 
@@ -15,7 +14,6 @@ from app.services.passthrough_call import Attribution, PassthroughContext, Passt
 from src.artifacts.mcp_fetch import (
     FetchLimits,
     fetch_digest,
-    release_fetch_call,
     reserve_fetch_call,
     resolve_arguments,
     resolved_args_digest,
@@ -84,16 +82,21 @@ def _run(
     run_date: date = RUN_DATE,
     admit=_admit_all,
     resolve_tool=None,
+    clock=None,
+    **extra,
 ):
-    return asyncio.run(_runner(fetches, upstream, limits, budget, deadline_s, run_date, admit, resolve_tool))
+    return asyncio.run(
+        _runner(fetches, upstream, limits, budget, deadline_s, run_date, admit, resolve_tool, clock, **extra)
+    )
 
 
-def _runner(fetches, upstream, limits, budget, deadline_s, run_date, admit, resolve_tool):
+def _runner(fetches, upstream, limits, budget, deadline_s, run_date, admit, resolve_tool, clock=None, **extra):
+    now = clock or time.monotonic
     return run_fetches(
         fetches,
         {"id": "u1"},
         run_date=run_date,
-        deadline=time.monotonic() + deadline_s,
+        deadline=now() + deadline_s,
         attribution=Attribution("art1", 2, "run1"),
         limits=limits or FetchLimits(),
         call=upstream,
@@ -101,7 +104,20 @@ def _runner(fetches, upstream, limits, budget, deadline_s, run_date, admit, reso
         admit=admit,
         resolve_tool=resolve_tool or (lambda source, tool: f"{source}.{tool}"),
         context_factory=_ctx,
+        clock=now,
+        **extra,
     )
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
 def _cursor_fetch(**overrides):
@@ -339,16 +355,14 @@ def test_the_run_byte_cap_spans_every_fetch():
 def test_the_deadline_cancels_in_flight_calls():
     cancelled = []
 
-    async def slow(tool_id, arguments, ctx, before_dispatch=None):
+    async def stuck(tool_id, arguments, ctx, before_dispatch=None):
         try:
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             cancelled.append(tool_id)
             raise
 
-    started = time.monotonic()
-    run = _run([_fetch()], slow, deadline_s=0.3)
-    assert time.monotonic() - started < 5
+    run = _run([_fetch()], stuck, deadline_s=0.3)
     assert run.deadline_hit
     assert run.fetches["issues"].kind == "deadline"
     assert cancelled == ["github.search_issues"]
@@ -379,7 +393,8 @@ def test_concurrency_is_bounded_across_fetches():
     async def tracked(tool_id, arguments, ctx, before_dispatch=None):
         active["now"] += 1
         active["peak"] = max(active["peak"], active["now"])
-        await asyncio.sleep(0.05)
+        for _ in range(20):
+            await asyncio.sleep(0)
         active["now"] -= 1
         return _ok({"items": []})
 
@@ -412,9 +427,7 @@ def test_the_daily_budget_counter_is_atomic_and_per_artifact(pg_engine):
     assert [reserve_fetch_call("art-budget", 2, repo=repo) for _ in range(3)] == [True, True, False]
     assert reserve_fetch_call("art-other", 2, repo=repo) is True
     assert reserve_fetch_call("art-budget", 0, repo=repo) is True
-    release_fetch_call("art-budget", repo=repo)
-    release_fetch_call("art-budget", repo=repo)
-    assert reserve_fetch_call("art-budget", 2, repo=repo, timeout_ms=5000) is True
+    assert reserve_fetch_call("art-budget-timeout", 2, repo=repo, timeout_ms=5000) is True
 
 
 def test_admission_is_checked_before_every_page():
@@ -459,25 +472,30 @@ def test_a_run_without_an_admission_check_is_refused():
 def test_cancelling_the_run_cancels_and_drains_every_fetch():
     events = []
 
-    async def slow(tool_id, arguments, ctx, before_dispatch=None):
+    async def stuck(tool_id, arguments, ctx, before_dispatch=None):
         events.append("started")
         try:
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             events.append("cancelled")
             raise
         events.append("finished")
 
     async def scenario():
+        both_started = asyncio.Event()
+
+        async def call(tool_id, arguments, ctx, before_dispatch=None):
+            if events.count("started") == 1:
+                both_started.set()
+            return await stuck(tool_id, arguments, ctx)
+
         run = asyncio.create_task(
-            _runner([_fetch(name="a"), _fetch(name="b")], slow, None, None, 30, RUN_DATE, _admit_all, None)
+            _runner([_fetch(name="a"), _fetch(name="b")], call, None, None, 30, RUN_DATE, _admit_all, None)
         )
-        while events.count("started") < 2:
-            await asyncio.sleep(0.01)
+        await asyncio.wait_for(both_started.wait(), 10)
         run.cancel()
         with pytest.raises(asyncio.CancelledError):
             await run
-        await asyncio.sleep(0.05)
         return [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
 
     leftover = asyncio.run(scenario())
@@ -487,31 +505,32 @@ def test_cancelling_the_run_cancels_and_drains_every_fetch():
 
 
 def test_an_answer_that_arrives_after_the_deadline_is_not_accepted():
-    def blocking(tool_id, arguments, ctx, before_dispatch=None):
-        async def run():
-            time.sleep(0.5)
-            return _ok({"items": [{"id": 1}]})
+    clock = FakeClock()
 
-        return run()
+    async def late(tool_id, arguments, ctx, before_dispatch=None):
+        clock.advance(60)
+        return _ok({"items": [{"id": 1}]})
 
-    run = _run([_fetch()], blocking, deadline_s=0.2)
+    run = _run([_fetch()], late, deadline_s=5, clock=clock)
     assert run.fetches["issues"].kind == "deadline"
     assert run.fetches["issues"].rows == ()
     assert run.deadline_hit
 
 
 def test_a_deadline_reached_during_admission_reserves_no_budget():
+    clock = FakeClock()
     reserved = []
 
     def admit(fetch):
-        time.sleep(0.4)
+        clock.advance(60)
 
     run = _run(
         [_fetch()],
         Upstream(_ok({"items": []})),
         admit=admit,
         budget=lambda artifact_id, cap: reserved.append(artifact_id) or True,
-        deadline_s=0.2,
+        deadline_s=5,
+        clock=clock,
     )
     assert run.fetches["issues"].kind == "deadline"
     assert reserved == []
@@ -603,108 +622,98 @@ def test_outcome_kinds_have_one_definition():
     assert {executor.BUDGET_EXHAUSTED, executor.DEADLINE, executor.INVALID}.isdisjoint(service.OUTCOME_KINDS)
 
 
-def _wait_for(predicate, seconds: float = 2.0) -> bool:
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if predicate():
-            return True
-        time.sleep(0.02)
-    return predicate()
-
-
-def test_a_reservation_that_finishes_after_the_deadline_is_released_and_never_dispatched():
-    from src.artifacts.mcp_fetch import _RunState, reserve_before_dispatch
-
-    released = []
+def test_a_reservation_that_finishes_after_the_deadline_stays_counted_and_is_never_dispatched():
+    clock = FakeClock()
+    reserved = []
 
     def slow_budget(artifact_id, cap):
-        time.sleep(0.3)
-        return True
-
-    pool = ThreadPoolExecutor(max_workers=1)
-    state = _RunState(limits=FetchLimits(), deadline=time.monotonic() + 0.1, pool=pool)
-    held = asyncio.run(reserve_before_dispatch(state, slow_budget, released.append, "art1"))
-    assert held is not None and held.kind == "deadline"
-    assert released == ["art1"]
-    pool.shutdown()
-
-
-def test_a_run_cut_off_while_reserving_never_dispatches_and_releases_the_reservation():
-    reserved, released = [], []
-
-    def slow_budget(artifact_id, cap):
-        time.sleep(0.3)
+        clock.advance(60)
         reserved.append(artifact_id)
         return True
 
     upstream = Upstream(_ok({"items": []}))
-    started = time.monotonic()
-    run = asyncio.run(
-        run_fetches(
-            [_fetch()],
-            {"id": "u1"},
-            run_date=RUN_DATE,
-            deadline=time.monotonic() + 0.1,
-            attribution=Attribution("art1", 2, "run1"),
-            admit=_admit_all,
-            call=upstream,
-            budget=slow_budget,
-            release=released.append,
-            resolve_tool=lambda source, tool: f"{source}.{tool}",
-            context_factory=_ctx,
-            workers=ThreadPoolExecutor(max_workers=2),
-        )
-    )
-    assert time.monotonic() - started < 0.3
+    run = _run([_fetch()], upstream, budget=slow_budget, deadline_s=5, clock=clock)
     assert run.fetches["issues"].kind == "deadline"
     assert upstream.calls == []
-    assert _wait_for(lambda: released == ["art1"])
     assert reserved == ["art1"]
 
 
-def test_an_expired_run_keeps_its_worker_slot_until_the_worker_returns():
-    pool = ThreadPoolExecutor(max_workers=1)
-    gate = threading.Event()
-    resolved = []
+def test_a_reader_with_blocked_workers_does_not_starve_another_reader():
+    slots = threading.BoundedSemaphore(2)
+    blocked = threading.Event()
+    entered = threading.Event()
 
-    def blocked_admit(fetch):
-        gate.wait(5)
-
-    def resolve(source, tool):
-        resolved.append(tool)
-        return f"{source}.{tool}"
-
-    def runner(admit, deadline_s):
-        return run_fetches(
-            [_fetch()],
-            {"id": "u1"},
-            run_date=RUN_DATE,
-            deadline=time.monotonic() + deadline_s,
-            attribution=Attribution("art1", 2, "run1"),
-            admit=admit,
-            call=Upstream(_ok({"items": [{"id": 1}]})),
-            budget=lambda artifact_id, cap: True,
-            resolve_tool=resolve,
-            context_factory=_ctx,
-            workers=pool,
-        )
+    def stuck_admit(fetch):
+        entered.set()
+        blocked.wait(10)
 
     async def scenario():
-        started = time.monotonic()
-        first = await runner(blocked_admit, 0.2)
-        first_took = time.monotonic() - started
-        second = asyncio.create_task(runner(_admit_all, 10))
-        await asyncio.sleep(0.3)
-        waiting = list(resolved)
-        gate.set()
-        return first, first_took, waiting, await second
+        first = asyncio.create_task(
+            _runner(
+                [_fetch()],
+                Upstream(_ok({"items": []})),
+                FetchLimits(concurrency=1),
+                None,
+                30,
+                RUN_DATE,
+                stuck_admit,
+                None,
+                worker_slots=slots,
+            )
+        )
+        assert await asyncio.to_thread(entered.wait, 10)
+        second = await _runner(
+            [_fetch()],
+            Upstream(_ok({"items": [{"id": 1}]})),
+            FetchLimits(concurrency=1),
+            None,
+            30,
+            RUN_DATE,
+            _admit_all,
+            None,
+            worker_slots=slots,
+        )
+        blocked.set()
+        return second, await first
 
-    first, first_took, waiting, second = asyncio.run(scenario())
-    assert first.fetches["issues"].kind == "deadline"
-    assert first_took < 1
-    assert waiting == ["search_issues"]
+    second, first = asyncio.run(scenario())
     assert second.fetches["issues"].ok
-    pool.shutdown()
+    assert first.fetches["issues"].ok
+
+
+def test_a_run_with_no_free_worker_slot_is_throttled_promptly():
+    exhausted = threading.BoundedSemaphore(1)
+    exhausted.acquire()
+    upstream = Upstream(_ok({"items": []}))
+    run = _run([_fetch()], upstream, worker_slots=exhausted, slot_wait_s=0.05)
+    assert (run.fetches["issues"].kind, run.fetches["issues"].reason) == ("throttled", "workers_busy")
+    assert upstream.calls == []
+    exhausted.release()
+
+
+def test_a_blocked_worker_keeps_its_global_slot_until_it_returns():
+    slots = threading.BoundedSemaphore(1)
+    blocked = threading.Event()
+    entered = threading.Event()
+
+    def stuck_admit(fetch):
+        entered.set()
+        blocked.wait(10)
+
+    async def scenario():
+        first = await _runner(
+            [_fetch()], Upstream(), None, None, 0.5, RUN_DATE, stuck_admit, None, worker_slots=slots, slot_wait_s=0.05
+        )
+        assert entered.is_set()
+        second = await _runner(
+            [_fetch()], Upstream(), None, None, 30, RUN_DATE, _admit_all, None, worker_slots=slots, slot_wait_s=0.05
+        )
+        blocked.set()
+        return first, second
+
+    first, second = asyncio.run(scenario())
+    assert first.fetches["issues"].kind == "deadline"
+    assert (second.fetches["issues"].kind, second.fetches["issues"].reason) == ("throttled", "workers_busy")
 
 
 def test_response_sizing_stops_once_the_cap_is_passed():
