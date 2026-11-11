@@ -7542,6 +7542,25 @@ field ever being non-empty.
   (with `Retry-After`) wherever a session has to be made live, and closes the
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
+- /api/chat/models — `GET`, behind the `copilot_model_choice` switch: `{models,
+  cache_seconds}`. `models` are the ids a person may choose for a conversation,
+  the entries of `chat.copilot.choice.models` the Copilot engine can serve now
+  (empty while the switch is off or nothing is listed). `cache_seconds` is how
+  long a provider is taken to keep a conversation cached after its last reply,
+  which a client uses to warn before a change that would resend it in full.
+- /api/chat/sessions/{chat_id}/model — `PUT {model}` holds the caller's web
+  conversation to one of the models `GET /api/chat/models` lists; `{model:
+  null}` clears the choice and the instance picks the model again. The
+  conversation then runs on that model as one fixed model, and the broker
+  refuses its model calls for any other. Answers `{id, model}`. `409
+  model_choice_unavailable` while the switch is off, nothing is listed, or the
+  conversation is not a web conversation with an agent; `409
+  model_choice_locked` when its agent pins a model; `422 model_not_allowed`
+  for a model that is not listed; `409 turn_in_progress` while a reply is
+  running. `POST /api/chat/sessions` takes the same `model` and the same
+  refusals, and each row of `GET /api/chat/sessions` carries `model` (the
+  choice in force, else `null`) and `agent_model` (the agent's pinned model,
+  which locks the choice).
 - /api/chat/sessions/{chat_id}/title — `PUT {title}` renames the caller's
   conversation. The title, like the optional `title` of `POST /api/chat/sessions`,
   is stripped and must be 1 to 200 characters of plain text: line breaks, control

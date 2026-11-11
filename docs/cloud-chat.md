@@ -2628,6 +2628,57 @@ chat:
   that state still starts chat, and every turn with no pinned model then fails
   to start until the setting or the switch is corrected.
 
+## A person's model choice (Copilot engine)
+
+Behind the `copilot_model_choice` rollout switch a person holds one of their
+web conversations to a model an admin allowed:
+
+```yaml
+features:
+  copilot_model_choice: true
+chat:
+  copilot:
+    choice:
+      models: [claude-opus-5-5, claude-sonnet-5-5, gemini-3-flash-preview]
+```
+
+- **What can be chosen.** The entries of `chat.copilot.choice.models` the
+  engine can serve now: the Claude models it serves itself and the models
+  [named providers serve to chat](#llm-provider-a-named-providers-model-copilot-engine).
+  `GET /api/chat/models` lists them. An entry no provider serves is refused
+  on save (`copilot_policy_invalid`); one whose provider is removed later, or
+  whose switch is turned off, is left out of the list.
+- **Setting it.** `PUT /api/chat/sessions/{chat_id}/model` with `{model}`
+  sets the choice and `{model: null}` clears it; `POST /api/chat/sessions`
+  takes `model` for a new conversation; `agnes chat sessions model <chat_id>
+  [<model> | --auto]` does the same from a terminal. The choice is stored on
+  the conversation (`chat_sessions.model`).
+- **What it does.** The conversation runs on the chosen model as one fixed
+  model, exactly like an agent that pins it: no automatic model tiers, no fast
+  replies and no background runs, and the broker refuses its model calls for
+  any other model on every model path. It is read at each turn, so a change
+  applies to the next message; the runtime keeps the conversation and moves
+  it to the new model, reopening its session when the new model speaks
+  another wire. Cleared, the conversation goes back to what the instance
+  decides: the automatic tiers or the fixed model for its kind.
+- **What wins.** An agent's pinned model. The choice is refused for such an
+  agent (`409 model_choice_locked`), and the conversation list reports the
+  pinned model as `agent_model`.
+- **Refusals.** `409 model_choice_unavailable` while the switch is off,
+  nothing is listed, or the conversation is not a web conversation with an
+  agent; `422 model_not_allowed` for a model that is not listed; `409
+  turn_in_progress` while a reply is running, because the broker would
+  refuse the rest of that reply.
+- **A stored choice that no longer applies** (the switch turned off, the
+  model taken off the list) is ignored, not refused: the conversation runs as
+  if none were set, and the list reports `model: null`.
+- **The cache.** A provider keeps a conversation's prefix cached for a few
+  minutes after a reply, and another model cannot use that cache: the first
+  message after a change resends the whole conversation at full price.
+  `GET /api/chat/models` reports the window as `cache_seconds` (300), so a
+  client can warn before a change inside it.
+- Slack, Telegram and agent API conversations take no choice.
+
 ## Operator setup details
 
 ### Rolling out an engine upgrade (kai-agent provider)

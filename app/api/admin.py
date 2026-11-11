@@ -3892,9 +3892,11 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.copilot_choice import listed_models
     from app.chat.copilot_policy import (
         ANTHROPIC_WIRE,
         OPENAI_RESPONSES_WIRE,
+        SUPPORTED_MODELS,
         select_model_policy,
         select_routing_policy,
     )
@@ -3978,6 +3980,17 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
             for purpose in ("conversation", "work")
         }
         wires["chat.copilot.routing.light.model"] = select_routing_policy(settings.get("routing", {}), served).wire
+        choice = settings.get("choice", {})
+        offered = choice.get("models", []) if isinstance(choice, dict) else None
+        if not isinstance(offered, list) or any(not isinstance(model, str) for model in offered):
+            raise TypeError("chat.copilot.choice.models must be a list of model ids")
+        unknown = [model for model in listed_models(settings) if model not in SUPPORTED_MODELS and model not in served]
+        if unknown:
+            raise ValueError(
+                "chat.copilot.choice.models lists "
+                + ", ".join(unknown)
+                + ", which is neither an enabled Claude 5.5 model nor a model a named provider serves to chat"
+            )
         for field, wire in wires.items():
             if wire == ANTHROPIC_WIRE:
                 continue
@@ -5333,6 +5346,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Read at admission and dispatch, clamped to smaller agent and conversation limits. "
                         "Increasing it cannot enlarge an already admitted run; this is not an invoice guarantee."
                     ),
+                },
+                "choice": {
+                    "kind": "object",
+                    "hint": "The model choice people have in a Copilot conversation.",
+                    "fields": {
+                        "models": {
+                            "kind": "array",
+                            "item_kind": "string",
+                            "default": None,
+                            "hint": (
+                                "Models a person may choose for a conversation while copilot_model_choice is on: "
+                                "Claude models the Copilot engine serves and models a named provider serves to "
+                                "chat. Empty offers no choice. Read on every call."
+                            ),
+                        },
+                    },
                 },
                 "routing": {
                     "kind": "object",

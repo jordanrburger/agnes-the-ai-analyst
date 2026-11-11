@@ -990,6 +990,10 @@ def _agent_and_caller_for_ticket(
         return None, None
     agent_id = getattr(session, "agent_id", None)
     agent_row = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
+    if agent_row is not None:
+        from app.chat.copilot_choice import effective_agent
+
+        agent_row = effective_agent(agent_row, session)
     if agent_row is None:
         # No bound agent → both halves of the result are unused downstream
         # (every `caller_user_id` consumer sits behind `agent_row is not

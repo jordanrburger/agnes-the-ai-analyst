@@ -1450,6 +1450,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="copilot_model_choice",
+        purpose="rollout",
+        issue=7205,
+        introduced="2026-11-11",
+        config_keys=("features", "copilot_model_choice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person's model choice for a Copilot conversation. On, a web conversation on the Copilot chat "
+            "engine whose agent pins no model can be held to one of the models `chat.copilot.choice.models` "
+            "lists: `PUT /api/chat/sessions/{chat_id}/model` sets or clears the choice, `POST /api/chat/sessions` "
+            "takes it on creation, and `GET /api/chat/models` lists what may be chosen. A conversation with a "
+            "chosen model runs on it as one fixed model, like an agent that pins it, and the broker refuses its "
+            "model calls for any other model. A change is refused while a reply is in progress. Off: no model "
+            "can be chosen and a stored choice is ignored. Read on every call."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         purpose="rollout",
         introduced="2026-10-09",

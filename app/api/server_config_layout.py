@@ -4653,6 +4653,22 @@ FIELDS: dict[str, _Field] = {
         "Read at admission and dispatch; smaller agent and conversation limits still apply. "
         "Increasing it does not enlarge an admitted run. This is not an invoice guarantee.",
     },
+    "chat.copilot.choice.models": {
+        "label": "Models people can choose",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Models a person may choose for a Copilot conversation in the message box: Claude models and models "
+        "a named provider serves to chat. Empty offers no choice. Needs Model choice in chat.",
+    },
+    "features.copilot_model_choice": {
+        "label": "Model choice in chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets a person choose the model of a Copilot conversation from the models listed under Models "
+        "people can choose. An agent's pinned model still wins. Off by default.",
+    },
     "chat.copilot.routing.max_changes": {
         "label": "Copilot tier changes per turn",
         "area": "server",

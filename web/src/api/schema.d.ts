@@ -17691,6 +17691,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Model Choices
+         * @description The models a person may choose for a conversation, and how long a provider keeps a conversation cached.
+         */
+        get: operations["list_model_choices_api_chat_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/overview": {
         parameters: {
             query?: never;
@@ -18170,6 +18190,26 @@ export interface paths {
          */
         get: operations["list_messages_api_chat_sessions__chat_id__messages_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Session Model
+         * @description Choose the model of one of the caller's conversations, or clear the choice with ``null``.
+         */
+        put: operations["set_session_model_api_chat_sessions__chat_id__model_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -49388,6 +49428,16 @@ export interface components {
             /** Seen At */
             seen_at: string;
         };
+        /**
+         * ChatModelChoices
+         * @description ``GET /api/chat/models``: the models a person may choose for a conversation.
+         */
+        ChatModelChoices: {
+            /** Cache Seconds */
+            cache_seconds: number;
+            /** Models */
+            models: string[];
+        };
         /** ChatOut */
         ChatOut: {
             /**
@@ -49551,6 +49601,8 @@ export interface components {
             agent_is_default: boolean;
             /** Agent Label */
             agent_label: string;
+            /** Agent Model */
+            agent_model?: string | null;
             /** Agent Name */
             agent_name?: string | null;
             /** Agent Thread */
@@ -49570,6 +49622,8 @@ export interface components {
             memory_off: boolean;
             /** Message Count */
             message_count?: number | null;
+            /** Model */
+            model?: string | null;
             /** Paused */
             paused: boolean;
             /** Pinned */
@@ -52526,6 +52580,8 @@ export interface components {
              * @default false
              */
             memory_off: boolean;
+            /** Model */
+            model?: string | null;
             preview_skill?: components["schemas"]["PreviewSkill"] | null;
             /** Profile */
             profile?: string | null;
@@ -78083,6 +78139,21 @@ export interface components {
             reply_to_message_id?: string | null;
             /** Seq */
             seq: number;
+        };
+        /** SessionModelBody */
+        SessionModelBody: {
+            /** Model */
+            model?: string | null;
+        };
+        /**
+         * SessionModelResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/model``: the conversation's chosen model, ``null`` for none.
+         */
+        SessionModelResponse: {
+            /** Id */
+            id: string;
+            /** Model */
+            model?: string | null;
         };
         /** SessionOut */
         SessionOut: {
@@ -125749,6 +125820,51 @@ export interface operations {
             };
         };
     };
+    list_model_choices_api_chat_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatModelChoices"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_chats_overview_api_chat_overview_get: {
         parameters: {
             query?: never;
@@ -126579,6 +126695,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatMessage"][] | components["schemas"]["MessagesPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_session_model_api_chat_sessions__chat_id__model_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionModelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionModelResponse"];
                 };
             };
             /** @description Not authenticated */

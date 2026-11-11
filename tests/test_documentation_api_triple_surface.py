@@ -4921,6 +4921,15 @@ _EXEMPT: dict[str, str] = {
         "conversations into the Pinned group in the rendered list; no analyst "
         "CLI/MCP analogue"
     ),
+    "/api/chat/sessions/{chat_id}/model": (
+        "web chat composer affordance — holds one of the caller's own "
+        "conversations to a model the admin allowed; `agnes chat sessions "
+        "model` reaches it, and it has no MCP analogue"
+    ),
+    "/api/chat/models": (
+        "the list behind the web chat composer's model choice; `agnes chat "
+        "sessions model <id>` prints it, and it has no MCP analogue"
+    ),
     "/api/chat/sessions/{chat_id}/title": (
         "web chat history-panel affordance — renames one of the caller's own "
         "conversations, the same column the Haiku auto-title writes; no "
