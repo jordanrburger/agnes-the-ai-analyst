@@ -27,5 +27,5 @@ def test_insert_get_and_files_round_trip(pg_engine_at_head):
     assert row["files_status"] == "pending"
     assert repo.merged_into("merged") == "survivor"
     assert repo.merged_into("survivor") is None
-    repo.set_files("merged", "done", {"moved": 2})
+    repo.set_files("merged", "done", {"moved": 2}, duration_ms=5)
     assert repo.get("merged")["files_status"] == "done"

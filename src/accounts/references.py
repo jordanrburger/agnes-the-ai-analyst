@@ -26,12 +26,16 @@ WORKFLOW_BINDINGS = "workflow_versions.definition"
 class Ref:
     table: str
     column: str
-    kind: Literal["user_id", "email", "principal", "handler"]
+    kind: Literal["user_id", "email", "principal", "handler", "none"]
     policy: Literal["move", "keep"]
     reason: str = ""
     principal_type_column: str = ""
     principal_user_value: str = ""
     handler: str = ""
+
+    @property
+    def is_user_reference(self) -> bool:
+        return self.kind != "none"
 
 
 IDENTITY_TABLES: dict[str, str] = {
@@ -42,7 +46,12 @@ IDENTITY_TABLES: dict[str, str] = {
 }
 
 EMAIL_HANDLERS = frozenset(
-    {"agent_exchange_allowed_emails", "workflow_person_bindings", "source_connection_user_email"}
+    {
+        "agent_exchange_allowed_emails",
+        "workflow_person_bindings",
+        "source_connection_user_email",
+        "chat_session_participants",
+    }
 )
 
 
@@ -58,12 +67,12 @@ def _labels(table: str, *columns: str) -> tuple[Ref, ...]:
     return tuple(Ref(table, column, "email", "keep", HISTORICAL_LABEL) for column in columns)
 
 
-def _keeps(table: str, reason: str, *columns: str) -> tuple[Ref, ...]:
-    return tuple(Ref(table, column, "email" if "email" in column else "user_id", "keep", reason) for column in columns)
+def _keeps(table: str, kind: Literal["user_id", "email"], reason: str, *columns: str) -> tuple[Ref, ...]:
+    return tuple(Ref(table, column, kind, "keep", reason) for column in columns)
 
 
 def _not_refs(table: str, *columns: str) -> tuple[Ref, ...]:
-    return _keeps(table, NOT_A_USER_REFERENCE, *columns)
+    return tuple(Ref(table, column, "none", "keep", NOT_A_USER_REFERENCE) for column in columns)
 
 
 def _principal(table: str, column: str, type_column: str, user_value: str) -> Ref:
@@ -75,16 +84,17 @@ def _handler(table: str, column: str, handler: str) -> Ref:
 
 
 _ACCOUNT_REFS: tuple[Ref, ...] = (
-    *_keeps("account_merges", MERGE_RECORD, "merged_user_id", "merged_by", "kept_email"),
+    *_keeps("account_merges", "user_id", MERGE_RECORD, "merged_user_id", "merged_by"),
+    *_not_refs("account_merges", "kept_email"),
     *_moves("account_merges", "survivor_user_id"),
-    *_keeps("audit_log", AUDIT_TRAIL, "user_id"),
+    *_keeps("audit_log", "user_id", AUDIT_TRAIL, "user_id"),
     *(Ref(table, "user_id", "user_id", "keep", IDENTITY_SWAP) for table in IDENTITY_TABLES),
-    *_keeps("user_external_identities", IDENTITY_SWAP, "subject"),
+    *_not_refs("user_external_identities", "subject"),
     *_labels("user_external_identities", "email_at_link"),
     *_labels("group_sync_state", "login_at_link"),
-    *_keeps("user_org_attributes", IMPORT_OWNED, "email", "manager_email"),
-    *_keeps("sp_membership_snapshots", IDENTITY_CACHE, "user_id"),
-    *_keeps("sp_membership_snapshot_members", IDENTITY_CACHE, "user_id"),
+    *_keeps("user_org_attributes", "email", IMPORT_OWNED, "email", "manager_email"),
+    *_keeps("sp_membership_snapshots", "user_id", IDENTITY_CACHE, "user_id"),
+    *_keeps("sp_membership_snapshot_members", "user_id", IDENTITY_CACHE, "user_id"),
     *_not_refs("sp_membership_snapshot_members", "principal_kind", "principal_ref"),
     *_not_refs("sp_acl_set_principals", "principal_kind", "principal_ref"),
     *_not_refs("sp_site_group_snapshot_members", "principal_kind", "principal_ref"),
@@ -144,8 +154,8 @@ _CHAT_REFS: tuple[Ref, ...] = (
     *_email_keys("chat_sessions", "user_email"),
     *_not_refs("chat_sessions", "thread_created_by"),
     _handler("chat_sessions", "shared_reads", "chat_shared_reads_owners"),
-    *_email_keys("chat_session_participants", "user_email"),
-    *_moves("chat_session_participants", "user_id"),
+    _handler("chat_session_participants", "user_email", "chat_session_participants"),
+    _handler("chat_session_participants", "user_id", "chat_session_participants"),
     *_email_keys("chat_messages", "sender_email"),
     *_email_keys("chat_turns", "user_email"),
     *_moves("chat_turns", "stop_requested_by"),
@@ -409,7 +419,7 @@ def _replace_email(value: Any, old: str, new: str) -> Any:
     return new if isinstance(value, str) and normalize_email(value) == old else value
 
 
-def _agent_exchange_allowed_emails(conn: Connection, old: str, new: str) -> int:
+def _agent_exchange_allowed_emails(conn: Connection, old: str, new: str) -> tuple[int, int]:
     old_key, new_key = normalize_email(old), normalize_email(new)
     rows = conn.execute(
         sa.text(
@@ -424,10 +434,10 @@ def _agent_exchange_allowed_emails(conn: Connection, old: str, new: str) -> int:
             sa.text("UPDATE agent_exchange_policies SET allowed_emails = CAST(:e AS jsonb) WHERE owner_user_id = :o"),
             {"e": json.dumps(emails), "o": row.owner_user_id},
         )
-    return len(rows)
+    return len(rows), 0
 
 
-def _workflow_person_bindings(conn: Connection, old: str, new: str) -> int:
+def _workflow_person_bindings(conn: Connection, old: str, new: str) -> tuple[int, int]:
     old_key, new_key = normalize_email(old), normalize_email(new)
     rows = conn.execute(
         sa.text(
@@ -461,10 +471,10 @@ def _workflow_person_bindings(conn: Connection, old: str, new: str) -> int:
                 {"d": json.dumps(definition), "a": row.artifact_id, "n": row.version_number},
             )
             changed += 1
-    return changed
+    return changed, 0
 
 
-def _source_connection_user_email(conn: Connection, old: str, new: str) -> int:
+def _source_connection_user_email(conn: Connection, old: str, new: str) -> tuple[int, int]:
     old_key, new_key = normalize_email(old), normalize_email(new)
     rows = conn.execute(
         sa.text("SELECT id, config FROM source_connections WHERE strpos(lower(config), :needle) > 0 FOR UPDATE"),
@@ -485,7 +495,25 @@ def _source_connection_user_email(conn: Connection, old: str, new: str) -> int:
             {"c": json.dumps(config), "id": row.id},
         )
         changed += 1
-    return changed
+    return changed, 0
+
+
+def _chat_session_participants(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    owner = conn.execute(sa.text("SELECT id FROM users WHERE email = :new"), {"new": new}).scalar()
+    moved = conn.execute(
+        sa.text(
+            "UPDATE chat_session_participants p SET user_email = :new, "
+            "user_id = coalesce(CAST(:owner AS varchar), p.user_id) "
+            "WHERE p.user_email = :old AND NOT EXISTS (SELECT 1 FROM chat_session_participants q "
+            "WHERE q.session_id = p.session_id AND q.id <> p.id AND (q.user_email = :new "
+            "OR (q.user_id = CAST(:owner AS varchar) AND p.user_id <> CAST(:owner AS varchar))))"
+        ),
+        {"old": old, "new": new, "owner": owner},
+    ).rowcount
+    kept = conn.execute(
+        sa.text("SELECT count(*) FROM chat_session_participants WHERE user_email = :old"), {"old": old}
+    ).scalar()
+    return int(moved or 0), int(kept or 0)
 
 
 def _swap_ids(values: Any, old: str, new: str) -> Any:
@@ -499,7 +527,7 @@ def _swap_ids(values: Any, old: str, new: str) -> Any:
     return swapped
 
 
-def _agent_channel_pairs(conn: Connection, old: str, new: str) -> int:
+def _agent_channel_pairs(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
             "SELECT channel_id, user_low, user_high FROM agent_channels "
@@ -523,10 +551,10 @@ def _agent_channel_pairs(conn: Connection, old: str, new: str) -> int:
             {"l": low, "h": high, "c": row.channel_id},
         )
         moved += 1
-    return moved
+    return moved, len(rows) - moved
 
 
-def _chat_mentioned_user_ids(conn: Connection, old: str, new: str) -> int:
+def _chat_mentioned_user_ids(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
             "SELECT id, mentioned_user_ids FROM chat_channel_messages "
@@ -539,13 +567,22 @@ def _chat_mentioned_user_ids(conn: Connection, old: str, new: str) -> int:
             sa.text("UPDATE chat_channel_messages SET mentioned_user_ids = CAST(:m AS jsonb) WHERE id = :id"),
             {"m": json.dumps(_swap_ids(row.mentioned_user_ids, old, new)), "id": row.id},
         )
-    return len(rows)
+    return len(rows), 0
 
 
-def _wallet_notice_recipients(conn: Connection, old: str, new: str) -> int:
+def _wallet_dedupe_key(conn: Connection, kind: str, key: str, old: str, new: str) -> str:
+    prefix = f"{kind}:{old}:"
+    if not key.startswith(prefix):
+        return key
+    candidate = f"{kind}:{new}:{key[len(prefix) :]}"
+    taken = conn.execute(sa.text("SELECT 1 FROM wallet_notices WHERE dedupe_key = :k"), {"k": candidate}).first()
+    return key if taken is not None else candidate
+
+
+def _wallet_notice_recipients(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
-            "SELECT id, recipients, delivered_to, emailed_to FROM wallet_notices "
+            "SELECT id, kind, dedupe_key, recipients, delivered_to, emailed_to FROM wallet_notices "
             "WHERE (jsonb_typeof(recipients) = 'object' AND recipients->>'user_id' = :old) "
             "OR recipients @> CAST(:needle AS jsonb) OR delivered_to @> CAST(:needle AS jsonb) "
             "OR emailed_to @> CAST(:needle AS jsonb) FOR UPDATE"
@@ -561,19 +598,20 @@ def _wallet_notice_recipients(conn: Connection, old: str, new: str) -> int:
         conn.execute(
             sa.text(
                 "UPDATE wallet_notices SET recipients = CAST(:r AS jsonb), delivered_to = CAST(:d AS jsonb), "
-                "emailed_to = CAST(:e AS jsonb) WHERE id = :id"
+                "emailed_to = CAST(:e AS jsonb), dedupe_key = :k WHERE id = :id"
             ),
             {
+                "k": _wallet_dedupe_key(conn, row.kind, row.dedupe_key, old, new),
                 "r": json.dumps(recipients),
                 "d": json.dumps(_swap_ids(row.delivered_to, old, new)),
                 "e": json.dumps(_swap_ids(row.emailed_to, old, new)),
                 "id": row.id,
             },
         )
-    return len(rows)
+    return len(rows), 0
 
 
-def _chat_shared_reads_owners(conn: Connection, old: str, new: str) -> int:
+def _chat_shared_reads_owners(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
             "SELECT id, shared_reads FROM chat_sessions "
@@ -589,7 +627,7 @@ def _chat_shared_reads_owners(conn: Connection, old: str, new: str) -> int:
             sa.text("UPDATE chat_sessions SET shared_reads = CAST(:r AS jsonb) WHERE id = :id"),
             {"r": json.dumps(reads), "id": row.id},
         )
-    return len(rows)
+    return len(rows), 0
 
 
 def _scope_for(value: Any, old: str, new: str) -> Any:
@@ -609,7 +647,7 @@ def _scope_needles(old: str) -> dict[str, Any]:
     return {"plain": f"user:{old}", "suffix": suffix, "n": len(suffix)}
 
 
-def _memory_revision_scope(conn: Connection, old: str, new: str) -> int:
+def _memory_revision_scope(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
             "SELECT id, scope FROM memory_item_revisions WHERE scope = :plain "
@@ -626,10 +664,10 @@ def _memory_revision_scope(conn: Connection, old: str, new: str) -> int:
             sa.text("UPDATE memory_item_revisions SET scope = :scope WHERE id = :id"), {"scope": scope, "id": row.id}
         )
         changed += 1
-    return changed
+    return changed, 0
 
 
-def _improvement_proposal_scope(conn: Connection, old: str, new: str) -> int:
+def _improvement_proposal_scope(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
             "SELECT id, payload->>'scope' AS scope FROM improvement_proposals "
@@ -651,19 +689,20 @@ def _improvement_proposal_scope(conn: Connection, old: str, new: str) -> int:
             {"scope": scope, "id": row.id},
         )
         changed += 1
-    return changed
+    return changed, 0
 
 
-def _artifact_authorship(conn: Connection, old: str, new: str) -> int:
+def _artifact_authorship(conn: Connection, old: str, new: str) -> tuple[int, int]:
     from src.artifacts.service import ArtifactsService
 
-    return ArtifactsService.reattribute_merged_author(conn, old, new)
+    return ArtifactsService.reattribute_merged_author(conn, old, new), 0
 
 
-HANDLERS: dict[str, Callable[[Connection, str, str], int]] = {
+HANDLERS: dict[str, Callable[[Connection, str, str], tuple[int, int]]] = {
     "agent_exchange_allowed_emails": _agent_exchange_allowed_emails,
     "workflow_person_bindings": _workflow_person_bindings,
     "source_connection_user_email": _source_connection_user_email,
+    "chat_session_participants": _chat_session_participants,
     "agent_channel_pairs": _agent_channel_pairs,
     "chat_mentioned_user_ids": _chat_mentioned_user_ids,
     "wallet_notice_recipients": _wallet_notice_recipients,
@@ -685,7 +724,7 @@ def id_refs(conn: Connection) -> list[Ref]:
         for table, column in fk_user_id_columns(conn)
         if (table, column) not in classified
     ]
-    listed = [ref for ref in REFS if not _is_email_ref(ref) and ref.reason != NOT_A_USER_REFERENCE]
+    listed = [ref for ref in REFS if ref.is_user_reference and not _is_email_ref(ref)]
     return sorted(defaults + listed, key=lambda ref: (ref.table, ref.column))
 
 

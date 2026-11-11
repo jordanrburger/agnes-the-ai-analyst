@@ -41,7 +41,7 @@ class EmailChangeReport:
     dry_run: bool
 
 
-def _engine() -> Engine:
+def pg_engine() -> Engine:
     from src.repositories import RequiresPostgresBackend, use_pg
 
     if not use_pg():
@@ -51,7 +51,7 @@ def _engine() -> Engine:
     return get_engine()
 
 
-def _account(conn: Connection, user_id: str, *, lock: bool) -> dict[str, Any] | None:
+def account_row(conn: Connection, user_id: str, *, lock: bool) -> dict[str, Any] | None:
     sql = "SELECT * FROM users WHERE id = :id" + (" FOR UPDATE" if lock else "")
     row = conn.execute(sa.text(sql), {"id": user_id}).mappings().first()
     return dict(row) if row else None
@@ -92,8 +92,8 @@ def _allowed_address(conn: Connection, account: dict[str, Any] | None, new_email
 
 
 def check_email_change(user_id: str, new_email: str) -> dict[str, Any]:
-    with _engine().connect() as conn:
-        person, _new = _allowed_address(conn, _account(conn, user_id, lock=False), new_email)
+    with pg_engine().connect() as conn:
+        person, _new = _allowed_address(conn, account_row(conn, user_id, lock=False), new_email)
     return person
 
 
@@ -144,6 +144,7 @@ def _audit(report: EmailChangeReport, *, actor_id: str, source: str) -> None:
             "dry_run": report.dry_run,
             "rows_moved": sum(result.moved for result in report.rewritten.values()),
             "rows_kept": sum(result.kept_conflict for result in report.rewritten.values()),
+            "rows_invalid": sum(result.kept_invalid for result in report.rewritten.values()),
             "orphans_replaced": report.orphans_replaced,
             "orphans_adopted": sum(report.orphans_adopted.values()),
             "workflow_versions_rebound": report.rewritten[WORKFLOW_BINDINGS].moved
@@ -163,10 +164,10 @@ def change_account_email(
     relink: bool = False,
     dry_run: bool = False,
 ) -> EmailChangeReport:
-    engine = _engine()
+    engine = pg_engine()
     with engine.connect() as conn, conn.begin() as transaction:
         conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:id))"), {"id": user_id})
-        person, new = _allowed_address(conn, _account(conn, user_id, lock=True), new_email)
+        person, new = _allowed_address(conn, account_row(conn, user_id, lock=True), new_email)
         old = person["email"]
         orphans = conn.execute(sa.text("DELETE FROM user_workdirs WHERE user_email = :new"), {"new": new}).rowcount
         adopted = {column: count for column, count in remaining(conn, email_live_refs(), new).items() if count}

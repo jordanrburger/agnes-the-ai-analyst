@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
-from src.accounts.moves import move_ref
-from src.accounts.references import Ref
+from src.accounts.moves import move_all, move_ref, remaining, scan_unhandled_json
+from src.accounts.references import REFS, Ref
 
 
 def _seed_users(conn, *ids):
@@ -73,19 +73,41 @@ def test_principal_ref_moves_only_user_principals(pg_engine_at_head):
                 ),
                 {"t": principal_type},
             )
+        assert remaining(conn, [ref], "old") == {"data_app_collaborators.principal_id": 1}
         result = move_ref(conn, ref, "old", "new")
         assert (result.before, result.moved, result.kept_conflict) == (1, 1, 0)
         rows = dict(conn.execute(sa.text("SELECT principal_type, principal_id FROM data_app_collaborators")).all())
         assert rows == {"user": "new", "group": "old"}
+        assert remaining(conn, [ref], "old") == {"data_app_collaborators.principal_id": 0}
 
 
-def test_scan_unhandled_json_excludes_bare_table_names(pg_engine_at_head):
-    from src.accounts.moves import scan_unhandled_json
+def test_move_all_runs_a_handler_shared_by_columns_once(pg_engine_at_head):
+    refs = [ref for ref in REFS if ref.table == "wallet_notices" and ref.kind == "handler"]
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_notices (id, dedupe_key, kind, recipients, payload, delivered_to) VALUES "
+                "('n1', 'k1', 'wallet.topup', CAST('{\"user_id\": \"old\"}' AS jsonb), '{}', '[\"old\"]')"
+            )
+        )
+        results = move_all(conn, refs, "old", "new")
+        row = conn.execute(sa.text("SELECT recipients, delivered_to FROM wallet_notices")).one()
+    assert len(refs) == 3
+    assert [(result.before, result.moved) for result in results.values()] == [(1, 1)]
+    assert (row.recipients, row.delivered_to) == ({"user_id": "new"}, ["new"])
 
+
+def test_scan_unhandled_json_matches_literally_in_any_case(pg_engine_at_head):
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("CREATE TEMP TABLE scan_probe (payload jsonb)"))
-        conn.execute(sa.text("""INSERT INTO scan_probe VALUES ('{"who": "a_b@example.com"}')"""))
+        conn.execute(
+            sa.text(
+                """INSERT INTO scan_probe VALUES ('{"who": "A_B@Example.com"}'), ('{"who": "axb@example.com"}'), """
+                """('{"who": "100%@example.com"}')"""
+            )
+        )
         cols = [("scan_probe", "payload")]
         assert scan_unhandled_json(conn, ["a_b@example.com"], cols, set()) == {"scan_probe.payload": 1}
+        assert scan_unhandled_json(conn, ["%@EXAMPLE.COM"], cols, set()) == {"scan_probe.payload": 1}
         assert scan_unhandled_json(conn, ["a_b@example.com"], cols, {"scan_probe"}) == {}
         assert scan_unhandled_json(conn, ["a_b@example.com"], cols, {"scan_probe.payload"}) == {}

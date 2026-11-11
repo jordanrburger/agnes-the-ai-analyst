@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 
 from src.accounts.catalog import candidate_user_columns, fk_user_id_columns
-from src.accounts.references import HANDLERS, NOT_A_USER_REFERENCE, REFS
+from src.accounts.references import HANDLERS, REFS
 
 
 def test_every_user_reference_column_is_classified(pg_engine_at_head):
@@ -12,7 +12,8 @@ def test_every_user_reference_column_is_classified(pg_engine_at_head):
         candidates = candidate_user_columns(conn)
     classified = {(ref.table, ref.column) for ref in REFS}
     classified |= {(ref.table, ref.principal_type_column) for ref in REFS if ref.kind == "principal"}
-    missing = sorted(f"{table}.{column}" for table, column in candidates if (table, column) not in fks | classified)
+    known = fks | classified
+    missing = sorted(f"{table}.{column}" for table, column in candidates if (table, column) not in known)
     assert not missing, (
         f"{len(missing)} column(s) may reference an account; classify it in "
         "src/accounts/references.py (move/keep with a reason):\n" + "\n".join(missing)
@@ -45,11 +46,7 @@ def test_every_registry_entry_names_a_real_column(pg_engine_at_head):
             (ref.table, ref.principal_type_column) not in columns or not ref.principal_user_value
         ):
             problems.append(f"{ref.table}.{ref.column}: principal ref needs a real type column and user value")
-        if (
-            ref.kind in ("user_id", "email", "principal")
-            and ref.reason != NOT_A_USER_REFERENCE
-            and columns.get(key) not in ("character varying", "text")
-        ):
+        if ref.kind in ("user_id", "email", "principal") and columns.get(key) not in ("character varying", "text"):
             problems.append(f"{ref.table}.{ref.column}: a plain reference needs a varchar/text column")
         if ref.kind == "handler" and ref.handler not in HANDLERS:
             problems.append(f"{ref.table}.{ref.column}: handler {ref.handler!r} is not in HANDLERS")

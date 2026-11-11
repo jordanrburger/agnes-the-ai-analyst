@@ -236,6 +236,60 @@ def test_merge_swaps_to_most_recent_linked_identity(env):
     assert user["id"] == "analyst1"
 
 
+def test_merge_identity_swap_falls_back_to_link_time(env):
+    from src.repositories import user_external_identities_repo
+
+    identities = user_external_identities_repo()
+    for user_id, subject, email in (("analyst1", "survivor-sub", ORIGINAL), ("dup1", "dup-sub", DUPLICATE)):
+        identities.link(
+            user_id=user_id, provider_type="entra_oidc", tenant_id=TENANT, subject=subject, email_at_link=email
+        )
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE user_external_identities SET "
+                "last_login_at = CASE user_id WHEN 'analyst1' THEN NULL ELSE now() - interval '2 days' END, "
+                "linked_at = CASE user_id WHEN 'analyst1' THEN now() ELSE now() - interval '3 days' END"
+            )
+        )
+
+    report = _merge()
+
+    assert report.identity_swaps == {"user_external_identities": "kept_survivor"}
+    assert _scalar(env, "SELECT user_id FROM user_external_identities WHERE subject = 'survivor-sub'") == "analyst1"
+    assert _scalar(env, "SELECT user_id FROM user_external_identities WHERE subject = 'dup-sub'") == "dup1"
+
+
+def test_merge_rolls_back_when_the_self_check_finds_a_reference_left_behind(env):
+    from src.accounts.errors import AccountChangeRefused
+    from src.repositories import access_token_repo, account_merges_repo
+
+    access_token_repo().create(id="pat1", user_id="dup1", name="laptop", token_hash="h", prefix="p")
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION merge_test_late_token() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                "INSERT INTO personal_access_tokens (id, user_id, name, token_hash, prefix) "
+                "VALUES ('pat2', 'dup1', 'late', 'h2', 'p2'); RETURN NULL; END $$"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER merge_test_late_token AFTER UPDATE ON personal_access_tokens "
+                "FOR EACH STATEMENT EXECUTE FUNCTION merge_test_late_token()"
+            )
+        )
+
+    with pytest.raises(AccountChangeRefused) as refused:
+        _merge()
+
+    assert (refused.value.code, refused.value.status) == ("self_check_failed", 500)
+    assert _account("analyst1") == (ORIGINAL, True)
+    assert _account("dup1") == (DUPLICATE, True)
+    assert account_merges_repo().get("dup1") is None
+    assert _scalar(env, "SELECT string_agg(id || ':' || user_id, ',') FROM personal_access_tokens") == "pat1:dup1"
+
+
 def test_merge_rolls_back_on_mid_merge_failure(env, refuse_membership_updates):
     from app.chat.types import Surface
     from src.repositories import account_merges_repo, chat_session_repo, user_group_members_repo, user_groups_repo
@@ -269,6 +323,36 @@ def test_merge_refuses_privileged_address(env):
     assert refused.value.code == "privileged_address"
     assert _account("analyst1") == (ORIGINAL, True)
     assert _account("dup1") == (DUPLICATE, True)
+
+
+def test_chained_merge_finishes_files_into_the_current_survivor(env):
+    from src.accounts.errors import AccountChangeRefused
+    from src.accounts.merge import merge_accounts
+    from src.repositories import users_repo
+
+    users_repo().create(id="third", email="third@example.com", name="Third")
+    sessions = env.data_dir / "user_sessions"
+    for owner, marker in (("dup1", "duplicate"), ("analyst1", "survivor")):
+        (sessions / owner).mkdir(parents=True)
+        (sessions / owner / "s1.jsonl").write_text(marker)
+    blocker = sessions / "analyst1" / "merged-dup1"
+    blocker.write_text("a file where the aside folder goes")
+    assert _merge(keep_email="survivor").files_status == "partial"
+    blocker.unlink()
+    merge_accounts("third", "analyst1", keep_email="survivor", actor_id="admin1")
+
+    with pytest.raises(AccountChangeRefused) as refused:
+        _merge(keep_email="survivor")
+    replay = merge_accounts("third", "dup1", keep_email="survivor", actor_id="admin1")
+
+    assert (refused.value.code, refused.value.status) == ("account_merged", 409)
+    assert "third" in refused.value.message
+    assert (replay.replay, replay.survivor_id, replay.files_status) == (True, "third", "done")
+    assert replay.files["user_sessions/dup1"] == "merged"
+    assert (sessions / "third" / "s1.jsonl").read_text() == "survivor"
+    assert (sessions / "third" / "merged-dup1" / "s1.jsonl").read_text() == "duplicate"
+    assert not (sessions / "dup1").exists()
+    assert not (sessions / "analyst1").exists()
 
 
 def _switch_on(env) -> None:

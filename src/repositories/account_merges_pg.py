@@ -55,12 +55,14 @@ class AccountMergesPgRepository:
                 {"id": user_id},
             ).scalar()
 
-    def set_files(self, merged_user_id: str, status: str, files_report: dict[str, Any]) -> None:
+    def set_files(self, merged_user_id: str, status: str, files_report: dict[str, Any], *, duration_ms: int) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE account_merges SET files_status = :status, files_report = CAST(:report AS JSONB) "
+                    "UPDATE account_merges SET files_status = :status, files_report = CAST(:report AS JSONB), "
+                    "report = jsonb_set(report, '{duration_ms}', "
+                    "coalesce(report->'duration_ms', '{}'::jsonb) || jsonb_build_object('files', CAST(:ms AS integer))) "
                     "WHERE merged_user_id = :id"
                 ),
-                {"status": status, "report": json.dumps(files_report), "id": merged_user_id},
+                {"status": status, "report": json.dumps(files_report), "ms": duration_ms, "id": merged_user_id},
             )

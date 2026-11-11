@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict, dataclass
+import time
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -10,20 +11,12 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
 from src.accounts.catalog import json_columns
-from src.accounts.email_change import _account, _engine, rewrite_email_keys
+from src.accounts.email_change import account_row, pg_engine, rewrite_email_keys
 from src.accounts.errors import AccountChangeRefused
 from src.accounts.files import merge_user_paths
 from src.accounts.guards import privileged_addresses, require_person
-from src.accounts.moves import ColumnResult, move_all, remaining, scan_unhandled_json
-from src.accounts.references import (
-    IDENTITY_TABLES,
-    NOT_A_USER_REFERENCE,
-    REFS,
-    WORKFLOW_BINDINGS,
-    Ref,
-    email_live_refs,
-    id_refs,
-)
+from src.accounts.moves import ColumnResult, move_all, quote, remaining, scan_unhandled_json
+from src.accounts.references import IDENTITY_TABLES, REFS, WORKFLOW_BINDINGS, Ref, email_live_refs, id_refs
 from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -32,7 +25,6 @@ MERGE_KILL_REASON = "account_merge"
 TOMBSTONE_DOMAIN = "merged.invalid"
 LINK_FIELDS = ("slack_user_id",)
 LINK_TIME_FALLBACK = {"user_external_identities": "linked_at", "group_sync_state": "linked_at"}
-_CHANNEL_PAIRS = "agent_channel_pairs"
 
 
 @dataclass
@@ -50,6 +42,8 @@ class MergeReport:
     unhandled_json: dict[str, int]
     files_status: str
     files: dict[str, str]
+    duration_ms: dict[str, int]
+    replay: bool
     dry_run: bool
 
 
@@ -66,13 +60,21 @@ def workflow_versions_rebound(report: MergeReport) -> int:
     return count
 
 
-def _quote(conn: Connection, name: str) -> str:
-    return conn.dialect.identifier_preparer.quote(name)
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
+
+
+def _merged_elsewhere(survivor_id: str) -> AccountChangeRefused:
+    return AccountChangeRefused(
+        "account_merged",
+        f"this account was already merged into account {survivor_id}; to finish an unfinished files step, "
+        f"repeat the merge into {survivor_id}",
+    )
 
 
 def _refuse_pair(conn: Connection, survivor_id: str, merged_id: str, actor_id: str, *, lock: bool) -> tuple[dict, dict]:
-    survivor = require_person(_account(conn, survivor_id, lock=lock))
-    merged = require_person(_account(conn, merged_id, lock=lock))
+    survivor = require_person(account_row(conn, survivor_id, lock=lock))
+    merged = require_person(account_row(conn, merged_id, lock=lock))
     if not survivor.get("active", True):
         raise AccountChangeRefused("survivor_inactive", "the account to keep is deactivated; activate it first")
     if actor_id == merged_id:
@@ -85,24 +87,6 @@ def _refuse_pair(conn: Connection, survivor_id: str, merged_id: str, actor_id: s
             "change that configuration first",
         )
     return survivor, merged
-
-
-def _kept_channel_pairs(conn: Connection, refs: list[Ref], moved: dict[str, ColumnResult], merged_id: str) -> None:
-    key = next(
-        (f"{r.table}.{r.column}" for r in refs if r.handler == _CHANNEL_PAIRS and f"{r.table}.{r.column}" in moved),
-        None,
-    )
-    if key is None:
-        return
-    kept = (
-        conn.execute(
-            sa.text("SELECT count(*) FROM agent_channels WHERE user_low = :old OR user_high = :old"),
-            {"old": merged_id},
-        ).scalar()
-        or 0
-    )
-    done = moved[key].moved
-    moved[key] = ColumnResult(before=done + kept, moved=done, kept_conflict=kept)
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -128,8 +112,8 @@ def _key_columns(conn: Connection, table: str) -> list[str]:
 def _recency(conn: Connection, table: str, column: str) -> str:
     fallback = LINK_TIME_FALLBACK.get(table)
     if fallback is None:
-        return _quote(conn, column)
-    return f"coalesce({_quote(conn, column)}, {_quote(conn, fallback)})"
+        return quote(conn, column)
+    return f"coalesce({quote(conn, column)}, {quote(conn, fallback)})"
 
 
 def _newer(candidate: Any, current: Any) -> bool:
@@ -160,7 +144,7 @@ def _swap_identities(conn: Connection, survivor_id: str, merged_id: str) -> dict
     ids = {"survivor": survivor_id, "merged": merged_id}
     outcomes: dict[str, str] = {}
     for name, recency in IDENTITY_TABLES.items():
-        table = _quote(conn, name)
+        table = quote(conn, name)
         keys = _key_columns(conn, name)
         used = _recency(conn, name, recency)
         rows = (
@@ -169,7 +153,7 @@ def _swap_identities(conn: Connection, survivor_id: str, merged_id: str) -> dict
             .all()
         )
         for row in rows:
-            match = "".join(f" AND {_quote(conn, key)} = :k{i}" for i, key in enumerate(keys))
+            match = "".join(f" AND {quote(conn, key)} = :k{i}" for i, key in enumerate(keys))
             params = {f"k{i}": row[key] for i, key in enumerate(keys)}
             label = ":".join([name, *(str(row[key]) for key in keys)])
             mine = conn.execute(
@@ -199,7 +183,7 @@ def _move_link_fields(conn: Connection, survivor: dict, merged: dict) -> dict[st
         if survivor.get(field):
             outcomes[field] = "kept_on_merged"
             continue
-        column = _quote(conn, field)
+        column = quote(conn, field)
         conn.execute(sa.text(f"UPDATE users SET {column} = NULL WHERE id = :id"), {"id": merged["id"]})
         conn.execute(
             sa.text(f"UPDATE users SET {column} = :value WHERE id = :id"), {"value": value, "id": survivor["id"]}
@@ -211,7 +195,7 @@ def _move_link_fields(conn: Connection, survivor: dict, merged: dict) -> dict[st
 def _self_check(conn: Connection, checks: list[tuple[str, list[Ref], str, dict[str, ColumnResult]]]) -> None:
     for target, refs, value, results in checks:
         for column, count in remaining(conn, refs, value).items():
-            expected = results[column].kept_conflict if column in results else 0
+            expected = results[column].kept if column in results else 0
             if count != expected:
                 raise AccountChangeRefused(
                     "self_check_failed",
@@ -221,15 +205,11 @@ def _self_check(conn: Connection, checks: list[tuple[str, list[Ref], str, dict[s
 
 
 def _with_rows(results: dict[str, ColumnResult], prefix: str = "") -> dict[str, ColumnResult]:
-    return {f"{prefix}{column}": result for column, result in results.items() if result.before or result.kept_conflict}
+    return {f"{prefix}{column}": result for column, result in results.items() if result.before or result.kept}
 
 
 def _kept_by_policy() -> dict[str, str]:
-    return {
-        f"{ref.table}.{ref.column}": ref.reason
-        for ref in REFS
-        if ref.policy == "keep" and ref.reason != NOT_A_USER_REFERENCE
-    }
+    return {f"{ref.table}.{ref.column}": ref.reason for ref in REFS if ref.policy == "keep" and ref.is_user_reference}
 
 
 def _unhandled_json(survivor: dict, merged: dict, final_email: str) -> dict[str, int]:
@@ -238,7 +218,7 @@ def _unhandled_json(survivor: dict, merged: dict, final_email: str) -> dict[str,
         if normalize_email(account["email"]) != normalize_email(final_email):
             needles.append(account["email"])
     exclude = {f"{ref.table}.{ref.column}" for ref in REFS if ref.kind == "handler"} | {"account_merges"}
-    with _engine().connect() as conn:
+    with pg_engine().connect() as conn:
         return scan_unhandled_json(conn, needles, json_columns(conn), exclude)
 
 
@@ -251,6 +231,7 @@ def _merge_rows(
     actor_id: str,
     unhandled: dict[str, int],
     dry_run: bool,
+    started: float,
 ) -> MergeReport:
     survivor_id, merged_id = survivor["id"], merged["id"]
     survivor_email, merged_email = survivor["email"], merged["email"]
@@ -266,21 +247,21 @@ def _merge_rows(
     )
     freed = rewrite_email_keys(conn, merged_email, tombstone)
     renamed = rewrite_email_keys(conn, survivor_email, final) if final != survivor_email else {}
-    refs = id_refs(conn)
-    moved = move_all(conn, refs, merged_id, survivor_id)
-    _kept_channel_pairs(conn, refs, moved, merged_id)
-    moved["users.deactivated_by"] = _move_deactivated_by(conn, merged_id, survivor_id)
-    email_refs = email_live_refs()
-    joined = move_all(conn, email_refs, tombstone, final)
-    moved.update(joined)
-    swaps = _swap_identities(conn, survivor_id, merged_id)
-    fields = _move_link_fields(conn, survivor, merged)
     conn.execute(
         sa.text("UPDATE users SET email = :email, updated_at = :now WHERE id = :id"),
         {"email": final, "now": now, "id": survivor_id},
     )
+    refs = id_refs(conn)
+    by_id = {
+        **move_all(conn, refs, merged_id, survivor_id),
+        "users.deactivated_by": _move_deactivated_by(conn, merged_id, survivor_id),
+    }
+    email_refs = email_live_refs()
+    joined = move_all(conn, email_refs, tombstone, final)
+    swaps = _swap_identities(conn, survivor_id, merged_id)
+    fields = _move_link_fields(conn, survivor, merged)
     checks = [
-        ("merged account id", refs, merged_id, moved),
+        ("merged account id", refs, merged_id, by_id),
         ("tombstone address", email_refs, tombstone, joined),
     ]
     if final != merged_email:
@@ -296,7 +277,8 @@ def _merge_rows(
         final_email=final,
         kept_email=keep_email,
         moved={
-            **_with_rows(moved),
+            **_with_rows(by_id),
+            **_with_rows(joined),
             **_with_rows(freed, "email:freed:"),
             **_with_rows(renamed, "email:renamed:"),
         },
@@ -306,6 +288,8 @@ def _merge_rows(
         unhandled_json=unhandled,
         files_status="pending",
         files={},
+        duration_ms={"database": _elapsed_ms(started)},
+        replay=False,
         dry_run=dry_run,
     )
     from src.repositories import account_merges_repo
@@ -319,15 +303,6 @@ def _merge_rows(
         report=asdict(report),
     )
     return report
-
-
-def _stored_report(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
-    data = dict(record["report"])
-    data["moved"] = {column: ColumnResult(**result) for column, result in data["moved"].items()}
-    data["files_status"] = record["files_status"]
-    data["files"] = dict(record.get("files_report") or {})
-    data["dry_run"] = dry_run
-    return MergeReport(**data)
 
 
 def _drop_membership_snapshots(user_ids: list[str]) -> None:
@@ -346,14 +321,44 @@ def _drop_membership_snapshots(user_ids: list[str]) -> None:
 def _move_files(report: MergeReport) -> MergeReport:
     from src.repositories import account_merges_repo
 
+    started = time.monotonic()
     files = merge_user_paths(
         report.merged_id, report.survivor_id, report.merged_email, report.final_email, report.survivor_email
     )
+    elapsed = _elapsed_ms(started)
     status = "partial" if any(outcome.startswith("error:") for outcome in files.values()) else "done"
-    account_merges_repo().set_files(report.merged_id, status, files)
-    report.files = files
-    report.files_status = status
-    return report
+    account_merges_repo().set_files(report.merged_id, status, files, duration_ms=elapsed)
+    return replace(report, files_status=status, files=files, duration_ms={**report.duration_ms, "files": elapsed})
+
+
+def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
+    stored = record["report"]
+    survivor_id = record["survivor_user_id"]
+    with pg_engine().connect() as conn:
+        survivor = account_row(conn, survivor_id, lock=False)
+    if survivor is None:
+        raise AccountChangeRefused("user_not_found", "no account has this id", 404)
+    report = MergeReport(
+        survivor_id=survivor_id,
+        merged_id=record["merged_user_id"],
+        survivor_email=stored["survivor_email"],
+        merged_email=stored["merged_email"],
+        final_email=survivor["email"],
+        kept_email=record["kept_email"],
+        moved={column: ColumnResult(**result) for column, result in stored["moved"].items()},
+        kept_by_policy=stored["kept_by_policy"],
+        identity_swaps=stored["identity_swaps"],
+        user_fields=stored["user_fields"],
+        unhandled_json=stored["unhandled_json"],
+        files_status=record["files_status"],
+        files={},
+        duration_ms={},
+        replay=True,
+        dry_run=dry_run,
+    )
+    if dry_run or record["files_status"] == "done":
+        return report
+    return _move_files(report)
 
 
 def check_merge(
@@ -363,10 +368,12 @@ def check_merge(
 
     if survivor_id == merged_id:
         raise AccountChangeRefused("same_account", "an account cannot be merged into itself")
-    with _engine().connect() as conn:
+    with pg_engine().connect() as conn:
         record = account_merges_repo().get(merged_id)
-        if record is not None and record["survivor_user_id"] == survivor_id:
-            survivor, merged = _account(conn, survivor_id, lock=False), _account(conn, merged_id, lock=False)
+        if record is not None and record["survivor_user_id"] != survivor_id:
+            raise _merged_elsewhere(record["survivor_user_id"])
+        if record is not None:
+            survivor, merged = account_row(conn, survivor_id, lock=False), account_row(conn, merged_id, lock=False)
             if survivor is None or merged is None:
                 raise AccountChangeRefused("user_not_found", "no account has this id", 404)
             return survivor, merged, True
@@ -384,13 +391,15 @@ def merge_accounts(
 ) -> MergeReport:
     if survivor_id == merged_id:
         raise AccountChangeRefused("same_account", "an account cannot be merged into itself")
-    engine = _engine()
     from src.repositories import account_merges_repo
 
     record = account_merges_repo().get(merged_id)
-    if record is not None and record["survivor_user_id"] == survivor_id:
-        report = _stored_report(record, dry_run=dry_run)
-        return report if dry_run or report.files_status == "done" else _move_files(report)
+    if record is not None and record["survivor_user_id"] != survivor_id:
+        raise _merged_elsewhere(record["survivor_user_id"])
+    if record is not None:
+        return _replay(record, dry_run=dry_run)
+    started = time.monotonic()
+    engine = pg_engine()
     with engine.connect() as conn:
         survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=False)
     final = survivor["email"] if keep_email == "survivor" else merged["email"]
@@ -400,13 +409,19 @@ def merge_accounts(
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:id))"), {"id": user_id})
         survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=True)
         report = _merge_rows(
-            conn, survivor, merged, keep_email=keep_email, actor_id=actor_id, unhandled=unhandled, dry_run=dry_run
+            conn,
+            survivor,
+            merged,
+            keep_email=keep_email,
+            actor_id=actor_id,
+            unhandled=unhandled,
+            dry_run=dry_run,
+            started=started,
         )
         if dry_run:
             transaction.rollback()
     if dry_run:
-        report.files_status = "not_run"
-        return report
+        return replace(report, files_status="not_run")
     linked_changed = report.identity_swaps.get("user_external_identities") in ("moved", "swapped")
     _drop_membership_snapshots([merged_id, survivor_id] if linked_changed else [merged_id])
     return _move_files(report)
