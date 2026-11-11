@@ -10,6 +10,7 @@ from app.api.directory import require_directory
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
 from src.repositories import directory_repo, users_repo
+from src.repositories.directory_pg import ADMIN_SOURCE
 from src.user_identity import normalize_email
 
 router = APIRouter(prefix="/api/admin/directory", tags=["admin-directory"])
@@ -103,6 +104,8 @@ def _sources_with_current_counts() -> list[dict]:
     by_source: dict[str, list[str]] = {}
     for email, attrs in attributes.items():
         by_source.setdefault(attrs["source"], []).append(email)
+        if attrs["source"] != ADMIN_SOURCE and ADMIN_SOURCE in (attrs.get("filled_from") or {}).values():
+            by_source.setdefault(ADMIN_SOURCE, []).append(email)
     current = []
     for row in sources:
         emails = by_source.get(row["source"], [])

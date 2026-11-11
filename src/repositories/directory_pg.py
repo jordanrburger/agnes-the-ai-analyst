@@ -203,7 +203,9 @@ class DirectoryPgRepository:
                     conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY source")).mappings().all()
                 )
                 attributes = (
-                    conn.execute(sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes")).mappings().all()
+                    conn.execute(sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes"))
+                    .mappings()
+                    .all()
                 )
         return [dict(r) for r in sources], {r["email"]: _row(r) for r in attributes}
 
