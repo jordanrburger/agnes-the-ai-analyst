@@ -1,4 +1,5 @@
-import { createFileRoute, defaultStringifySearch, redirect } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
+import { stringifySearch } from '../../searchParams'
 import { IndexPage, ViewTabs } from '../../patterns'
 import {
   PEOPLE_LIST_PATH,
@@ -28,7 +29,7 @@ export const Route = createFileRoute('/people/')({
     throw redirect({
       href:
         PEOPLE_LIST_PATH +
-        defaultStringifySearch(
+        stringifySearch(
           Object.fromEntries(
             LIST_KEYS.filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]]),
           ),
@@ -42,7 +43,7 @@ export const Route = createFileRoute('/people/')({
 function showHref(search: ReportingLinesSearch, show: 'people' | 'agents'): string {
   return (
     REPORTING_LINES_PATH +
-    defaultStringifySearch({ ...search, show: show === 'agents' ? 'agents' : undefined })
+    stringifySearch({ ...search, show: show === 'agents' ? 'agents' : undefined })
   )
 }
 

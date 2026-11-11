@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { createFileRoute, defaultStringifySearch } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
+import { stringifySearch } from '../../searchParams'
 import { useMemo } from 'react'
 import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { useUrlSearchTerm } from '../../patterns/listState'
@@ -72,7 +73,7 @@ function PeopleRoute() {
   const nobody =
     directoryEmpty && rows?.length === 0 && !search.q && !search.unit && search.agents !== true
   const facets = peopleFacets(units.data?.units ?? [], search)
-  const back = PEOPLE_LIST_PATH + defaultStringifySearch(search)
+  const back = PEOPLE_LIST_PATH + stringifySearch(search)
   const open = (row: PeopleSearchRow) => void navigate({ href: rowHref(row, back) })
   const setSelection = (next: FacetSelection) =>
     void navigate({

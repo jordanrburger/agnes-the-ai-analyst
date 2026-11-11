@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { defaultStringifySearch } from '@tanstack/react-router'
+import { stringifySearch } from '../../searchParams'
 import { AppLink, Note, type Facet, type FacetSelection, type StateMessage } from '../../patterns'
 import {
   flattenUnits,
@@ -36,10 +36,7 @@ export const PEOPLE_VIEWS: readonly { id: PeopleView; label: string }[] = [
 ]
 
 export function peopleViewHref(search: PeopleSearch, view: PeopleView): string {
-  return (
-    PEOPLE_PATH +
-    defaultStringifySearch({ ...search, view: view === 'everyone' ? undefined : view })
-  )
+  return PEOPLE_PATH + stringifySearch({ ...search, view: view === 'everyone' ? undefined : view })
 }
 
 export function viewCount(
