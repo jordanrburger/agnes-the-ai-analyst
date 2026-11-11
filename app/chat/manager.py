@@ -7752,6 +7752,7 @@ class ChatManager:
                 self._ensure_background_deadline(live, background)
         if fixed:
             policy.pop("copilot_routing", None)
+            policy.pop("copilot_wire", None)
             policy.update(FAST_CONVERSATION_MODEL_POLICY.as_dict())
             policy["copilot_fast_conversation"] = True
             from app.chat.copilot_background_runs import enabled
@@ -9532,15 +9533,19 @@ class ChatManager:
             live.native_exec_fingerprint = current
 
     async def _leave_fast_conversation_for_fixed_model(self, live: LiveSession) -> None:
-        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, claude_tiers
         from app.chat.copilot_providers import default_model
 
         if live.expected_runner_protocol != FAST_CONVERSATION_PROTOCOL_VERSION or not live.agent_id:
             return
         agent = await asyncio.to_thread(agents_repo().get_by_id, live.agent_id, include_managed=True)
-        if not (agent and agent.get("model")) and await asyncio.to_thread(default_model, live.surface) is None:
+        if (
+            not (agent and agent.get("model"))
+            and await asyncio.to_thread(default_model, live.surface) is None
+            and await asyncio.to_thread(claude_tiers, self._config)
+        ):
             return
-        logger.info("%s now runs on one fixed model; replacing its fast executor before this turn", live.chat_id)
+        logger.info("%s no longer runs on Claude's tiers; replacing its fast executor before this turn", live.chat_id)
         async with live.native_profile_lock:
             await self._respawn_native_runner_for_profile_change(live)
 

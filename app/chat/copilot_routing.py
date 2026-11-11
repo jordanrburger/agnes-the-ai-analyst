@@ -14,9 +14,11 @@ import httpx
 from fastapi import HTTPException
 
 from app.chat.copilot_policy import (
+    ANTHROPIC_WIRE,
     FAST_CONVERSATION_MODEL_POLICY,
     FAST_CONVERSATION_PROTOCOL_VERSION,
     FAST_CONVERSATION_SCOPE,
+    OPENAI_RESPONSES_WIRE,
     ROUTING_REASONS,
     CopilotModelPolicy,
     current_routing_policy,
@@ -250,6 +252,7 @@ def prepare_attempt(
     *,
     expected: RoutedAttempt | None = None,
     timing: Callable[[str], None] | None = None,
+    wire: str = ANTHROPIC_WIRE,
 ) -> RoutedAttempt:
     from app.chat import copilot_background_runs, durable_turns
     from app.chat.session_status import read_executing_turn
@@ -288,6 +291,8 @@ def prepare_attempt(
         and (policy is None or tier not in policy.tiers or reason not in ROUTING_REASONS)
     ):
         raise HTTPException(status_code=400, detail={"code": "copilot_routing_hint_invalid"})
+    if (policy.wire if policy is not None and not fast and background is None else ANTHROPIC_WIRE) != wire:
+        raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
     owner = chat_turns_repo().get_owner(session_id)
 
     def ready(current: Any, current_owner: Any) -> bool:
@@ -444,8 +449,11 @@ def prepare_attempt(
         if fast:
             select_fast_body(raw_body)
         thinking = body.get("thinking") if isinstance(body, dict) else None
-        if not isinstance(thinking, dict) or thinking.get("type") != "adaptive":
+        if wire == ANTHROPIC_WIRE and (not isinstance(thinking, dict) or thinking.get("type") != "adaptive"):
             raise HTTPException(status_code=400, detail={"code": "copilot_routing_body_invalid"})
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail={"code": "copilot_routing_body_invalid"})
+        system_key, history_key = ("instructions", "input") if wire == OPENAI_RESPONSES_WIRE else ("system", "messages")
         call_id = str(uuid4())
         mark("selection_audit_begin")
         committed = log_safe(
@@ -466,11 +474,11 @@ def prepare_attempt(
                 "reasoning_effort": selected.reasoning_effort,
                 "policy_source": "fixed" if fast or background is not None else "auto",
                 "request_body_bytes": len(raw_body),
-                "request_system_json_bytes": len(json.dumps(body.get("system"), separators=(",", ":")).encode()),
+                "request_system_json_bytes": len(json.dumps(body.get(system_key), separators=(",", ":")).encode()),
                 "request_tools_json_bytes": len(json.dumps(body.get("tools"), separators=(",", ":")).encode()),
-                "request_history_json_bytes": len(json.dumps(body.get("messages"), separators=(",", ":")).encode()),
+                "request_history_json_bytes": len(json.dumps(body.get(history_key), separators=(",", ":")).encode()),
                 "request_tool_count": len(body["tools"]) if isinstance(body.get("tools"), list) else 0,
-                "request_history_messages": len(body["messages"]) if isinstance(body.get("messages"), list) else 0,
+                "request_history_messages": len(body[history_key]) if isinstance(body.get(history_key), list) else 0,
             },
         )
         if not committed:

@@ -4437,6 +4437,91 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
         _reset_ephemeral_key_for_tests()
 
 
+def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing_app, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from app.chat.manager import copilot_runner_policy
+    from app.chat.turn_context import read_turn
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+    from connectors.llm.providers import provider_key_secret
+    from src.repositories import system_secrets_repo
+    from src.routed_usage import routed_turn_usage
+
+    app, session, settings, _engine = routing_app
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    settings["features"].update(copilot_model_providers=True, llm_model_routing_enabled=True)
+    settings["ai"] = {
+        "providers": {
+            "local": {
+                "provider": "openai_compat",
+                "base_url": "http://llm.internal:8000/v1",
+                "models": ["small", "big"],
+                "reasoning_effort": "low",
+            }
+        }
+    }
+    settings["chat"]["copilot"] = {
+        "routing": {
+            "light": {"model": "small"},
+            "standard": {"model": "small"},
+            "heavy": {"model": "big", "reasoning_effort": "high"},
+        }
+    }
+    system_secrets_repo().upsert(provider_key_secret("local"), "provider-key-1")
+    seen = []
+
+    async def provider(request):
+        sent = json.loads(request.content)
+        seen.append((sent["model"], sent.get("reasoning_effort")))
+        usage = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+        return httpx.Response(200, json={"model": sent["model"], "usage": usage, "choices": []})
+
+    async def run():
+        await _ready(session)
+        policy = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="web", session_id=session.id)
+        assert {key: policy.get(key) for key in ("model", "reasoning_effort", "copilot_wire", "copilot_routing")} == {
+            "model": "small",
+            "reasoning_effort": "low",
+            "copilot_wire": "openai_completions",
+            "copilot_routing": {"max_changes": 8},
+        }
+        path = "/api/broker/openai/chat/completions"
+        body = {"model": "small", "reasoning_effort": "low", "messages": [{"role": "user", "content": "ping"}]}
+        token = {"authorization": "Bearer " + ticket_repo().mint(session.id, "main")}
+
+        def tier(name):
+            return {**token, "X-Agnes-Copilot-Tier": name, "X-Agnes-Copilot-Reason": "reasoning"}
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                for name in ("light", "heavy"):
+                    served = await client.post(path, json=body, headers=tier(name))
+                    assert served.status_code == 200, served.text
+                assert seen == [("small", "low"), ("big", "high")]
+                refusals = (
+                    (path, body, token, "model_not_allowed"),
+                    (path, {**body, "model": "big"}, tier("heavy"), "model_not_allowed"),
+                    ("/api/broker/openai/responses", body, tier("heavy"), "copilot_routing_unavailable"),
+                    ("/api/broker/anthropic/v1/messages", _body(), tier("heavy"), "model_not_allowed"),
+                )
+                for refused_path, refused_body, headers, code in refusals:
+                    refused = await client.post(refused_path, json=refused_body, headers=headers)
+                    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, code), refused.text
+                assert len(seen) == 2
+        usage_accumulator.flush()
+        turn = read_turn(session.id)
+        routed = routed_turn_usage(session.id, turn.turn_id)
+        assert (sorted(routed["models"]), routed["cost_complete"]) == (["big", "small"], True)
+
+    try:
+        asyncio.run(run())
+    finally:
+        _reset_ephemeral_key_for_tests()
+
+
 def test_account_session_deletion_preserves_the_case_variant_accounts_background_binding(fixed_app):
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface

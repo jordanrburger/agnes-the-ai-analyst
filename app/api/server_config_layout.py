@@ -4658,7 +4658,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the light Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.light.reasoning_effort": {
         "label": "Copilot light reasoning effort",
@@ -4666,7 +4669,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "chat.copilot.routing.standard.model": {
@@ -4675,7 +4679,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the standard Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.standard.reasoning_effort": {
         "label": "Copilot standard reasoning effort",
@@ -4683,7 +4690,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "chat.copilot.routing.heavy.model": {
@@ -4692,7 +4700,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the heavy Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.heavy.reasoning_effort": {
         "label": "Copilot heavy reasoning effort",
@@ -4700,7 +4711,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "access_policies.native_preview_enabled": {
@@ -5951,7 +5963,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets an agent on the Copilot engine run on a model from an OpenAI, OpenAI-compatible or Google "
         "Cloud (Vertex) named provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
-        "provider's key and, for a compatible service, an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "provider's key and, for a compatible service, an allowed address. The three Copilot tiers take such models too. Fast replies and background runs stay on Claude. Off by "
         "default.",
     },
     "features.chat_durable_turns": {

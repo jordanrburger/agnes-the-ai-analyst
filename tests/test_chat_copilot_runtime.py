@@ -1216,9 +1216,10 @@ async def test_copilot_provider_wire_serves_only_the_turns_model_on_its_own_path
         "base_url": "http://127.0.0.1:8765/openai",
         "api_key": "sk-dummy-broker",
     }
-    for unsupported in ({"copilot_routing": {"max_changes": 8}}, {"copilot_wire": "responses"}, {"model": "a b"}):
+    for unsupported in ({"copilot_fast_conversation": True}, {"copilot_wire": "responses"}, {"model": "a b"}):
         with pytest.raises(ValueError):
             _policy({**frame, **unsupported})
+    assert _policy({**frame, "copilot_routing": {"max_changes": 8}}) == ("qwen-3", None)
 
     async def status(url, model="qwen-3"):
         bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)

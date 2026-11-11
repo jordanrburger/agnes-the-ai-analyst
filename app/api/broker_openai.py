@@ -257,6 +257,26 @@ def vertex_body(raw: bytes, model: str) -> bytes:
     return json.dumps(body).encode()
 
 
+def tier_body(raw: bytes, policy: Any, wire: str) -> bytes:
+    body = json.loads(raw)
+    body["model"] = policy.model
+    effort = policy.reasoning_effort
+    if wire == OPENAI_RESPONSES_WIRE:
+        reasoning = body.get("reasoning")
+        reasoning = {**reasoning} if isinstance(reasoning, dict) else {}
+        reasoning.pop("effort", None)
+        if effort is not None:
+            reasoning["effort"] = effort
+        body.pop("reasoning", None)
+        if reasoning:
+            body["reasoning"] = reasoning
+    else:
+        body.pop("reasoning_effort", None)
+        if effort is not None:
+            body["reasoning_effort"] = effort
+    return json.dumps(body).encode()
+
+
 @dataclass(frozen=True)
 class _Wire:
     path: str
@@ -276,7 +296,14 @@ _WIRES = {
 async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     from app.api import broker
     from app.chat import copilot_providers
-    from app.chat.copilot_policy import copilot_enabled
+    from app.chat.copilot_policy import copilot_enabled, current_routing_policy
+    from app.chat.copilot_routing import (
+        REASON_HEADER,
+        TIER_HEADER,
+        RoutedRequestBody,
+        prepare_attempt_async,
+        release_attempt,
+    )
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
 
     broker._require_scope(row, "main")
@@ -299,6 +326,18 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         if isinstance(pinned, str) and pinned.strip()
         else await asyncio.to_thread(copilot_providers.default_model, session.surface)
     )
+    tier, reason = request.headers.get(TIER_HEADER), request.headers.get(REASON_HEADER)
+    selected = None
+    if tier is not None or reason is not None:
+        try:
+            routing = await asyncio.to_thread(current_routing_policy)
+        except (TypeError, ValueError):
+            routing = None
+        if routing is None or allowed is not None or routing.wire != wire:
+            raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
+        if tier not in routing.tiers:
+            raise HTTPException(status_code=400, detail={"code": "copilot_routing_hint_invalid"})
+        allowed, selected = routing.tiers["light"].model, routing.tiers[tier]
     retired = agent_row is not None and agent_row.get("deleted_at") is not None
     model_error = "model_not_allowed" if retired or model != allowed else None
     if agent_row is None and model_error:
@@ -310,6 +349,8 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         if agent_row is not None
         else {}
     )
+    if selected is not None:
+        model = selected.model
     try:
         target = await asyncio.to_thread(copilot_providers.resolve, model)
     except copilot_providers.ChatProviderUnavailable as exc:
@@ -320,6 +361,15 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         ) from exc
     if target.wire != wire:
         raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
+    planned = None
+    chat_config = getattr(request.app.state, "chat_config", None)
+    if selected is not None:
+        row, agent_row, caller_user_id = await broker._routing_authority(request, raw_body, chat_config)
+        planned = await prepare_attempt_async(row, raw_body, tier or "", reason or "", agent_row, wire=wire)
+        await release_attempt(planned)
+        if planned.policy != selected:
+            raise HTTPException(status_code=403, detail={"code": "copilot_routing_authority_changed"})
+        body = tier_body(body, selected, wire)
     if target.kind == "vertex":
         body = vertex_body(body, target.model)
 
@@ -330,13 +380,22 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
             summary.model = model
 
     turn = broker._turn_for_row(row, started_at=datetime.now(UTC))
-    context = broker._completion_context(row, agent_row=agent_row, caller_user_id=caller_user_id, turn=turn)
+    if planned is not None and (turn is None or turn.turn_id != planned.turn_id):
+        raise HTTPException(status_code=403, detail={"code": "copilot_routing_turn_inactive"})
+    context = broker._completion_context(
+        row,
+        agent_row=agent_row,
+        caller_user_id=caller_user_id,
+        turn=turn,
+        job_id=planned.authority.get("job_id") if planned is not None else None,
+    )
     record_started = time.monotonic()
     forward_started = time.perf_counter()
 
     def record(usage: dict[str, Any] | None, summary: _otel.CompletionSummary, **outcome: Any) -> None:
         listed(usage, summary)
         broker._record_completion(
+            call_id=planned.call_id if planned is not None else None,
             context=context,
             span=None,
             upstream=target.name,
@@ -370,20 +429,47 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         except Exception:
             logger.exception("llm usage recording failed for session %s", session_id)
 
+    routed_body = None
+    if planned is not None:
+        expected = planned
+
+        async def authorize() -> Any:
+            current_row, current_agent, _ = await broker._routing_authority(request, raw_body, chat_config)
+            return await prepare_attempt_async(
+                current_row, raw_body, tier or "", reason or "", current_agent, expected=expected, wire=wire
+            )
+
+        routed_body = RoutedRequestBody(body, authorize)
     client = broker._upstream_client()
     upstream_request = client.build_request(
         "POST",
         target.base_url + served.path,
-        content=body,
+        content=routed_body if routed_body is not None else body,
         headers={
             "Content-Type": "application/json",
             "Accept": request.headers.get("accept") or "application/json",
             "Accept-Encoding": "identity",
             "Authorization": f"Bearer {target.api_key}",
+            **({"Content-Length": str(len(body))} if routed_body is not None else {}),
         },
     )
     try:
-        resp = await client.send(upstream_request, stream=True)
+        if routed_body is None:
+            resp = await client.send(upstream_request, stream=True)
+        else:
+            upstream_request.extensions["trace"] = routed_body.trace
+            upstream_request.extensions["timeout"]["write"] = 5.0
+            try:
+                async with asyncio.timeout(None) as deadline:
+                    routed_body.deadline = deadline
+                    try:
+                        resp = await client.send(upstream_request, stream=True)
+                    finally:
+                        await routed_body.aclose()
+            except TimeoutError as exc:
+                raise httpx.WriteTimeout(
+                    "Routed provider body dispatch deadline reached", request=upstream_request
+                ) from exc
     except httpx.TransportError as exc:
         logger.warning("broker: chat model provider %s is unreachable (%s)", target.name, type(exc).__name__)
         record(None, _otel.CompletionSummary(), status_code=None, error=exc)
