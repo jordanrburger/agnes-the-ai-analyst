@@ -7,7 +7,6 @@ import {
   CodeBlock,
   DialogShell,
   FactList,
-  IconButton,
   IndexBody,
   Note,
   StateView,
@@ -181,20 +180,6 @@ function RunsDialog({
       header: 'Summary',
       cell: (run) => <span className="tw:text-sm tw:wrap-anywhere">{outcomeLine(run) || '—'}</span>,
     },
-    {
-      id: 'actions',
-      header: '',
-      cell: (run) => (
-        <IconButton
-          variant="secondary"
-          size="small"
-          label="Show what this run printed"
-          onClick={() => setOpenRun(run.id)}
-        >
-          Details
-        </IconButton>
-      ),
-    },
   ]
   return (
     <DialogShell
@@ -222,6 +207,10 @@ function RunsDialog({
             failed: humanError(runs.error),
           }}
           view="table"
+          rowActions={{
+            label: () => 'Actions for this run',
+            menu: (run) => [{ label: 'Show what it printed', onSelect: () => setOpenRun(run.id) }],
+          }}
         />
       </div>
       {openRun && (
@@ -286,32 +275,6 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
       ),
     },
     { id: 'last', header: 'Last run', cell: (job) => <LastRun run={job.last_run} now={now} /> },
-    {
-      id: 'actions',
-      header: '',
-      cell: (job) => (
-        <div className="tw:flex tw:flex-wrap tw:gap-2">
-          {enabled && (
-            <Button
-              variant="secondary"
-              size="small"
-              disabled={start.isPending || job.last_run?.status === 'running'}
-              onClick={() => start.mutate(job)}
-            >
-              Run now
-            </Button>
-          )}
-          <IconButton
-            variant="secondary"
-            size="small"
-            label={`Show the runs of ${job.name}`}
-            onClick={() => setRunsOf(job)}
-          >
-            Runs
-          </IconButton>
-        </div>
-      ),
-    },
   ]
   return (
     <div id="dda-jobs-panel" className="tw:flex tw:flex-col tw:gap-4">
@@ -339,6 +302,21 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           failed: humanError(list.error),
         }}
         view="table"
+        rowActions={{
+          label: (job) => `Actions for ${job.name}`,
+          quick: (job) =>
+            enabled && job.last_run?.status !== 'running' ? (
+              <Button
+                variant="secondary"
+                size="small"
+                disabled={start.isPending}
+                onClick={() => start.mutate(job)}
+              >
+                {start.isPending && start.variables?.name === job.name ? 'Starting…' : 'Run now'}
+              </Button>
+            ) : null,
+          menu: (job) => [{ label: 'Show runs', onSelect: () => setRunsOf(job) }],
+        }}
       />
       {runsOf && <RunsDialog api={api} app={app} job={runsOf} onClose={() => setRunsOf(null)} />}
     </div>
