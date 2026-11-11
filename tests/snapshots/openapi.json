@@ -2151,6 +2151,11 @@
             },
             "title": "User Fields",
             "type": "object"
+          },
+          "workflows_paused": {
+            "description": "Workflows of a merged account that was already deactivated before the merge, paused as they move (reason `ownership_transfer`, as a hand-over pauses them) so their schedules, triggers and activations do not run until the new owner resumes them.",
+            "title": "Workflows Paused",
+            "type": "integer"
           }
         },
         "required": [
@@ -2168,6 +2173,7 @@
           "oauth_tokens_revoked",
           "deactivated_credentials_revoked",
           "agents_paused",
+          "workflows_paused",
           "files_status",
           "files",
           "duration_ms",

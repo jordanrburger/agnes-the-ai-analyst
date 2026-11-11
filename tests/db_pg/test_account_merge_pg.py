@@ -721,7 +721,7 @@ def test_merging_an_already_deactivated_duplicate_does_not_bring_back_its_creden
     assert asyncio.run(AgnesMCPOAuthProvider().load_refresh_token(connector, "refresh-1")) is None
 
 
-def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pauses_its_agents(env):
+def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pauses_what_it_ran(env):
     from src.repositories import agent_pauses_repo, agents_repo, user_phone_numbers_repo, user_phone_pins_repo
 
     _switch_on(env)
@@ -734,6 +734,9 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
             "VALUES ('ch1', 'dup1', '+15550101', 'h', now() + interval '10 minutes')",
             "INSERT INTO agent_schedules (id, agent_id, name, schedule, prompt) "
             "VALUES ('sch1', 'agent-dup', 'daily', '0 9 * * *', 'p')",
+            "INSERT INTO artifacts (id, share_id, owner_user_id, title, head_version) "
+            "VALUES ('wf1', 'wf1', 'dup1', 'w', 1)",
+            "INSERT INTO workflows (artifact_id, owner_user_id) VALUES ('wf1', 'dup1')",
         ):
             conn.execute(sa.text(sql))
     assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
@@ -746,7 +749,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
         "user_phone_pins": 1,
         "phone_enrolment_challenges": 1,
     }
-    assert merged.json()["agents_paused"] == 1
+    assert (merged.json()["agents_paused"], merged.json()["workflows_paused"]) == (1, 1)
     assert user_phone_numbers_repo().lookup_active_user("+15550100") is None
     assert user_phone_numbers_repo().list_for_user("analyst1") == []
     assert user_phone_numbers_repo().get_challenge("ch1", "analyst1") is None
@@ -756,6 +759,9 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
     assert agents_repo().get_by_id("agent-dup")["owner_user_id"] == "analyst1"
     assert agent_pauses_repo().is_paused("agent-dup")
     assert _scalar(env, "SELECT agent_id FROM agent_schedules WHERE id = 'sch1'") == "agent-dup"
+    assert _scalar(env, "SELECT owner_user_id || ':' || paused_reason FROM workflows WHERE artifact_id = 'wf1'") == (
+        "analyst1:ownership_transfer"
+    )
 
 
 def test_streamable_mcp_caller_after_a_merge_is_the_survivor(env, monkeypatch):

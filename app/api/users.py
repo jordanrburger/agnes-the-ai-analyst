@@ -1150,6 +1150,11 @@ class AccountMergeResponse(BaseModel):
         description="Agents of a merged account that was already deactivated before the merge, paused as they move "
         "so their schedules and triggers do not start again by themselves (its default agent is not paused)."
     )
+    workflows_paused: int = Field(
+        description="Workflows of a merged account that was already deactivated before the merge, paused as they "
+        "move (reason `ownership_transfer`, as a hand-over pauses them) so their schedules, triggers and activations "
+        "do not run until the new owner resumes them."
+    )
     files_status: str
     files: dict[str, str] = Field(description="What this call's files step did per path; empty when it ran none.")
     duration_ms: dict[str, int] = Field(description="How long each phase this call ran took: `database`, `files`.")
@@ -1240,6 +1245,7 @@ async def merge_user_accounts(
             "oauth_tokens_revoked": report.oauth_tokens_revoked,
             "deactivated_credentials_revoked": sum(report.deactivated_credentials_revoked.values()),
             "agents_paused": report.agents_paused,
+            "workflows_paused": report.workflows_paused,
             "files_status": report.files_status,
         },
     )

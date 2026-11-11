@@ -42,6 +42,7 @@ INACTIVE_CREDENTIALS = {
 }
 PHONE_CHANNEL = ("user_phone_numbers", "user_phone_pins", "phone_enrolment_challenges")
 PHONE_CHANNEL_KEPT = "phone channel of an account deactivated before the merge"
+WORKFLOW_PAUSE_REASON = "ownership_transfer"
 
 
 @dataclass
@@ -60,6 +61,7 @@ class MergeReport:
     oauth_tokens_revoked: int
     deactivated_credentials_revoked: dict[str, int]
     agents_paused: int
+    workflows_paused: int
     files_status: str
     files: dict[str, str]
     duration_ms: dict[str, int]
@@ -166,6 +168,25 @@ def _pause_inactive_agents(conn: Connection, merged: dict, actor_id: str, now: d
             or 0
         )
     return paused
+
+
+def _pause_inactive_workflows(conn: Connection, merged: dict) -> int:
+    if merged.get("active", True):
+        return 0
+    from src.repositories import workflows_repo
+
+    artifact_ids = (
+        conn.execute(
+            sa.text(
+                "SELECT artifact_id FROM workflows WHERE owner_user_id = :id AND paused_at IS NULL ORDER BY artifact_id"
+            ),
+            {"id": merged["id"]},
+        )
+        .scalars()
+        .all()
+    )
+    repo = workflows_repo()
+    return sum(1 for artifact_id in artifact_ids if repo.pause_in(conn, artifact_id, WORKFLOW_PAUSE_REASON))
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -320,6 +341,7 @@ def _merge_rows(
     inactive = not merged.get("active", True)
     inactive_credentials = _revoke_inactive_credentials(conn, merged, now)
     agents_paused = _pause_inactive_agents(conn, merged, actor_id, now)
+    workflows_paused = _pause_inactive_workflows(conn, merged)
     stale_tokens = _revoke_stale_oauth_tokens(conn, merged, now)
     conn.execute(
         sa.text(
@@ -375,6 +397,7 @@ def _merge_rows(
         oauth_tokens_revoked=stale_tokens,
         deactivated_credentials_revoked=inactive_credentials,
         agents_paused=agents_paused,
+        workflows_paused=workflows_paused,
         files_status="pending",
         files={},
         duration_ms={"database": _elapsed_ms(started)},
@@ -463,6 +486,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
         deactivated_credentials_revoked=stored.get("deactivated_credentials_revoked", {}),
         agents_paused=stored.get("agents_paused", 0),
+        workflows_paused=stored.get("workflows_paused", 0),
         files_status=record["files_status"],
         files={},
         duration_ms={},

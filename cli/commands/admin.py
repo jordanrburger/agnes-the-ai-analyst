@@ -1950,11 +1950,12 @@ def _echo_merge_report(body: dict) -> None:
         typer.echo(
             f"  {table} of the already deactivated duplicate: {'would end' if preview else 'ended'}{origin} {count}"
         )
-    if body.get("agents_paused"):
-        typer.echo(
-            f"  agents of the already deactivated duplicate: {'would pause' if preview else 'paused'}{origin} "
-            f"{body['agents_paused']}"
-        )
+    for kind in ("agents", "workflows"):
+        if body.get(f"{kind}_paused"):
+            typer.echo(
+                f"  {kind} of the already deactivated duplicate: {'would pause' if preview else 'paused'}{origin} "
+                f"{body[f'{kind}_paused']}"
+            )
     if replay and body["files"]:
         typer.echo("Moved by this run:")
     for path, outcome in sorted(body["files"].items()):

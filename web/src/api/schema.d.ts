@@ -40111,6 +40111,11 @@ export interface components {
             user_fields: {
                 [key: string]: string;
             };
+            /**
+             * Workflows Paused
+             * @description Workflows of a merged account that was already deactivated before the merge, paused as they move (reason `ownership_transfer`, as a hand-over pauses them) so their schedules, triggers and activations do not run until the new owner resumes them.
+             */
+            workflows_paused: number;
         };
         /** AckBody */
         AckBody: {
