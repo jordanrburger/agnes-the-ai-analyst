@@ -32,6 +32,13 @@ export interface DataAppUsage {
     opens: number
     last_opened_at: string | null
   }[]
+  paths?: {
+    path: string
+    opens: number
+    unique_viewers: number
+    share: number
+    last_opened_at: string | null
+  }[]
 }
 
 export type QueryCostPeriod =

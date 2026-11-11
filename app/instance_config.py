@@ -4353,11 +4353,7 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
 
 
 def session_analysis_quiet_minutes() -> int:
-    from app.switches import switch_value
-
     default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
-    if not switch_value("session_analysis_quiet_window"):
-        return default
     return clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
 
 
@@ -4430,6 +4426,7 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
+        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
     }
 
 
@@ -4622,10 +4619,6 @@ SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
 
 def get_session_analysis_findings_config() -> FindingThresholds | None:
     if get_session_analysis_config() is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_topic_findings"):
         return None
     defaults = FindingThresholds()
     ints = {

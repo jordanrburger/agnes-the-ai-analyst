@@ -1746,6 +1746,7 @@ _DUCKDB_TYPE_BY_PG_OID = {
     1114: "TIMESTAMP",
     1184: "TIMESTAMP WITH TIME ZONE",
 }
+_DUCKDB_TYPE_OF_EMPTY_PG_COLUMN = {**_DUCKDB_TYPE_BY_PG_OID, 1009: "VARCHAR[]", 1700: "DOUBLE"}
 
 
 def _pg_materialisation_cap_error(table: InternalTable) -> InternalAccessError:
@@ -1846,7 +1847,8 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
         query, execution_options={"stream_results": True, "max_row_buffer": _PG_COPY_FETCH_ROWS}
     ) as result:
         col_names = list(result.keys())
-        integer_cols = {column[0] for column in result.cursor.description if column[1] in _PG_INTEGER_OIDS}
+        description = result.cursor.description
+        integer_cols = {column[0] for column in description if column[1] in _PG_INTEGER_OIDS}
         pending: list = []
         pending_bytes = 0
         for row in result.mappings():
@@ -1864,9 +1866,11 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
             stage(pending)
     _raise_if_copy_stopped(give_up_at)
     if not batches:
-        conn.register("_pg_src_df", pd.DataFrame(columns=col_names))
-        conn.execute(f"CREATE TABLE {target} AS SELECT * FROM _pg_src_df")
-        conn.unregister("_pg_src_df")
+        definitions = ", ".join(
+            f"{quote_ident(column[0])} {_DUCKDB_TYPE_OF_EMPTY_PG_COLUMN.get(column[1], 'VARCHAR')}"
+            for column in description
+        )
+        conn.execute(f"CREATE TABLE {target} ({definitions})")
         return
     always_null = set.intersection(*(nulls for _, nulls in batches))
 
@@ -2016,13 +2020,19 @@ def _materialized_internal_duckdb_from_duckdb(
                     table.source_table, _visible_columns(table, phys_cols), masks
                 )
                 q = f"SELECT {select_list} FROM {table.source_table} {where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
-                src_df = src.execute(q).fetch_df()
+                fetched = src.execute(q)
+                column_types = [(column[0], str(column[1])) for column in fetched.description]
+                src_df = fetched.fetch_df()
                 if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
                     raise InternalAccessError(
                         f"internal query over {table.source_table!r} exceeds the "
                         f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap; "
                         f"add a more selective WHERE clause"
                     )
+                if src_df.empty:
+                    definitions = ", ".join(f"{quote_ident(name)} {column_type}" for name, column_type in column_types)
+                    mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+                    continue
                 mem.register("_src_df", src_df)
                 mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df")
                 mem.unregister("_src_df")

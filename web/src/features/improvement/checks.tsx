@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Fragment } from 'react'
 import {
   ActivityList,
   CollapsibleList,
@@ -15,6 +16,9 @@ import type { ImprovementApi } from './api'
 import { checkState } from './check-state'
 import { CheckResult } from './CheckResult'
 import type { Check, CheckDetail, CheckListParams, Verification } from './types'
+import { WorseCheckName } from './WorseCheckName'
+
+export const GIVES_ANSWER_AWAY = "This check's question may give away its answer"
 
 function AnswerText({
   answer,
@@ -41,6 +45,7 @@ function checkFacts(check: CheckDetail): Fact[] {
   const wrong = check.must_not_say ?? []
   return [
     { label: 'Question', value: check.question },
+    ...(check.may_give_away_answer ? [{ label: 'Note', value: `${GIVES_ANSWER_AWAY}.` }] : []),
     ...(check.expected_answer
       ? [{ label: 'A right answer says', value: check.expected_answer }]
       : []),
@@ -126,6 +131,9 @@ export function ChecksList({
               {worse.includes(check.id) && <StatusMark tone="failed" label="Got worse" />}{' '}
               <strong>{check.title || check.question}</strong>
               {check.title && check.title !== check.question ? ` — ${check.question}` : null}
+              {check.may_give_away_answer && (
+                <span className="tw:text-xs tw:text-muted-foreground"> · {GIVES_ANSWER_AWAY}</span>
+              )}
             </>
           ),
           detail: <CheckRuns client={client} check={check} />,
@@ -158,6 +166,40 @@ const finishedArms = ({ baseline_rate, candidate_rate }: Verification): string =
   return 'neither the runs without it nor the runs with it finished'
 }
 
+const NOT_COUNTED =
+  'did not pass reliably with its own item, so it was left out and is being checked again'
+
+const HOLD_WORDS: Record<string, string> = {
+  recheck_pending: `${NOT_COUNTED}; automatic approval waits for that check`,
+  unreliable:
+    'is unreliable: it was left out and its re-check did not pass cleanly either, so this proposal waits for a person',
+  recheck_missing:
+    "did not pass reliably with its own item, so it was left out; the neighbouring check's re-check has not run, so this proposal waits for a person",
+}
+
+const notCounted = ({
+  unstable_checks: unstable = [],
+  neighbour_hold: hold,
+}: Verification): Fact[] =>
+  unstable.length > 0
+    ? [
+        {
+          label: 'Not counted',
+          value: (
+            <>
+              {unstable.map((check, index) => (
+                <Fragment key={check.check_id}>
+                  {index > 0 && ', '}
+                  <WorseCheckName check={check} />
+                </Fragment>
+              ))}{' '}
+              {HOLD_WORDS[hold ?? ''] ?? NOT_COUNTED}
+            </>
+          ),
+        },
+      ]
+    : []
+
 const stoppedEarly = (verification: Verification): Fact[] =>
   verification.stopped_early
     ? [
@@ -179,6 +221,7 @@ export const evaluationFacts = (status: string, verification: Verification): Fac
     ),
   },
   ...rightAnswers(verification),
+  ...notCounted(verification),
   ...stoppedEarly(verification),
   ...(verification.finished_at
     ? [{ label: 'Finished', value: <Timestamp value={verification.finished_at} /> }]

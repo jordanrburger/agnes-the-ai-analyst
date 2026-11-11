@@ -679,7 +679,7 @@ resolution order, the cascade, the fallback and the refusals.
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Tiers or models, comma-separated and tried in order, that a call moves to when its model is unreachable, rate-limited, out of quota or failing upstream, per the same keys; needs a route under the same key and, while the switch is on, priced models | `ai.fallbacks` | `{}` (no fallback: a failed call fails) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
-| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot agent that pins one of its models while `copilot_model_providers` is on; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot conversation on one of its models while `copilot_model_providers` is on; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
 
 ### Copilot model routing
 
@@ -744,6 +744,8 @@ work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Model of interactive conversations with no pinned model. A Claude model (the default) leaves the choice to the tiers below; a model an `openai_compat` named provider lists runs them all on that provider as one fixed model, while `copilot_model_providers` and `llm_model_routing` are on. See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.conversation.model` | `claude-sonnet-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
+| The same for agent API runs and delegated work | `chat.copilot.work.model` | `claude-opus-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
 | Native tier requests and broker tier transitions per turn, integer 1–32 | `chat.copilot.routing.max_changes` | `8` | `current_routing_policy()`, every provider attempt; the bridge captures the turn limit at turn start |
 | Light model and effort | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
@@ -846,7 +848,7 @@ embedding above which naming waits. See
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
-| Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
+| Topic Findings (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_findings_config()` |
 | Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
 | Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
 | Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
@@ -899,6 +901,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 | Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
+| Flag memory checks that may give their answer away, let a reliable neighbouring-item check fail a proposal only by the margin, hold proposals whose only evidence was withdrawn | `corporate_memory_v2.check_fair_scoring` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is

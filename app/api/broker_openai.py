@@ -121,15 +121,22 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
         return Response(status_code=499)
     body, model = prepare_body(raw_body)
     agent_row, caller_user_id = await asyncio.to_thread(broker._agent_and_caller_for_ticket, row, session)
-    pinned = agent_row.get("model") if agent_row is not None and agent_row.get("deleted_at") is None else None
-    if agent_row is None or not isinstance(pinned, str) or not pinned.strip():
-        raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
-    budget_headers = await broker._agent_policy_gate(
-        row,
-        agent_row,
-        session,
-        getattr(request.app.state, "chat_config", None),
-        None if model == pinned.strip() else "model_not_allowed",
+    pinned = agent_row.get("model") if agent_row is not None else None
+    allowed = (
+        pinned.strip()
+        if isinstance(pinned, str) and pinned.strip()
+        else await asyncio.to_thread(copilot_providers.default_model, session.surface)
+    )
+    retired = agent_row is not None and agent_row.get("deleted_at") is not None
+    model_error = "model_not_allowed" if retired or model != allowed else None
+    if agent_row is None and model_error:
+        raise HTTPException(status_code=403, detail={"code": model_error})
+    budget_headers = (
+        await broker._agent_policy_gate(
+            row, agent_row, session, getattr(request.app.state, "chat_config", None), model_error
+        )
+        if agent_row is not None
+        else {}
     )
     try:
         target = await asyncio.to_thread(copilot_providers.resolve, model)
@@ -165,18 +172,19 @@ async def forward_chat_completions(request: Request, row: dict[str, Any]) -> Res
         try:
             if session_id:
                 add_turn_usage(session_id, usage, turn_id=context.turn_id)
-            usage_accumulator.add(
-                {
-                    **usage,
-                    "id": str(uuid.uuid4()),
-                    "agent_id": agent_row["id"],
-                    "user_id": agent_row.get("owner_user_id"),
-                    "caller_user_id": caller_user_id,
-                    "session_id": session_id,
-                }
-            )
+            if agent_row is not None:
+                usage_accumulator.add(
+                    {
+                        **usage,
+                        "id": str(uuid.uuid4()),
+                        "agent_id": agent_row["id"],
+                        "user_id": agent_row.get("owner_user_id"),
+                        "caller_user_id": caller_user_id,
+                        "session_id": session_id,
+                    }
+                )
         except Exception:
-            logger.exception("llm usage recording failed for agent %s", agent_row.get("id"))
+            logger.exception("llm usage recording failed for session %s", session_id)
 
     client = broker._upstream_client()
     upstream_request = client.build_request(

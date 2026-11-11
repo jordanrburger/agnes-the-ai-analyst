@@ -286,6 +286,12 @@ class ReviewWorkOut(BaseModel):
     stuck_unchecked: ReviewBucketOut = Field(
         description="Memory proposals with no checks and none queued. Age is since the proposal last changed."
     )
+    stuck_on_neighbour_recheck: ReviewBucketOut | None = Field(
+        default=None,
+        description="Memory proposals that would be applied automatically but wait for a neighbouring item's "
+        "re-check first, at most 3 days; one that needs a person anyway stays in waiting_on_person. Age is since "
+        "their checks finished. Null while fair check scoring is off.",
+    )
 
 
 class PipelineOut(BaseModel):
@@ -383,12 +389,13 @@ class NodeImpactOut(BaseModel):
     worse_with_items: bool = Field(
         default=False,
         description="Comparable, and conversations an item reached succeeded at least 15 points less often than "
-        "those no item reached. Not a measure of effect. Set while `honest_numbers` is on.",
+        "those no item reached. On a Category or Theme the gap must also hold inside its Topics, weighted by the "
+        "conversations an item reached. Not a measure of effect. Set while `honest_numbers` is on.",
     )
     findings: list[NodeFindingOut] = Field(
         default_factory=list,
         description="On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, "
-        "while the `session_analysis_topic_findings` switch is on.",
+        "while session analysis is on.",
     )
     items: list[NodeItemOut] = Field(
         default_factory=list,
@@ -464,7 +471,7 @@ def memory_impact(
     days: int = Query(14, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
-    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only."""
+    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only."""
     from app.auth.super_admin import reads_transcript_derived
     from app.switches import switch_value
     from src.corporate_memory.impact import compute_impact
@@ -473,7 +480,7 @@ def memory_impact(
         days,
         datetime.now(UTC),
         honest=bool(switch_value("memory_impact_honest_numbers")),
-        findings_on=bool(switch_value("session_analysis_topic_findings")),
+        findings_on=bool(switch_value("session_analysis")),
     )
     if not reads_transcript_derived(_user):
         for key in ("topics", "categories", "themes"):

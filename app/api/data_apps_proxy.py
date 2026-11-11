@@ -880,7 +880,9 @@ async def _serve_app_file(request: Request, row: dict, file_path: str) -> Respon
     return StreamingResponse(_stream_object(stream), headers=headers)
 
 
-def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview: bool, response: Response) -> None:
+def _record_open_if_tracked(
+    request: Request, row: dict, user: dict, via_preview: bool, response: Response, path: str
+) -> None:
     if via_preview or row.get("is_draft") or response.status_code >= 400:
         return
     if not usage.is_document_navigation(request.method, request.headers):
@@ -892,7 +894,10 @@ def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview
     named = usage.tracking_enabled(row)
     if not named and not usage.counts_every_open():
         return
-    asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"], named)
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(None, usage.record_open, row, user["id"], named)
+    if usage.path_usage_enabled():
+        loop.run_in_executor(None, usage.record_path_open, row, user["id"], path, named)
 
 
 async def _audit_access(slug: str, user: dict) -> None:
@@ -1031,7 +1036,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         )
         try:
             response = await _proxy(request, slug, path, viewer_headers)
-            _record_open_if_tracked(request, row, user, via_preview, response)
+            _record_open_if_tracked(request, row, user, via_preview, response, path)
             return response
         except (httpx.ConnectError, httpx.ConnectTimeout):
             # A refused connection is not proof the app is broken, and this

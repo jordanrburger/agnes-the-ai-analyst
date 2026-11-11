@@ -2037,9 +2037,7 @@ sessions … --category`) means the same thing, and a session's `outcome` there
 carries the Category as `category` (its name) and `category_id`.
 
 `status` reports whether the feature is on, which model actually resolved
-(a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
-whether telemetry sessions are analysed (`telemetry_sessions`, the
-`session_analysis_telemetry_sessions` switch), the cadence, and the current row count. `run` processes one batch now
+(a blank `session_analysis.model` inherits `ai.model`), the enabled corpora, the cadence, and the current row count. `run` processes one batch now
 instead of waiting for the schedule — it takes the same per-processor lock
 as the scheduled pass and honours the same batch caps, so it cannot
 double-spend against a tick already in flight. It costs one LLM call per
@@ -2060,11 +2058,8 @@ since this row was extracted — no prompt is rendered, since this row never
 saw today's version), or `gone` (transcript no longer locatable, facets only).
 `facets/{source}/{thread_id}/reextract` re-runs extraction for that one row
 and upserts its `session_facets` row — the per-row counterpart to `run`
-above, for a single `stale` row rather than a batch. It costs one LLM call. With
-`session_analysis_telemetry_sessions` off it answers `409` for an analyst session
-that has telemetry.
-`facets/chat/{thread_id}/capture`, behind the `session_analysis_manual_capture`
-switch (`404` while it is off), sends one chat conversation's stored memory
+above, for a single `stale` row rather than a batch. It costs one LLM call.
+`facets/chat/{thread_id}/capture` sends one chat conversation's stored memory
 signals to corporate memory now, through the capture the session-facets job runs, for a
 conversation the job does not capture again because it has not changed. It
 answers `{status, stored_signals}`, the capture status and how many memory
@@ -2181,7 +2176,7 @@ Findings*). `status` (`open`, `acted`, `dismissed`, `resolved`) and `kind`
 repeat; `level` is `topic`, `category` or `agent`; `limit` is 1–1000 (default 200).
 The answer is `{availability, counts, findings}`: `availability`
 `{available, reason}` says whether the job runs (it needs
-`session_analysis.findings.enabled` and Conversation Topics), `counts`
+session analysis and Conversation Topics), `counts`
 counts every finding by status and then kind, and each finding carries its
 node (`node_id`, `node_name`, `level`, `parent_id`, `node_status`), `kind`,
 `status`, `window_start` (the start of the window it was detected in),
@@ -2211,20 +2206,17 @@ and window, never `metrics` or `evidence`. `POST
 taxonomy/findings/{finding_id}/dismiss` dismisses an `open` or `acted`
 finding and returns it, audited as `session_analysis.finding.dismiss`;
 `404` for an unknown finding, `409` for one already dismissed or resolved.
-Both routes answer `404` (`session_analysis_topic_findings_disabled`) while
-the `session_analysis_topic_findings` switch is off, and the MCP tool then
+Both routes answer `404` (`session_analysis_disabled`) while session analysis
+is off, and the MCP tool then
 reports `findings` as `{"available": false}`.
 
 `GET /api/admin/session-analysis/status` returns the feature's state:
 `enabled`, `corpora`, `model`, `interval_minutes`, `interval_label`,
 `max_conversations_per_run`, `max_concurrent`, `analyzed_count`,
-`last_analyst_run`, `last_failure`, `telemetry_sessions` and `hierarchy`.
+`last_analyst_run`, `last_failure` and `hierarchy`.
 `waiting_count` is the number of session-store sessions that are quiet for 30
 minutes and not yet analysed at their latest revision, and `oldest_waiting_at`
-is the latest event time of the one that has waited longest. While the
-`session_analysis_telemetry_sessions` switch is off, only sessions with a
-readable merged file count, and not those an upload-only pass already covered.
-Both are `null` while the analyst corpus is off or the backend is DuckDB. It needs Transcript
+is the latest event time of the one that has waited longest. Both are `null` while the analyst corpus is off or the backend is DuckDB. It needs Transcript
 access. CLI: `agnes admin session-analysis status`. MCP:
 `admin_session_analysis_status`.
 
@@ -2232,9 +2224,7 @@ access. CLI: `agnes admin session-analysis status`. MCP:
 `limit` (1–500) unchecked failed conversations for a Correct Refusal, one small AI call each on
 the stored summary, and returns `dry_run`, `model`, `checked`, `marked`, `calls`, `failed_calls`,
 `input_tokens`, `output_tokens`, `cost_usd` and one `{source, thread_id, correct_refusal}` per
-conversation. A dry run, the default, stores nothing; `dry_run=false` stores the marks and answers
-`404` (`session_analysis_correct_refusal_disabled`) while the `session_analysis_correct_refusal`
-switch is off. `409` while session analysis is off. It needs Transcript access and is audited as
+conversation. A dry run, the default, stores nothing; `dry_run=false` stores the marks. `409` while session analysis is off. It needs Transcript access and is audited as
 `session_analysis.correct_refusal.run`. CLI: `agnes admin session-analysis correct-refusals`
 (`--store`); no MCP tool, because it spends money. `GET .../facets` takes `correct_refusal`, and
 `GET .../summary` returns `correct_refusals`. See
@@ -3115,6 +3105,18 @@ can be `document_limit`, `spend_cap` or `spend_cap_unreadable`. `reread_notice`
 /api/admin/semantic-models` for an ontology document, `POST
 /api/admin/ontology/drafts/{draft_id}/save` and `PUT
 /api/admin/prompts/facts-extraction`.
+
+**Fact-extraction start date (`facts_extract_since` switch).** `PATCH
+…/extraction/facts-config` accepts `extract_since`, a date written
+`YYYY-MM-DD`. Every facts-extraction pass of the connection then skips
+documents whose SharePoint last-modified time is before 00:00 UTC that day,
+or unknown, and counts them as `docs_skipped_before_since`. They are left
+out of `facts_pending_documents` and get no facts-ledger entry. A run on
+named `doc_ids` still reads them. `null` or an empty string clears the date,
+omitting the field leaves it alone, and a value that is not a date is
+refused with `422`. The response carries the stored `extract_since` while
+the switch is on. While the switch is off the field is refused with `409
+facts_extract_since_disabled` and a stored date is ignored.
 
 **Fact-extraction path exclusions (`facts_exclude_paths` switch).** `PATCH
 …/extraction/facts-config` accepts `exclude_paths`: a list of globs matched
@@ -8061,7 +8063,8 @@ dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided
 period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
 value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"},
 limit≤1000, rows_after?, groups_after?}` returns an exact number over what the caller
-can read, computed in SQL over the same gate as `search` (one type) or `edges` (one
+can read and the graph holds (facts extraction missed are absent, and one thing under
+several ids counts more than once; `scope_note` says both), computed in SQL over the same gate as `search` (one type) or `edges` (one
 hop), never a total filtered afterwards. One value per subject per period: the period is
 the caller's exact match on a claim attribute, not the document date. A subject with two
 values is left out and counted as `conflicted`, as is one with several periods when none
@@ -10257,6 +10260,11 @@ surface; the page is `/settings/notifications`.
 - /api/memory/reach
 - /api/memory/open-questions/{question_id}/domain
 - /api/memory/open-questions/{question_id}/split
+- /api/memory/open-questions/domain-confirmations
+- /api/memory/source-gaps
+- /api/memory/source-gaps/domain-confirmations
+- /api/memory/source-gaps/merge
+- /api/memory/source-gaps/{gap_id}/domain
 - /api/memory/overview
   Browse/Yours memory-domain overview (`entries`, `stack_entries`), each
   domain with `items_count`, the number of its active memory items that reach
@@ -10394,6 +10402,56 @@ exist. All of these need an admin's own credential and are audited as
 `memory.open_question_split`, `memory.open_question_unsplit` and
 `memory.open_question_domain_set`. Postgres-only: the typed `501` on the
 DuckDB app-state backend.
+
+While curator routing is on (`memory_curator_routing`), the open-questions
+list sorts by distinct people, then conversations, then the longest waiting,
+and each group carries three more fields: `domain_suggested` (`true` when no
+admin set `domain` and it was suggested, first from the domains of the open
+source gaps found in the same conversations, else from the wording of a
+domain's name, description and items when one domain clearly matches),
+`is_question` (`false` when every wording states that something is missing
+rather than asks, such as "no definition exists for …"; those are left out of
+the open count and the curated list) and `linked_gaps` (`{gap_id, title}` of
+the open source gaps asked in the same conversations or worded alike).
+`suggested_merges` then names every other open group in the same cluster of
+alike wordings, most people first. A suggested domain is shown to admins only:
+`GET /api/memory/curated-questions` lists a group only once an admin set or
+confirmed its domain. `POST /api/memory/open-questions/domain-confirmations`
+(`{"question_ids"}`, 1-500 ids) stores each listed group's suggested domain as
+its domain and answers `{confirmed}`, the number that took it (audited as
+`memory.open_question_domains_confirmed`). The rule for alike wordings is the one above, with
+plural endings stripped more carefully. Nothing is written until an admin acts.
+
+`GET /api/memory/source-gaps` (`status`: `open`, the default, `resolved` or
+`dismissed`) lists the source gaps found in conversations, admin only (with
+super admin mode on it needs Transcript access), most people first, then most
+conversations, then the longest waiting:
+`{gaps: [{gap_id, title, statement, gap_kind, status, people, conversations,
+created_at, decided_at, decided_by, domain, domain_suggested,
+linked_questions, suggested_merges}], status_counts: {open, resolved,
+dismissed}}`. `domain` is `{domain_id, name}`, set by the improvement run or
+an admin, or suggested from the wording when neither set one
+(`domain_suggested`). `linked_questions` lists `{question_id, subject}` of the
+open knowledge questions the gap would answer, and on an open gap
+`suggested_merges` lists `{gap_id, title}` of the other open gaps worded alike.
+`PUT /api/memory/source-gaps/{gap_id}/domain` (`{"domain_id"}`, `null` clears
+it) sets an open gap's domain and returns the gap (`422 unknown_domain`, `404
+gap_not_found`, `409 gap_not_open`). `POST /api/memory/source-gaps/merge`
+(`{"gap_ids"}`, 2-200 ids) merges open gaps into the one backed by the most
+people: it takes the others' conversations, so its counts cover all of them,
+and the others close as `merged` (`422 nothing_to_merge`).
+`POST /api/memory/source-gaps/domain-confirmations` (`{"gap_ids"}`, 1-500 ids)
+stores each listed open gap's suggested domain and answers `{confirmed}`
+(audited as `memory.source_gap_domains_confirmed`). Resolve a gap that
+needs a fix (`gap_kind` `fix`) with `PATCH /api/memory/proposals/{gap_id}`
+`{"decision": "approve"}` (it closes as applied) and dismiss any gap with
+`{"decision": "reject"}`. A resolved gap keeps
+`target_kind` `source_gap`, carries the note "Resolved at source." unless the
+admin wrote one, creates no memory item and never counts as an applied memory
+proposal. All three routes answer `404 not_found` while the
+switch is off, need an admin's own credential and are audited as
+`memory.signals_browse`, `memory.source_gap_domain_set` and
+`memory.source_gaps_merged`. Postgres-only.
 
 `GET /api/memory/pipeline` (`days`, 1-90, default 7) is the improvement
 loop's health, admin only: `stages` (one per job kind — `session-facets`,

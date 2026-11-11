@@ -793,7 +793,13 @@ ignored:
   an agent on the Copilot chat engine can also run on a model from an
   OpenAI-compatible named provider: set that model as the agent's model. The
   provider's optional `reasoning_effort` setting (`low`, `medium` or `high`)
-  is sent with those calls; leave it out for a model that takes none.
+  is sent with those calls; leave it out for a model that takes none. To run
+  every conversation that has no model of its own on such a model, enter it as
+  **Copilot conversation model** (chats with people) and **Copilot work
+  model** (agent runs without a person) in the **Chat** group. Those
+  conversations then use that one model: {{ brand }} does not switch models
+  during a reply, and quick first replies and background runs are off for
+  them. With both set, chat needs no Claude provider.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade or fallbacks without a route, a cascade or fallback onto a model
@@ -1153,7 +1159,29 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. With super admin mode on, all of this needs
+  merged until you choose to. When your organization has turned on **Route open
+  questions and source gaps to curators**, a question with no domain shows a
+  **Suggested** domain, taken from the source gaps found in the same
+  conversations or from the domain whose description and knowledge match its
+  wording. Only admins see a suggestion: the domain's curators see the question
+  once you confirm it, by picking it in the panel or by selecting rows and
+  choosing **Confirm suggested domains**. Questions then sort by how many people asked, then how
+  many conversations, then how long they have waited; a row marked **similar**
+  lists every question in the same cluster of look-alikes, so **Merge all**
+  takes the whole cluster; the panel lists the source gaps that would answer
+  the question; and entries that only state that something is missing ("no
+  definition exists for …") move to a **Not questions** view, out of the open
+  count and the curators' list. On the Source gaps tab, the **Status** filter
+  shows Open, Resolved or Dismissed gaps, most people first. A gap that needs a
+  fix at the source has **Resolve**, a knowledge gap keeps **Promote**, and
+  every open gap can be dismissed, given a domain (**Set domain…**, or
+  **Confirm suggested domains** for the selected gaps) or merged
+  with the look-alike gaps it is marked **similar** to; a merge keeps one gap
+  with the people and conversations of all of them. The **Answers** column
+  names the open questions the gap would answer. From the CLI: `agnes admin
+  memory gaps list --status open|resolved|dismissed`, `domain <id> <domain>`,
+  `confirm-domains <id>…` (also under `questions`),
+  `merge <id> <id>…`, `resolve <id>` and `dismiss <id>`. With super admin mode on, all of this needs
   Transcript access: an admin without it sees the Open questions tab only when
   they curate a memory domain, and then reads that domain's questions without
   their conversations and without these actions, as a curator does. An open
@@ -1184,7 +1212,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   behind the conversations an item reached, so the two numbers agree; a Theme, Category or Topic shows its
   success rates only when both sides have at least 10 conversations, and counts otherwise. Where
   conversations an item reached succeeded at least 15 points less often than ones it didn't, a warning names
-  the place, links its open Topic Finding and the items that reached it. This is not a measure of effect,
+  the place, links its open Topic Finding and the items that reached it. On a Category or Theme the gap
+  must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
+  only because items reach its harder Topics more often. This is not a measure of effect,
   since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
   The reviewer table and the Approved number count what a person decided apart from what was approved or
   closed automatically. Memory domains are shared with groups on
@@ -1192,9 +1222,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 - [Session analysis](/admin/session-analysis): what people use {{ brand }}
-  for and how it went. With **Open the page with what needs attention** on under
-  Session analysis in [Instance settings](/admin/server-config), the Overview
-  tab opens with **Needs attention**: up to three open Topic Findings, then the
+  for and how it went. The Overview tab opens with **Needs attention**: up to three open Topic Findings, then the
   worst problems in the window, source and Started by, Person and Agent filters
   you chose (a Category that succeeds far less often than the rest, the most
   common failure, and frustrated or unhappy people), each linking to the
@@ -1202,8 +1230,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. With **Find correct refusals** on under Session
-  analysis in [Instance settings](/admin/server-config), a failed conversation in
+  recorded error behind them. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
@@ -1219,7 +1246,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   access the person should have had still counts as a failure. Each check is one
   small AI call on the conversation's stored summary; `agnes admin session-analysis
   correct-refusals` shows the labels and the cost without storing them, and
-  `--store` saves them. Conversations are grouped into Conversation Themes and
+  `--store` saves them. The automatic check covers only conversations analysed
+  after it first ran; older ones are checked only when you run `--store`.
+  Conversations are grouped into Conversation Themes and
   Conversation Categories that {{ brand }} discovers from your own
   conversations, shown as **Themes** and **Categories** on the page; select a
   Category to read its conversations. The Categories table shows what each one
@@ -1230,22 +1259,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   the reason (for example that **Group conversations into topics** is off under
   [Instance settings](/admin/server-config)). `agnes admin sessions list
   --category` takes a Category's name or id. A chat conversation is analysed
-  once it has had no new message for 5 minutes. With **Use a longer wait after
-  the last message** on, **Wait after the last message** under Session analysis
-  in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
+  once it has had no new message for 5 minutes. Setting
+  `session_analysis.quiet_minutes` raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
   once instead of once per burst, and a fresh chat shows up in this page, and
   yields memory signals, that much later.
-  Turn off **Analyse telemetry sessions** under Session analysis in
-  [Instance settings](/admin/server-config) to stop analysing sessions received as
-  telemetry, with no restart: they cost no AI call and give no facets or memory
-  signals, and the page shows **Telemetry sessions: Not analysed**. Uploaded
-  sessions and chat conversations are still analysed, and a session with an uploaded
-  file is analysed from the file alone. This stops new analysis only and erases
-  nothing: to remove a session's analysis, mark it private or purge it. Turned back
-  on, sessions that waited are analysed.
-  Turn on **Filter the page by who started a conversation** under Session
-  analysis in [Instance settings](/admin/server-config) to read success rates
-  without automated runs. **Started by** splits conversations into **People**,
+  To read success rates without automated runs, use **Started by**. It splits conversations into **People**,
   **Automated** (a schedule, webhook, delegation, workflow or task started it)
   and **API** (a call with an access token, which can be a person or a
   script). A scheduled conversation someone then replied to counts under
@@ -1258,10 +1276,8 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   every conversation, and say so while a filter is on.
   A conversation's panel shows **How the run ended**, from its latest agent
   run. **unknown** means the run recorded no reason, which is common and not a
-  problem by itself. Turn on **Use how a run ended in the verdict** under Session
-  analysis in [Instance settings](/admin/server-config) to count a run recorded
-  as stopped, for example by a time or budget limit, as a technical failure
-  whatever the model concluded. It costs no AI call and applies to conversations
+  problem by itself. A run recorded as stopped, for example by a time or budget
+  limit, counts as a technical failure whatever the model concluded. It costs no AI call and applies to conversations
   analysed from then on; a thumbs up or down still decides first.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
@@ -1271,9 +1287,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   Corporate Memory takes a chat conversation's Memory Signals once, and again
   only when the conversation continues. After you re-analyse a conversation
   that has not changed, its new Memory Signals stay out of Corporate Memory.
-  With **Let admins send one conversation to memory** on under Session analysis
-  in [Instance settings](/admin/server-config), an admin with Transcript access
-  can send them with
+  An admin with Transcript access can send them with
   `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`. It runs
   the same capture Corporate Memory runs on its own and answers `stored`, or
   `unchanged` when nothing was written: the capture failed or ran out of time,
@@ -1288,8 +1302,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   or a support team, which settings to turn on and what to agree with your
   operator are in
   [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
-- [Topic Findings](/admin/improvement/findings): if you turn on **findings**
-  under session analysis in [Instance settings](/admin/server-config),
+- [Topic Findings](/admin/improvement/findings): while session analysis is on,
   {{ brand }} checks each Conversation Topic and Category once a day and
   lists the ones that need attention on the **Topic Findings** tab of
   Improvement: work there succeeds much less often than elsewhere, people

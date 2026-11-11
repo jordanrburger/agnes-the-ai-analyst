@@ -9,7 +9,7 @@ type Op = 'append_caveat' | 'replace_text'
 
 export interface PromoteDialogProps {
   open: boolean
-  proposal: ProposalSummary
+  proposal: Pick<ProposalSummary, 'statement' | 'domain_ids'>
   domains: Domain[]
   busy: boolean
   onCancel: () => void

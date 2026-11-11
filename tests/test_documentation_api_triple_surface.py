@@ -2171,8 +2171,7 @@ _EXEMPT: dict[str, str] = {
         "call, so an agent must not hold that lever"
     ),
     "/api/admin/session-analysis/facets/chat/{thread_id}/capture": (
-        "admin operator action behind the session_analysis_manual_capture "
-        "switch: sends ONE chat conversation's stored signals to corporate "
+        "admin operator action: sends ONE chat conversation's stored signals to corporate "
         "memory, for a conversation re-extracted after it was captured. Same "
         "reasoning as /reextract above -- a single-row repair, not a "
         "scriptable task; and it SPENDS MONEY per call and rewrites stored "
@@ -4457,6 +4456,24 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/proposals/{proposal_id}/cosign": (
         "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
         "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/source-gaps": (
+        "admin reads source gaps with their domain, status and linked questions; CLI only "
+        "(agnes admin memory gaps list), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/source-gaps/{gap_id}/domain": (
+        "admin sets an open source gap's domain; CLI only (agnes admin memory gaps domain), never MCP (spec §7)"
+    ),
+    "/api/memory/source-gaps/domain-confirmations": (
+        "admin confirms the suggested domains of open source gaps; CLI only "
+        "(agnes admin memory gaps confirm-domains), never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/domain-confirmations": (
+        "admin confirms the suggested domains of open knowledge questions; CLI only "
+        "(agnes admin memory questions confirm-domains), never MCP (spec §7)"
+    ),
+    "/api/memory/source-gaps/merge": (
+        "admin merges open source gaps into one; CLI only (agnes admin memory gaps merge), never MCP (spec §7)"
     ),
     "/api/memory/curated-questions": (
         "a curator reads the open knowledge questions in their domains; CLI only "

@@ -12,7 +12,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
 from cli.commands.admin_memory_notes import notes_app
-from cli.query_hints import open_question_not_found_hint, volatile_count_lines
+from cli.query_hints import open_question_not_found_hint, source_gap_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
     help="Review and maintain corporate memory (admin only).",
@@ -34,6 +34,9 @@ questions_app = typer.Typer(
     help="Answer or dismiss open knowledge questions.", no_args_is_help=True
 )
 memory_admin_app.add_typer(questions_app, name="questions")
+
+gaps_app = typer.Typer(help="Route, merge and resolve source gaps found in conversations.", no_args_is_help=True)
+memory_admin_app.add_typer(gaps_app, name="gaps")
 
 checks_app = typer.Typer(help="List and re-run memory checks.", no_args_is_help=True)
 memory_admin_app.add_typer(checks_app, name="checks")
@@ -723,6 +726,18 @@ def questions_split(question_id: str, undo: bool = typer.Option(False, "--undo",
     _echo_question(resp.json())
 
 
+@questions_app.command("confirm-domains")
+def questions_confirm_domains(question_ids: list[str] = typer.Argument(..., help="Question ids")):
+    """Confirm the suggested domain of each listed open knowledge question.
+
+    Confirm the suggested domain of each listed open knowledge question, so the domain's curators see it.
+    """
+    resp = api_post("/api/memory/open-questions/domain-confirmations", json={"question_ids": question_ids})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "confirm open knowledge question domains", open_question_not_found_hint())
+    typer.echo(f"confirmed: {resp.json()['confirmed']}")
+
+
 @questions_app.command("domain")
 def questions_domain(
     question_id: str,
@@ -737,6 +752,99 @@ def questions_domain(
     if resp.status_code != 200:
         _fail_not_found(resp, "set open knowledge question domain", open_question_not_found_hint())
     _echo_question(resp.json())
+
+
+def _echo_gap(row: dict) -> None:
+    domain = row.get("domain")
+    suggested = " (suggested)" if row.get("domain_suggested") else ""
+    owned = f"  domain={_plain_excerpt(domain['name'])}{suggested}" if domain else ""
+    linked = f"  questions={len(row['linked_questions'])}" if row.get("linked_questions") else ""
+    similar = f"  similar={len(row['suggested_merges'])}" if row.get("suggested_merges") else ""
+    typer.echo(
+        f"{row['gap_id']}  {row['status']:<9}  {row.get('gap_kind') or '-':<9}  people={row['people']}  "
+        f"conversations={row['conversations']}{owned}{linked}{similar}  {_plain_excerpt(row['title'])}"
+    )
+
+
+@gaps_app.command("list")
+def gaps_list(
+    status: str = typer.Option("open", "--status", help="open, resolved or dismissed"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List source gaps found in conversations, most people first.
+
+    List source gaps with their domain, the open questions they answer and similar gaps to merge.
+
+    Server-only: source gaps are corporate memory app-state on the server, never pulled locally.
+    """
+    resp = api_get("/api/memory/source-gaps", params={"status": status})
+    if resp.status_code != 200:
+        _fail(resp, "list source gaps")
+    rows = resp.json()["gaps"]
+    if as_json:
+        _echo_json(rows)
+        return
+    for row in rows:
+        _echo_gap(row)
+    typer.echo("source: server")
+
+
+@gaps_app.command("domain")
+def gaps_domain(
+    gap_id: str,
+    domain_id: str | None = typer.Argument(None, help="Domain id; omit with --clear"),
+    clear: bool = typer.Option(False, "--clear", help="Remove the gap's domain"),
+):
+    """Set the domain of an open source gap, or clear it."""
+    if not clear and not domain_id:
+        typer.echo("Give a domain id, or --clear to remove the domain.", err=True)
+        raise typer.Exit(2)
+    resp = api_put(f"/api/memory/source-gaps/{gap_id}/domain", json={"domain_id": None if clear else domain_id})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "set source gap domain", source_gap_not_found_hint())
+    _echo_gap(resp.json())
+
+
+@gaps_app.command("confirm-domains")
+def gaps_confirm_domains(gap_ids: list[str] = typer.Argument(..., help="Gap ids")):
+    """Confirm the suggested domain of each listed open source gap."""
+    resp = api_post("/api/memory/source-gaps/domain-confirmations", json={"gap_ids": gap_ids})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "confirm source gap domains", source_gap_not_found_hint())
+    typer.echo(f"confirmed: {resp.json()['confirmed']}")
+
+
+@gaps_app.command("merge")
+def gaps_merge(gap_ids: list[str] = typer.Argument(..., help="Two or more gap ids")):
+    """Merge open source gaps that describe the same gap into one, keeping every count."""
+    resp = api_post("/api/memory/source-gaps/merge", json={"gap_ids": gap_ids})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "merge source gaps", source_gap_not_found_hint())
+    _echo_gap(resp.json())
+
+
+@gaps_app.command("resolve")
+def gaps_resolve(gap_id: str, note: str | None = typer.Option(None, "--note")):
+    """Resolve an open source gap that needed a fix at the source."""
+    body: dict = {"decision": "approve"}
+    if note:
+        body["note"] = note
+    resp = api_patch(f"/api/memory/proposals/{gap_id}", json=body)
+    if resp.status_code != 200:
+        _fail_not_found(resp, "resolve source gap", source_gap_not_found_hint())
+    typer.echo(f"{gap_id}: resolved")
+
+
+@gaps_app.command("dismiss")
+def gaps_dismiss(gap_id: str, note: str | None = typer.Option(None, "--note")):
+    """Dismiss an open source gap."""
+    body: dict = {"decision": "reject"}
+    if note:
+        body["note"] = note
+    resp = api_patch(f"/api/memory/proposals/{gap_id}", json=body)
+    if resp.status_code != 200:
+        _fail_not_found(resp, "dismiss source gap", source_gap_not_found_hint())
+    typer.echo(f"{gap_id}: dismissed")
 
 
 def _percent(value) -> str:

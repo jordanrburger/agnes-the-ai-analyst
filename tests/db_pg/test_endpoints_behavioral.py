@@ -1767,6 +1767,28 @@ class TestFactsPruneExcludedSmoke:
         assert r.json()["files_excluded"] == 0
         assert r.json()["files_kept_for_copy"] == 0
 
+    def test_a_start_date_is_refused_while_its_switch_is_off_and_normalized_when_on(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        cid = self._connection("sp-facts-since")
+        path = f"/api/admin/sharepoint/connections/{cid}/extraction/facts-config"
+        r = client.patch(path, headers=headers, json={"extract_since": "2026-11-10"})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "facts_extract_since_disabled"
+
+        monkeypatch.setattr("connectors.sharepoint.facts_exclusions.extract_since_enabled", lambda: True)
+        r = client.patch(path, headers=headers, json={"extract_since": "10 Nov"})
+        assert r.status_code == 422, r.text
+        r = client.patch(path, headers=headers, json={"extract_since": " 2026-11-10 "})
+        assert r.status_code == 200, r.text
+        assert r.json()["extract_since"] == "2026-11-10"
+        r = client.patch(path, headers=headers, json={"retry_mode": None})
+        assert r.json()["extract_since"] == "2026-11-10"
+        r = client.patch(path, headers=headers, json={"extract_since": None})
+        assert r.status_code == 200, r.text
+        assert r.json()["extract_since"] is None
+
 
 class TestFactsResetNoClaimsSmoke:
     """`POST .../facts/reset-no-claims` — TCRD-296 gap #62's recovery

@@ -627,6 +627,13 @@ class SharePointAclPgRepository:
                 items.setdefault(str(item_id), []).append(str(file_id))
         return items
 
+    def binding_owner(self, corpus_file_id: str) -> str | None:
+        b = self._bindings
+        stmt = sa.select(b.c.connection_id).where(b.c.corpus_file_id == corpus_file_id)
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt).scalar_one_or_none()
+        return str(value) if value is not None else None
+
     def binding_version(self, connection_id: str, drive_id: str) -> int | None:
         d = self._drives
         stmt = sa.select(d.c.binding_version).where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
