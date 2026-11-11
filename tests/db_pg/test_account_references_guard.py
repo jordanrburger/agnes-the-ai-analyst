@@ -51,3 +51,29 @@ def test_every_registry_entry_names_a_real_column(pg_engine_at_head):
         if ref.kind == "handler" and ref.handler not in HANDLERS:
             problems.append(f"{ref.table}.{ref.column}: handler {ref.handler!r} is not in HANDLERS")
     assert not problems, "\n".join(problems)
+
+
+def test_every_polymorphic_pair_is_classified(pg_engine_at_head):
+    with pg_engine_at_head.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'")
+        ).all()
+    columns: dict[str, set[str]] = {}
+    for table, column in rows:
+        columns.setdefault(table, set()).add(column)
+    classified = {(ref.table, ref.column) for ref in REFS}
+    missing = sorted(
+        {
+            f"{table}.{id_column} (next to {column})"
+            for table, names in columns.items()
+            for column in names
+            for suffix in ("_kind", "_type")
+            if column.endswith(suffix)
+            for id_column in (f"{column[: -len(suffix)]}_id", f"{column[: -len(suffix)]}_ref")
+            if id_column in names and (table, id_column) not in classified
+        }
+    )
+    assert not missing, (
+        f"{len(missing)} polymorphic id column(s) may name an account through their kind column; classify each in "
+        "src/accounts/references.py (a principal ref for a user kind, or not a user reference):\n" + "\n".join(missing)
+    )

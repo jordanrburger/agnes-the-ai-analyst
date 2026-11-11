@@ -506,7 +506,8 @@ Where the build deviated from this design:
   switched off through their writers (`default_agent_disabled`); it moves
   only when the survivor has no default agent, otherwise (the usual case,
   the slugs collide) it stays on the deactivated account. Its group
-  memberships and direct rights (`artifact_user_grants`,
+  memberships and direct rights (`artifact_user_grants` with their
+  `artifact_access_ends`,
   `chat_channel_artifact_grants`, user-principal `data_app_collaborators`,
   `chat_channel_members`, `chat_channel_invitations`,
   `chat_session_participants` (both columns, in sessions it does not own;
@@ -514,7 +515,7 @@ Where the build deviated from this design:
   where the survivor already takes part its row is reopened and the
   duplicate's is marked left), a pending `artifact_ownership_transfers`
   offer to or from it (cancelled with reason `account_merged` through
-  `cancel_pending_for_user_in`, `to_user_id` kept),
+  `cancel_pending_for_user_in`, `to_user_id` and `from_user_id` kept),
   `workflow_approvals` and `workflow_human_tasks` assignees,
   `workflow_deputies`,
   `issue_participants`, user-principal `spending_mandate_spenders`,
@@ -566,6 +567,17 @@ Where the build deviated from this design:
   with `409 account_merged` naming C, and repeating A into C finishes A's
   files under C's address with every former survivor's address along the
   chain treated as the merged side.
+- A time limit on a per-user artifact share (`artifact_access_ends` with
+  `target_kind = 'user'`) moves with the share: on an active merge it follows
+  the duplicate's grant to the survivor unless the survivor already holds a
+  grant or its own end for that artifact, in which case the survivor's wins
+  and the duplicate's stays.
+- The registry guard also requires every polymorphic id column (`<x>_id` or
+  `<x>_ref` next to `<x>_kind` or `<x>_type`) to be classified, because the
+  name patterns cannot tell such a column names an account. A user-kind
+  pair is a principal ref (`notifications.target_id` for `target_type =
+  'user'`) or a handler (`artifact_access_ends.target_id`); the others are
+  classified as not a user reference.
 - `chat_session_participants` rows move as whole rows: the address handler
   moves `user_email` and, when an account already holds the new address,
   sets `user_id` to that account; an id handler moves `user_id`. A merged

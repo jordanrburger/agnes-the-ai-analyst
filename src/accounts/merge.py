@@ -101,11 +101,21 @@ CREDENTIAL_LABELS: dict[tuple[str, str], str] = {
     ("mcp_oauth_flows", "user_id"): "SELECT 'MCP source sign-in in progress ' || source_id "
     "FROM mcp_oauth_flows WHERE user_id = :id ORDER BY source_id",
 }
-ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS})
+UNLISTED_GRANTS = (("artifact_access_ends", "target_id"), ("artifact_ownership_transfers", "from_user_id"))
+ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS, *UNLISTED_GRANTS})
+PARTLY_KEPT = {
+    "chat_session_participants.user_id": "participation in sessions it does not own, of an account deactivated "
+    "before the merge (its rows in its own sessions moved)",
+    "chat_session_participants.user_email": "participation in sessions it does not own, of an account deactivated "
+    "before the merge (its rows in its own sessions moved)",
+    "workflow_versions.definition": "person bindings in workflows it does not own, of an account deactivated before "
+    "the merge (bindings in its own workflows moved)",
+}
 KEPT_WHEN_INACTIVE = {
     **{f"{table}.{column}": GRANT_KEPT for table, column in sorted(ACCESS_GRANTS)},
     **{column: GRANT_KEPT for column in EMAIL_GRANTS},
     **{f"{table}.{column}": CREDENTIAL_KEPT for table, column in sorted(CREDENTIAL_LABELS)},
+    **PARTLY_KEPT,
 }
 
 
@@ -377,6 +387,8 @@ def _move_own_session_participants(
 ) -> ColumnResult:
     from src.accounts.references import guarded_update
 
+    if not sessions:
+        return ColumnResult(0, 0, 0)
     moved_sessions = list(
         conn.execute(
             sa.text("SELECT id FROM chat_sessions WHERE id = ANY(:sessions) AND user_email = :final ORDER BY id"),

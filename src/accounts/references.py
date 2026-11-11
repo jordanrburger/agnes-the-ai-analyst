@@ -60,7 +60,7 @@ EMAIL_HANDLERS = frozenset(
     }
 )
 
-COUNTED_HANDLERS = frozenset({"chat_session_participants", "chat_session_participant_ids"})
+COUNTED_HANDLERS = frozenset({"chat_session_participants", "chat_session_participant_ids", "artifact_user_ends"})
 
 
 def _moves(table: str, *columns: str) -> tuple[Ref, ...]:
@@ -254,6 +254,8 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     *_moves("artifact_grants", "assigned_by"),
     *_moves("artifact_reads", "user_id"),
     *_moves("artifact_user_grants", "assigned_by"),
+    _handler("artifact_access_ends", "target_id", "artifact_user_ends"),
+    *_moves("artifact_access_ends", "set_by"),
     *_moves("artifact_webhooks", "created_by"),
     *_moves("design_system_versions", "author_user_id"),
     *_moves("content_system_example_imports", "imported_by"),
@@ -410,6 +412,31 @@ _OPERATIONS_REFS: tuple[Ref, ...] = (
     *_not_refs("product_events", "actor_kind", "email_domain"),
 )
 
+_POLYMORPHIC_REFS: tuple[Ref, ...] = (
+    _principal("notifications", "target_id", "target_type", "user"),
+    *_not_refs("access_usage", "credential_id"),
+    *_not_refs("agent_credentials", "binding_ref"),
+    *_not_refs("agent_job_deliveries", "destination_id"),
+    *_not_refs("agent_runs", "trigger_ref"),
+    *_not_refs("agent_scope", "item_id"),
+    *_not_refs("artifact_asset_refs", "holder_id"),
+    *_not_refs("cant_answer_reports", "destination_id", "session_id"),
+    *_not_refs("chat_channel_scope_items", "declared_resource_id", "resource_id"),
+    *_not_refs("corrections", "subject_id"),
+    *_not_refs("improvement_proposals", "target_id"),
+    *_not_refs("issue_responder_moves", "to_responder_id"),
+    *_not_refs("issue_triage", "responder_id"),
+    *_not_refs("knowledge_repository_leases", "holder_ref"),
+    *_not_refs("memory_item_links", "target_ref"),
+    *_not_refs("memory_items", "source_ref"),
+    *_not_refs("resource_grants", "resource_id"),
+    *_not_refs("resource_source_tags", "resource_id"),
+    *_not_refs("semantic_feedback", "resolution_ref"),
+    *_not_refs("share_requests", "resource_id"),
+    *_not_refs("sp_content_dependencies", "subject_id"),
+    *_not_refs("user_stack_subscriptions", "resource_id"),
+)
+
 REFS: tuple[Ref, ...] = (
     *_ACCOUNT_REFS,
     *_ACCESS_REFS,
@@ -421,6 +448,7 @@ REFS: tuple[Ref, ...] = (
     *_WALLET_REFS,
     *_WORKFLOW_REFS,
     *_OPERATIONS_REFS,
+    *_POLYMORPHIC_REFS,
 )
 
 
@@ -766,6 +794,22 @@ def _improvement_proposal_scope(conn: Connection, old: str, new: str) -> tuple[i
     return changed, 0
 
 
+def _artifact_user_ends(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    moved = guarded_update(
+        conn,
+        "UPDATE artifact_access_ends e SET target_id = :new WHERE e.target_kind = 'user' AND e.target_id = :old "
+        "AND NOT EXISTS (SELECT 1 FROM artifact_user_grants g WHERE g.artifact_id = e.artifact_id AND g.user_id = :new) "
+        "AND NOT EXISTS (SELECT 1 FROM artifact_access_ends s WHERE s.artifact_id = e.artifact_id "
+        "AND s.target_kind = 'user' AND s.target_id = :new)",
+        {"old": old, "new": new},
+        attempts=2,
+    )
+    kept = conn.execute(
+        sa.text("SELECT count(*) FROM artifact_access_ends WHERE target_id = :old"), {"old": old}
+    ).scalar()
+    return moved, int(kept or 0)
+
+
 def _artifact_authorship(conn: Connection, old: str, new: str) -> tuple[int, int]:
     from src.artifacts.service import ArtifactsService
 
@@ -785,6 +829,7 @@ HANDLERS: dict[str, Callable[[Connection, str, str], tuple[int, int]]] = {
     "artifact_authorship": _artifact_authorship,
     "memory_revision_scope": _memory_revision_scope,
     "improvement_proposal_scope": _improvement_proposal_scope,
+    "artifact_user_ends": _artifact_user_ends,
 }
 
 
