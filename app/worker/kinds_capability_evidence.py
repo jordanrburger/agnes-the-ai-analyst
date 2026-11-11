@@ -103,6 +103,7 @@ class _Asker:
                     "target_id": key,
                 },
             )
+            capability_evidence_repo().record_ask(dict(item))
             self.budget[receiver] = self._left(receiver) - 1
             self._recent_keys(receiver).add(key)
             self.asked += 1

@@ -69,6 +69,43 @@ class CapabilityEvidencePgRepository:
             )
         return dict(inserted) if inserted is not None else None
 
+    def record_ask(self, item: dict[str, Any]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO capability_evidence_asks "
+                    "(id, evidence_key, receiver_user_id, holder_kind, holder_id, kind, ref, occurred_at, thread_id) "
+                    "VALUES (:id, :evidence_key, :receiver_user_id, :holder_kind, :holder_id, :kind, :ref, "
+                    ":occurred_at, :thread_id) ON CONFLICT (evidence_key) DO NOTHING"
+                ),
+                {
+                    "id": f"cea_{uuid.uuid4().hex[:16]}",
+                    "evidence_key": item["evidence_key"],
+                    "receiver_user_id": item["receiver_user_id"],
+                    "holder_kind": item["holder_kind"],
+                    "holder_id": item["holder_id"],
+                    "kind": item["kind"],
+                    "ref": str(item["ref"])[:200],
+                    "occurred_at": item["occurred_at"],
+                    "thread_id": item.get("thread_id"),
+                },
+            )
+
+    def asked(self, evidence_key: str, receiver_user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT evidence_key, kind, ref, holder_kind, holder_id, receiver_user_id, occurred_at, "
+                        "thread_id FROM capability_evidence_asks WHERE evidence_key = :k AND receiver_user_id = :r"
+                    ),
+                    {"k": evidence_key, "r": receiver_user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row is not None else None
+
     def confirmed_for_holder(self, holder_kind: str, holder_id: str, since: datetime) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

@@ -7543,8 +7543,10 @@ commented on (`artifact_shared`), an Agent Question answered for someone's agent
 answered (`agent_task_delivered`), memory taught by an explicit capture someone approved
 (`memory_taught`), a certification request resolved (`certification_resolved`) and a thumbs-up on
 an agent's answer (`channel_answer`). A confirmed Help Record counts as `help_recorded` without
-being asked. Nothing is stored until the receiver answers; the key is a hash of the kind, the item,
-the holder and the receiver. The worker job `capability-evidence` (every 6 hours) asks receivers in
+being asked. Nothing is stored until Agnes asks about it or the receiver answers; an ask stores the
+piece of work it is about (kind, item, holder and receiver ids, when), so it stays answerable however
+much newer work follows and whatever happens to the holder's email. The key is a hash of the kind,
+the item, the holder and the receiver. The worker job `capability-evidence` (every 6 hours) asks receivers in
 their Inbox (`capability_evidence`, Needs you), only about holders who declared a Capability
 themselves, at most twice a day per receiver, once per holder in 30 days; it proposes a Capability
 to its holder (`capability_proposal`) once at least `capabilities.propose_after` (default 3)

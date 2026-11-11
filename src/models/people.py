@@ -179,3 +179,22 @@ class CapabilityEvidence(Base):
         Index("ix_capability_evidence_capability", "capability_id"),
         Index("ix_capability_evidence_receiver", "receiver_user_id", "created_at"),
     )
+
+
+class CapabilityEvidenceAsk(Base):
+    __tablename__ = "capability_evidence_asks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    evidence_key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    receiver_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    holder_kind: Mapped[str] = mapped_column(String, nullable=False)
+    holder_id: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    ref: Mapped[str] = mapped_column(String(200), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    asked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sql_text("now()")
+    )
+
+    __table_args__ = (Index("ix_capability_evidence_asks_receiver", "receiver_user_id", "asked_at"),)

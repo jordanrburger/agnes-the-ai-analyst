@@ -406,7 +406,7 @@ class TestCapabilityEvidence:
 
     def test_an_older_ask_still_opens_after_many_newer_pieces_of_work_B13(self, world):
         from app.worker.kinds_capability_evidence import run_capability_evidence
-        from src.people.evidence import ASKED_KINDS, DEFAULT_CAP
+        from src.people.evidence import ASKED_KINDS, DEFAULT_CAP, PERSON_KINDS
 
         client, _tmp, engine = world
         self._declare("person", "petra1", "Payout questions")
@@ -418,6 +418,10 @@ class TestCapabilityEvidence:
         ask = client.get(f"{EVIDENCE}/{key}", headers=_auth("owner1", "owner1@test.com"))
         assert ask.status_code == 200, ask.text
         assert ask.json()["holder"]["person"]["user_id"] == "petra1"
+        for n in range(DEFAULT_CAP // len(PERSON_KINDS) + 1):
+            self._answered_question(engine, f"q-petra-{n}", "petra1")
+        same = client.get(f"{EVIDENCE}/{key}", headers=_auth("owner1", "owner1@test.com"))
+        assert same.status_code == 200, same.text
 
     def _topic(self, engine, node_id: str, name: str, threads: list[str]) -> None:
         for node, level, parent, label in (
