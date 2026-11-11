@@ -79167,6 +79167,13 @@ export interface components {
              */
             expected_share_generation?: number | null;
             /**
+             * Group Ends At
+             * @description Artifacts only: access end dates per group id, and "everyone" for the Everyone audience. A value is an ISO 8601 instant with an offset, in the future, and replaces the stored end; null removes it; a group left out is untouched. 422 invalid_access_end, access_end_in_past or access_end_without_access; extending or removing an end on a group outside the caller's own groups is 403 group_not_shareable.
+             */
+            group_ends_at?: {
+                [key: string]: string | null;
+            } | null;
+            /**
              * Group Ids
              * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private. Omitted: for an artifact, group sharing is left untouched (so a people-only request cannot revoke groups); for every other type, the same as empty.
              */
@@ -79340,6 +79347,11 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Everyone Ends At
+             * @description When the Everyone audience's access ends (owner or Admin only): an ISO 8601 instant with an offset, in the future. Omitted leaves the stored end untouched, null removes it. 422 invalid_access_end, access_end_in_past or access_end_without_access.
+             */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -79864,6 +79876,11 @@ export interface components {
         ShareUser: {
             /** Email */
             email: string;
+            /**
+             * Ends At
+             * @description When this person's access ends: an ISO 8601 instant with an offset, in the future. Omitted = leave the stored end untouched; null = remove it. A date alone or a time without an offset is 422 invalid_access_end.
+             */
+            ends_at?: string | null;
             /**
              * Level
              * @description "read"|"contribute"|"manage", or "reader"|"commenter"|"editor"
@@ -86063,6 +86080,11 @@ export interface components {
         };
         /** VisibilityUpdate */
         VisibilityUpdate: {
+            /**
+             * Ends At
+             * @description When the public link's access ends: an ISO 8601 instant with an offset, in the future. Omitted leaves the stored end untouched, null removes it; it is removed too when the artifact stops being public. 422 invalid_access_end, access_end_in_past or access_end_without_access.
+             */
+            ends_at?: string | null;
             /**
              * Password
              * @description Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.

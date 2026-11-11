@@ -1564,9 +1564,9 @@ class LiveDataService:
         same ``audience_exceeded`` the data routes answer."""
         check = self._audience_check
         if check is None:
-            from src.artifacts.audience import audience_covers
+            from src.artifacts.audience import live_audience_covers
 
-            check = audience_covers
+            check = live_audience_covers
         if not check(artifact):
             raise ArtifactError(
                 "audience_exceeded",
