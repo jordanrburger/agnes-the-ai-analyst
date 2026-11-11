@@ -62,6 +62,7 @@ work — that is worse than not having the flag.
 | `agnes admin teams-secret status` | whether the Teams app password is stored and which Teams settings are filled are server state (the vault and `instance.yaml`), never pulled locally; text output ends with `source: server`. |
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
+| `agnes admin memory gaps list` | source gaps, their status, domain and linked questions are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
 | `agnes agent revisions list\|show` | an agent's Instruction Revisions are server app-state, written in the same transaction as the agent's instructions and never pulled locally; `list` text output ends with `source: server`. |

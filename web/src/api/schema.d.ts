@@ -8322,7 +8322,7 @@ export interface paths {
         put?: never;
         /**
          * Run Correct Refusals
-         * @description Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.
+         * @description Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks. `409 session_analysis_disabled` while session analysis is off.
          */
         post: operations["run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post"];
         delete?: never;
@@ -8373,7 +8373,7 @@ export interface paths {
          *     such as after a re-extraction. Returns the capture status and how many memory signals the stored row
          *     held, never content. `unchanged` means nothing was written: the capture failed or ran out of time
          *     and the stored set was kept, or a newer capture of the conversation came first. It is not queued
-         *     for the job; calling again is safe, and a conversation that has continued is refused. Needs the `session_analysis_manual_capture` switch (`404` while it is off).
+         *     for the job; calling again is safe, and a conversation that has continued is refused.
          *     `409` while session analysis, its chat corpus or corporate memory is off, when the stored row
          *     comes from a prompt without memory signals, or when the conversation has continued since the
          *     row was written; `404` when there is no stored row or the conversation can no longer be read.
@@ -8637,7 +8637,7 @@ export interface paths {
          *     are left out. A finding resolves itself once its condition has stayed
          *     clear for a full window; it never changes anything by itself. `evidence`
          *     names sample conversations by key, so this read is audited. Answers
-         *     `404` while the `session_analysis_topic_findings` switch is off.
+         *     `404` while session analysis is off.
          */
         get: operations["list_findings_api_admin_session_analysis_taxonomy_findings_get"];
         put?: never;
@@ -20477,7 +20477,9 @@ export interface paths {
          *     Owner, collaborator or Admin only. Opens are counted for every app while the instance's
          *     ``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``
          *     lists only opens recorded with ``usage_tracking`` on. An open is one signed-in person
-         *     loading the app's page, counted at most once per person per 15 minutes.
+         *     loading the app's page, counted at most once per person per 15 minutes. While the
+         *     ``open_counts`` switch is on, ``paths`` lists each page (normalized path) with its
+         *     opens, distinct people, share of the app's people and last opened time.
          */
         get: operations["get_data_app_usage_api_data_apps__slug__usage_get"];
         put?: never;
@@ -26047,7 +26049,8 @@ export interface paths {
          *     transcripts sees every question that has a domain, any other caller only the domains their curation grants name
          *     (curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
          *     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
-         *     with no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
+         *     with no domain set by an admin is not listed (a suggested domain does not count), and while curator routing is
+         *     on an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
          *     (`403 not_a_curator`).
          */
         get: operations["list_curated_open_questions_api_memory_curated_questions_get"];
@@ -26113,7 +26116,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -26244,13 +26247,42 @@ export interface paths {
          *     the people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups
          *     worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
          *     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
-         *     first, for an admin to merge; nothing is merged until they do. Pass
+         *     first, for an admin to merge; nothing is merged until they do. While curator routing is on
+         *     (`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;
+         *     `suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain
+         *     set gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is
+         *     missing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass
          *     `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
          *     Admin only.
          */
         get: operations["list_memory_open_questions_api_memory_open_questions_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/domain-confirmations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Memory Open Question Domains
+         * @description Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.
+         *
+         *     A group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a
+         *     domain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin
+         *     only. `404 question_not_found` when none of the ids is known; `404 not_found` while curator routing
+         *     (`memory_curator_routing`) is off.
+         */
+        post: operations["confirm_memory_open_question_domains_api_memory_open_questions_domain_confirmations_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26538,6 +26570,10 @@ export interface paths {
          *     skill_target_pending` while the Store skill it updates has a version under review, and `422
          *     skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404
          *     proposal_not_found` while the `session_analysis_skill_proposals` switch is off.
+         *
+         *     A source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator
+         *     routing (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source
+         *     (`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -26814,6 +26850,110 @@ export interface paths {
          */
         get: operations["list_memory_signals_api_memory_signals_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/source-gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Source Gaps
+         * @description Source gaps found in conversations, with their status, domain and the open questions they answer.
+         *
+         *     `status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,
+         *     then conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,
+         *     when none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain
+         *     is shown to admins only and reaches no curator until an admin confirms it.
+         *     `linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an
+         *     open gap, `suggested_merges` names the other open gaps worded alike, for an admin to merge. Resolve a gap
+         *     that needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss
+         *     any gap with `decision=reject`. Admin only; `404 not_found` while curator routing (`memory_curator_routing`)
+         *     is off.
+         */
+        get: operations["list_memory_source_gaps_api_memory_source_gaps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/source-gaps/domain-confirmations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Memory Source Gap Domains
+         * @description Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.
+         *
+         *     A gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.
+         *     `confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is
+         *     an open gap; `404 not_found` while curator routing is off.
+         */
+        post: operations["confirm_memory_source_gap_domains_api_memory_source_gaps_domain_confirmations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/source-gaps/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Memory Source Gaps
+         * @description Merge open source gaps that describe the same gap into one, keeping every count.
+         *
+         *     The gap backed by the most people keeps its id and wording and takes the conversations of the others, so its
+         *     people and conversation counts cover them all; the others close as merged into it. A kept gap with no domain
+         *     takes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two
+         *     gaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open; `404
+         *     not_found` while curator routing is off.
+         */
+        post: operations["merge_memory_source_gaps_api_memory_source_gaps_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/source-gaps/{gap_id}/domain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Memory Source Gap Domain
+         * @description Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.
+         *
+         *     Admin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,
+         *     `409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while curator routing is
+         *     off.
+         */
+        put: operations["set_memory_source_gap_domain_api_memory_source_gaps__gap_id__domain_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -53390,6 +53530,8 @@ export interface components {
             daily: components["schemas"]["DataAppUsageDay"][];
             /** Days */
             days: number;
+            /** Paths */
+            paths?: components["schemas"]["DataAppUsagePath"][] | null;
             /** Slug */
             slug: string;
             summary: components["schemas"]["DataAppUsageSummary"];
@@ -53397,6 +53539,19 @@ export interface components {
             usage_tracking: boolean;
             /** Viewers */
             viewers: components["schemas"]["DataAppUsageViewer"][];
+        };
+        /** DataAppUsagePath */
+        DataAppUsagePath: {
+            /** Last Opened At */
+            last_opened_at?: string | null;
+            /** Opens */
+            opens: number;
+            /** Path */
+            path: string;
+            /** Share */
+            share: number;
+            /** Unique Viewers */
+            unique_viewers: number;
         };
         /** DataAppUsageSummary */
         DataAppUsageSummary: {
@@ -55275,6 +55430,11 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** DomainConfirmOut */
+        DomainConfirmOut: {
+            /** Confirmed */
+            confirmed: number;
+        };
         /** DraftPage */
         DraftPage: {
             /** Id */
@@ -57065,6 +57225,8 @@ export interface components {
             cache_user_turn?: boolean | null;
             /** Exclude Paths */
             exclude_paths?: string[] | null;
+            /** Extract Since */
+            extract_since?: string | null;
             /** Provider */
             provider?: string | null;
             /** Retry Mode */
@@ -64976,6 +65138,12 @@ export interface components {
             item_id: string | null;
             latest?: components["schemas"]["MemoryCheckLatestOut"] | null;
             /**
+             * May Give Away Answer
+             * @description Most of what a right answer says already appears in the question, so the check may pass with or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the check or changes its verdict.
+             * @default false
+             */
+            may_give_away_answer: boolean;
+            /**
              * Must Not Say
              * @description Phrases only a wrong answer would assert.
              */
@@ -65029,6 +65197,12 @@ export interface components {
             id: string;
             /** Item Id */
             item_id: string | null;
+            /**
+             * May Give Away Answer
+             * @description Most of what a right answer says already appears in the question, so the check may pass with or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the check or changes its verdict.
+             * @default false
+             */
+            may_give_away_answer: boolean;
             /**
              * Must Not Say
              * @description Phrases only a wrong answer would assert.
@@ -65267,6 +65441,11 @@ export interface components {
             reason: string | null;
             /** Status */
             status: string;
+            /**
+             * Worse From
+             * @description For a `regression`: `own` when one of the proposal's own checks got worse, `neighbour` when only a neighbouring item's check did. Null otherwise, and while the `memory_check_fair_scoring` switch is off.
+             */
+            worse_from?: ("own" | "neighbour") | null;
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
@@ -65825,6 +66004,11 @@ export interface components {
             evidence_people: number;
             evidence_summary?: components["schemas"]["MemoryEvidenceSummaryOut"] | null;
             /**
+             * Evidence Withdrawn At
+             * @description When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.
+             */
+            evidence_withdrawn_at?: string | null;
+            /**
              * Evidence Withheld
              * @description True when the caller reviews this finding as its metric owner: `evidence` is empty and `evidence_summary` says how much evidence there is, from how many people and when.
              * @default false
@@ -65878,6 +66062,12 @@ export interface components {
             signal_kinds?: {
                 [key: string]: number;
             };
+            /**
+             * Single Person Org Wide
+             * @description An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.
+             * @default false
+             */
+            single_person_org_wide: boolean;
             /** @description For a skill proposal (target_kind=skill): the drafted skill and the finding it answers. */
             skill?: components["schemas"]["SkillProposalOut"] | null;
             /** Statement */
@@ -65897,6 +66087,13 @@ export interface components {
              * @description The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.
              */
             target_scope?: string | null;
+            /**
+             * Team Hint Choices
+             * @description For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.
+             */
+            team_hint_choices?: components["schemas"]["TeamHintGroupOut"][];
+            /** @description The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off. */
+            team_hint_group?: components["schemas"]["TeamHintGroupOut"] | null;
             /** Title */
             title: string;
             /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
@@ -65987,6 +66184,11 @@ export interface components {
              * @default 0
              */
             evidence_people: number;
+            /**
+             * Evidence Withdrawn At
+             * @description When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.
+             */
+            evidence_withdrawn_at?: string | null;
             /** @description For recheck_failed: the item's check that stopped passing and its last result. */
             failing_check?: components["schemas"]["MemoryFailingCheckOut"] | null;
             /**
@@ -66035,6 +66237,12 @@ export interface components {
             signal_kinds?: {
                 [key: string]: number;
             };
+            /**
+             * Single Person Org Wide
+             * @description An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.
+             * @default false
+             */
+            single_person_org_wide: boolean;
             /** @description For a skill proposal (target_kind=skill): the drafted skill and the finding it answers. */
             skill?: components["schemas"]["SkillProposalOut"] | null;
             /** Statement */
@@ -66054,6 +66262,13 @@ export interface components {
              * @description The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.
              */
             target_scope?: string | null;
+            /**
+             * Team Hint Choices
+             * @description For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.
+             */
+            team_hint_choices?: components["schemas"]["TeamHintGroupOut"][];
+            /** @description The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off. */
+            team_hint_group?: components["schemas"]["TeamHintGroupOut"] | null;
             /** Title */
             title: string;
             /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
@@ -66162,6 +66377,8 @@ export interface components {
             curated_domain_ids?: string[] | null;
             /** Curator */
             curator: boolean;
+            /** Curator Routing */
+            curator_routing?: boolean | null;
             /** Curator Tools */
             curator_tools?: boolean | null;
             /** Data Requests */
@@ -66176,6 +66393,8 @@ export interface components {
             review_status?: boolean | null;
             /** Skill Proposals */
             skill_proposals?: boolean | null;
+            /** Team Hint */
+            team_hint?: boolean | null;
             /** Topic Findings */
             topic_findings?: boolean | null;
         };
@@ -66410,6 +66629,16 @@ export interface components {
             finished_at: string | null;
             /** Margin */
             margin: number;
+            /**
+             * Neighbour Hold
+             * @description For a verified result reached by leaving out an unreliable neighbouring check whose item is still active: `recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not pass cleanly, `recheck_missing` when no re-check ran within 3 days. Automatic approval waits in every case; after `unreliable` or `recheck_missing` the proposal waits for a person.
+             */
+            neighbour_hold?: ("recheck_pending" | "unreliable" | "recheck_missing") | null;
+            /**
+             * Neighbour Margin
+             * @description How far a neighbouring item's check must drop to fail the proposal (the evaluation's margin); null while the `memory_check_fair_scoring` switch is off, when any drop fails.
+             */
+            neighbour_margin?: number | null;
             /** Reason */
             reason: string | null;
             /** Runs Per Arm */
@@ -66424,6 +66653,11 @@ export interface components {
              * @default false
              */
             stopped_early: boolean;
+            /**
+             * Unstable Checks
+             * @description Neighbouring items' checks left out of the verdict because they did not pass cleanly with their own item before this evaluation; each item is re-checked. Empty while the `memory_check_fair_scoring` switch is off.
+             */
+            unstable_checks?: components["schemas"]["MemoryWorseCheckOut"][];
             /**
              * Worse Checks
              * @description Checks that got more answers wrong with the proposal than without it.
@@ -67688,7 +67922,7 @@ export interface components {
             comparable: boolean;
             /**
              * Findings
-             * @description On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while the `session_analysis_topic_findings` switch is on.
+             * @description On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while session analysis is on.
              */
             findings?: components["schemas"]["NodeFindingOut"][];
             /**
@@ -67719,7 +67953,7 @@ export interface components {
             unattributed_success_rate: number | null;
             /**
              * Worse With Items
-             * @description Comparable, and conversations an item reached succeeded at least 15 points less often than those no item reached. Not a measure of effect. Set while `honest_numbers` is on.
+             * @description Comparable, and conversations an item reached succeeded at least 15 points less often than those no item reached. On a Category or Theme the gap must also hold inside its Topics, weighted by the conversations an item reached. Not a measure of effect. Set while `honest_numbers` is on.
              * @default false
              */
             worse_with_items: boolean;
@@ -68416,6 +68650,11 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** OpenQuestionDomainConfirmIn */
+        OpenQuestionDomainConfirmIn: {
+            /** Question Ids */
+            question_ids: string[];
+        };
         /** OpenQuestionDomainIn */
         OpenQuestionDomainIn: {
             /** Domain Id */
@@ -68434,6 +68673,13 @@ export interface components {
             name: string;
             /** Owners */
             owners: components["schemas"]["OpenQuestionOwnerOut"][];
+        };
+        /** OpenQuestionGapOut */
+        OpenQuestionGapOut: {
+            /** Gap Id */
+            gap_id: string;
+            /** Title */
+            title: string;
         };
         /** OpenQuestionGroupOut */
         OpenQuestionGroupOut: {
@@ -68473,12 +68719,29 @@ export interface components {
             /** Distinct Users */
             distinct_users: number;
             domain: components["schemas"]["OpenQuestionDomainOut"] | null;
+            /**
+             * Domain Suggested
+             * @description True when no admin set `domain` and it was suggested from the source gaps found in the same conversations or from the wording of the domain and its knowledge. Only while curator routing is on.
+             * @default false
+             */
+            domain_suggested: boolean;
             /** First Seen At */
             first_seen_at: string | null;
             /** Group Id */
             group_id: string | null;
+            /**
+             * Is Question
+             * @description False when every wording states that something is missing rather than asks. Such entries are left out of the curated list and the open count while curator routing is on.
+             * @default true
+             */
+            is_question: boolean;
             /** Last Seen At */
             last_seen_at: string | null;
+            /**
+             * Linked Gaps
+             * @description Open source gaps found in the same conversations or worded alike, which would answer it. Only while curator routing is on.
+             */
+            linked_gaps?: components["schemas"]["OpenQuestionGapOut"][];
             /** Note */
             note: string | null;
             /** Paraphrases */
@@ -73380,6 +73643,8 @@ export interface components {
             };
             /** @description Memory proposals whose checks stopped because the daily check budget ran out. Age is since that run stopped. */
             stuck_on_budget: components["schemas"]["ReviewBucketOut"];
+            /** @description Memory proposals that would be applied automatically but wait for a neighbouring item's re-check first, at most 3 days; one that needs a person anyway stays in waiting_on_person. Age is since their checks finished. Null while fair check scoring is off. */
+            stuck_on_neighbour_recheck?: components["schemas"]["ReviewBucketOut"] | null;
             /** @description Memory proposals with no checks and none queued. Age is since the proposal last changed. */
             stuck_unchecked: components["schemas"]["ReviewBucketOut"];
             /** @description Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is since the proposal was made. */
@@ -76765,21 +77030,8 @@ export interface components {
             max_conversations_per_run: number | null;
             /** Model */
             model: string;
-            /**
-             * Needs Attention
-             * @description The `session_analysis_needs_attention` switch: the page shows Needs attention.
-             * @default false
-             */
-            needs_attention: boolean;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
-            /**
-             * Started By
-             * @default false
-             */
-            started_by: boolean;
-            /** Telemetry Sessions */
-            telemetry_sessions: boolean;
             /** Waiting Count */
             waiting_count?: number | null;
         };
@@ -79114,6 +79366,85 @@ export interface components {
             /** Next Run At */
             next_run_at?: string | null;
         };
+        /** SourceGapDomainConfirmIn */
+        SourceGapDomainConfirmIn: {
+            /** Gap Ids */
+            gap_ids: string[];
+        };
+        /** SourceGapDomainConfirmOut */
+        SourceGapDomainConfirmOut: {
+            /** Confirmed */
+            confirmed: number;
+        };
+        /** SourceGapDomainIn */
+        SourceGapDomainIn: {
+            /** Domain Id */
+            domain_id: string | null;
+        };
+        /** SourceGapDomainOut */
+        SourceGapDomainOut: {
+            /** Domain Id */
+            domain_id: string;
+            /** Name */
+            name: string;
+        };
+        /** SourceGapLinkOut */
+        SourceGapLinkOut: {
+            /** Question Id */
+            question_id: string;
+            /** Subject */
+            subject: string;
+        };
+        /** SourceGapListResponse */
+        SourceGapListResponse: {
+            /** Gaps */
+            gaps: components["schemas"]["SourceGapOut"][];
+            /**
+             * Status Counts
+             * @description How many gaps are open, resolved and dismissed, keyed by status.
+             */
+            status_counts?: {
+                [key: string]: number;
+            };
+        };
+        /** SourceGapMergeIn */
+        SourceGapMergeIn: {
+            /** Gap Ids */
+            gap_ids: string[];
+        };
+        /** SourceGapOut */
+        SourceGapOut: {
+            /** Conversations */
+            conversations: number;
+            /** Created At */
+            created_at: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            domain: components["schemas"]["SourceGapDomainOut"] | null;
+            /** Domain Suggested */
+            domain_suggested: boolean;
+            /** Gap Id */
+            gap_id: string;
+            /** Gap Kind */
+            gap_kind: ("fix" | "knowledge") | null;
+            /** Linked Questions */
+            linked_questions: components["schemas"]["SourceGapLinkOut"][];
+            /** People */
+            people: number;
+            /** Statement */
+            statement: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "resolved" | "dismissed";
+            /** Suggested Merges */
+            suggested_merges: components["schemas"]["SourceGapSuggestionOut"][];
+            /** Title */
+            title: string;
+        };
         /** SourceGapRouteOut */
         SourceGapRouteOut: {
             /** Metric Id */
@@ -79128,6 +79459,13 @@ export interface components {
              * @enum {string}
              */
             to: "metric_owner" | "admins";
+        };
+        /** SourceGapSuggestionOut */
+        SourceGapSuggestionOut: {
+            /** Gap Id */
+            gap_id: string;
+            /** Title */
+            title: string;
         };
         /** SourceLastRun */
         SourceLastRun: {
@@ -81649,6 +81987,13 @@ export interface components {
              * Format: date-time
              */
             until: string;
+        };
+        /** TeamHintGroupOut */
+        TeamHintGroupOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * TeamsActivityAck
@@ -106005,9 +106350,9 @@ export interface operations {
                 thread_id?: string | null;
                 /** @description Only conversations driven by this agent profile (`agents.id`). */
                 agent_id?: string | null;
-                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). */
                 started_by?: ("person" | "automated" | "api") | null;
-                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                /** @description Only one person's conversations (`users.id`). */
                 user_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
@@ -106354,11 +106699,11 @@ export interface operations {
             query?: {
                 days?: number;
                 source?: string | null;
-                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch. */
+                /** @description Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). */
                 started_by?: ("person" | "automated" | "api") | null;
-                /** @description Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch. */
+                /** @description Only one person's conversations (`users.id`). */
                 user_id?: string | null;
-                /** @description Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch. */
+                /** @description Only conversations with this agent (`agents.id`). */
                 agent_id?: string | null;
             };
             header?: {
@@ -142436,6 +142781,55 @@ export interface operations {
             };
         };
     };
+    confirm_memory_open_question_domains_api_memory_open_questions_domain_confirmations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenQuestionDomainConfirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainConfirmOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     merge_memory_open_questions_api_memory_open_questions_merge_post: {
         parameters: {
             query?: never;
@@ -143627,6 +144021,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemorySignalsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memory_source_gaps_api_memory_source_gaps_get: {
+        parameters: {
+            query?: {
+                status?: "open" | "resolved" | "dismissed";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceGapListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_memory_source_gap_domains_api_memory_source_gaps_domain_confirmations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceGapDomainConfirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceGapDomainConfirmOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_memory_source_gaps_api_memory_source_gaps_merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceGapMergeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceGapOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_memory_source_gap_domain_api_memory_source_gaps__gap_id__domain_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                gap_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceGapDomainIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceGapOut"];
                 };
             };
             /** @description Not authenticated */

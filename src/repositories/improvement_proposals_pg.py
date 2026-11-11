@@ -513,6 +513,49 @@ class ImprovementProposalsPgRepository:
         )
         return {row[0] for row in conn.execute(stmt)}
 
+    def evidence_withdrawn_at(
+        self, proposal_ids: Sequence[str], *, reader: MemoryReader, conn: Connection | None = None
+    ) -> dict[str, datetime]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return {}
+        stmt = self._withdrawn_support().where(
+            self._evidence.c.proposal_id.in_(wanted), self._evidence.c.proposal_id.in_(self._admitted(reader))
+        )
+        if conn is not None:
+            return {row[0]: row[1] for row in conn.execute(stmt)}
+        with self._engine.connect() as own:
+            return {row[0]: row[1] for row in own.execute(stmt)}
+
+    def open_with_withdrawn_evidence(self, *, before: datetime, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        withdrawn = self._withdrawn_support().subquery()
+        stmt = (
+            sa.select(proposals.c.id)
+            .join(withdrawn, withdrawn.c.proposal_id == proposals.c.id)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_(OPEN_STATUSES),
+                proposals.c.id.in_(self._admitted(reader)),
+                withdrawn.c.withdrawn_at <= before,
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(stmt)]
+
+    def _withdrawn_support(self) -> sa.Select:
+        evidence = self._evidence
+        support = evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS)
+        return (
+            sa.select(evidence.c.proposal_id, sa.func.max(evidence.c.withdrawn_at).label("withdrawn_at"))
+            .where(support)
+            .group_by(evidence.c.proposal_id)
+            .having(sa.func.count().filter(evidence.c.withdrawn_at.is_(None)) == 0)
+        )
+
     def has_open_for_target(
         self,
         *,
@@ -801,6 +844,26 @@ class ImprovementProposalsPgRepository:
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def evidence_threads(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, set[str]]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(proposal_ids))
+        threads: dict[str, set[str]] = {pid: set() for pid in wanted}
+        if not wanted:
+            return threads
+        evidence = self._evidence
+        stmt = sa.select(evidence.c.proposal_id, evidence.c.source, evidence.c.thread_id).where(
+            evidence.c.proposal_id.in_(wanted),
+            evidence.c.proposal_id.in_(self._admitted(reader)),
+            evidence.c.withdrawn_at.is_(None),
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            evidence.c.thread_id.is_not(None),
+            evidence.c.source.is_not(None),
+        )
+        with self._engine.connect() as conn:
+            for proposal_id, source, thread_id in conn.execute(stmt):
+                threads[proposal_id].add(f"{source}/{thread_id}")
+        return threads
 
     def evidence_summary(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_organisation()
@@ -1653,7 +1716,7 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def set_payload_value(self, proposal_id: str, key: str, value: Any) -> bool:
+    def set_payload_value(self, proposal_id: str, key: str, value: Any, *, conn: Connection | None = None) -> bool:
         proposals = self._proposals
         payload = (
             proposals.c.payload.op("-")(key)
@@ -1667,8 +1730,8 @@ class ImprovementProposalsPgRepository:
             .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
             .values(payload=payload, updated_at=sa.func.now())
         )
-        with self._engine.begin() as conn:
-            return (conn.execute(stmt).rowcount or 0) == 1
+        with self._conn(conn) as c:
+            return (c.execute(stmt).rowcount or 0) == 1
 
     def add_cosign(self, proposal_id: str, domain_id: str, entry: dict[str, str], *, statement: str) -> bool:
         proposals = self._proposals

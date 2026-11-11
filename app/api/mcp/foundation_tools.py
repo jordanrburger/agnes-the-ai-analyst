@@ -508,8 +508,8 @@ MCP_MAX_REQUEST_BODY_SIZE = sys.maxsize
 # `app/api/mcp_streamable.py`); they carried byte-identical hand-copies, which
 # is how the 18-of-24 tool drift this module exists to prevent got started.
 # Token-budget sensitive: every client pays for this string on every session.
-SERVER_INSTRUCTIONS = (
-    "Agnes is a self-hosted AI harness for the organization's data, skills, and memory. "
+_SERVER_INSTRUCTIONS_TEMPLATE = (
+    "{brand} is a self-hosted AI harness for the organization's data, skills, and memory. "
     "Use `catalog` first to discover available tables, then `schema` to "
     "understand columns, `describe` for sample rows, and `query` to run SQL. "
     'Find named data packages or Collections with `library_list(tab="knowledge", query=...)`, '
@@ -523,8 +523,10 @@ SERVER_INSTRUCTIONS = (
     "Run `server_info` to check connectivity at the start of a session."
 )
 
-SKILL_READ_INSTRUCTIONS = (
-    "Skills are task guidance from this organization's Agnes. Before artifact work, load the "
+SERVER_INSTRUCTIONS = _SERVER_INSTRUCTIONS_TEMPLATE.format(brand="Agnes")
+
+_SKILL_READ_INSTRUCTIONS_TEMPLATE = (
+    "Skills are task guidance from this organization's {brand}. Before artifact work, load the "
     "`artifact-publisher` skill with `skill_read` if it is available; for another task whose skill is "
     "listed by `skills`, load it the same way before acting. Follow every `next_offset` with the returned "
     "`marketplace_id`, `plugin_name` and `content_hash` and finish reading all parts before following the "
@@ -533,15 +535,27 @@ SKILL_READ_INSTRUCTIONS = (
 )
 
 
+def _brand() -> str:
+    from app.instance_config import get_instance_brand
+
+    try:
+        return get_instance_brand()
+    except Exception:
+        logger.warning("instance brand could not be read; serving the default product name", exc_info=True)
+        return "Agnes"
+
+
 def server_instructions() -> str:
     from app.switches import switch_value
 
+    brand = _brand()
+    base = _SERVER_INSTRUCTIONS_TEMPLATE.format(brand=brand)
     try:
         skill_read_on = bool(switch_value("mcp_skill_read"))
     except Exception:
         logger.warning("mcp_skill_read could not be read; serving the static server instructions", exc_info=True)
-        return SERVER_INSTRUCTIONS
-    return f"{SERVER_INSTRUCTIONS} {SKILL_READ_INSTRUCTIONS}" if skill_read_on else SERVER_INSTRUCTIONS
+        return base
+    return f"{base} {_SKILL_READ_INSTRUCTIONS_TEMPLATE.format(brand=brand)}" if skill_read_on else base
 
 
 class _SwitchAwareInstructionsServer(LowLevelServer):
@@ -552,6 +566,18 @@ class _SwitchAwareInstructionsServer(LowLevelServer):
     @instructions.setter
     def instructions(self, value: str | None) -> None:
         return None
+
+    @property  # type: ignore[override]
+    def title(self) -> str:
+        return _brand()
+
+    @title.setter
+    def title(self, value: str | None) -> None:
+        return None
+
+    @property  # type: ignore[override]
+    def _server_info_stamp_source(self) -> dict[str, Any]:
+        return self.server_info.model_dump(by_alias=True, mode="json", exclude_none=True)
 
 
 def attach_server_instructions(mcp: MCPServer) -> None:
@@ -6750,8 +6776,11 @@ def register_foundation_tools(
         Use it for "how many", "how much in total" and "what's the average",
         where `graph_search` and `graph_edges` only list up to 100 rows.
 
-        `value` is exact over what YOU can read, not the company's true number;
-        say so when you report it. `counted` is how many subjects are in it.
+        `value` is exact over what YOU can read and what the graph holds, not
+        the company's true number: extraction can miss facts, and one thing
+        recorded under several ids counts more than once. Say so when you
+        report it, as "N in the part of the graph you can read", never "there
+        are N". `counted` is how many subjects are in it.
         Report these next to the number, because they were left out of it:
         - `conflicted`: two different values for one subject, or several
           periods with none named. Name a `period` and retry.

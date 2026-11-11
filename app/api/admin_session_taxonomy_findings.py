@@ -115,12 +115,12 @@ class TopicFindings(BaseModel):
 
 
 def require_findings_on() -> None:
-    if not switch_value("session_analysis_topic_findings"):
+    if not switch_value("session_analysis"):
         raise HTTPException(
             status_code=404,
             detail={
-                "code": "session_analysis_topic_findings_disabled",
-                "message": "Topic Findings need the session_analysis_topic_findings switch on",
+                "code": "session_analysis_disabled",
+                "message": "Topic Findings need session analysis on",
             },
         )
 
@@ -170,7 +170,7 @@ def list_findings(
     are left out. A finding resolves itself once its condition has stayed
     clear for a full window; it never changes anything by itself. `evidence`
     names sample conversations by key, so this read is audited. Answers
-    `404` while the `session_analysis_topic_findings` switch is off.
+    `404` while session analysis is off.
     """
     repo = session_topic_findings_repo()
     require_findings_on()

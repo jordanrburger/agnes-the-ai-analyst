@@ -822,7 +822,19 @@ jobs:
             -f docker-compose.ci.yml \
             -f docker-compose.bind-test.yml \
             up -d app
-          timeout 60 bash -c 'until curl -sf http://localhost:8000/api/health | python3 -c "import sys,json; d=json.load(sys.stdin); sys.exit(0 if d[\"status\"]!=\"unhealthy\" else 1)"; do sleep 3; done'
+          compose="docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci.yml -f docker-compose.bind-test.yml"
+          deadline=$((SECONDS + 240))
+          until body="$(curl -sf --max-time 5 http://localhost:8000/api/health 2>/dev/null)" \
+                && [ -n "$body" ] \
+                && printf '%s' "$body" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("status") == "ok" else 1)' 2>/dev/null; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::app did not report a healthy /api/health within 240s (last body: ${body:-<none>})"
+              $compose ps
+              $compose logs --tail 80 app
+              exit 1
+            fi
+            sleep 3
+          done
           # No EXPECT_APP_STATE_BACKEND here: this stack deliberately boots
           # WITHOUT the postgres overlay (legacy DuckDB shape), so the smoke
           # script's backend check only asserts the endpoint answers.

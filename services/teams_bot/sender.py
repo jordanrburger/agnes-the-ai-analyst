@@ -131,11 +131,42 @@ async def _connector_request(
     return resp
 
 
+def _activities_path(conversation_id: str, activity_id: str = "") -> str:
+    path = f"/v3/conversations/{quote(conversation_id, safe='')}/activities"
+    return f"{path}/{quote(activity_id, safe='')}" if activity_id else path
+
+
 async def send_activity(service_url: str, conversation_id: str, activity: dict[str, Any]) -> bool:
     if not conversation_id:
         return False
-    path = f"/v3/conversations/{quote(conversation_id, safe='')}/activities"
-    return await _connector_request("POST", service_url, path, activity) is not None
+    return await _connector_request("POST", service_url, _activities_path(conversation_id), activity) is not None
+
+
+async def post_activity(service_url: str, conversation_id: str, activity: dict[str, Any]) -> str | None:
+    if not conversation_id:
+        return None
+    resp = await _connector_request("POST", service_url, _activities_path(conversation_id), activity)
+    if resp is None:
+        return None
+    try:
+        activity_id = resp.json().get("id")
+    except (ValueError, AttributeError):
+        logger.warning("Teams accepted a message but returned no readable activity ID")
+        return None
+    return activity_id if isinstance(activity_id, str) and activity_id else None
+
+
+async def update_activity(service_url: str, conversation_id: str, activity_id: str, activity: dict[str, Any]) -> bool:
+    if not (conversation_id and activity_id):
+        return False
+    path = _activities_path(conversation_id, activity_id)
+    return await _connector_request("PUT", service_url, path, {**activity, "id": activity_id}) is not None
+
+
+async def delete_activity(service_url: str, conversation_id: str, activity_id: str) -> bool:
+    if not (conversation_id and activity_id):
+        return False
+    return await _connector_request("DELETE", service_url, _activities_path(conversation_id, activity_id)) is not None
 
 
 async def member_name(service_url: str, conversation_id: str, member_id: str) -> str | None:
@@ -153,10 +184,12 @@ async def member_name(service_url: str, conversation_id: str, member_id: str) ->
     return name.strip() if isinstance(name, str) else ""
 
 
+def text_activity(text: str) -> dict[str, Any]:
+    return {"type": "message", "textFormat": "markdown", "text": text}
+
+
 async def send_text(service_url: str, conversation_id: str, text: str) -> bool:
-    return await send_activity(
-        service_url, conversation_id, {"type": "message", "textFormat": "markdown", "text": text}
-    )
+    return await send_activity(service_url, conversation_id, text_activity(text))
 
 
 async def send_typing(service_url: str, conversation_id: str) -> bool:

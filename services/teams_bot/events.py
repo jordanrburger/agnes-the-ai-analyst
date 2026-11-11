@@ -496,6 +496,8 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
 
 
 async def _keep_typing(activity: TeamsActivity, stop: asyncio.Event) -> None:
+    if activity.conversation_type == CHANNEL:
+        return
     deadline = time.monotonic() + PREPARING_TYPING_MAX_SECONDS
     while not stop.is_set() and time.monotonic() < deadline:
         await sender.send_typing(activity.service_url, activity.conversation_id)
@@ -582,6 +584,7 @@ async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text
     finally:
         if not sent and sink is not None:
             await sink.stop_typing()
+            await sink.withdraw_working()
 
 
 def _place_enabled(place_id: str) -> bool:

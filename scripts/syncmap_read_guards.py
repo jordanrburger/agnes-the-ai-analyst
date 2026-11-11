@@ -63,6 +63,7 @@ _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
         "pending_extraction_candidates",
         "resolve",
         "resolve_doc_labels",
+        "source_modified_at_for",
     )
 )
 

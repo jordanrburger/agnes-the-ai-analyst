@@ -164,9 +164,6 @@ before anything else happens:
     seconds and the conversation is re-extracted once, on the merged
     transcript, unless the merged transcript renders the same prompt. A file analysed before its telemetry arrived is likewise
     re-extracted once by the store pass. Either way there is one row.
-  - **Stopping it.** `session_analysis_telemetry_sessions` stops this pass
-    from analysing telemetry: see
-    [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions).
   - **Budget.** Both producers run in the same `facets` tick. The store pass
     runs first with half the attempt cap (rounded up) and a deadline at half
     the time budget, measured from the start of the tick so its candidate
@@ -182,11 +179,7 @@ before anything else happens:
     also show. `waiting_count` is the number of store sessions the next pass
     would analyse. These are sessions with an owner, not marked private, quiet
     for 30 minutes and with no ledger row at their current revision and prompt
-    version. While `session_analysis_telemetry_sessions` is off, the count
-    follows that pass too. It counts only sessions whose merged file is on disk
-    and readable. It leaves out a session an `upload-only:` pass already
-    covered at its revision, so it can be lower than the number of sessions
-    with unanalysed telemetry. `oldest_waiting_at` is the latest event time of the
+    version. `oldest_waiting_at` is the latest event time of the
     session that has waited longest. Both are `null` while the analyst corpus
     is off and on a DuckDB app-state instance. Files with no store session are
     not counted. A `waiting_count` that grows from one run to the next means
@@ -218,66 +211,15 @@ shared.
 `source` is part of the row's primary key specifically so a chat thread id
 and an analyst session id can never collide with each other.
 
-### Stopping analysis of telemetry sessions
-
-`session_analysis.corpora` turns uploads and telemetry off together. The
-`session_analysis_telemetry_sessions` switch
-(`session_analysis.telemetry_sessions_enabled`, **Analyse telemetry sessions**
-in `/admin/server-config`, on by default) stops telemetry alone. It is read for
-each session in a pass, so turning it off takes effect on a running instance
-with no restart; a call already in flight finishes. It has no environment
-override.
-
-While it is off:
-
-| Session | What happens |
-|---|---|
-| Telemetry only | Not analysed: no AI call, no facets, no memory signals, no ledger row. It waits. |
-| Telemetry with a merged file (`has_telemetry` and `has_file`) | Analysed as an upload, from the file on disk alone, and its memory signals are captured. One call for each file that has not been analysed, even when `conversation_end` did not move, because a file can add an earlier turn. No call when this exact file was already analysed (its `facets` ledger row holds the file's hash with items extracted), so telemetry arriving later does not pay for the same file again; a pending memory capture is retried without a new extraction. No call either when the stored row ends later than the file, because the file's analysis could not replace it. |
-| The same, marked private by its owner | Not read, because a private mark erases stored events but leaves the uploaded file on disk. |
-| The same, with its file missing or retracted | Skipped with no ledger row, so it is retried. |
-| Uploaded file with no telemetry session, or a file the merge refused | Unchanged: the file driver analyses it. |
-| Chat conversation | Unchanged. |
-
-`POST /api/admin/session-analysis/facets/analyst/{thread_id}/reextract` answers
-`409` for any session with telemetry, with or without a merged file, because it
-reads the stored events. `GET /api/admin/session-analysis/status` carries
-`telemetry_sessions`, and `/admin/session-analysis` shows **Telemetry sessions:
-Not analysed**.
-
-**It stops new analysis and deletes nothing.** Facets, Conversation Topics,
-embeddings, findings and memory signals that already came from telemetry
-sessions stay, and later stages keep reading them. To erase a session, purge it
-or mark it private; both work as usual while the switch is off. Telemetry keeps
-arriving and is stored, its usage is counted, and admins can still read the
-transcripts. A memory signal capture pending for a telemetry session is not
-retried while the switch is off, and one for a merged session is retried from the
-file.
-
-**Turning it back on.** Waiting sessions are picked up by the next pass, oldest
-first, within the usual cap. A merged session already analysed from its file is
-not analysed again at the same revision. The exception is a session whose stored
-events hold a prompt or reply from telemetry that the file does not, such as one
-that arrived after the upload: its ledger value carries an `upload-only:` marker, so it is re-offered
-and analysed once from the store, and those turns are not lost. A file analysed
-while the switch was off whose session had not merged by the time it came back on is
-re-extracted once, the same as when the switch has always been on.
-
-**One extra call to expect.** A merged session the store pass analysed before the
-switch went off, and that receives more telemetry while it is off, can cost one more
-call, on its file text only, when the stored row does not end later than the file.
-The store pass does not record which file it read, so this pass cannot tell that the
-file is unchanged, and it prefers one call to missing a turn. It happens once for
-each such file.
-
-**Reading a session's extraction while off.** `GET
-/api/admin/session-analysis/facets/analyst/{thread_id}/extraction` rebuilds the
-transcript from the stored events, so for a session analysed from its file it can
-show telemetry turns the model did not see.
-
 ## Configuration
 
 All keys live under `session_analysis:` in `instance.yaml`:
+
+The cadence, the quiet wait, concurrency, the cold-refit interval, every
+`taxonomy`, `failure_issues` and `findings` threshold, `taxonomy.model` and
+`correct_refusal.model` are tuning keys with code defaults.
+`/admin/server-config` leaves them out, but a value set in `instance.yaml` or
+with `agnes admin config apply` is still read.
 
 | Key | Default | Bounds / notes |
 |---|---|---|
@@ -287,8 +229,7 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
-| `telemetry_sessions_enabled` | `true` | The `session_analysis_telemetry_sessions` kill switch: see [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions). Read for each session in a pass, so a save applies with no restart. |
-| `quiet_minutes` | `5` | Honoured only while the `session_analysis_quiet_window` switch (`quiet_window_enabled`, off by default) is on; off, the walk uses the 5-minute floor whatever this says. Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
+| `quiet_minutes` | `5` | Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
 `get_session_analysis_config()` (`app/instance_config.py`) is the single
@@ -516,16 +457,19 @@ verdict, because a person's own thumb outranks the classifier.
 
 Two ways run it:
 
-- **On the schedule.** With the `session_analysis_correct_refusal` switch
-  on, each facets tick checks up to `max_conversations_per_run` unchecked
-  rows after extraction, on `session_analysis.correct_refusal.model` (empty
+- **On the schedule.** Each facets tick checks up to `max_conversations_per_run` unchecked
+  rows extracted since the first facets tick that ran with this check (the
+  `session_facets:correct_refusal_since` watermark, set once at the start of a
+  chat or analyst tick, before it extracts anything), after extraction. Rows extracted before it are never checked automatically, so an
+  upgrade does not work through the instance's history; check them by hand
+  with the route below. The check runs on `session_analysis.correct_refusal.model` (empty
   uses the facets model; pick the cheapest model the instance can call).
 - **By hand.** `POST /api/admin/session-analysis/correct-refusal-checks`
   (admin plus Transcript access; `agnes admin session-analysis
   correct-refusals`) reads up to `limit` rows (default 50, at most 500). It is
   a dry run by default: it returns each label and the calls, tokens and cost
   the run spent from the ledger and stores nothing. `dry_run=false`
-  (`--store`) saves the marks and needs the switch on. There is no MCP tool,
+  (`--store`) saves the marks. There is no MCP tool,
   because the run spends money.
 
 ## Facet definitions
@@ -594,8 +538,7 @@ to the rule that produced it rather than being a black box:
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-4. **`run_end`** — with the `session_analysis_run_end` switch on, the
-   conversation's latest agent run ended in a way the platform recorded as a
+4. **`run_end`** — the conversation's latest agent run ended in a way the platform recorded as a
    stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
    `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
    the kai engine report even when they finish well, is not evidence and
@@ -729,7 +672,7 @@ the list to one agent.
 
 ### Who started a conversation
 
-With the `session_analysis_started_by` switch on, every chat row also answers
+Every chat row also answers
 who or what set it going, from the agent runs recorded for that conversation.
 It is computed when read, so it needs no column, no migration and no
 re-extraction, and it covers rows extracted long ago:
@@ -754,8 +697,7 @@ multi-turn session API (`agnes chat`) records no run either, so it reads as
 `agent_id` and answers `by_started_by`, `by_person` and `by_agent`, each
 leaving out its own filter so a choice can be changed without clearing it.
 `GET .../facets` takes `started_by` and `user_id`. Both stay behind Transcript
-access. With the switch off these parameters answer
-`404 session_analysis_started_by_disabled` and the breakdowns are empty.
+access.
 `by_person` lists names only, with no counts or rates, because it exists to fill
 a filter and not to rank people; a person's rates appear only once an admin
 chooses them. Private conversations are left out of all of it. Filters reach
@@ -1125,8 +1067,7 @@ here is delivered to agents yet; this is the capture stage only.
 
 The sweep never captures a conversation again while its `conversation_end` stays
 where its completed capture left it, so a chat conversation re-extracted without
-changing, whose stored signals changed, keeps its old memory signals. With the
-`session_analysis_manual_capture` switch on (off by default),
+changing, whose stored signals changed, keeps its old memory signals.
 `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture` runs the sweep's
 own capture for one such conversation, synchronously: it reads the stored facet
 row's `knowledge_signals`, reads the conversation the way the sweep does, and calls
@@ -2000,10 +1941,8 @@ slice built to read it. Design: spec §3.1.
 
 A daily, deterministic `session-topic-findings` job (no LLM calls) flags the
 Conversation Topics and Categories that need attention, from node health
-over a trailing window. Design: spec §3.5. It is off by default behind the
-`session_analysis_topic_findings` rollout switch
-(`session_analysis.findings.enabled`), needs `session_analysis` and
-clustering on, and is Postgres-only. The scheduler registers its row at
+over a trailing window. Design: spec §3.5. It runs whenever `session_analysis`
+and clustering are on, and is Postgres-only. The scheduler registers its row at
 `daily 07:00`.
 
 - **What it evaluates.** Every active Topic and every active Category,

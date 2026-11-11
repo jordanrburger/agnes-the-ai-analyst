@@ -173,3 +173,31 @@ def _strip_js_comments(src: str) -> str:
     this narrow sweep rather than a general JS comment stripper."""
     without_blocks = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
     return "\n".join(re.sub(r"//.*$", "", line) for line in without_blocks.splitlines())
+
+
+def test_mcp_connection_shows_the_brand(monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND", CUSTOM_BRAND)
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp.foundation_tools import attach_server_instructions
+    from app.auth.mcp_oauth import _render_consent_page, _render_notice_page
+
+    consent = _render_consent_page(
+        user_email="analyst@example.com",
+        client_name="Claude",
+        scopes=["read"],
+        pending="p",
+        redirect_uri="https://claude.ai/api/mcp/auth_callback",
+    )
+    connected = _render_notice_page(title=f"Connected to {CUSTOM_BRAND}", body="")
+    for page in (consent, connected):
+        assert CUSTOM_BRAND in _prose(page)
+        assert "Agnes" not in _prose(page)
+
+    server = MCPServer("Agnes", instructions="")
+    attach_server_instructions(server)
+    init = server._lowlevel_server.create_initialization_options()
+    assert init.server_name == "Agnes"
+    assert init.title == CUSTOM_BRAND
+    assert CUSTOM_BRAND in init.instructions
+    assert "Agnes" not in init.instructions

@@ -1186,8 +1186,11 @@ class SessionFacetsPgRepository:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
 
-    def pending_correct_refusal_checks(self, limit: int) -> list[dict[str, Any]]:
+    def pending_correct_refusal_checks(
+        self, limit: int, *, extracted_since: datetime | None = None
+    ) -> list[dict[str, Any]]:
         table = SessionFacet.__table__
+        since = [] if extracted_since is None else [table.c.extracted_at >= extracted_since]
         stmt = (
             sa.select(
                 table.c.source,
@@ -1203,6 +1206,7 @@ class SessionFacetsPgRepository:
                 table.c.success_signal_source == "llm_verdict",
                 table.c.correct_refusal.is_(None),
                 _not_private(),
+                *since,
             )
             .order_by(sa.desc(table.c.conversation_start), table.c.thread_id)
             .limit(max(1, limit))

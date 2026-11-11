@@ -57,6 +57,14 @@ def _find_bash4() -> str | None:
     return None
 
 
+def _tail(output: str | bytes | None, lines: int = 40) -> str:
+    if output is None:
+        return "<none>"
+    text = output.decode(errors="replace") if isinstance(output, bytes) else output
+    return "\n".join(text.splitlines()[-lines:]) or "<empty>"
+
+
+@pytest.mark.timeout(180)
 def test_role_split_rolling_recreate_and_data_refresh_defer():
     bash4 = _find_bash4()
     if bash4 is None:
@@ -67,14 +75,22 @@ def test_role_split_rolling_recreate_and_data_refresh_defer():
         )
 
     env = {**os.environ, "PATH": f"{Path(bash4).parent}{os.pathsep}{os.environ.get('PATH', '')}"}
-    proc = subprocess.run(
-        [bash4, str(HARNESS)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        env=env,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [bash4, str(HARNESS)],
+            capture_output=True,
+            text=True,
+            timeout=150,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        partial_out = _tail(exc.stdout)
+        partial_err = _tail(exc.stderr)
+        pytest.fail(
+            f"role-split harness did not finish within {exc.timeout:.0f}s (bash={bash4}); the scenario after the last OK line "
+            f"never finished:\n--- stdout (tail) ---\n{partial_out}\n--- stderr (tail) ---\n{partial_err}"
+        )
     assert proc.returncode == 0, (
         f"role-split rolling-recreate harness failed (bash={bash4}):\n"
         f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"

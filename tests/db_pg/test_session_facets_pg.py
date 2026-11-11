@@ -286,6 +286,8 @@ def test_a_correct_refusal_leaves_the_rates_and_clears_when_feedback_decides(pg_
 
     pending = {row["thread_id"]: row["extracted_at"] for row in repo.pending_correct_refusal_checks(10)}
     assert set(pending) == {"gap", "refused"}
+    cutover = max(pending.values()) + timedelta(seconds=1)
+    assert repo.pending_correct_refusal_checks(10, extracted_since=cutover) == []
     stale = pending["refused"] - timedelta(hours=1)
     assert not repo.mark_correct_refusal("chat", "refused", True, extracted_at=stale)
     assert repo.mark_correct_refusal("chat", "refused", True, extracted_at=pending["refused"])
