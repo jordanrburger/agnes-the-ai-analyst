@@ -30,10 +30,9 @@ def surfaces_on_for(user: Any) -> bool:
 
 
 def workflow_filter(user: Any) -> Callable[[dict[str, Any]], bool]:
-    current = mode()
-    if current == "full":
+    if mode() != "engine_only":
         return lambda workflow: True
-    owner = instance_owner_id() if current == "engine_only" and _is_admin(user) else None
+    owner = instance_owner_id() if _is_admin(user) else None
     if owner is None:
         return lambda workflow: False
     return lambda workflow: workflow.get("owner_user_id") == owner
