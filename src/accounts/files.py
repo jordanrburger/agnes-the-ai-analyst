@@ -20,15 +20,15 @@ def _label(path: Path, root: Path) -> str:
 
 
 def _move(source: Path, target: Path) -> str:
-    if not _exists(source):
-        return "absent"
     if source == target:
-        return "unchanged"
+        return "unchanged" if _exists(source) else "absent"
     try:
         if _exists(target):
             aside = target.parent / f"orphaned-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
             aside.mkdir(parents=True)
             shutil.move(str(target), str(aside / target.name))
+        if not _exists(source):
+            return "absent"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(source), str(target))
     except OSError as exc:

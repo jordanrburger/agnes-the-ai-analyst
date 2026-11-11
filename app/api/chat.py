@@ -2852,11 +2852,14 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
-def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
+def fence_runs_before_teardown(
+    session_ids: list[str], *, user_id: str | None = None, canceller: str | None = None
+) -> None:
     from src.repositories import agent_runs_repo
+    from src.repositories.agent_runs_pg import SESSION_PURGE_CANCELLER
 
     try:
-        agent_runs_repo().fence_sessions(session_ids, user_id=user_id)
+        agent_runs_repo().fence_sessions(session_ids, user_id=user_id, canceller=canceller or SESSION_PURGE_CANCELLER)
     except RequiresPostgresBackend:
         return
     except Exception:
@@ -2867,8 +2870,10 @@ def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = 
         ) from None
 
 
-async def tear_down_for_purge(request: Request, chat_id: str) -> tuple[bool, str]:
-    return await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+async def tear_down_for_purge(
+    request: Request, chat_id: str, *, reason: str = PERMANENT_DELETE_KILL_REASON
+) -> tuple[bool, str]:
+    return await _kill_quietly(request, chat_id, reason=reason, confirm=True)
 
 
 @router.delete("/sessions/{chat_id}/permanent", status_code=204)

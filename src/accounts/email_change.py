@@ -17,6 +17,7 @@ from src.user_identity import normalize_email
 logger = logging.getLogger(__name__)
 
 MAX_EMAIL_LENGTH = 320
+EMAIL_CHANGE_KILL_REASON = "account_email_change"
 
 
 @dataclass

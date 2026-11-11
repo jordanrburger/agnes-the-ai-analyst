@@ -51,10 +51,14 @@ def _email_of(user_id: str) -> str:
 
 
 def test_change_email_moves_chats_uploads_and_workdir(env):
+    from app.utils import local_md_filename
     from src.repositories import chat_session_repo, chat_uploads_repo
 
     _switch_on(env)
     chat_id = _seed_analyst(env)
+    orphan_md = env.data_dir / "user_local_md" / local_md_filename(NEW)
+    orphan_md.parent.mkdir(parents=True)
+    orphan_md.write_text("a former account's")
 
     changed = _change(env)
 
@@ -67,6 +71,7 @@ def test_change_email_moves_chats_uploads_and_workdir(env):
     assert [row["filename"] for row in chat_uploads_repo().list_for_user(NEW)] == ["report.csv"]
     assert (env.data_dir / "users" / NEW / "workspace" / "x.txt").read_text() == "kept"
     assert not (env.data_dir / "users" / OLD).exists()
+    assert [p.read_text() for p in orphan_md.parent.glob(f"orphaned-*/{orphan_md.name}")] == ["a former account's"]
 
 
 def test_change_email_refuses_taken_address(env):

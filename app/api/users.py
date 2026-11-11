@@ -743,6 +743,9 @@ async def stop_user_sessions(
     user_email: str,
     *,
     actor_id: str,
+    canceller: str,
+    kill_reason: str,
+    fence_user_runs: bool,
     disarm_wallet: bool = False,
 ) -> None:
     import asyncio
@@ -753,11 +756,13 @@ async def stop_user_sessions(
     chat_ids = [
         s.id for s in ChatRepository(conn).list_sessions(user_email, include_archived=True, include_profiled=True)
     ]
-    await asyncio.to_thread(fence_runs_before_teardown, chat_ids, user_id=user_id)
+    await asyncio.to_thread(
+        fence_runs_before_teardown, chat_ids, user_id=user_id if fence_user_runs else None, canceller=canceller
+    )
     if disarm_wallet:
         await asyncio.to_thread(_disarm_wallet, user_id, actor_id)
     for chat_id in chat_ids:
-        torn_down, why = await tear_down_for_purge(request, chat_id)
+        torn_down, why = await tear_down_for_purge(request, chat_id, reason=kill_reason)
         if not torn_down:
             raise HTTPException(
                 status_code=503,
@@ -835,7 +840,20 @@ async def delete_user(
         raise _owned_content_conflict(owned)
     target_email = target["email"]
     if hard:
-        await stop_user_sessions(request, conn, target["id"], target_email, actor_id=user["id"], disarm_wallet=True)
+        from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
+        from src.repositories.agent_runs_pg import SESSION_PURGE_CANCELLER
+
+        await stop_user_sessions(
+            request,
+            conn,
+            target["id"],
+            target_email,
+            actor_id=user["id"],
+            canceller=SESSION_PURGE_CANCELLER,
+            kill_reason=PERMANENT_DELETE_KILL_REASON,
+            fence_user_runs=True,
+            disarm_wallet=True,
+        )
     if sync_group_count:
         sync_groups.delete_all_for_owner(target["id"], user["id"])
     try:
@@ -1031,13 +1049,23 @@ async def change_user_email(
     import asyncio
     from dataclasses import asdict
 
-    from src.accounts.email_change import change_account_email, check_email_change
+    from src.accounts.email_change import EMAIL_CHANGE_KILL_REASON, change_account_email, check_email_change
     from src.accounts.errors import AccountChangeRefused
+    from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER
 
     try:
         target = await asyncio.to_thread(check_email_change, user_id, payload.email)
         if not payload.dry_run:
-            await stop_user_sessions(request, conn, user_id, target["email"], actor_id=user["id"])
+            await stop_user_sessions(
+                request,
+                conn,
+                user_id,
+                target["email"],
+                actor_id=user["id"],
+                canceller=ACCOUNT_EMAIL_CHANGE_CANCELLER,
+                kill_reason=EMAIL_CHANGE_KILL_REASON,
+                fence_user_runs=False,
+            )
         report = await asyncio.to_thread(
             change_account_email,
             user_id,

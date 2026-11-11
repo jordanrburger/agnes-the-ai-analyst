@@ -149,10 +149,12 @@ def mandate_refused_error(exc: Any) -> str:
 
 RUN_CANCELLED = "run_cancelled"
 SESSION_PURGED = "session_purged"
-CANCELLED_ERROR_CODES = (RUN_CANCELLED, SESSION_PURGED)
+ACCOUNT_EMAIL_CHANGED = "account_email_changed"
+CANCELLED_ERROR_CODES = (RUN_CANCELLED, SESSION_PURGED, ACCOUNT_EMAIL_CHANGED)
 _CANCEL_MESSAGES = {
     RUN_CANCELLED: "the run was cancelled before it finished",
     SESSION_PURGED: "the run's conversation was deleted before the run finished",
+    ACCOUNT_EMAIL_CHANGED: "the run was stopped because the account's email changed; the conversation is kept",
 }
 
 
@@ -170,9 +172,10 @@ class AgentRunFailed(RuntimeError):
 
 
 def cancel_code_for(cancel_requested_by: str | None) -> str:
-    from src.repositories.agent_runs_pg import SESSION_PURGE_CANCELLER
+    from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER, SESSION_PURGE_CANCELLER
 
-    return SESSION_PURGED if cancel_requested_by == SESSION_PURGE_CANCELLER else RUN_CANCELLED
+    codes = {SESSION_PURGE_CANCELLER: SESSION_PURGED, ACCOUNT_EMAIL_CHANGE_CANCELLER: ACCOUNT_EMAIL_CHANGED}
+    return codes.get(cancel_requested_by or "", RUN_CANCELLED)
 
 
 def cancel_message(code: str) -> str:
