@@ -1304,8 +1304,9 @@ A run deletes at most 5,000 versions, one a second at most. GitHub may also
 limit writes to about 500 an hour; the run then waits as the response tells it
 to (at least a second, and up to 5 minutes at a time when it does not say)
 and stops starting new requests after 240 minutes; the job itself is cancelled
-at 250. A throttled run deletes about 2,000. A request that hits a network
-error or a 5xx is attempted up to 5 times before the run fails. The next
+at 250. A throttled run deletes about 2,000. The fifth network error or 5xx
+on one request fails the run; rate-limit responses are waited out separately
+until the deadline. The next
 day's run continues where it stopped; a run that stops early says so in its
 summary and still succeeds. Any other API error fails the run.
 
@@ -1323,6 +1324,11 @@ gh workflow run ghcr-retention.yml --repo keboola/agnes-the-ai-analyst -f dry_ru
 
 A deleted version can be restored for 30 days with
 `gh api -X POST /orgs/keboola/packages/container/agnes-the-ai-analyst/versions/<id>/restore`.
+An image is pullable again only when its index and the manifests it references
+are all restored. The run log lists every deletion as `deleted <id> <digest>
+<tags>`: restore the index, read its child digests with
+`docker buildx imagetools inspect --raw ghcr.io/keboola/agnes-the-ai-analyst@<index digest>`,
+and restore the versions the log lists with those digests.
 
 Not covered yet (TEAG-1789):
 

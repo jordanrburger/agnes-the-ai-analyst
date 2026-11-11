@@ -324,7 +324,9 @@ def main(argv: list[str] | None = None) -> int:
         for attempted, version in enumerate([*result.delete_tagged, *result.delete_untagged]):
             if attempted >= args.max_deletes:
                 raise BudgetExhausted(f"reached the limit of {args.max_deletes} deletions per run")
-            deleted += github.delete(version)
+            if github.delete(version):
+                deleted += 1
+                print(f"deleted {version.id} {version.digest} {','.join(version.tags) or '<untagged>'}")
     except BudgetExhausted as stop:
         summarize([*lines, f"deleted: {deleted}", f"stopped early: {stop}; the next run continues"])
         return 0
