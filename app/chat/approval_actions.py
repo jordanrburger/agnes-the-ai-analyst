@@ -1208,6 +1208,19 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    settings = ctx.get("data_settings")
+    if isinstance(settings, dict) and settings:
+        mode = settings.get("data_mode")
+        if mode is not None:
+            ctx.fact("Live data runs", _pick(_DATA_MODE, mode) or _raw(mode))
+        ctx.fact("Queries run as", _user_label(ctx, settings.get("data_identity_user_id")))
+        interval = _int(settings.get("refresh_min_interval_s"))
+        if interval is not None:
+            ctx.fact("Minimum time between refreshes", _duration(interval))
+        ctx.fact("May query tables that aren't stored on this server", _yes_no(settings.get("remote_allowed")))
+        ctx.fact("People on the public link see the data", _yes_no(settings.get("public_snapshot_allowed")))
+        if settings.get("public_snapshot_allowed") is True:
+            ctx.warn("People who open the public link without signing in will see this data.")
     declared = ctx.get("actions")
     if isinstance(declared, list) and declared:
         for position, action in enumerate(declared[:8], start=1):
