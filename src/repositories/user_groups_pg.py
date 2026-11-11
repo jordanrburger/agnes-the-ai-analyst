@@ -199,9 +199,9 @@ class UserGroupsPgRepository:
         if existing and existing.get("is_system"):
             raise SystemGroupProtected(f"group {existing.get('name')!r} is a system group and cannot be deleted")
         with self._engine.begin() as conn:
-            from src.repositories import artifact_access_ends_repo
+            from src.repositories.artifact_access_ends_pg import ArtifactAccessEndsPgRepository
 
-            artifact_access_ends_repo().delete_target_in(conn, "group", group_id)
+            ArtifactAccessEndsPgRepository(self._engine).delete_target_in(conn, "group", group_id)
             conn.execute(
                 sa.text("DELETE FROM user_groups WHERE id = :id"),
                 {"id": group_id},
