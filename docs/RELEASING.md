@@ -879,7 +879,8 @@ re-run click, not a second push.
 
 - **Force-pushed and lost auto-merge?** GitHub *usually* preserves auto-merge
   across force-pushes for the same PR; if it cleared, just re-run
-  `gh pr merge <N> --merge --auto` to re-queue it.
+  `gh pr merge <N> --merge --auto` to re-queue it. Never for a release cut:
+  a cut is queued only by hand, once its checks are green.
 - **A cut PR went stale (merge conflict against a newer `main`)?** If its version is not tagged, close the
   stale cut PR and re-dispatch `daily-cut.yml`; a released back-merge is never closed (§ Cutting on a release branch) rather than resolving the
   conflict by hand (see § Landing PRs through the merge queue above).
