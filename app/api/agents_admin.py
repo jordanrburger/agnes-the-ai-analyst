@@ -272,6 +272,7 @@ class UpdateAgentRequest(BaseModel):
         Field(default=None, max_length=16)
     )
     backup_user_id: str | None = None
+    leads_unit: str | None = None
 
 
 class ScopeItem(BaseModel):
@@ -1970,6 +1971,16 @@ def _accountability(rows: list[dict[str, Any]], caller_id: str) -> dict[str, dic
     return accountability_for(rows, caller_id)
 
 
+def _capabilities(agent_id: str, caller_id: str) -> list[dict[str, Any]] | None:
+    from src.people.switch import capabilities_enabled
+
+    if not use_pg() or not capabilities_enabled():
+        return None
+    from src.people.capabilities import for_agent
+
+    return for_agent(agent_id, caller_id)
+
+
 def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
     """Give the owner's own single-agent card the same ``sharing`` summary the
     list carries, so a re-rendered card (after a save) keeps its Share state."""
@@ -1997,6 +2008,9 @@ async def get_agent(
     places = _accountability([row], user["id"])
     if places and row["id"] in places:
         out["accountability"] = places[row["id"]]
+    capabilities = _capabilities(row["id"], user["id"])
+    if capabilities is not None:
+        out["capabilities"] = capabilities
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.

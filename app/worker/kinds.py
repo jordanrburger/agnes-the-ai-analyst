@@ -2565,6 +2565,12 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_capability_evidence(payload: dict) -> dict:
+    from app.worker.kinds_capability_evidence import run_capability_evidence
+
+    return run_capability_evidence(payload)
+
+
 def _run_sharepoint_origin_classify(payload: dict):
     from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
 
@@ -3307,6 +3313,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="capability-evidence",
+            handler=_run_capability_evidence,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

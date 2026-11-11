@@ -86,10 +86,22 @@ def list_records(
 def decide(
     record_id: str = typer.Argument(..., help="The Help Record id"),
     decision: Decision = typer.Argument(..., help="confirm, decline or hide"),
+    capability: str | None = typer.Option(None, "--capability", help="With confirm: the Capability id it was about"),
+    new_capability: str | None = typer.Option(
+        None, "--new-capability", help="With confirm: something else, as a new Capability name for the owner"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Confirm or decline a Help Record about you, or hide one you are a party to."""
-    resp = api_post(f"/api/v1/help-records/{quote(record_id, safe='')}/decide", json={"decision": decision.value})
+    if capability and new_capability:
+        typer.echo("Use --capability or --new-capability, not both.", err=True)
+        raise typer.Exit(2)
+    payload: dict[str, str] = {"decision": decision.value}
+    if capability:
+        payload["capability_id"] = capability
+    if new_capability:
+        payload["new_capability"] = new_capability
+    resp = api_post(f"/api/v1/help-records/{quote(record_id, safe='')}/decide", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

@@ -1779,3 +1779,42 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(_IMPACT, {"since": since, "until": until, "group_scope": GROUP_SCOPE_SQL}).one()
         return {key: int(value or 0) for key, value in row._mapping.items()}
+
+    def capability_evidence(
+        self, *, since: datetime, limit: int, holder_id: str | None = None, receiver_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "p.target_kind = 'memory'",
+            "p.status = 'applied'",
+            "p.decided_at >= :since",
+            "p.decided_by IS NOT NULL",
+            "e.confirmed_by_user IS TRUE",
+            "e.withdrawn_at IS NULL",
+            "e.user_id IS NOT NULL",
+            "e.user_id <> p.decided_by",
+            live_person_sql("p.decided_by"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if holder_id is not None:
+            clauses.append("e.user_id = :holder")
+            params["holder"] = holder_id
+        if receiver_id is not None:
+            clauses.append("p.decided_by = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT p.id AS ref, e.user_id AS holder_id, p.decided_by AS receiver_user_id, "
+                        "p.decided_at AS occurred_at "
+                        "FROM improvement_proposals p JOIN improvement_proposal_evidence e ON e.proposal_id = p.id "
+                        f"WHERE {' AND '.join(clauses)} ORDER BY p.decided_at DESC, p.id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

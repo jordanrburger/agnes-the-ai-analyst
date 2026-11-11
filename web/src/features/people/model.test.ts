@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   buildOrgTree,
   isExpanded,
+  rowChips,
   toggleExpanded,
+  type CapabilityOut,
   type OrgNode,
   type PeopleSearchRow,
   type PersonRef,
+  type UnitNode,
 } from './model'
 
 const ref = (email: string, name: string): PersonRef => ({ email, user_id: email, name })
@@ -81,6 +84,27 @@ describe('buildOrgTree', () => {
     expect(childKeys(top)).not.toContain('a:stray')
     expect(roots.map((node) => node.key)).toContain('a:stray')
   })
+
+  it('places the agents under a lead inside its agent-led unit, which sits under the lead’s unit', () => {
+    const desk: UnitNode = {
+      name: 'Refunds desk',
+      unit_path: ['Finance', 'Refunds desk'],
+      member_count: 0,
+      agent_count: 1,
+      children: [],
+      kind: 'agent_led',
+      unit_id: 'unit-1',
+      lead: { id: 'refund-monitor', name: 'refund-monitor' },
+      accountable: tomas,
+    }
+    const roots = buildOrgTree(rows, [desk])
+    const unit = roots.find((node) => node.key === 'u:unit-1')
+    const tomasNode = roots[0]?.children.find((child) => child.key === 'p:tomas@example.com')
+    const monitor = tomasNode?.children.find((child) => child.key === 'a:refund-monitor')
+    expect(childKeys(unit)).toEqual(['a:refund-checker'])
+    expect(childKeys(tomasNode)).toEqual(['a:refund-monitor'])
+    expect(childKeys(monitor)).toEqual([])
+  })
 })
 
 describe('expand state', () => {
@@ -91,5 +115,40 @@ describe('expand state', () => {
     expect(isExpanded(toggleExpanded({}, agentNode), agentNode)).toBe(true)
     expect(isExpanded({}, personNode)).toBe(true)
     expect(isExpanded(toggleExpanded({}, personNode), personNode)).toBe(false)
+  })
+})
+
+describe('search row chips', () => {
+  it('leads with a matched confirmed capability ahead of a matched Responsibility', () => {
+    const holder = ref('petra@example.com', 'Petra Svobodová')
+    const capability: CapabilityOut = {
+      id: 'cap_1',
+      name: 'Stripe reconciliation',
+      description: null,
+      state: 'confirmed',
+      holder: { kind: 'person', person: holder, agent: null, accountable: holder },
+      topic: null,
+      confirmations: 3,
+      kinds: [],
+      last_evidence_at: null,
+      confirmed_by_holder_at: null,
+      mine: false,
+    }
+    const row: PeopleSearchRow = {
+      ...person(holder.email, 'Petra Svobodová'),
+      responsibilities: [
+        { text: 'Month-end close', note: null, cadence: null },
+        { text: 'Stripe payouts', note: null, cadence: null },
+      ],
+      matched_responsibility: 1,
+      capabilities: [capability],
+      matched_capability: 0,
+    }
+    expect(
+      rowChips(row).map((chip) => [chip.kind, chip.text, chip.matched, chip.confirmed]),
+    ).toEqual([
+      ['capability', 'Stripe reconciliation', true, true],
+      ['responsibility', 'Stripe payouts', true, false],
+    ])
   })
 })

@@ -13,6 +13,8 @@ import {
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
+import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
+import type { CapabilityDialogMode } from './CapabilityDialog'
 import {
   agentHref,
   askHref,
@@ -28,6 +30,8 @@ import {
 export interface PersonActions {
   onEditJobDescription: () => void
   onReportCorrection: () => void
+  myCapabilities?: MyCapabilitiesQuery
+  onCapabilityDialog?: (mode: CapabilityDialogMode) => void
 }
 
 export const MESSAGE_NOT_BUILT = 'Messages to people are not built yet'
@@ -195,6 +199,12 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
         />
       ),
     })
+  const capabilities = capabilitiesSection({
+    person,
+    mine: actions.myCapabilities,
+    onDialog: actions.onCapabilityDialog,
+  })
+  if (capabilities) sections.push(capabilities)
   if (person.also_owns.length > 0)
     sections.push({
       id: 'also-owns',

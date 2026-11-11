@@ -590,3 +590,39 @@ class AgentExchangesPgRepository:
                 .mappings()
                 .first()
             )
+
+    def capability_evidence(
+        self, *, since: datetime, limit: int, agent_id: str | None = None, receiver_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "x.state = 'answered'",
+            "x.updated_at >= :since",
+            "x.asker_user_id IS NOT NULL",
+            "x.answerer_agent_id IS NOT NULL",
+            "x.asker_user_id IS DISTINCT FROM x.answerer_user_id",
+            live_person_sql("x.asker_user_id"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if agent_id is not None:
+            clauses.append("x.answerer_agent_id = :agent")
+            params["agent"] = agent_id
+        if receiver_id is not None:
+            clauses.append("x.asker_user_id = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT x.id AS ref, x.answerer_agent_id AS holder_id, x.asker_user_id AS receiver_user_id, "
+                        "x.updated_at AS occurred_at, t.topic_session_id AS thread_id "
+                        "FROM agent_exchanges x LEFT JOIN agent_tasks t ON t.id = x.answer_task_id "
+                        f"WHERE {' AND '.join(clauses)} ORDER BY x.updated_at DESC, x.id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

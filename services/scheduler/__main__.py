@@ -611,6 +611,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _capability_evidence_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no capability-evidence row")
+        return None
+    return "every 6h"
+
+
 def _artifact_visits_close_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1219,6 +1231,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifacts-expiry-reminders": {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "capability-evidence": {
+        "kind": "capability-evidence",
+        "idempotency_key": "capability-evidence",
     },
     "artifact-visits-close": {
         "kind": "artifact-visits-close",
@@ -1886,6 +1902,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    capability_evidence_sched = _capability_evidence_schedule()
+    if capability_evidence_sched is not None:
+        jobs.append(
+            (
+                "capability-evidence",
+                capability_evidence_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["capability-evidence"],
             )
         )
 

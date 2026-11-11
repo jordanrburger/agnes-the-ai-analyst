@@ -3,6 +3,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { DetailPage, StateView } from '../../patterns'
 import { peopleApi, personKey } from '../../features/people/api'
+import { useMyCapabilities } from '../../features/people/CapabilitiesSection'
+import { CapabilityDialog, type CapabilityDialogMode } from '../../features/people/CapabilityDialog'
 import { CorrectionDialog } from '../../features/people/CorrectionDialog'
 import { JobDescriptionDialog } from '../../features/people/JobDescriptionDialog'
 import { personName, type DirectoryPerson } from '../../features/people/model'
@@ -18,10 +20,14 @@ function PersonRoute() {
   const { bootstrap } = Route.useRouteContext()
   const [editing, setEditing] = useState(false)
   const [reporting, setReporting] = useState(false)
+  const [capabilityDialog, setCapabilityDialog] = useState<CapabilityDialogMode | null>(null)
   const query = useQuery({ queryKey: personKey(id), queryFn: () => peopleApi.person(id) })
+  const myCapabilities = useMyCapabilities(query.data?.is_self === true)
   const actions = {
     onEditJobDescription: () => setEditing(true),
     onReportCorrection: () => setReporting(true),
+    myCapabilities,
+    onCapabilityDialog: setCapabilityDialog,
   }
 
   useEffect(() => {
@@ -44,6 +50,13 @@ function PersonRoute() {
       }
     >
       <JobDescriptionDialog open={editing} onClose={() => setEditing(false)} />
+      {query.data && capabilityDialog && (
+        <CapabilityDialog
+          mode={capabilityDialog}
+          agents={query.data.agents.filter((agent) => agent.mine)}
+          onClose={() => setCapabilityDialog(null)}
+        />
+      )}
       {query.data && (
         <CorrectionDialog
           person={query.data}

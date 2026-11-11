@@ -6,12 +6,14 @@ import { pluralize } from '../../patterns/pluralize'
 import {
   agentHref,
   needsWord,
-  orderedResponsibilities,
+  matchedCapability,
   personHref,
   personName,
+  rowChips,
   rowName,
   unitLabel,
   type PeopleSearchRow,
+  type RowChip,
 } from './model'
 
 export function rowHref(row: PeopleSearchRow): string {
@@ -33,18 +35,27 @@ function AgentMark({ row }: { row: PeopleSearchRow }) {
   return null
 }
 
+function Chip({ chip }: { chip: RowChip }) {
+  if (chip.kind === 'capability')
+    return (
+      <TagChip active title={chip.confirmed ? `${chip.text}, confirmed` : chip.text}>
+        {chip.text}
+        {chip.confirmed && <span className="tw:sr-only">, confirmed Capability</span>}
+      </TagChip>
+    )
+  return <TagChip active={chip.matched}>{chip.text}</TagChip>
+}
+
 function PersonMeta({ row }: { row: PeopleSearchRow }) {
-  const chips = orderedResponsibilities(row)
+  const chips = rowChips(row)
   const count = row.agent_count > 0
   if (!row.title && chips.length === 0 && !count) return null
   return (
     <>
       {row.title}
       {row.title && (chips.length > 0 || count) ? ' · ' : null}
-      {chips.map(({ item, matched }) => (
-        <TagChip key={item.text} active={matched}>
-          {item.text}
-        </TagChip>
+      {chips.map((chip) => (
+        <Chip key={chip.key} chip={chip} />
       ))}
       {count && <TagChip>{pluralize(row.agent_count, 'agent')}</TagChip>}
     </>
@@ -53,10 +64,26 @@ function PersonMeta({ row }: { row: PeopleSearchRow }) {
 
 function agentMeta(row: PeopleSearchRow): ReactNode {
   const facts = [row.agent?.role, row.agent?.trust].filter(Boolean).join(' · ')
-  if (!row.accountable) return facts || undefined
+  const [lead] = matchedCapability(row) ? rowChips(row, 1) : []
+  const chip = lead ? (
+    <>
+      <Chip chip={lead} />
+      {facts || row.accountable ? ' · ' : null}
+    </>
+  ) : null
+  if (!row.accountable)
+    return chip ? (
+      <>
+        {chip}
+        {facts}
+      </>
+    ) : (
+      facts || undefined
+    )
   const name = personName(row.accountable)
   return (
     <>
+      {chip}
       {facts ? `${facts} · ` : null}
       <span>
         answers for it: <AppLink href={personHref(row.accountable.email)}>{name}</AppLink>

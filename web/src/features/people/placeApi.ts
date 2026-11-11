@@ -4,10 +4,13 @@ import { toast } from '../../patterns/toast'
 import { call, PEOPLE_KEY } from './api'
 import { personName, unitLabel, type AgentAccountability, type AgentRef } from './model'
 
+export const LEADS_UNIT_MAX = 80
+
 export interface PlaceValues {
   parent_agent_id: string | null
   unit_path: string[] | null
   backup_user_id: string | null
+  leads_unit: string | null
 }
 
 export type PlacePatch = Partial<PlaceValues>
@@ -58,6 +61,7 @@ export function placeOf(accountability: AgentAccountability): PlaceValues {
     parent_agent_id: accountability.parent?.id ?? null,
     unit_path: accountability.unit_source === 'agent' ? (accountability.unit_path ?? null) : null,
     backup_user_id: accountability.backup?.user_id ?? null,
+    leads_unit: accountability.leads_unit?.name ?? null,
   }
 }
 
@@ -69,6 +73,7 @@ export function undoPatch(before: PlaceValues, patch: PlacePatch): PlacePatch {
   }
   if ('unit_path' in patch) back.unit_path = before.unit_path
   if ('backup_user_id' in patch) back.backup_user_id = before.backup_user_id
+  if ('leads_unit' in patch) back.leads_unit = before.leads_unit
   return back
 }
 
@@ -108,11 +113,23 @@ export function placeRefusal(error: unknown): string | undefined {
     return 'An agent under another agent follows that agent’s unit. Take it out from under the other agent first.'
   if (code === 'agent_unit_unknown')
     return 'The directory no longer has that unit. Pick another one.'
+  if (code === 'agent_unit_name_invalid')
+    return `A unit name has 1 to ${LEADS_UNIT_MAX} characters and no slash.`
+  if (code === 'agent_unit_name_taken')
+    return 'Another unit with that name already sits in the same unit. Pick another name.'
+  if (code === 'agent_unit_lead_invalid')
+    return 'The Personal agent cannot lead a unit. Use one of your other agents.'
   if (code === 'people_disabled') return 'The People section is switched off on this instance.'
   if (code === 'agent_not_owned' || error.status === 403)
     return 'Only the agent’s owner can change where it sits.'
   if (error.status === 404) return 'This agent no longer exists.'
   return 'The change could not be saved. Try again.'
+}
+
+export const LEADS_UNIT_FIELD_CODES = ['agent_unit_name_invalid', 'agent_unit_name_taken']
+
+export function placeRefusalCode(error: unknown): string | undefined {
+  return error instanceof ApiError ? detailOf(error).code : undefined
 }
 
 export interface PlaceNames {
@@ -121,6 +138,10 @@ export interface PlaceNames {
 }
 
 export function placeSaidText(patch: PlacePatch, names: PlaceNames): string {
+  if ('leads_unit' in patch)
+    return patch.leads_unit
+      ? `The agent leads ${patch.leads_unit} now.`
+      : 'The agent no longer leads a unit.'
   if ('backup_user_id' in patch) {
     const id = patch.backup_user_id
     const person = id ? names.people.get(id) : undefined

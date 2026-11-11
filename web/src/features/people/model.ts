@@ -62,6 +62,8 @@ export interface PeopleSearchRow {
   matched_responsibility: number | null
   agent_count: number
   agent: PeopleAgentFacts | null
+  capabilities?: CapabilityOut[]
+  matched_capability?: number | null
 }
 
 export type PeopleView = 'everyone' | 'my_unit' | 'leads'
@@ -81,6 +83,10 @@ export interface UnitNode {
   member_count: number
   agent_count: number
   children: UnitNode[]
+  kind?: UnitKind
+  unit_id?: string | null
+  lead?: AgentRef | null
+  accountable?: PersonRef | null
 }
 
 export interface UnitTree {
@@ -128,6 +134,7 @@ export interface DirectoryPerson extends DirectoryPersonCard {
   also_owns: AlsoOwnsItem[]
   ask_agent: AgentRef | null
   is_self: boolean
+  capabilities?: CapabilityOut[]
 }
 
 export interface JobDescriptionIn {
@@ -144,7 +151,7 @@ export interface JobDescriptionOut {
   updated_at: string | null
 }
 
-export type UnitSource = 'agent' | 'parent' | 'owner'
+export type UnitSource = 'agent' | 'parent' | 'owner' | 'agent_led'
 
 export interface AgentAccountability {
   owner: PersonRef
@@ -155,6 +162,7 @@ export interface AgentAccountability {
   escalation: EscalationStep[]
   children: AgentRef[]
   trust: string | null
+  leads_unit?: AgentLedUnitRef | null
 }
 
 export interface HelpRecordIn {
@@ -178,6 +186,7 @@ export interface HelpRecordOut {
   session_id: string | null
   run_id: string | null
   you_are: 'helper' | 'helped'
+  capability?: CapabilityOut | null
 }
 
 export interface HelpRecordList {
@@ -187,6 +196,8 @@ export interface HelpRecordList {
 
 export interface HelpRecordDecision {
   decision: 'confirm' | 'decline' | 'hide'
+  capability_id?: string | null
+  new_capability?: string | null
 }
 
 export type CorrectionField = 'manager' | 'unit' | 'title' | 'other'
@@ -323,14 +334,23 @@ export function orderedResponsibilities(
   return [...first, ...all.filter((entry) => !entry.matched)].slice(0, limit)
 }
 
-export type OrgNodeKind = PeopleRowKind
+export type OrgNodeKind = PeopleRowKind | 'agent_led'
 
-export interface OrgNode {
+export interface OrgRowNode {
   key: string
-  kind: OrgNodeKind
+  kind: PeopleRowKind
   row: PeopleSearchRow
   children: OrgNode[]
 }
+
+export interface OrgUnitNode {
+  key: string
+  kind: 'agent_led'
+  unit: UnitNode
+  children: OrgNode[]
+}
+
+export type OrgNode = OrgRowNode | OrgUnitNode
 
 const emailKey = (email: string | null | undefined) => (email ?? '').trim().toLowerCase()
 
@@ -338,31 +358,74 @@ export function orgKey(row: Pick<PeopleSearchRow, 'kind' | 'key' | 'email'>): st
   return row.kind === 'person' ? `p:${emailKey(row.email ?? row.key)}` : `a:${row.key}`
 }
 
-function parentKey(row: PeopleSearchRow, present: ReadonlySet<string>): string | null {
+export function unitOrgKey(unit: Pick<UnitNode, 'unit_id' | 'unit_path'>): string {
+  return `u:${unit.unit_id ?? unitParam(unit.unit_path)}`
+}
+
+export function orgName(node: OrgNode): string {
+  return node.kind === 'agent_led' ? node.unit.name : rowName(node.row)
+}
+
+function parentKey(
+  row: PeopleSearchRow,
+  present: ReadonlySet<string>,
+  ledBy: ReadonlyMap<string, string>,
+): string | null {
   if (row.kind === 'person') {
     const manager = row.manager ? `p:${emailKey(row.manager.email)}` : null
     return manager && present.has(manager) ? manager : null
   }
+  const led = row.under ? ledBy.get(row.under.id) : undefined
+  if (led) return led
   const parent = row.under ? `a:${row.under.id}` : null
   if (parent && present.has(parent)) return parent
   const accountable = row.accountable ? `p:${emailKey(row.accountable.email)}` : null
   return accountable && present.has(accountable) ? accountable : null
 }
 
+const KIND_ORDER: Record<OrgNodeKind, number> = { person: 0, agent_led: 1, agent: 2 }
+
 function byKindThenName(a: OrgNode, b: OrgNode): number {
-  if (a.kind !== b.kind) return a.kind === 'person' ? -1 : 1
-  return rowName(a.row).localeCompare(rowName(b.row))
+  if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
+  return orgName(a).localeCompare(orgName(b))
 }
 
-export function buildOrgTree(rows: readonly PeopleSearchRow[]): OrgNode[] {
+export function isAgentLed(unit: Pick<UnitNode, 'kind'>): boolean {
+  return unit.kind === 'agent_led'
+}
+
+export function agentLedUnits(units: readonly UnitNode[]): UnitNode[] {
+  return flattenUnits(units).filter((unit) => isAgentLed(unit) && unit.lead)
+}
+
+export function buildOrgTree(
+  rows: readonly PeopleSearchRow[],
+  agentLed: readonly UnitNode[] = [],
+): OrgNode[] {
   const nodes = new Map<string, OrgNode>()
+  const ledBy = new Map<string, string>()
+  const unitByPath = new Map<string, string>()
+  for (const unit of agentLed) {
+    if (!unit.lead) continue
+    const key = unitOrgKey(unit)
+    if (nodes.has(key)) continue
+    nodes.set(key, { key, kind: 'agent_led', unit, children: [] })
+    ledBy.set(unit.lead.id, key)
+    unitByPath.set(unitParam(unit.unit_path), key)
+  }
   for (const row of rows) {
     const key = orgKey(row)
     if (!nodes.has(key)) nodes.set(key, { key, kind: row.kind, row, children: [] })
   }
   const present = new Set(nodes.keys())
   const parents = new Map<string, string | null>()
-  for (const node of nodes.values()) parents.set(node.key, parentKey(node.row, present))
+  for (const node of nodes.values())
+    parents.set(
+      node.key,
+      node.kind === 'agent_led'
+        ? (unitByPath.get(unitParam(node.unit.unit_path.slice(0, -1))) ?? null)
+        : parentKey(node.row, present, ledBy),
+    )
   const loops = (key: string): boolean => {
     const seen = new Set<string>([key])
     let at = parents.get(key) ?? null
@@ -392,7 +455,7 @@ export function buildOrgTree(rows: readonly PeopleSearchRow[]): OrgNode[] {
 export type ExpandState = Readonly<Record<string, boolean>>
 
 export function defaultExpanded(kind: OrgNodeKind): boolean {
-  return kind === 'person'
+  return kind === 'person' || kind === 'agent_led'
 }
 
 export function isExpanded(state: ExpandState, node: Pick<OrgNode, 'key' | 'kind'>): boolean {
@@ -404,4 +467,147 @@ export function toggleExpanded(
   node: Pick<OrgNode, 'key' | 'kind'>,
 ): ExpandState {
   return { ...state, [node.key]: !isExpanded(state, node) }
+}
+
+export type CapabilityState =
+  | 'proposed'
+  | 'declared'
+  | 'confirmed'
+  | 'stale'
+  | 'retired'
+  | 'dismissed'
+
+export interface CapabilityTopic {
+  id: string
+  name: string | null
+}
+
+export interface CapabilityHolder {
+  kind: 'person' | 'agent'
+  person: PersonRef | null
+  agent: AgentRef | null
+  accountable: PersonRef
+}
+
+export interface CapabilityOut {
+  id: string
+  name: string
+  description: string | null
+  state: CapabilityState
+  holder: CapabilityHolder
+  topic: CapabilityTopic | null
+  confirmations: number
+  kinds: string[]
+  last_evidence_at: string | null
+  confirmed_by_holder_at: string | null
+  mine: boolean
+}
+
+export interface CapabilityIn {
+  name: string
+  description: string | null
+  topic_id?: string | null
+  agent_id: string | null
+}
+
+export interface CapabilityUpdate {
+  name?: string | null
+  description?: string | null
+  topic_id?: string | null
+  accept?: boolean
+}
+
+export interface CapabilityList {
+  items: CapabilityOut[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export type CapabilityEvidenceState = 'open' | 'confirmed' | 'declined'
+
+export interface CapabilityEvidenceAsk {
+  evidence_key: string
+  kind: string
+  holder: CapabilityHolder
+  occurred_at: string
+  summary: string
+  href: string | null
+  state: CapabilityEvidenceState
+  choices: CapabilityOut[]
+  suggested_capability_id: string | null
+}
+
+export interface CapabilityEvidenceDecision {
+  capability_id: string | null
+}
+
+export const CAPABILITY_NAME_MAX = 80
+export const CAPABILITY_DESCRIPTION_MAX = 500
+
+const LISTED_STATES: readonly CapabilityState[] = ['confirmed', 'declared', 'stale']
+
+export function listedCapabilities(items: readonly CapabilityOut[]): CapabilityOut[] {
+  return LISTED_STATES.flatMap((state) => items.filter((item) => item.state === state))
+}
+
+export function proposedCapabilities(items: readonly CapabilityOut[]): CapabilityOut[] {
+  return items.filter((item) => item.state === 'proposed')
+}
+
+export function holderName(holder: CapabilityHolder): string {
+  if (holder.kind === 'agent' && holder.agent) return holder.agent.name
+  return personName(holder.person ?? holder.accountable)
+}
+
+export type RowChip =
+  | { kind: 'capability'; key: string; text: string; matched: true; confirmed: boolean }
+  | { kind: 'responsibility'; key: string; text: string; matched: boolean; confirmed: false }
+
+export function matchedCapability(
+  row: Pick<PeopleSearchRow, 'capabilities' | 'matched_capability'>,
+): CapabilityOut | null {
+  const index = row.matched_capability
+  if (index === null || index === undefined) return null
+  return row.capabilities?.[index] ?? null
+}
+
+export function rowChips(
+  row: Pick<
+    PeopleSearchRow,
+    'responsibilities' | 'matched_responsibility' | 'capabilities' | 'matched_capability'
+  >,
+  limit = 2,
+): RowChip[] {
+  const capability = matchedCapability(row)
+  const lead: RowChip[] = capability
+    ? [
+        {
+          kind: 'capability',
+          key: `c:${capability.id}`,
+          text: capability.name,
+          matched: true,
+          confirmed: capability.state === 'confirmed',
+        },
+      ]
+    : []
+  const rest: RowChip[] = orderedResponsibilities(row, limit - lead.length).map(
+    ({ item, matched }) => ({
+      kind: 'responsibility',
+      key: `r:${item.text}`,
+      text: item.text,
+      matched,
+      confirmed: false,
+    }),
+  )
+  return [...lead, ...rest]
+}
+
+export type UnitKind = 'people' | 'agent_led'
+
+export interface AgentLedUnitRef {
+  id: string
+  name: string
+  unit_path: string[]
+  agent_count: number
 }

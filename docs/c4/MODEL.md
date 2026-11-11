@@ -347,7 +347,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
   - ← `apiDirectory` Directory API — The directory switch [in-process]
-  - ← `apiPeople` People API — The people and capabilities switches, people.hidden_groups and capabilities.help_counts [in-process]
+  - ← `apiPeople` People API — The people and capabilities switches, people.hidden_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
@@ -579,20 +579,20 @@ Where people sit in the company: /api/directory/person and /api/directory/unit f
 
 *Component · FastAPI*
 
-The People section (src/people), behind the people switch, which also needs the directory switch, and its Capabilities part behind the capabilities switch: search over people by name, title, Unit path and Responsibility in the everyone, my_unit and leads views, the unit tree and the caller's own Job Description under /api/directory; the person card the Directory API returns, enriched with the person's agents (another person sees only ready agents they can reach), each agent's Unit (its own, its parent agent's or its owner's), the owner, backup and manager to escalate to, its check-before and review settings in plain words, and what else the person owns (metrics, decision and curated domains the caller can reach); Correction Reports a person files (10 in 24 hours), which an admin applies as a directory row of source admin or declines; Help Records under /api/v1/help-records, which only an agent records, for the person driving the session and never its owner (20 an hour per person, 3 per session), which only the helped person confirms or declines and either of the two hides, a confirmed one counting on the owner's card for 90 days; and the admin list of agents whose owner was deactivated, with the backup and the former owner's manager as who could take each over. Members of the people.hidden_groups never appear. Validates and applies an agent's parent agent, Unit and backup for a Settings Change. It shows what the Directory and the agents already know and grants nothing. Postgres-only.
+The People section (src/people), behind the people switch, which also needs the directory switch, and its Capabilities part behind the capabilities switch: search over people by name, title, Unit path and Responsibility in the everyone, my_unit and leads views, the unit tree and the caller's own Job Description under /api/directory; the person card the Directory API returns, enriched with the person's agents (another person sees only ready agents they can reach), each agent's Unit (its own, its parent agent's or its owner's), the owner, backup and manager to escalate to, its check-before and review settings in plain words, and what else the person owns (metrics, decision and curated domains the caller can reach); Correction Reports a person files (10 in 24 hours), which an admin applies as a directory row of source admin or declines; Help Records under /api/v1/help-records, which only an agent records, for the person driving the session and never its owner (20 an hour per person, 3 per session), which only the helped person confirms or declines and either of the two hides, a confirmed one counting on the owner's card for 90 days; and the admin list of agents whose owner was deactivated, with the backup and the former owner's manager as who could take each over. Members of the people.hidden_groups never appear. Agent-led Units: a unit led by an agent, keyed by its lead, whose members are the agents under it, drawn under the lead's own unit and counted in its parent's agents. Capabilities under /api/directory/capabilities and /api/v1/capability-evidence: declared by the holder, confirmed by receivers of work from evidence read from existing records (never a conversation's text), and ranked first in search and in who can help with. Validates and applies an agent's parent agent, Unit, backup and led unit for a Settings Change. It shows what the Directory and the agents already know and grants nothing. Postgres-only.
 
 - Uses:
   - → `apiDirectory` Directory API — Where people sit, their managers and Units, and whether a Unit path exists; an applied Correction Report becomes an admin row [in-process]
-  - → `appState` App state — job_descriptions, help_records and directory_corrections; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
-  - → `apiConfig` Runtime configuration, switches and secrets — The people and capabilities switches, people.hidden_groups and capabilities.help_counts [in-process]
+  - → `appState` App state — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The people and capabilities switches, people.hidden_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
   - → `apiGrants` Grant resolution — Which agents, metric tables and decision domains the caller can reach [in-process]
   - → `apiNotify` Notifications and operator mirrors — A help_record Needs-you item for the helped person and a directory_correction_decided update for the reporter, resolved once decided [in-process]
   - → `wkRuntime` Job runtime — A Correction Report and its decision queue admin-queue-notifications [job queue]
 - Used by:
   - ← `apiDirectory` Directory API — While the people switch is on, enriches a person with their Job Description, agents, help counts and what else they own, and hides a hidden person from everyone else [in-process]
-  - ← `apiAgentsApi` Agent profiles API — A Settings Change of an agent's parent agent, Unit or backup is validated and applied there [in-process]
+  - ← `apiAgentsApi` Agent profiles API — A Settings Change of an agent's parent agent, Unit, backup or led unit (leads_unit) is validated and applied there [in-process]
   - ← `apiWeb` Web pages — The people route guard and whether a /people/{id} page exists [in-process]
-  - ← `apiMcp` MCP server — directory_search, directory_units, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list and help_record_decide while the capabilities switch is on [HTTP]
+  - ← `apiMcp` MCP server — directory_search, directory_units, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes directory search, units, job-description and correction; agnes help-records list, decide and record [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin directory corrections, decide and orphans [HTTPS]
   - ← `spaPeople` People pages — People search, the unit tree, the caller's Job Description and Correction Reports [HTTPS]
@@ -1107,7 +1107,7 @@ Creates a ready, selected-scope agent and its lasting conversation from the orig
   - → `wkMemoryCapture` Corporate memory capture — Stores explicit-capture memory signals from remember and a suggested note [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Queues a direct-only corporate-memory-improve run [job queue]
   - → `apiProductEvents` Product events — Records product events [in-process]
-  - → `apiPeople` People API — A Settings Change of an agent's parent agent, Unit or backup is validated and applied there [in-process]
+  - → `apiPeople` People API — A Settings Change of an agent's parent agent, Unit, backup or led unit (leads_unit) is validated and applied there [in-process]
 - Used by:
   - ← `clientApp` Client application — Signed trigger webhooks [HTTPS + HMAC]
   - ← `apiConversationalAgents` Conversational agent creation — Reuses canonical creation and scope validation without granting template credentials or schedules [in-process]
@@ -1218,7 +1218,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
   - → `apiDirectory` Directory API — directory_person and directory_unit, listed only while the directory switch is on [HTTP]
-  - → `apiPeople` People API — directory_search, directory_units, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list and help_record_decide while the capabilities switch is on [HTTP]
+  - → `apiPeople` People API — directory_search, directory_units, directory_job_description, \_set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `edgeIdentityProxy` Identity-aware edge proxy — MCP calls with a signed identity assertion [Streamable HTTP + RS256 JWT]
@@ -3025,6 +3025,15 @@ Legacy session-collector job that copies home-directory transcripts into /data/u
   - ← `apiInstanceAdmin` Instance admin and operations — Runs the session collector on the scheduler's call [in-process]
   - ← `wkRuntime` Job runtime — session-collector [in-process]
 
+##### Capability evidence — `wkCapabilityEvidence`
+
+*Component · Python*
+
+capability-evidence, every six hours while the capabilities switch is on: asks the receivers of work by a holder who declared a Capability, through the Inbox and at most two questions per receiver per run, proposes Capabilities from confirmed evidence grouped by Conversation Topic, and marks Capabilities stale and then retired. Reads ids, states and timestamps of existing records only, never a conversation's text, and never a private session's topic.
+
+- Uses:
+  - → `appState` App state — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, agent_exchanges, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
+
 ##### Record Route sweep — `wkGraphRecords`
 
 *Component · Python*
@@ -3445,7 +3454,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
   - ← `apiSharedKnowledge` Shared With Me API — knowledge_repository_files, \_chunks and \_links filtered by effective federation_scope; chat_sessions.shared_reads [SQL]
   - ← `apiDirectory` Directory API — org_sources and user_org_attributes; reads users [SQL]
-  - ← `apiPeople` People API — job_descriptions, help_records and directory_corrections; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
+  - ← `apiPeople` People API — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
@@ -3485,6 +3494,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
+  - ← `wkCapabilityEvidence` Capability evidence — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, agent_exchanges, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]

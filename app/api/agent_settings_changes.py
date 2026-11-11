@@ -55,7 +55,7 @@ router = APIRouter(
 PROPOSAL_TTL = timedelta(hours=24)
 MAX_PENDING_PER_AGENT = 5
 AGENT_FIELDS = (*PATCHABLE, "connections", "sign_in_modes", "action_policy", "status", "runtime", "run_review")
-PLACE_FIELDS = ("parent_agent_id", "unit_path", "backup_user_id")
+PLACE_FIELDS = ("parent_agent_id", "unit_path", "backup_user_id", "leads_unit")
 SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before", *PLACE_FIELDS, *SETTINGS)
 LIST_FIELDS = ("knowledge", "plugins", "connections")
 MODE_FIELDS = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
@@ -86,6 +86,7 @@ LABELS = {
     "parent_agent_id": "Under",
     "unit_path": "Unit",
     "backup_user_id": "Backup",
+    "leads_unit": "Leads unit",
     "status": "Status",
     "runtime": "Runtime",
     "run_review": "Review answers before delivery",
@@ -161,6 +162,7 @@ class AgentSettingsPatch(BaseModel):
         Field(default=None, max_length=16)
     )
     backup_user_id: str | None = None
+    leads_unit: str | None = None
 
 
 class AgentSettingsChangeRequest(BaseModel):
@@ -344,7 +346,7 @@ def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
     return agent
 
 
-def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx) -> None:
+def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change_id: str | None = None) -> None:
     ctx.template = dict(values.get("_template") or {})
     from app.api.agent_self_settings import _replace_schedules
     from app.api.agents_admin import UpdateAgentRequest, update_agent
@@ -356,25 +358,31 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx) -> Non
         agent_settings_versions_repo().set_priorities(str(agent["id"]), values["priorities"] or "")
     if "schedules" in values:
         _replace_schedules(agent, values["schedules"], datetime.now(UTC))
+    if any(key in values for key in PLACE_FIELDS):
+        from src.people.place import apply_place
+
+        apply_place(agent, values, str(ctx.owner["id"]), change_id)
     for key, setting in SETTINGS.items():
         if key in values:
             try:
                 setting.apply(agent, values[key], ctx)
             except NotAvailable:
                 raise _err(409, "setting_not_available", field=key) from None
-    if any(key in values for key in PLACE_FIELDS):
-        from src.people.place import apply_place
-
-        apply_place(agent, values, str(ctx.owner["id"]))
 
 
 def _restorable(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in values.items() if not key.startswith("_") and key != "check_before"}
 
 
-def apply_or_restore(agent: dict[str, Any], values: dict[str, Any], restore: dict[str, Any], ctx: Ctx) -> None:
+def apply_or_restore(
+    agent: dict[str, Any],
+    values: dict[str, Any],
+    restore: dict[str, Any],
+    ctx: Ctx,
+    change_id: str | None = None,
+) -> None:
     try:
-        apply_values(agent, values, ctx)
+        apply_values(agent, values, ctx, change_id)
     except Exception:
         try:
             apply_values(agent, _restorable(restore), ctx)
@@ -394,6 +402,8 @@ def _routine(item: dict[str, Any]) -> str:
 
 
 def _place_names(field: str, ids: list[Any]) -> list[str | None]:
+    if field == "leads_unit":
+        return [str(v) if v else None for v in ids]
     if field == "unit_path":
         return [" / ".join(v) if v else None for v in ids]
     wanted = [str(v) for v in ids if v]
@@ -761,7 +771,7 @@ def _apply_now(
     )
     repo = agent_settings_changes_repo()
     try:
-        apply_or_restore(agent, values, row["before"], ctx)
+        apply_or_restore(agent, values, row["before"], ctx, str(row["id"]))
     except Exception:
         failed = repo.transition(row["id"], "applying", "failed", owner_id) or row
         _audit("agent.settings_change.apply", owner_id, failed, "failure")
@@ -795,7 +805,7 @@ def change_agent_settings(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id`, `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`; `409 people_disabled` while off). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id`, `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent, `409 agent_unit_name_taken`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
     session_id, owner_id, _email = principal
     owner = _owner(owner_id)
     session = chat_session_repo().get_session(session_id)
@@ -916,7 +926,7 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
     if repo.transition(change_id, "applied", "applying", user_id) is None:
         raise _err(409, "change_not_applied")
     try:
-        apply_or_restore(agent, _restorable(row["before"]), values, ctx)
+        apply_or_restore(agent, _restorable(row["before"]), values, ctx, f"undo-{change_id}")
     except Exception:
         repo.restore_status(change_id, "applied")
         raise
@@ -1101,7 +1111,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     if claimed is None:
         raise _err(409, "change_not_pending")
     try:
-        apply_or_restore(agent, claimed["patch"].get("values", {}), claimed["before"], ctx)
+        apply_or_restore(agent, claimed["patch"].get("values", {}), claimed["before"], ctx, change_id)
     except Exception:
         repo.restore_status(change_id, "pending")
         raise

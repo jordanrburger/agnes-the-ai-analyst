@@ -91,3 +91,7 @@ class HelpRateLimited(Exception):
     def __init__(self, scope: str) -> None:
         super().__init__(scope)
         self.scope = scope
+
+
+class CapabilityNameTaken(Exception):
+    pass

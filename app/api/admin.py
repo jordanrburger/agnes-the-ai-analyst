@@ -6438,6 +6438,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "every helped count on the instance; the Help Records themselves stay. Read on every call."
             ),
         },
+        "propose_after": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "Confirmed pieces of evidence in one Conversation Topic before Agnes proposes a Capability to its "
+                "holder, from 1 to 50. Read on every call."
+            ),
+        },
+        "stale_after_days": {
+            "kind": "int",
+            "default": 180,
+            "hint": (
+                "Days without new confirmed evidence before a Capability shows as stale; twice that and it "
+                "retires. From 7 to 3650. Read on every call."
+            ),
+        },
     },
     "people": {
         "hidden_groups": {

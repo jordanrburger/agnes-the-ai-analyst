@@ -5,6 +5,7 @@ from typing import Any
 from src.directory.units import attributes_unit_path
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for, effective_unit, person_ref, visible_agent_ids
+from src.people.switch import capabilities_enabled
 from src.people.text import fold, terms
 from src.repositories import agent_place_repo, agents_repo, directory_repo, job_descriptions_repo, users_repo
 from src.service_accounts import is_person
@@ -212,6 +213,8 @@ def search(
                 }
             )
 
+    if capabilities_enabled():
+        _with_capabilities(rows, caller_id, wanted)
     matched = [r for r in rows if all(term in r["_haystack"] for term in wanted)]
     if view == "leads":
         matched = [r for r in matched if r["_lead"]]
@@ -219,14 +222,52 @@ def search(
         matched = [r for r in matched if _starts_with(r["_path"], own_path)]
     if unit:
         matched = [r for r in matched if _starts_with(r["_path"], unit)]
-    matched.sort(
-        key=lambda r: (r["matched_responsibility"] is None, fold(r["name"] or r["email"] or r["key"]), r["key"])
-    )
+    matched.sort(key=lambda r: (_tier(r), fold(r["name"] or r["email"] or r["key"]), r["key"]))
     page = matched[offset : offset + limit]
     _needs(page, caller_id)
     response["total"] = len(matched)
     response["items"] = [{k: v for k, v in r.items() if not k.startswith("_")} for r in page]
     return response
+
+
+def _holder(row: dict[str, Any]) -> tuple[str, str] | None:
+    if row["kind"] == "agent":
+        return ("agent", row["key"])
+    return ("person", row["user_id"]) if row.get("user_id") else None
+
+
+def _with_capabilities(rows: list[dict[str, Any]], caller_id: str, wanted: list[str]) -> None:
+    from src.people.capabilities import SHOWN_PER_HOLDER, holds_term, listed_for
+
+    holders = [h for h in (_holder(r) for r in rows) if h is not None]
+    found = listed_for(holders, caller_id, shown=None) if holders else {}
+    for r in rows:
+        holder = _holder(r)
+        listed = found.get(holder, []) if holder else []
+        if not listed:
+            continue
+        matched = next((i for i, c in enumerate(listed) if holds_term(c, wanted)), None)
+        shown = listed[:SHOWN_PER_HOLDER]
+        if matched is not None and matched >= SHOWN_PER_HOLDER:
+            shown = [*listed[: SHOWN_PER_HOLDER - 1], listed[matched]]
+            matched = SHOWN_PER_HOLDER - 1
+        r["capabilities"] = shown
+        r["matched_capability"] = matched
+        r["_haystack"] = fold(
+            " ".join([r["_haystack"], *(f"{c.get('name') or ''} {c.get('description') or ''}" for c in listed)])
+        )
+
+
+def _tier(row: dict[str, Any]) -> int:
+    index = row.get("matched_capability")
+    state = (row.get("capabilities") or [])[index]["state"] if index is not None else None
+    if state == "confirmed":
+        return 0
+    if row["matched_responsibility"] is not None:
+        return 1
+    if state == "declared":
+        return 2
+    return 3
 
 
 def _all_effective_units(hidden_ids: set[str]) -> list[list[str]]:
@@ -250,9 +291,12 @@ def _all_effective_units(hidden_ids: set[str]) -> list[list[str]]:
     for a in every:
         info = owners.get(a.get("owner_user_id") or "") or {}
         owner_paths[a["id"]] = attributes_unit_path(attributes.get(normalize_email(info.get("email"))))
+    from src.people.agent_units import led_names
+
+    led = led_names()
     found: list[list[str]] = []
     for a in agents:
-        path, _source = effective_unit(a["id"], places, owner_paths)
+        path, _source = effective_unit(a["id"], places, owner_paths, led)
         if path:
             found.append(path)
     return found
@@ -305,9 +349,32 @@ def unit_tree() -> dict[str, Any]:
         target = list(branches[0]) if branches else [leaf]
         for node in ensure(target):
             node["member_count"] += 1
+    _add_agent_led(roots, by_path, set(hidden.values()))
     for path in _all_effective_units(set(hidden.values())):
         for depth in range(1, len(path) + 1):
             found = by_path.get(tuple(path[:depth]))
             if found is not None:
                 found["agent_count"] += 1
     return {"units": _sorted(roots)}
+
+
+def _add_agent_led(
+    roots: dict[str, dict[str, Any]], by_path: dict[tuple[str, ...], dict[str, Any]], hidden_ids: set[str]
+) -> None:
+    from src.people.agent_units import unit_records
+
+    records = [r for r in unit_records() if r["accountable"].get("user_id") not in hidden_ids]
+    for record in sorted(records, key=lambda r: len(r["parent_path"])):
+        parent = by_path.get(tuple(record["parent_path"]))
+        level = parent["_children"] if parent is not None else roots
+        node = {
+            **_node(record["name"], list(record["unit_path"])),
+            "kind": "agent_led",
+            "unit_id": record["id"],
+            "lead": record["lead"],
+            "accountable": record["accountable"],
+            "_children": {},
+        }
+        key = record["name"] if record["name"] not in level else f"{record['name']}\0{record['id']}"
+        level[key] = node
+        by_path.setdefault(tuple(record["unit_path"]), node)

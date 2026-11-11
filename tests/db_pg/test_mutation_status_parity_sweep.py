@@ -304,6 +304,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "help_records_repo() is PG-only (0523_people_section, A3 ratchet); the require_capabilities gate answers "
         "the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
     ),
+    "POST /api/directory/me/capabilities": (
+        "capabilities_repo() is PG-only (0524_agent_units_capabilities, A3 ratchet); the require_capabilities gate "
+        "answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
+    ),
+    "POST /api/v1/capability-evidence/{evidence_key}/confirm": (
+        "capability_evidence_repo() is PG-only (0524_agent_units_capabilities, A3 ratchet); the require_capabilities "
+        "gate answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
+    ),
+    "POST /api/v1/capability-evidence/{evidence_key}/decline": (
+        "capability_evidence_repo() is PG-only (0524_agent_units_capabilities, A3 ratchet); the require_capabilities "
+        "gate answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres"
+    ),
 }
 
 

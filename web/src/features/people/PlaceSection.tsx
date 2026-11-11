@@ -6,15 +6,20 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { peopleApi, unitsKey } from './api'
 import {
   agentHref,
+  agentLedUnits,
   escalationLine,
   flattenUnits,
+  isAgentLed,
   personHref,
   personName,
+  unitHref,
   unitLabel,
   unitParam,
   unitPathOf,
   type AgentAccountability,
+  type UnitNode,
 } from './model'
+import { LeadsUnitDialog } from './LeadsUnitDialog'
 import { NONE, PlacePicker, type PlaceOption } from './PlacePicker'
 import {
   placeApi,
@@ -31,7 +36,7 @@ export interface PlaceSectionProps {
   canEdit: boolean
 }
 
-type Picking = 'unit' | 'backup' | 'parent' | null
+type Picking = 'unit' | 'backup' | 'parent' | 'leads' | null
 
 const FOLLOWS_PARENT = 'An agent under another agent follows that agent’s unit.'
 
@@ -67,9 +72,23 @@ function withChange(value: ReactNode, change: ReactNode | null): ReactNode {
   )
 }
 
-function unitText(accountability: AgentAccountability): string {
+function leadOf(
+  accountability: AgentAccountability,
+  units: readonly UnitNode[] | undefined,
+): string | undefined {
+  const path = accountability.unit_path
+  if (!path || !units) return undefined
+  const wanted = unitParam(path)
+  return agentLedUnits(units).find((unit) => unitParam(unit.unit_path) === wanted)?.lead?.name
+}
+
+function unitText(accountability: AgentAccountability, lead?: string): string {
   const label = unitLabel(accountability.unit_path)
   if (!label) return 'No unit'
+  if (accountability.unit_source === 'agent_led') {
+    const follows = lead ?? accountability.parent?.name
+    return follows ? `${label} · follows ${follows}` : label
+  }
   if (accountability.unit_source === 'owner') return `Owner’s unit · ${label}`
   if (accountability.unit_source === 'parent' && accountability.parent)
     return `${label} · follows ${accountability.parent.name}`
@@ -88,7 +107,7 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
   const units = useQuery({
     queryKey: unitsKey,
     queryFn: peopleApi.units,
-    enabled: picking === 'unit',
+    enabled: picking === 'unit' || shown.unit_source === 'agent_led',
   })
   const contacts = useQuery({
     queryKey: placeKeys.contacts(agentId),
@@ -121,10 +140,12 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
   const unitOptions: PlaceOption[] | undefined = units.data
     ? [
         { value: NONE, label: 'Follow the owner’s unit' },
-        ...flattenUnits(units.data.units).map((unit) => ({
-          value: unitParam(unit.unit_path),
-          label: unitLabel(unit.unit_path),
-        })),
+        ...flattenUnits(units.data.units)
+          .filter((unit) => !isAgentLed(unit))
+          .map((unit) => ({
+            value: unitParam(unit.unit_path),
+            label: unitLabel(unit.unit_path),
+          })),
       ]
     : undefined
   const backupOptions: PlaceOption[] | undefined = contacts.data
@@ -149,7 +170,7 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
     {
       label: 'Unit',
       value: withChange(
-        unitText(shown),
+        unitText(shown, leadOf(shown, units.data?.units)),
         canEdit ? (
           <ChangeButton
             label="Change unit"
@@ -192,6 +213,17 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
             label="Change the agent it sits under"
             onClick={() => setPicking('parent')}
           />
+        ) : null,
+      ),
+    })
+  const leads = shown.leads_unit ?? null
+  if (leads || canEdit)
+    facts.push({
+      label: 'Leads unit',
+      value: withChange(
+        leads ? <AppLink href={unitHref(leads.unit_path)}>{leads.name}</AppLink> : 'Leads no unit',
+        canEdit ? (
+          <ChangeButton label="Change the unit it leads" onClick={() => setPicking('leads')} />
         ) : null,
       ),
     })
@@ -265,6 +297,16 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
             error={picking === 'parent' ? error : undefined}
             onRetry={() => void parents.refetch()}
             onSave={(value) => submit({ parent_agent_id: value === NONE ? null : value })}
+            onClose={close}
+          />
+          <LeadsUnitDialog
+            key={picking === 'leads' ? 'open' : 'closed'}
+            open={picking === 'leads'}
+            current={before.leads_unit}
+            saving={save.isPending}
+            error={picking === 'leads' ? save.error : undefined}
+            message={picking === 'leads' ? error : undefined}
+            onSave={(name) => submit({ leads_unit: name })}
             onClose={close}
           />
         </>

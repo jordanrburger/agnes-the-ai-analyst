@@ -1019,6 +1019,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "record_help",
     "help_records_list",
     "help_record_decide",
+    "capability_confirm",
     "wallet_overview",
     "wallet_purchases",
     "wallet_purchase",
@@ -1193,6 +1194,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_job_description",
     "directory_job_description_set",
     "directory_correction_report",
+    "find_capability",
+    "capabilities_list",
+    "capability_declare",
     # On-demand full tool docs — wire descriptions carry only the first
     # docstring paragraph; this returns the rest. MCP-surface-only (meta-tool
     # over the MCP tool registry itself; no REST/CLI analogue applies).
@@ -2151,6 +2155,10 @@ CAPABILITIES_TOOL_NAMES = frozenset(
         "record_help",
         "help_records_list",
         "help_record_decide",
+        "find_capability",
+        "capabilities_list",
+        "capability_declare",
+        "capability_confirm",
     }
 )
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
@@ -4080,7 +4088,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, idempotent=False)
-    async def record_help(what: str, ref: str = "", run_id: str = "") -> dict:
+    async def record_help(what: str, ref: str = "", run_id: str = "", capability: str = "") -> dict:
         """Record that you helped the person you work for, in one line they confirm from their Inbox.
 
         At the end of a session or run in which you did something concrete for the person you work
@@ -4089,12 +4097,14 @@ def register_foundation_tools(
         person confirms it from their Inbox; it then counts on your owner's card; only the two of
         them see the line. At most 3 per session. Refused for your owner themself (``help_self``),
         and from a person's own credential (``help_agent_required``). ``help_rate_limited`` means it
-        was NOT kept.
+        was NOT kept. ``capability`` names one of your own or your owner's Capabilities this help
+        belongs to; an unknown name is ignored.
 
         Args:
             what: The one line, up to 120 characters.
             ref: Optional pointer to the result (a link, a table, an artifact id), up to 500 characters.
             run_id: Optional id of the scheduled run this happened in.
+            capability: Optional name of the Capability this help belongs to, up to 80 characters.
 
         Mirrors ``POST /api/v1/help-records`` and ``agnes help-records record``.
         """
@@ -4103,6 +4113,8 @@ def register_foundation_tools(
             payload["ref"] = ref.strip()
         if run_id.strip():
             payload["run_id"] = run_id.strip()
+        if capability.strip():
+            payload["capability"] = capability.strip()
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/v1/help-records",
@@ -4153,6 +4165,35 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/v1/help-records/{_path_segment(record_id)}/decide",
                 json={"decision": decision},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=False)
+    async def capability_confirm(evidence_key: str, capability_id: str = "") -> dict:
+        """Say that a piece of work someone did for you helped, from the key in your Inbox item, for the person themself; an agent run is refused.
+
+        It counts on the holder's card as one confirmation; nobody else sees which piece of work it
+        was. ``capability_id`` picks one of the holder's Capabilities listed in the item's
+        ``choices``; without it the suggested one is used, or none. A second answer is refused
+        (``capability_evidence_decided``); the route takes the person's own credential, so from an
+        agent run it answers ``person_credential_required``.
+
+        Args:
+            evidence_key: The key from the Inbox item (``target_id`` of a ``capability_evidence`` item).
+            capability_id: Optional id of one of the holder's Capabilities.
+
+        Mirrors ``POST /api/v1/capability-evidence/{evidence_key}/confirm`` and ``agnes capabilities confirm``.
+        """
+        payload: dict[str, Any] = {}
+        if capability_id.strip():
+            payload["capability_id"] = capability_id.strip()
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/capability-evidence/{_path_segment(evidence_key)}/confirm",
+                json=payload,
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -5149,12 +5190,15 @@ def register_foundation_tools(
         parent_agent_id: str | None = None,
         unit_path: list[str] | None = None,
         backup_user_id: str | None = None,
+        leads_unit: str | None = None,
     ) -> dict:
         """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to change anything about an agent: rename, re-word, re-tone or re-scope it, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions, its routines, its status, how it runs, its run limits, its voice calls, whether it may join team channels, its monthly token cap, or to pause or resume it; and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
 
         Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
 
         Where the agent sits: `parent_agent_id` puts it under another agent of the same person (`""` removes it; the agent then follows that agent's unit), `unit_path` places it in a directory unit other than the owner's, `backup_user_id` names the colleague who answers for it when the owner cannot (`""` removes the backup). Refusals: `agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, `people_disabled`.
+
+        ``leads_unit`` makes this agent lead an agent-led unit of that name, under its own unit; the agents under it are the unit's members, and ``""`` removes the unit (the agents stay under the agent). Refusals: ``agent_unit_name_invalid``, ``agent_unit_name_taken``, ``agent_unit_lead_invalid``, ``people_disabled``.
 
         In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
 
@@ -5198,6 +5242,7 @@ def register_foundation_tools(
             "parent_agent_id": parent_agent_id,
             "unit_path": unit_path,
             "backup_user_id": backup_user_id,
+            "leads_unit": leads_unit,
         }
         for key, value in place.items():
             if value is not None:
@@ -8681,7 +8726,7 @@ def register_foundation_tools(
         limit: int = 20,
         offset: int = 0,
     ) -> dict:
-        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask before you guess; it describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it.
+        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask before you guess; it describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it.
 
         Args:
             query: Words to find; empty lists everyone in the view.
@@ -8707,7 +8752,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def directory_units() -> dict:
-        """The company's units as a tree from the imported directory, each with how many people and how many ready agents sit in it or below it. Use it to see how the company is organized before you name a unit; it grants nothing.
+        """The company's units as a tree from the imported directory, each with how many people and how many ready agents sit in it or below it. Use it to see how the company is organized before you name a unit; it grants nothing. An agent-led unit (``kind: agent_led``) is led by an agent and holds only agents: the agents under its lead. ``accountable`` is the person who answers for it; it never has people and counts toward its parent unit's agents.
 
         Mirrors ``GET /api/directory/units`` and ``agnes directory units``. ``people_disabled`` while the People section is off.
         """
@@ -8757,6 +8802,82 @@ def register_foundation_tools(
                 else help_counts_hidden,
             }
             r = await c.put(url, headers=headers_fn(), json=payload, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def find_capability(query: str, person: str = "", agent_id: str = "", limit: int = 20) -> dict:
+        """Who can help with something: Capabilities of people and of agents the person you work for may run, confirmed ones first (confirmed by the people who received the work), then declared, then stale. Use it before naming someone for a kind of work; for who *answers* for something, ``directory_search`` ranks Responsibilities too. Never shows the evidence itself. Mirrors ``GET /api/directory/capabilities`` and ``agnes directory capabilities``.
+
+        Every word of ``query`` must appear in a Capability's name or description; case and accents do not matter. Each item carries ``name``, ``state`` (``confirmed``, ``declared`` or ``stale``), ``confirmations`` (how many people confirmed work behind it in the last 180 days) and ``holder`` (a person, or an agent with ``accountable``, the person who answers for it). A declared Capability is the holder's own word, not yet confirmed by anyone.
+
+        Args:
+            query: Words to find; empty lists every Capability you may see.
+            person: Only this person's Capabilities, by email.
+            agent_id: Only this agent's Capabilities.
+            limit: Rows, 1 to 200.
+
+        ``capabilities_disabled`` while Capabilities are off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if query.strip():
+            params["q"] = query.strip()
+        if person.strip():
+            params["person"] = person.strip()
+        if agent_id.strip():
+            params["agent_id"] = agent_id.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/capabilities", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "find_capability", hint="narrow with `query` or lower `limit`")
+
+    @tool(read_only=True)
+    async def capabilities_list(agent_id: str = "", state: str = "") -> dict:
+        """The Capabilities of the person you work for and of their agents, in every state, newest first: proposals they may accept or dismiss, declared, confirmed, stale, retired and dismissed ones. Only they see the proposals, the topics and the evidence kinds.
+
+        Args:
+            agent_id: Only this agent of theirs.
+            state: Only ``proposed``, ``declared``, ``confirmed``, ``stale``, ``retired`` or ``dismissed``.
+
+        Mirrors ``GET /api/directory/me/capabilities`` and ``agnes capabilities list``. ``capabilities_disabled`` while Capabilities are off.
+        """
+        params: dict[str, str] = {}
+        if agent_id.strip():
+            params["agent_id"] = agent_id.strip()
+        if state.strip():
+            params["state"] = state.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/me/capabilities", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "capabilities_list", hint="narrow with `state` or `agent_id`")
+
+    @tool(read_only=False, idempotent=False)
+    async def capability_declare(name: str, description: str = "", topic_id: str = "", agent_id: str = "") -> dict:
+        """Declare a Capability of the person you work for, or of one of their agents: one kind of work they can be asked for. It only works through the person's own connector or token: an agent run is refused (``person_credential_required`` or ``sandbox_credential_not_allowed``), so from a chat ask the person to declare it on their card.
+
+        It shows as declared, not yet confirmed by anyone, until people who received the work confirm it. Refusals: ``capability_name_invalid``, ``capability_topic_unknown``, ``capability_holder_forbidden`` (not their agent), ``capability_name_taken``, ``capability_limit``.
+
+        Args:
+            name: Up to 80 characters, e.g. "Stripe reconciliation".
+            description: Optional, up to 500 characters.
+            topic_id: Optional Conversation Topic id.
+            agent_id: Declare it for this agent of theirs instead.
+
+        Mirrors ``POST /api/directory/me/capabilities`` and ``agnes capabilities declare``. ``capabilities_disabled`` while Capabilities are off.
+        """
+        payload: dict[str, Any] = {"name": name}
+        if description.strip():
+            payload["description"] = description.strip()
+        if topic_id.strip():
+            payload["topic_id"] = topic_id.strip()
+        if agent_id.strip():
+            payload["agent_id"] = agent_id.strip()
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/directory/me/capabilities", headers=headers_fn(), json=payload, timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

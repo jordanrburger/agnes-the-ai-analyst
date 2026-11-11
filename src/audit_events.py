@@ -5092,6 +5092,34 @@ CATALOG: dict[str, AuditEvent] = {
     "help_record.list_read": AuditEvent(
         "help_record.list_read", "read", "Someone read the Help Records they are a party to."
     ),
+    "capability.list_read": AuditEvent(
+        "capability.list_read", "read", "Someone searched the Capabilities of people and agents they may see."
+    ),
+    "capability.mine_read": AuditEvent(
+        "capability.mine_read", "read", "Someone read their own and their agents' Capabilities."
+    ),
+    "capability.declare": AuditEvent(
+        "capability.declare", "mutation", "A person declared a Capability for themself or one of their agents."
+    ),
+    "capability.update": AuditEvent(
+        "capability.update", "mutation", "A holder edited a Capability or accepted a proposed one."
+    ),
+    "capability.retire": AuditEvent(
+        "capability.retire", "mutation", "A holder retired a Capability or dismissed a proposed one."
+    ),
+    "capability_evidence.read": AuditEvent(
+        "capability_evidence.read", "read", "Someone read a piece of work done for them that Agnes asks them about."
+    ),
+    "capability_evidence.confirm": AuditEvent(
+        "capability_evidence.confirm",
+        "mutation",
+        "Someone confirmed that a piece of work done for them helped, counting toward the holder's Capability.",
+    ),
+    "capability_evidence.decline": AuditEvent(
+        "capability_evidence.decline",
+        "mutation",
+        "Someone said a piece of work done for them did not really help; it counts nothing and is not asked again.",
+    ),
 }
 
 

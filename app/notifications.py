@@ -107,6 +107,8 @@ _REASONS: dict[str, str] = {
     "issue_responder": "Your group responds to this report",
     "help_record": "An agent recorded that it helped you",
     "directory_correction_decided": "You reported a correction to the directory",
+    "capability_evidence": "Someone did work for you and Agnes asks whether it helped",
+    "capability_proposal": "People confirmed work you did, so Agnes proposes a Capability",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -137,6 +139,8 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "issue_awaiting_reply",
         "semantic_sync_prune_skipped",
         "help_record",
+        "capability_evidence",
+        "capability_proposal",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

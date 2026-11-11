@@ -263,6 +263,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # 204 cannot report that.
         "/api/library/{kind}/{item_id}/membership",
         "/api/upload/sessions/{filename}",
+        "/api/directory/me/capabilities/{capability_id}",
     }
 )
 

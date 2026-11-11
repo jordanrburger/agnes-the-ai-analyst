@@ -1,6 +1,8 @@
 import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
 import { AgentSharedPanel } from './AgentSharedPanel'
+import { CapabilityEvidencePanel } from './CapabilityEvidencePanel'
+import { CapabilityProposalPanel } from './CapabilityProposalPanel'
 import { DeclinesPanel } from './DeclinesPanel'
 import { HelpRecordPanel } from './HelpRecordPanel'
 import { MentionPanel } from './MentionPanel'
@@ -99,6 +101,19 @@ export function KindPanel({
   }
   if (panel.name === 'help_record') {
     return <HelpRecordPanel key={item.id} item={item} recordId={panel.recordId} now={now} />
+  }
+  if (panel.name === 'capability_evidence') {
+    return <CapabilityEvidencePanel key={item.id} item={item} evidenceKey={panel.key} now={now} />
+  }
+  if (panel.name === 'capability_proposal') {
+    return (
+      <CapabilityProposalPanel
+        key={item.id}
+        item={item}
+        capabilityId={panel.capabilityId}
+        onOpenPage={onOpenPage}
+      />
+    )
   }
   if (panel.name === 'sharing') {
     return (

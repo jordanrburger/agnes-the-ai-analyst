@@ -149,7 +149,13 @@ def _tree(nodes: list[dict], depth: int) -> None:
     for node in nodes:
         people = "1 person" if node["member_count"] == 1 else f"{node['member_count']} people"
         agents = "1 agent" if node["agent_count"] == 1 else f"{node['agent_count']} agents"
-        typer.echo(f"{'  ' * depth}{node['name']} ({people}, {agents})")
+        if node.get("kind") == "agent_led":
+            lead = (node.get("lead") or {}).get("name") or "an agent"
+            person = (node.get("accountable") or {}).get("name") or (node.get("accountable") or {}).get("email")
+            led_by = f"led by {lead} ({person})" if person else f"led by {lead}"
+            typer.echo(f"{'  ' * depth}{node['name']} · agent-led · {led_by} · {agents}")
+        else:
+            typer.echo(f"{'  ' * depth}{node['name']} ({people}, {agents})")
         _tree(node.get("children") or [], depth + 1)
 
 
@@ -253,3 +259,41 @@ def correction(
     current = body.get("current") or "nothing"
     typer.echo(f"Reported: {body['field']} of {body['about']['email']} should be {body['proposed']} (now {current})")
     typer.echo("An admin decides; you get an Inbox update either way.")
+
+
+@directory_app.command("capabilities")
+def capabilities(
+    query: str = typer.Argument("", help="Words to find in a Capability's name or description"),
+    person: str | None = typer.Option(None, "--person", help="Only this person's Capabilities, by email"),
+    agent: str | None = typer.Option(None, "--agent", help="Only this agent's Capabilities, by id"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Find who can help with something, confirmed Capabilities first.
+
+    Then declared ones, then stale ones.
+    """
+    from cli.commands.capabilities import capability_line, fail
+
+    params: dict = {"limit": limit}
+    if query.strip():
+        params["q"] = query.strip()
+    if person:
+        params["person"] = person
+    if agent:
+        params["agent_id"] = agent
+    resp = api_get("/api/directory/capabilities", params=params)
+    if resp.status_code != 200:
+        fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    items = body.get("items") or []
+    if not items:
+        typer.echo("Nobody has declared a Capability that matches.")
+        return
+    for item in items:
+        typer.echo(capability_line(item))
+    if body.get("total", 0) > len(items):
+        typer.echo(f"({len(items)} of {body['total']}; raise --limit for more)")

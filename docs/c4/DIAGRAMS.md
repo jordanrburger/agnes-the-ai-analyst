@@ -853,7 +853,7 @@ flowchart LR
   e_apiWalletApi -->|"Wallet signing key and RPC URL [in-process]"| e_apiConfig
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
-  e_apiPeople -->|"The people and capabilities switches, people.hidden_groups and…"| e_apiConfig
+  e_apiPeople -->|"The people and capabilities switches, people.hidden_groups…"| e_apiConfig
   e_gwChatManager -->|"Chat start-latency histograms [in-process]"| e_apiTelemetry
   e_wkRuntime -->|"Claim, failure, duration and running-job metrics [in-process]"| e_apiTelemetry
   e_wkProductEventsJobs -->|"The switch, the settings and the receiver's vault secrets [in-process]"| e_apiConfig
@@ -1044,12 +1044,12 @@ flowchart LR
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
   e_apiDirectory -->|"While the people switch is on, enriches a person with their Job Description…"| e_apiPeople
   e_apiPeople -->|"Where people sit, their managers and Units, and whether a Unit path exists; an…"| e_apiDirectory
-  e_apiPeople -->|"job_descriptions, help_records and directory_corrections…"| e_appState
-  e_apiPeople -->|"The people and capabilities switches, people.hidden_groups and…"| e_apiConfig
+  e_apiPeople -->|"job_descriptions, help_records, directory_corrections, agent_units…"| e_appState
+  e_apiPeople -->|"The people and capabilities switches, people.hidden_groups…"| e_apiConfig
   e_apiPeople -->|"Which agents, metric tables and decision domains the caller can reach…"| e_apiGrants
   e_apiPeople -->|"A help_record Needs-you item for the helped person and a…"| e_apiNotify
   e_apiPeople -->|"A Correction Report and its decision queue admin-queue-notifications [job queue]"| e_wkRuntime
-  e_apiAgentsApi -->|"A Settings Change of an agent's parent agent, Unit or backup is validated and…"| e_apiPeople
+  e_apiAgentsApi -->|"A Settings Change of an agent's parent agent, Unit, backup or led unit…"| e_apiPeople
   e_apiOnboarding -->|"Groups the Activity center leaderboard by Unit when the directory is the…"| e_apiDirectory
   e_apiWeb -->|"The people route guard and whether a /people/{id} page exists [in-process]"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
@@ -1699,7 +1699,7 @@ flowchart LR
   e_apiMcp -->|"Scopes the graph tools [in-process]"| e_apiSharepointAccess
   e_apiMcp -->|"knowledge_repository_search, _read and _links, listed only where the caller…"| e_apiKnowledgeRepository
   e_apiMcp -->|"shared_with_me, shared_knowledge_search and _read, listed only for a caller…"| e_apiSharedKnowledge
-  e_apiAgentsApi -->|"A Settings Change of an agent's parent agent, Unit or backup is validated and…"| e_apiPeople
+  e_apiAgentsApi -->|"A Settings Change of an agent's parent agent, Unit, backup or led unit…"| e_apiPeople
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
   e_apiMcp -->|"directory_search, directory_units, directory_job_description, _set and…"| e_apiPeople
   e_gwChatManager -->|"Mints the capture context at turn admission, writes the instructions into the…"| e_apiStandingInstructions
@@ -3394,6 +3394,7 @@ flowchart LR
         e_wkMemoryChecks["Corporate memory checks<br/>[Component: Python, LLM]"]
         e_wkSessionAnalysis["Session facet analysis<br/>[Component: Python, LLM]"]
         e_wkSessionCollector["Session collector<br/>[Component: Python]"]
+        e_wkCapabilityEvidence["Capability evidence<br/>[Component: Python]"]
         e_wkGraphRecords["Record Route sweep<br/>[Component: Python]"]
         e_wkKnowledgePackaging["Knowledge packaging and digests<br/>[Component: Python]"]
         e_wkMarketplaceSync["Marketplace sync<br/>[Component: Python, git]"]
@@ -3445,6 +3446,7 @@ flowchart LR
   e_wkSessionAnalysis -->|"Facet extraction, Conversation Topic naming, skill drafting and route…"| e_wkLlmClient
   e_wkSessionAnalysis -->|"Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]"| e_webhookReceivers
   e_wkSessionAnalysis -->|"Chat sessions and messages, facets, topics and export watermarks [SQL]"| e_appState
+  e_wkCapabilityEvidence -->|"capabilities and capability_evidence; reads help_records, artifact_reads…"| e_appState
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
   e_wkSessionAnalysis -->|"session-facets captures memory signals [in-process]"| e_wkMemoryCapture
   e_wkSessionAnalysis -->|"Mirrors the issue reports it files for recurring tool failures [in-process]"| e_apiNotify
@@ -3473,7 +3475,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiEgressSafety,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiBroker,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
+  class e_apiEgressSafety,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiBroker,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkCapabilityEvidence,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
   class e_appState,e_stateDisk datastore
   class e_marketplaceRepos,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra

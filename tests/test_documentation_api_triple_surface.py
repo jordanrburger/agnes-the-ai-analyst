@@ -739,6 +739,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     ),
     "/api/v1/help-records": ("help-records list", "help_records_list"),
     "/api/v1/help-records/{record_id}/decide": ("help-records decide", "help_record_decide"),
+    "/api/directory/capabilities": ("directory capabilities", "find_capability"),
+    "/api/directory/me/capabilities": ("capabilities list", "capabilities_list"),
+    "/api/v1/capability-evidence/{evidence_key}/confirm": ("capabilities confirm", "capability_confirm"),
 }
 
 
@@ -1226,7 +1229,7 @@ _AGENT_SETTINGS_CHANGES_REASON = (
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
     "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
     "and a person changes an agent from the CLI with `agnes agent update` (`PUT /api/v1/agents/{agent_id}`); an agent's place (parent agent, unit, "
-    "backup) is set the same way"
+    "backup) is set the same way; an agent's agent-led unit (`leads_unit`) is set the same way"
 )
 
 _AGENT_SCHEDULE_PROPOSALS_REASON = (
@@ -5415,6 +5418,18 @@ _EXEMPT: dict[str, str] = {
         "the MCP library/catalog search tool, so this one page's own "
         "hydrated projection (related tables resolved to id+name) needs no "
         "separate CLI/MCP path"
+    ),
+    "/api/directory/me/capabilities/{capability_id}": (
+        "a holder edits, accepts or retires their own Capability on their card or with `agnes capabilities update|retire`; "
+        "no MCP write, so an agent never changes what its person is said to be able to do (spec 2026-11-06 §3.1 P2)"
+    ),
+    "/api/v1/capability-evidence/{evidence_key}": (
+        "the Inbox card reads and declines it, and `agnes capabilities evidence|decline`; declining is the "
+        "receiver's own answer and has no MCP tool so an agent never answers it for them"
+    ),
+    "/api/v1/capability-evidence/{evidence_key}/decline": (
+        "the Inbox card reads and declines it, and `agnes capabilities evidence|decline`; declining is the "
+        "receiver's own answer and has no MCP tool so an agent never answers it for them"
     ),
 }
 

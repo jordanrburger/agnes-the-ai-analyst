@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.people_gate import acting_user_id, require_capabilities
-from app.api.people_models import AgentRefOut, PersonRefOut
+from app.api.people_models import AgentRefOut, CapabilityOut, PersonRefOut
 from app.auth.access import request_agent_id
 from app.auth.agent_management import PERSON_CREDENTIAL_REQUIRED, require_person_credential
 from app.auth.dependencies import get_current_user
@@ -31,6 +31,10 @@ class HelpRecordIn(BaseModel):
     )
     ref: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
     run_id: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] | None = None
+    capability: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = Field(
+        default=None,
+        description="One of your own or your owner's Capabilities this help belongs to, by name; an unknown name is ignored.",
+    )
 
 
 class HelpRecordOut(BaseModel):
@@ -46,6 +50,7 @@ class HelpRecordOut(BaseModel):
     session_id: str | None = None
     run_id: str | None = None
     you_are: Literal["helper", "helped"]
+    capability: CapabilityOut | None = Field(default=None, description="The Capability this help belongs to.")
 
 
 class HelpRecordList(BaseModel):
@@ -55,6 +60,13 @@ class HelpRecordList(BaseModel):
 
 class HelpRecordDecision(BaseModel):
     decision: Literal["confirm", "decline", "hide"]
+    capability_id: str | None = Field(
+        default=None, description="With confirm: the agent's or its owner's Capability this help was about."
+    )
+    new_capability: str | None = Field(
+        default=None,
+        description="With confirm: something else, as a name of 1 to 80 characters; the owner is asked to accept it.",
+    )
 
 
 def _help_repo() -> Any:
@@ -84,9 +96,24 @@ def _person_ref(user_id: str, people: dict[str, dict[str, Any]]) -> dict[str, An
     return {"email": str(info.get("email") or ""), "user_id": user_id, "name": info.get("name")}
 
 
+def _capabilities(rows: list[dict[str, Any]], caller_id: str) -> dict[str, dict[str, Any]]:
+    from src.people.capabilities import outputs, visible_rows
+    from src.repositories import capabilities_repo
+
+    repo = capabilities_repo()
+    found = [
+        c for c in (repo.get(cid) for cid in sorted({r["capability_id"] for r in rows if r.get("capability_id")})) if c
+    ]
+    agents = [c for c in found if c.get("holder_kind") == "agent"]
+    allowed = {c["id"] for c in visible_rows(agents, caller_id)}
+    shown = [c for c in found if c.get("holder_kind") != "agent" or c["id"] in allowed]
+    return {c["id"]: c for c in outputs(shown, caller_id)}
+
+
 def _out(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
     people = _people([r["helper_user_id"] for r in rows] + [r["helped_user_id"] for r in rows])
     agents = _agents([r["agent_id"] for r in rows])
+    capabilities = _capabilities(rows, caller_id)
     return [
         {
             "id": r["id"],
@@ -101,6 +128,7 @@ def _out(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
             "session_id": r.get("session_id"),
             "run_id": r.get("run_id"),
             "you_are": "helper" if r["helper_user_id"] == caller_id else "helped",
+            "capability": capabilities.get(r.get("capability_id") or ""),
         }
         for r in rows
     ]
@@ -115,6 +143,101 @@ def _helped_person(user: Any) -> str:
     if not account or not is_person(account) or account.get("deactivated_at") is not None:
         raise _refuse(403, "help_agent_required", "Only an agent records help, for the person it runs for.")
     return str(helped)
+
+
+def _holder_capabilities(agent_id: str, owner_id: str) -> list[dict[str, Any]]:
+    from src.repositories import capabilities_repo
+    from src.repositories.capabilities_pg import LISTED_STATES
+
+    holders = [("agent", agent_id), ("person", owner_id)]
+    found = capabilities_repo().for_holders(holders, LISTED_STATES)
+    return [row for pair in holders for row in found.get(pair, [])]
+
+
+def _named_capability(name: str | None, agent_id: str, owner_id: str) -> str | None:
+    from src.people.text import fold
+
+    wanted = fold(name)
+    if not wanted:
+        return None
+    for row in _holder_capabilities(agent_id, owner_id):
+        if fold(row["name"]) == wanted:
+            return str(row["id"])
+    return None
+
+
+def _decided_capability(body: HelpRecordDecision, found: dict[str, Any]) -> tuple[str | None, str | None]:
+    from src.people.capabilities import MAX_ACTIVE
+    from src.people.text import fold
+    from src.repositories import capabilities_repo
+    from src.repositories.capabilities_pg import ACTIVE_STATES
+
+    if body.decision != "confirm":
+        return None, None
+    if body.capability_id:
+        if body.capability_id not in {
+            r["id"] for r in _holder_capabilities(found["agent_id"], found["helper_user_id"])
+        }:
+            raise _refuse(
+                400,
+                "capability_evidence_choice_invalid",
+                "Pick one of the agent's or its owner's active Capabilities, or none.",
+            )
+        return body.capability_id, None
+    if body.new_capability is None:
+        return None, None
+    name = " ".join(body.new_capability.split())
+    if not 1 <= len(name) <= 80:
+        raise _refuse(400, "capability_name_invalid", "A Capability name is 1 to 80 characters.")
+    owner = found["helper_user_id"]
+    repo = capabilities_repo()
+    taken = repo.for_holders([("person", owner)], ACTIVE_STATES).get(("person", owner), [])
+    if any(fold(r["name"]) == fold(name) for r in taken):
+        raise _refuse(409, "capability_name_taken", "They already have a Capability with this name.")
+    if repo.count_active("person", owner) >= MAX_ACTIVE:
+        raise _refuse(409, "capability_limit", "They already have the most active Capabilities one person can hold.")
+    return None, name
+
+
+def _same_name(owner_id: str, name: str) -> dict[str, Any] | None:
+    from src.people.text import fold
+    from src.repositories import capabilities_repo
+    from src.repositories.capabilities_pg import ACTIVE_STATES
+
+    held = capabilities_repo().for_holders([("person", owner_id)], ACTIVE_STATES).get(("person", owner_id), [])
+    return next((r for r in held if fold(r["name"]) == fold(name)), None)
+
+
+def _link_capability(
+    row: dict[str, Any], caller: str, capability_id: str | None, new_name: str | None
+) -> dict[str, Any]:
+    from src.people.capabilities import recompute
+    from src.repositories import capabilities_repo
+    from src.repository_errors import CapabilityNameTaken
+
+    if new_name is not None:
+        try:
+            created = capabilities_repo().create(
+                {
+                    "holder_kind": "person",
+                    "holder_id": row["helper_user_id"],
+                    "name": new_name,
+                    "state": "proposed",
+                    "created_by_user_id": caller,
+                }
+            )
+        except CapabilityNameTaken:
+            created = _same_name(row["helper_user_id"], new_name)
+        if created is None:
+            return row
+        capability_id = str(created["id"])
+    if capability_id is None:
+        capability_id = row.get("capability_id")
+        if capability_id is None:
+            return row
+    linked = _help_repo().set_capability(row["id"], capability_id) or row
+    recompute(capability_id)
+    return linked
 
 
 def _notify(row: dict[str, Any], agent: dict[str, Any]) -> None:
@@ -145,7 +268,7 @@ def record_help(
     _gate: None = Depends(require_capabilities),
     repo: Any = Depends(_help_repo),
 ) -> dict[str, Any]:
-    """Record that an agent helped the person it runs for, in one line. Only an agent session can record (`403 help_agent_required` from a person's own credential); the helper is the agent's owner and the helped person is whoever drives the session, never the owner themself (`409 help_self`). At most 20 records reach one person an hour and 3 come from one session (`429 help_rate_limited` with `scope` `hour` or `session`; the record is NOT kept). The helped person gets a Needs-you item in their Inbox to confirm, decline or hide it; once confirmed it counts on the owner's card. Only the two of them ever see `what` and `ref`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Record that an agent helped the person it runs for, in one line. Only an agent session can record (`403 help_agent_required` from a person's own credential); the helper is the agent's owner and the helped person is whoever drives the session, never the owner themself (`409 help_self`). At most 20 records reach one person an hour and 3 come from one session (`429 help_rate_limited` with `scope` `hour` or `session`; the record is NOT kept). The helped person gets a Needs-you item in their Inbox to confirm, decline or hide it; once confirmed it counts on the owner's card. Only the two of them ever see `what` and `ref`. `capability` names one of the agent's or its owner's Capabilities by name; an unknown name is ignored and none is ever created. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
     from src.repositories import agents_repo
 
     agent_id = request_agent_id(request, user)
@@ -166,6 +289,7 @@ def record_help(
                 "run_id": body.run_id or None,
                 "what": " ".join(body.what.split()),
                 "ref": body.ref or None,
+                "capability_id": _named_capability(body.capability, agent["id"], helper),
             },
             since=datetime.now(UTC) - timedelta(hours=1),
             per_hour=PER_HOUR,
@@ -215,7 +339,7 @@ def decide_help_record(
     _gate: None = Depends(require_capabilities),
     repo: Any = Depends(_help_repo),
 ) -> dict[str, Any]:
-    """Confirm, decline or hide a Help Record. Only the helped person confirms (`confirm`) or declines (`decline`), and only a record still `recorded` (`403 help_decide_forbidden`, `409 help_record_decided`); either of the two hides it (`hide`) from any state but `hidden`. A confirmed record counts on the owner's card for 90 days. Someone who is not one of the two gets `404 help_record_not_found`. An agent run cannot decide (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Confirm, decline or hide a Help Record. Only the helped person confirms (`confirm`) or declines (`decline`), and only a record still `recorded` (`403 help_decide_forbidden`, `409 help_record_decided`); either of the two hides it (`hide`) from any state but `hidden`. A confirmed record counts on the owner's card for 90 days. With `confirm`, `capability_id` says which of the agent's or its owner's Capabilities it was about (else `400 capability_evidence_choice_invalid`), or `new_capability` names something else, which becomes a proposed Capability of the owner that they accept or dismiss (`400 capability_name_invalid`, `409 capability_name_taken`, `409 capability_limit`); without either, the Capability the agent named when recording stays. Someone who is not one of the two gets `404 help_record_not_found`. An agent run cannot decide (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
     caller = str(user["id"])
     found = repo.get(record_id)
     if not found or caller not in (found["helper_user_id"], found["helped_user_id"]):
@@ -226,9 +350,12 @@ def decide_help_record(
         raise _refuse(403, "help_decide_forbidden", "Only the person who was helped confirms or declines it.")
     else:
         expect = ("recorded",)
+    capability_id, new_capability = _decided_capability(body, found)
     row = repo.decide(record_id, state=DECISION_STATES[body.decision], expect=expect)
     if row is None:
         raise _refuse(409, "help_record_decided", "This Help Record was already decided.")
+    if body.decision == "confirm":
+        row = _link_capability(row, caller, capability_id, new_capability)
     log_safe(
         user_id=caller,
         action="help_record.decide",

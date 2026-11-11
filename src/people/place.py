@@ -10,6 +10,7 @@ from src.people.trust import trust_words
 from src.repositories import (
     agent_place_repo,
     agent_questions_repo,
+    agent_units_repo,
     agents_repo,
     directory_repo,
     users_repo,
@@ -25,7 +26,20 @@ def person_ref(email: str | None, user_id: str | None, name: str | None) -> dict
 
 
 def effective_unit(
-    agent_id: str, places: dict[str, dict[str, Any]], owner_units: dict[str, list[str] | None]
+    agent_id: str,
+    places: dict[str, dict[str, Any]],
+    owner_units: dict[str, list[str] | None],
+    led: dict[str, str] | None = None,
+) -> tuple[list[str] | None, str | None]:
+    return _effective_unit(agent_id, places, owner_units, led or {}, frozenset())
+
+
+def _effective_unit(
+    agent_id: str,
+    places: dict[str, dict[str, Any]],
+    owner_units: dict[str, list[str] | None],
+    led: dict[str, str],
+    walked: frozenset[str],
 ) -> tuple[list[str] | None, str | None]:
     own = (places.get(agent_id) or {}).get("unit_path")
     if own:
@@ -38,6 +52,9 @@ def effective_unit(
             break
         seen.add(current)
         top = current
+        if current in led and current not in walked:
+            above = _effective_unit(current, places, owner_units, led, walked | seen)[0]
+            return (above or []) + [led[current]], "agent_led"
         path = places[current].get("unit_path")
         if path:
             return list(path), "parent"
@@ -99,10 +116,31 @@ def _places_with_ancestors(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
     return places
 
 
+def projected_unit(agent: dict[str, Any], parent_agent_id: str | None, unit_path: list[str] | None) -> list[str]:
+    from src.people.agent_units import led_names
+
+    agent_id = str(agent["id"])
+    places = _places_with_ancestors([agent_id, *([parent_agent_id] if parent_agent_id else [])])
+    places[agent_id] = {**(places.get(agent_id) or {}), "parent_agent_id": parent_agent_id, "unit_path": unit_path}
+    owner_id = agent.get("owner_user_id") or ""
+    owner = users_repo().get_info_by_ids([owner_id]).get(owner_id) if owner_id else None
+    attrs = (
+        resolve.attributes_for_users([{"id": owner_id, "email": owner.get("email")}]).get(owner_id) or {}
+        if owner
+        else {}
+    )
+    led = {k: v for k, v in led_names().items() if k != agent_id}
+    owner_path = attributes_unit_path(attrs)
+    return effective_unit(agent_id, places, dict.fromkeys(places, owner_path), led)[0] or []
+
+
 def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str, dict[str, Any]]:
+    from src.people.agent_units import led_names, unit_records
+
     rows = [a for a in agents if a.get("id")]
     if not rows:
         return {}
+    led = led_names()
     ids = [a["id"] for a in rows]
     places = _places_with_ancestors(ids)
     children = agent_place_repo().children_of(ids)
@@ -133,6 +171,14 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
     for a in rows:
         attrs = owner_attrs.get(a.get("owner_user_id") or "") or {}
         owner_units[a["id"]] = attributes_unit_path(attrs)
+    for a in rows:
+        current = (places.get(a["id"]) or {}).get("parent_agent_id")
+        for _ in range(len(places) + 1):
+            if not current or current in owner_units:
+                break
+            owner_units[current] = owner_units[a["id"]]
+            current = (places.get(current) or {}).get("parent_agent_id")
+    leads = {r["lead"]["id"]: r for r in unit_records()} if any(a["id"] in led for a in rows) else {}
     out: dict[str, dict[str, Any]] = {}
     for a in rows:
         aid = a["id"]
@@ -149,7 +195,8 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
         manager_email = normalize_email((owner_attrs.get(owner_id or "") or {}).get("manager_email"))
         manager = shown_ref(managers.get(manager_email) if manager_email else None, hidden)
         parent_id = (places.get(aid) or {}).get("parent_agent_id")
-        unit_path, unit_source = effective_unit(aid, places, owner_units)
+        unit_path, unit_source = effective_unit(aid, places, owner_units, led)
+        lead_of = leads.get(aid)
         out[aid] = {
             "owner": owner,
             "backup": backup,
@@ -159,17 +206,25 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
             "escalation": escalation(owner, backup, manager),
             "children": [{"id": c["id"], "name": c["name"]} for c in children.get(aid, []) if c["id"] in visible],
             "trust": trust_words(check_before_of(a.get("system_prompt") or ""), a.get("run_review")),
+            "leads_unit": {
+                "id": lead_of["id"],
+                "name": lead_of["name"],
+                "unit_path": lead_of["unit_path"],
+                "agent_count": lead_of["agent_count"],
+            }
+            if lead_of
+            else None,
         }
     return out
 
 
-def _place_error(code: str, reason: str | None, message: str) -> Exception:
+def _place_error(code: str, reason: str | None, message: str, status: int = 400) -> Exception:
     from fastapi import HTTPException
 
     detail: dict[str, Any] = {"code": code, "message": message}
     if reason is not None:
         detail["reason"] = reason
-    return HTTPException(status_code=400, detail=detail)
+    return HTTPException(status_code=status, detail=detail)
 
 
 def _validated_parent(agent: dict[str, Any], parent_id: str, owner_id: str) -> None:
@@ -224,6 +279,12 @@ def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: 
                     "agent_unit_follows_parent", None, "An agent under another agent follows that agent's unit."
                 )
             if not directory_repo().unit_path_exists(path):
+                from src.people.agent_units import inside_agent_led_unit
+
+                if inside_agent_led_unit(path):
+                    raise _place_error(
+                        "agent_unit_unknown", None, "An agent joins an agent-led unit by sitting under its lead."
+                    )
                 raise _place_error("agent_unit_unknown", None, "The directory has no such unit.")
         values["unit_path"] = path
     if "backup_user_id" in requested:
@@ -231,10 +292,32 @@ def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: 
         if backup_id is not None:
             _validated_backup(backup_id, owner_id)
         values["backup_user_id"] = backup_id
+    moved = "parent_agent_id" in values or "unit_path" in values
+    lead_name = requested.get("leads_unit") if "leads_unit" in requested else None
+    if moved and "leads_unit" not in requested:
+        from src.repositories import agent_units_repo
+
+        lead_name = (agent_units_repo().for_leads([agent["id"]]).get(agent["id"]) or {}).get("name")
+    if "leads_unit" in requested or (moved and lead_name):
+        from src.people.agent_units import validated_lead
+
+        held = place_settings(str(agent["id"])) if moved else {}
+        parent_path = (
+            projected_unit(
+                agent,
+                values.get("parent_agent_id", held.get("parent_agent_id")) or None,
+                values.get("unit_path", held.get("unit_path")) or None,
+            )
+            if moved
+            else None
+        )
+        checked = validated_lead(agent, lead_name, owner_id, parent_path=parent_path)
+        if "leads_unit" in requested:
+            values.update(checked)
     return values
 
 
-PLACE_KEYS = ("parent_agent_id", "unit_path", "backup_user_id")
+PLACE_KEYS = ("parent_agent_id", "unit_path", "backup_user_id", "leads_unit")
 
 
 def place_settings(agent_id: str) -> dict[str, Any]:
@@ -244,24 +327,34 @@ def place_settings(agent_id: str) -> dict[str, Any]:
         return dict.fromkeys(PLACE_KEYS)
     place = agent_place_repo().places([agent_id]).get(agent_id) or {}
     backup = agent_questions_repo().backups_for([agent_id]).get(agent_id) or {}
+    unit = agent_units_repo().for_leads([agent_id]).get(agent_id) or {}
     return {
         "parent_agent_id": place.get("parent_agent_id"),
         "unit_path": place.get("unit_path"),
         "backup_user_id": backup.get("user_id"),
+        "leads_unit": unit.get("name"),
     }
 
 
-def apply_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str) -> None:
+def apply_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str, change_id: str | None = None) -> None:
     from datetime import UTC, datetime
+
+    from src.people import agent_units
 
     agent_id = str(agent["id"])
     if "parent_agent_id" in values or "unit_path" in values:
-        merged = {**place_settings(agent_id), **values}
+        held = place_settings(agent_id)
+        merged = {**held, **values}
         agent_place_repo().set_place(
             agent_id,
             parent_agent_id=merged.get("parent_agent_id") or None,
             unit_path=list(merged.get("unit_path") or []) or None,
         )
+        new_parent = merged.get("parent_agent_id") or None
+        if new_parent and new_parent != held.get("parent_agent_id"):
+            agent_units.tell_lead(new_parent, agent, owner_id, change_id)
+    if "leads_unit" in values:
+        agent_units.apply_lead(agent, values["leads_unit"], owner_id)
     if "backup_user_id" in values:
         agent_questions_repo().set_backup(
             agent_id, values["backup_user_id"] or None, added_by_user_id=owner_id, now=datetime.now(UTC)

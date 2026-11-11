@@ -11,6 +11,7 @@ from app.api.people_gate import acting_user_id
 from app.api.people_models import (
     AgentRefOut,
     AlsoOwnsItem,
+    CapabilityOut,
     EscalationStepOut,
     PersonAgent,
     PersonRefOut,
@@ -79,6 +80,9 @@ class DirectoryPerson(DirectoryPersonCard):
         default=False,
         description="On your own card: an admin keeps your group out of the People listing and other people's search.",
     )
+    capabilities: list[CapabilityOut] = Field(
+        default_factory=list, description="Their Capabilities you may see; on your own card also the proposed ones."
+    )
 
 
 class DirectoryUnit(BaseModel):
@@ -114,7 +118,7 @@ def get_directory_person(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_directory),
 ) -> dict:
-    """Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     wanted = (email or "").strip() or _caller_email(user)
     found = resolve.person(wanted)
     if found is None:

@@ -9,7 +9,7 @@ from sqlalchemy.engine import Engine
 
 from src.repository_errors import HelpRateLimited
 
-_FIELDS = ("id", "helper_user_id", "helped_user_id", "agent_id", "session_id", "run_id", "what", "ref")
+_FIELDS = ("id", "helper_user_id", "helped_user_id", "agent_id", "session_id", "run_id", "what", "ref", "capability_id")
 _ROLES = {"helper": "helper_user_id = :u", "helped": "helped_user_id = :u"}
 
 
@@ -56,8 +56,8 @@ class HelpRecordsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO help_records (id, helper_user_id, helped_user_id, agent_id, session_id, run_id, "
-                        "what, ref) VALUES (:id, :helper_user_id, :helped_user_id, :agent_id, :session_id, :run_id, "
-                        ":what, :ref) RETURNING *"
+                        "what, ref, capability_id) VALUES (:id, :helper_user_id, :helped_user_id, :agent_id, :session_id, "
+                        ":run_id, :what, :ref, :capability_id) RETURNING *"
                     ),
                     values,
                 )
@@ -106,6 +106,51 @@ class HelpRecordsPgRepository:
                         "WHERE id = :id AND state = ANY(:expect) RETURNING *"
                     ),
                     {"s": state, "id": record_id, "expect": list(expect)},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(updated) if updated else None
+
+    def confirmed_for(
+        self, holder_kind: str, holder_id: str, since: datetime, *, unlinked: bool = False
+    ) -> list[dict[str, Any]]:
+        column = "agent_id" if holder_kind == "agent" else "helper_user_id"
+        linked = " AND capability_id IS NULL" if unlinked else ""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, agent_id, helper_user_id, helped_user_id, session_id, capability_id, "
+                        "recorded_at, decided_at FROM help_records "
+                        f"WHERE {column} = :h AND state = 'confirmed' AND recorded_at >= :since{linked} "
+                        "ORDER BY recorded_at DESC, id"
+                    ),
+                    {"h": holder_id, "since": since},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def unlinked_confirmed_holders(self, since: datetime) -> list[tuple[str, str]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT helper_user_id FROM help_records "
+                    "WHERE state = 'confirmed' AND capability_id IS NULL AND recorded_at >= :since "
+                    "ORDER BY helper_user_id"
+                ),
+                {"since": since},
+            ).all()
+        return [("person", r[0]) for r in rows]
+
+    def set_capability(self, record_id: str, capability_id: str) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            updated = (
+                conn.execute(
+                    sa.text("UPDATE help_records SET capability_id = :c WHERE id = :id RETURNING *"),
+                    {"c": capability_id, "id": record_id},
                 )
                 .mappings()
                 .first()

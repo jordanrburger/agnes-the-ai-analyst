@@ -928,6 +928,7 @@ from app.api.design_systems import router as design_systems_router
 from app.api.desktop_artifacts import router as desktop_artifacts_router
 from app.api.directory import router as directory_router
 from app.api.people import router as people_router
+from app.api.capabilities import router as capabilities_router
 from app.api.people_corrections import router as people_corrections_router
 from app.api.documentation import router as documentation_router
 from app.api.entity_builder import router as entity_builder_router
@@ -937,6 +938,7 @@ from app.api.graph import legacy_admin_router as graph_legacy_admin_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
 from app.api.help_records import router as help_records_router
+from app.api.capability_evidence import router as capability_evidence_router
 from app.api.health import router as health_router
 from app.api.home import router as home_api_router
 from app.api.home_brief import router as home_brief_router
@@ -4004,6 +4006,7 @@ def create_app() -> FastAPI:
     app.include_router(certification_requests_admin_router)
     app.include_router(cant_answer_router)
     app.include_router(help_records_router)
+    app.include_router(capability_evidence_router)
     app.include_router(metric_approvals_router)
     app.include_router(metric_approvals_admin_router)
     app.include_router(glossary_router)
@@ -4116,6 +4119,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_people_router)
     app.include_router(directory_router)
     app.include_router(people_router)
+    app.include_router(capabilities_router)
     app.include_router(people_corrections_router)
     app.include_router(admin_group_sources_entra_router)
     app.include_router(admin_group_sources_google_router)

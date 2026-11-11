@@ -1,13 +1,17 @@
-import { Button, Tooltip } from '@keboola/design'
+import { Button, FormGroup, Label, Select, TextInput, Tooltip } from '@keboola/design'
 import { XIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ApiError } from '../../../api/errors'
 import { OutcomeView, StateView, Timestamp } from '../../../patterns'
 import { AgentAvatar } from '../../../patterns/AgentAvatar'
 import { call, PEOPLE_KEY } from '../../people/api'
+import { capabilitiesApi, holderCapabilitiesKey } from '../../people/capabilitiesApi'
 import {
+  CAPABILITY_NAME_MAX,
   firstName,
+  holderName,
+  type CapabilityOut,
   type HelpRecordDecision,
   type HelpRecordList,
   type HelpRecordOut,
@@ -28,8 +32,107 @@ export const HELP_RECORDS_KEY = [...PEOPLE_KEY, 'help-records', 'helped'] as con
 const helpedRecords = (): Promise<HelpRecordList> =>
   call('GET', '/api/v1/help-records?as=helped&limit=200')
 
-const decide = (recordId: string, decision: Decision): Promise<HelpRecordOut> =>
-  call('POST', `/api/v1/help-records/${encodeURIComponent(recordId)}/decide`, { decision })
+const decide = (recordId: string, body: HelpRecordDecision): Promise<HelpRecordOut> =>
+  call('POST', `/api/v1/help-records/${encodeURIComponent(recordId)}/decide`, body)
+
+export const ABOUT_NOT_SURE = 'not-sure'
+export const ABOUT_OTHER = 'other'
+
+export function aboutChoices(lists: readonly (readonly CapabilityOut[])[]): CapabilityOut[] {
+  const seen = new Set<string>()
+  return lists.flat().filter((capability) => {
+    if (seen.has(capability.id)) return false
+    seen.add(capability.id)
+    return (
+      capability.state === 'declared' ||
+      capability.state === 'confirmed' ||
+      capability.state === 'stale'
+    )
+  })
+}
+
+export function confirmBody(about: string, other: string): HelpRecordDecision {
+  if (about === ABOUT_OTHER) {
+    const name = other.trim()
+    return name ? { decision: 'confirm', new_capability: name } : { decision: 'confirm' }
+  }
+  if (about === ABOUT_NOT_SURE) return { decision: 'confirm' }
+  return { decision: 'confirm', capability_id: about }
+}
+
+function useAboutChoices(record: HelpRecordOut | null) {
+  const enabled = record?.state === 'recorded'
+  const agentId = record?.agent.id ?? ''
+  const person = record?.helper.email ?? ''
+  const ofAgent = useQuery({
+    queryKey: holderCapabilitiesKey({ agentId }),
+    queryFn: () => capabilitiesApi.ofHolder({ agentId }),
+    enabled,
+    retry: false,
+  })
+  const ofOwner = useQuery({
+    queryKey: holderCapabilitiesKey({ person }),
+    queryFn: () => capabilitiesApi.ofHolder({ person }),
+    enabled,
+    retry: false,
+  })
+  if (!ofAgent.isSuccess || !ofOwner.isSuccess) return null
+  return aboutChoices([ofAgent.data.items, ofOwner.data.items])
+}
+
+function AboutField({
+  choices,
+  about,
+  other,
+  disabled,
+  onAbout,
+  onOther,
+}: {
+  choices: readonly CapabilityOut[]
+  about: string
+  other: string
+  disabled: boolean
+  onAbout: (value: string) => void
+  onOther: (value: string) => void
+}) {
+  const selectId = useId()
+  const otherId = useId()
+  const items = [
+    ...choices.map((capability) => ({
+      value: capability.id,
+      label: `${capability.name} · ${holderName(capability.holder)}`,
+    })),
+    { value: ABOUT_NOT_SURE, label: 'Not sure' },
+    { value: ABOUT_OTHER, label: 'Something else…' },
+  ]
+  return (
+    <>
+      <FormGroup>
+        <Label htmlFor={selectId}>This is about…</Label>
+        <Select
+          id={selectId}
+          items={items}
+          value={about}
+          disabled={disabled}
+          onValueChange={onAbout}
+        />
+      </FormGroup>
+      {about === ABOUT_OTHER && (
+        <FormGroup>
+          <Label htmlFor={otherId}>What it was about</Label>
+          <TextInput
+            id={otherId}
+            value={other}
+            maxLength={CAPABILITY_NAME_MAX}
+            placeholder="Refund disputes"
+            disabled={disabled}
+            onValueChange={onOther}
+          />
+        </FormGroup>
+      )}
+    </>
+  )
+}
 
 export function decidedLine(record: HelpRecordOut): string | null {
   if (record.state === 'confirmed')
@@ -51,8 +154,11 @@ export function HelpRecordPanel({ item, recordId, now }: HelpRecordPanelProps) {
   const queryClient = useQueryClient()
   const records = useQuery({ queryKey: HELP_RECORDS_KEY, queryFn: helpedRecords })
   const [decided, setDecided] = useState<HelpRecordOut | null>(null)
+  const [about, setAbout] = useState<string | null>(null)
+  const [other, setOther] = useState('')
   const answer = useMutation({
-    mutationFn: (decision: Decision) => decide(recordId, decision),
+    mutationFn: (decision: Decision) =>
+      decide(recordId, decision === 'confirm' ? confirmBody(chosenAbout, other) : { decision }),
     meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: (record) => {
       setDecided(record)
@@ -61,6 +167,12 @@ export function HelpRecordPanel({ item, recordId, now }: HelpRecordPanelProps) {
       void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
     },
   })
+
+  const found = decided ?? records.data?.items.find((entry) => entry.id === recordId) ?? null
+  const choices = useAboutChoices(found)
+  const preset = found?.capability?.id
+  const chosenAbout =
+    about ?? (preset && choices?.some((entry) => entry.id === preset) ? preset : ABOUT_NOT_SURE)
 
   if (records.isPending) return <StateView state="loading" message="Loading the Help Record…" />
   if (records.isError)
@@ -121,6 +233,16 @@ export function HelpRecordPanel({ item, recordId, now }: HelpRecordPanelProps) {
       footnote={answer.isError ? failureText(answer.error) : (line ?? item.body ?? undefined)}
     >
       <Quote>{record.what}</Quote>
+      {open && choices && (
+        <AboutField
+          choices={choices}
+          about={chosenAbout}
+          other={other}
+          disabled={busy}
+          onAbout={setAbout}
+          onOther={setOther}
+        />
+      )}
     </OutcomeView>
   )
 }

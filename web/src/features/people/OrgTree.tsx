@@ -6,16 +6,29 @@ import {
   buildOrgTree,
   isExpanded,
   needsWord,
+  orgName,
   personName,
-  rowName,
   toggleExpanded,
+  unitHref,
   type ExpandState,
   type OrgNode,
+  type OrgUnitNode,
   type PeopleSearchRow,
+  type UnitNode,
 } from './model'
 import { AgentBadge, rowHref } from './PeopleTable'
+import { AgentLedBadge } from './UnitTreePane'
+
+export function ledByLine(unit: Pick<UnitNode, 'lead' | 'accountable'>): string | undefined {
+  const parts = [
+    unit.lead ? `Led by ${unit.lead.name}` : null,
+    unit.accountable ? `answers for it: ${personName(unit.accountable)}` : null,
+  ].filter((part): part is string => part !== null)
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
 
 function nodeSub(node: OrgNode): string | undefined {
+  if (node.kind === 'agent_led') return ledByLine(node.unit)
   if (node.kind === 'person') return node.row.title ?? undefined
   return node.row.accountable ? `Accountable: ${personName(node.row.accountable)}` : undefined
 }
@@ -24,6 +37,11 @@ function NodeMark({ node }: { node: OrgNode }) {
   if (node.kind !== 'agent') return null
   const word = needsWord(node.row.agent?.needs ?? null, node.row.accountable)
   return word ? <StatusMark quiet tone="needs-you" label={word} /> : null
+}
+
+function UnitMark({ node }: { node: OrgUnitNode }) {
+  const lead = node.unit.lead
+  return lead ? <AgentAvatar seed={lead.id} size={32} /> : null
 }
 
 function Branch({
@@ -35,16 +53,18 @@ function Branch({
   state: ExpandState
   onToggle: (node: OrgNode) => void
 }) {
-  const name = rowName(node.row)
+  const name = orgName(node)
   const open = isExpanded(state, node)
   const hasChildren = node.children.length > 0
   return (
     <>
       <ListRow
         size="large"
-        href={rowHref(node.row)}
+        href={node.kind === 'agent_led' ? unitHref(node.unit.unit_path) : rowHref(node.row)}
         mark={
-          node.kind === 'agent' ? (
+          node.kind === 'agent_led' ? (
+            <UnitMark node={node} />
+          ) : node.kind === 'agent' ? (
             <AgentAvatar
               seed={node.row.key}
               size={32}
@@ -53,7 +73,11 @@ function Branch({
           ) : undefined
         }
         title={
-          node.kind === 'agent' ? (
+          node.kind === 'agent_led' ? (
+            <>
+              {name} <AgentLedBadge />
+            </>
+          ) : node.kind === 'agent' ? (
             <>
               {name} <AgentBadge /> <NodeMark node={node} />
             </>
@@ -93,8 +117,14 @@ function Branch({
   )
 }
 
-export function OrgTree({ rows }: { rows: readonly PeopleSearchRow[] }) {
-  const roots = useMemo(() => buildOrgTree(rows), [rows])
+export function OrgTree({
+  rows,
+  agentLed,
+}: {
+  rows: readonly PeopleSearchRow[]
+  agentLed?: readonly UnitNode[]
+}) {
+  const roots = useMemo(() => buildOrgTree(rows, agentLed), [rows, agentLed])
   const [state, setState] = useState<ExpandState>({})
   const toggle = (node: OrgNode) => setState((prev) => toggleExpanded(prev, node))
   return (

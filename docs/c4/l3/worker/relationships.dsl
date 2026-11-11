@@ -212,6 +212,7 @@ wkMemoryChecks -> appState "memory_checks, check evaluations and runs, the llm_c
 wkSessionAnalysis -> wkLlmClient "Facet extraction, Conversation Topic naming, skill drafting and route comparison" "in-process"
 wkSessionAnalysis -> webhookReceivers "Conversation export as NDJSON batches to an allowlisted endpoint" "HTTPS"
 wkSessionAnalysis -> appState "Chat sessions and messages, facets, topics and export watermarks" "SQL"
+wkCapabilityEvidence -> appState "capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, agent_exchanges, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox" "SQL"
 wkSessionAnalysis -> apiSessionTelemetry "Conversation export records, client-session projection and usage events" "in-process"
 wkSessionAnalysis -> wkMemoryCapture "session-facets captures memory signals" "in-process"
 wkSessionAnalysis -> apiNotify "Mirrors the issue reports it files for recurring tool failures" "in-process"

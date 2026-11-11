@@ -104,6 +104,8 @@ const KINDS: Record<string, KindStyle> = {
   knowledge_report_resolved: { label: 'Your report was resolved', glyph: 'flag', tone: 'neutral' },
   help_record: { label: 'Help Record', glyph: 'agent', tone: 'agent' },
   directory_correction_decided: { label: 'Directory correction', glyph: 'flag', tone: 'neutral' },
+  capability_evidence: { label: 'Capability', glyph: 'agent', tone: 'neutral' },
+  capability_proposal: { label: 'Capability', glyph: 'agent', tone: 'neutral' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {

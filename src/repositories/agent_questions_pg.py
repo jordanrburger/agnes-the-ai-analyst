@@ -369,3 +369,39 @@ class AgentQuestionsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def capability_evidence(
+        self, *, since: datetime, limit: int, holder_id: str | None = None, receiver_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        from src.repositories.capability_evidence_pg import live_person_sql
+
+        clauses = [
+            "q.state = 'answered'",
+            "q.answered_at >= :since",
+            "q.addressee_user_id IS NOT NULL",
+            "ag.owner_user_id <> q.addressee_user_id",
+            live_person_sql("ag.owner_user_id"),
+        ]
+        params: dict[str, Any] = {"since": since, "limit": max(1, int(limit))}
+        if holder_id is not None:
+            clauses.append("q.addressee_user_id = :holder")
+            params["holder"] = holder_id
+        if receiver_id is not None:
+            clauses.append("ag.owner_user_id = :receiver")
+            params["receiver"] = receiver_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT q.id AS ref, q.addressee_user_id AS holder_id, ag.owner_user_id AS receiver_user_id, "
+                        "q.answered_at AS occurred_at, r.session_id AS thread_id "
+                        "FROM agent_questions q JOIN agents ag ON ag.id = q.agent_id "
+                        "LEFT JOIN agent_runs r ON r.id = q.asked_by_run_id "
+                        f"WHERE {' AND '.join(clauses)} ORDER BY q.answered_at DESC, q.id LIMIT :limit"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]

@@ -45,10 +45,11 @@ class AgentAccountability(BaseModel):
     backup: PersonRefOut | None = None
     parent: AgentRefOut | None = None
     unit_path: list[str] | None = None
-    unit_source: Literal["agent", "parent", "owner"] | None = None
+    unit_source: Literal["agent", "parent", "owner", "agent_led"] | None = None
     escalation: list[EscalationStepOut] = Field(default_factory=list)
     children: list[AgentRefOut] = Field(default_factory=list)
     trust: str | None = None
+    leads_unit: AgentLedUnitRef | None = Field(default=None, description="The Agent-led Unit this agent leads.")
 
 
 class PeopleAgentFacts(BaseModel):
@@ -78,6 +79,13 @@ class PeopleSearchRow(BaseModel):
     )
     agent_count: int = 0
     agent: PeopleAgentFacts | None = None
+    capabilities: list[CapabilityOut] = Field(
+        default_factory=list,
+        description="Their confirmed, declared and stale Capabilities you may see, confirmed first, at most five.",
+    )
+    matched_capability: int | None = Field(
+        default=None, description="The index into capabilities of the one the query matched, when one did."
+    )
 
 
 class PeopleSearchResponse(BaseModel):
@@ -95,6 +103,14 @@ class UnitNode(BaseModel):
     member_count: int = Field(description="Everyone in this unit or below it.")
     agent_count: int = Field(description="Ready agents whose unit is this one or one below it.")
     children: list[UnitNode] = Field(default_factory=list)
+    kind: Literal["people", "agent_led"] = Field(
+        default="people", description="An Agent-led Unit's members are the agents under its lead agent."
+    )
+    unit_id: str | None = Field(default=None, description="The Agent-led Unit's id; null for a people unit.")
+    lead: AgentRefOut | None = Field(default=None, description="An Agent-led Unit's lead agent.")
+    accountable: PersonRefOut | None = Field(
+        default=None, description="The person who answers for an Agent-led Unit: its lead agent's owner."
+    )
 
 
 class UnitTree(BaseModel):
@@ -127,3 +143,89 @@ class JobDescriptionOut(BaseModel):
     responsibilities: list[Responsibility] = Field(default_factory=list)
     help_counts_hidden: bool = False
     updated_at: datetime | None = None
+
+
+class AgentLedUnitRef(BaseModel):
+    id: str
+    name: str
+    unit_path: list[str] = Field(description="The units from the top of the company down to this one.")
+    agent_count: int = Field(description="Ready agents under the lead agent, at any depth.")
+
+
+CapabilityState = Literal["proposed", "declared", "confirmed", "stale", "retired", "dismissed"]
+
+
+class CapabilityTopic(BaseModel):
+    id: str
+    name: str | None = None
+
+
+class CapabilityHolder(BaseModel):
+    kind: Literal["person", "agent"]
+    person: PersonRefOut | None = None
+    agent: AgentRefOut | None = None
+    accountable: PersonRefOut = Field(description="The person themself, or the agent's owner.")
+
+
+class CapabilityOut(BaseModel):
+    id: str
+    name: str = Field(min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    state: CapabilityState
+    holder: CapabilityHolder
+    topic: CapabilityTopic | None = Field(
+        default=None, description="The Conversation Topic it was proposed from; only its holder sees it."
+    )
+    confirmations: int = Field(
+        default=0, description="Distinct people who confirmed work behind it in the last 180 days."
+    )
+    kinds: list[str] = Field(
+        default_factory=list, description="The evidence kinds behind the confirmations; only its holder sees them."
+    )
+    last_evidence_at: datetime | None = None
+    confirmed_by_holder_at: datetime | None = None
+    mine: bool = Field(default=False, description="You hold it, or you own the agent that does.")
+
+
+class CapabilityIn(BaseModel):
+    name: str
+    description: str | None = None
+    topic_id: str | None = None
+    agent_id: str | None = Field(default=None, description="Declare it for one of your agents instead of yourself.")
+
+
+class CapabilityUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    topic_id: str | None = None
+    accept: bool = Field(default=False, description="Accept a proposed Capability as your own.")
+
+
+class CapabilityList(BaseModel):
+    items: list[CapabilityOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class CapabilityEvidenceAsk(BaseModel):
+    evidence_key: str
+    kind: str
+    holder: CapabilityHolder
+    occurred_at: datetime
+    summary: str = Field(description="What happened, built from the kind and the holder, never from its content.")
+    href: str | None = Field(default=None, description="The work itself, when you may open it.")
+    state: Literal["open", "confirmed", "declined"]
+    choices: list[CapabilityOut] = Field(
+        default_factory=list, description="The holder's declared, confirmed and stale Capabilities."
+    )
+    suggested_capability_id: str | None = None
+
+
+class CapabilityEvidenceDecision(BaseModel):
+    capability_id: str | None = None
+
+
+UnitNode.model_rebuild()
+AgentAccountability.model_rebuild()
+PeopleSearchRow.model_rebuild()

@@ -1,10 +1,11 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import type { ApiClient } from '../../api/client'
 import {
+  AppLink,
   DetailPage,
   formatNumber,
   GroupHeading,
@@ -14,9 +15,18 @@ import {
   type DetailSection,
 } from '../../patterns'
 import { Segmented } from '../../patterns/Segmented'
-import { directoryUnit, peopleKey, searchAll, unitKey, type DirectoryUnit } from './api'
+import {
+  directoryUnit,
+  peopleKey,
+  searchAll,
+  unitKey,
+  type DirectoryUnit,
+  type PeopleSearchAll,
+} from './api'
 import {
   agentHref,
+  agentLedUnits,
+  isAgentLed,
   needsWord,
   personHref,
   personName,
@@ -27,7 +37,7 @@ import {
 } from './model'
 import { OrgTree } from './OrgTree'
 import { AgentBadge } from './PeopleTable'
-import { unitCounts } from './UnitTreePane'
+import { AgentLedBadge, UnitTitle, unitCounts } from './UnitTreePane'
 
 export type UnitDisplay = 'list' | 'tree'
 
@@ -121,13 +131,121 @@ function Loaded<T>({
   return <>{children(query.data)}</>
 }
 
-export function UnitDetail({ api, param, node, display, onDisplay, backHref }: UnitDetailProps) {
-  const unit = useQuery({ queryKey: unitKey(param), queryFn: () => directoryUnit(api, param) })
+function useUnitRows(param: string) {
   const search = { unit: param, includeAgents: true }
-  const rows = useQuery({
+  return useQuery({
     queryKey: [...peopleKey(search), 'all'],
     queryFn: () => searchAll(search),
   })
+}
+
+function SubUnits({ units }: { units: readonly UnitNode[] }) {
+  return (
+    <>
+      {units.map((child) => (
+        <ListRow
+          key={child.unit_path.join('/')}
+          href={unitHref(child.unit_path)}
+          title={<UnitTitle unit={child} />}
+          sub={unitCounts(child)}
+        />
+      ))}
+    </>
+  )
+}
+
+function AgentLedDetail({
+  param,
+  node,
+  backHref,
+}: {
+  param: string
+  node: UnitNode
+  backHref: string | undefined
+}) {
+  const rows = useUnitRows(param)
+  const agents = (rows.data?.items ?? []).filter((row) => row.kind === 'agent')
+  const more = rows.data?.more ?? 0
+  const lead = node.lead
+  const accountable = node.accountable
+  const sections: DetailSection[] = [
+    {
+      id: 'agents',
+      title: 'Agents',
+      frame: false,
+      body:
+        agents.length > 0 ? (
+          <>
+            <AgentList rows={agents} />
+            {more > 0 && (
+              <ListRow
+                interactive={false}
+                title={`Showing ${formatNumber(agents.length)} of ${formatNumber(agents.length + more)}. Search People for the rest.`}
+              />
+            )}
+          </>
+        ) : (
+          <StateView
+            state="empty"
+            message={
+              lead
+                ? `No agent sits under ${lead.name} yet. An agent joins this unit when its owner puts it under ${lead.name}.`
+                : 'No agent sits in this unit yet.'
+            }
+          />
+        ),
+    },
+    ...(node.children.length > 0
+      ? [
+          {
+            id: 'sub-units',
+            title: 'Sub-units',
+            frame: false,
+            body: <SubUnits units={node.children} />,
+          } satisfies DetailSection,
+        ]
+      : []),
+  ]
+  return (
+    <DetailPage<PeopleSearchAll>
+      query={{ ...rows, refetch: () => void rows.refetch() }}
+      header={() => ({
+        title: node.name,
+        badges: <AgentLedBadge />,
+        subtitle: 'A unit of agents under one agent; no person is a member.',
+        back: backHref ? { href: backHref, label: 'Units' } : undefined,
+        facts: [
+          {
+            label: 'Led by',
+            value: lead ? <AppLink href={agentHref(lead.id)}>{lead.name}</AppLink> : 'No lead',
+          },
+          {
+            label: 'Accountable person',
+            value: accountable ? (
+              <AppLink href={personHref(accountable.email)}>{personName(accountable)}</AppLink>
+            ) : (
+              'Nobody'
+            ),
+          },
+          { label: 'Agents', value: formatNumber(node.agent_count) },
+        ],
+      })}
+      sections={() => sections}
+      loading="Loading this unit…"
+      notFound={<StateView state="not_found" message="This agent-led unit no longer exists." />}
+    />
+  )
+}
+
+export function UnitDetail(props: UnitDetailProps) {
+  if (props.node && isAgentLed(props.node))
+    return <AgentLedDetail param={props.param} node={props.node} backHref={props.backHref} />
+  return <PeopleUnitDetail {...props} />
+}
+
+function PeopleUnitDetail({ api, param, node, display, onDisplay, backHref }: UnitDetailProps) {
+  const unit = useQuery({ queryKey: unitKey(param), queryFn: () => directoryUnit(api, param) })
+  const rows = useUnitRows(param)
   const more = rows.data?.more ?? 0
   const shown = rows.data?.items.length ?? 0
   const moreRow =
@@ -139,6 +257,7 @@ export function UnitDetail({ api, param, node, display, onDisplay, backHref }: U
     ) : null
   const agents = (rows.data?.items ?? []).filter((row) => row.kind === 'agent')
   const children = node?.children ?? []
+  const agentLed = useMemo(() => agentLedUnits(node?.children ?? []), [node])
 
   const listSections = (found: DirectoryUnit): DetailSection[] => [
     {
@@ -188,18 +307,7 @@ export function UnitDetail({ api, param, node, display, onDisplay, backHref }: U
             id: 'sub-units',
             title: 'Sub-units',
             frame: false,
-            body: (
-              <>
-                {children.map((child) => (
-                  <ListRow
-                    key={child.unit_path.join('/')}
-                    href={unitHref(child.unit_path)}
-                    title={child.name}
-                    sub={unitCounts(child)}
-                  />
-                ))}
-              </>
-            ),
+            body: <SubUnits units={children} />,
           } satisfies DetailSection,
         ]
       : []),
@@ -219,7 +327,7 @@ export function UnitDetail({ api, param, node, display, onDisplay, backHref }: U
           {(data) =>
             data.items.length > 0 ? (
               <>
-                <OrgTree rows={data.items} />
+                <OrgTree rows={data.items} agentLed={agentLed} />
                 {moreRow}
               </>
             ) : (

@@ -1454,6 +1454,11 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/kai/e2b-domain": "instance_config.update",
     "POST /api/v1/help-records": "help_record.record",
     "POST /api/v1/help-records/{record_id}/decide": "help_record.decide",
+    "POST /api/directory/me/capabilities": "capability.declare",
+    "PUT /api/directory/me/capabilities/{capability_id}": "capability.update",
+    "DELETE /api/directory/me/capabilities/{capability_id}": "capability.retire",
+    "POST /api/v1/capability-evidence/{evidence_key}/confirm": "capability_evidence.confirm",
+    "POST /api/v1/capability-evidence/{evidence_key}/decline": "capability_evidence.decline",
 }
 
 
@@ -2805,6 +2810,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/telemetry": "exempt:self",
     "GET /{full_path:path}": "exempt:ui_support",
     "GET /api/v1/help-records": "help_record.list_read",
+    "GET /api/directory/capabilities": "capability.list_read",
+    "GET /api/directory/me/capabilities": "capability.mine_read",
+    "GET /api/v1/capability-evidence/{evidence_key}": "capability_evidence.read",
     "GET /people": "exempt:ui_support",
     "GET /people/units": "exempt:ui_support",
     "GET /people/{id}": "exempt:ui_support",
@@ -3183,6 +3191,7 @@ JOB_POSTURE: dict[str, str] = {
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
+    "capability-evidence": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -3753,6 +3762,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "record_help": "help_record.record",
     "help_records_list": "help_record.list_read",
     "help_record_decide": "help_record.decide",
+    "find_capability": "capability.list_read",
+    "capabilities_list": "capability.mine_read",
+    "capability_declare": "capability.declare",
+    "capability_confirm": "capability_evidence.confirm",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

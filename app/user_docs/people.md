@@ -1,6 +1,6 @@
 ---
 title: People
-summary: Find who is who, whom they report to, what they answer for and which agents they run; write your own Job Description; confirm when an agent helped you.
+summary: Find who is who, whom they report to, what they answer for and which agents they run; write your own Job Description; let an agent lead a unit; declare Capabilities and confirm when someone helped you.
 section: Getting started
 order: 18
 requires: people
@@ -103,6 +103,28 @@ from a scheduled run or by another agent waits for you to confirm it.
 Escalation from an agent goes to its owner, then to the backup, then to the
 owner's manager from the directory.
 
+## Agent-led units
+
+An agent can lead a unit of agents: a Refunds desk, say, with the agents that
+do refunds under it. The unit sits under the lead agent's own unit in Units and
+in the tree, marked **Agent-led**, and shows the lead agent and the person who
+answers for it. Its members are the agents under its lead, and only agents: a
+person is never a member, so nobody reports to an agent. It counts toward its
+parent unit's agents, not its people.
+
+To start one, ask the agent in chat ("let the refund monitor lead a unit called
+Refunds desk"), or set **Leads unit** in the agent's Place section. A new name
+renames the unit; clearing it removes the unit and leaves the agents where they
+were, under the agent. The Personal agent cannot lead a unit, and two units in
+the same unit cannot share a name.
+
+To add an agent, put it under the lead. A unit led by an agent cannot be picked
+for an agent directly. When an agent joins, the lead is told in its own
+conversation with its owner. Every change offers **Undo**.
+
+Leading a unit moves neither access nor accountability: the owner of the lead
+answers for the unit, and each member keeps its own owner.
+
 ## Help Records
 
 At the end of a run or a chat in which an agent did something concrete for the
@@ -129,6 +151,53 @@ Help Records are switched on by an admin under **Capabilities** in
 While Capabilities are off, agents cannot record help and cards show no helped
 count.
 
+## Capabilities
+
+A **Capability** is one kind of work a person or an agent can be asked for,
+declared by its holder and confirmed by the people who received that work. A
+person's page lists them as **Confirmed by N people**, **Declared, not yet
+confirmed by anyone** or **Stale**.
+
+On your own page choose **Declare a capability**, give it a name and a line on
+what it covers, and **Edit** or **Retire** it later from its menu. An agent's
+owner does the same on the agent's page. The command line does the same with
+`agnes capabilities`.
+
+When someone received work from a person or an agent that declared a
+Capability, Agnes asks them in their Inbox: **Did ‹name› help you?** **Yes**
+confirms it, **Not really** closes the question, and **This is about…** picks
+which of the holder's Capabilities the work was. You are asked only about
+people and agents who declared something, at most two questions every six
+hours, and never twice about the same piece of work.
+
+The work that counts is what Agnes already records: a Help Record you
+confirmed, an artifact you read that someone else made, an Agent Question
+someone answered for you, a task an agent delivered or a delegation it served,
+memory someone taught, a certification someone resolved, and a thumbs-up on an
+agent's answer. Agnes never reads a conversation to find them; it looks only at
+who did what, and when.
+
+When people have confirmed help that fits no declared Capability, the holder
+gets a proposal on their page: **People confirmed you helped with ‹topic›**,
+with **Add**, **Rename** and **Dismiss**. A dismissed proposal comes back only
+once twice the evidence has come in.
+
+A Capability with no new confirmation for 180 days becomes **Stale**, and one
+stale for twice as long is retired.
+
+Who sees what: a person's Capabilities, everyone signed in; an agent's,
+whoever may run that agent; which piece of work confirmed it, only the person
+who received it; proposals and dismissed ones, only the holder; admins see
+counts only.
+
+"Who can help with…" is `agnes directory capabilities "refunds"` or the MCP
+tool `find_capability`, confirmed Capabilities first. People search ranks a
+confirmed Capability above a Responsibility line. Capabilities grant nothing
+and change no delegation.
+
+Capabilities are switched on by an admin under **Capabilities** in
+[Instance settings](/admin/server-config), which needs the **People section** on.
+
 ## From the command line and MCP
 
 The same lookups are commands and tools, so a script or an agent answers "who
@@ -143,12 +212,16 @@ agnes directory job-description set --file my-job.md
 agnes directory correction someone@example.com --field manager --proposed lead@example.com
 agnes help-records list
 agnes help-records decide RECORD_ID confirm
+agnes directory capabilities "refunds"
+agnes capabilities declare "Refund disputes"
+agnes capabilities confirm KEY
 ```
 
 The MCP tools are `directory_search`, `directory_units`, `directory_person`,
 `directory_unit`, `directory_job_description`, `directory_job_description_set`,
-`directory_correction_report`, `record_help`, `help_records_list` and
-`help_record_decide`. An agent reads the directory as the person it runs for,
+`directory_correction_report`, `record_help`, `help_records_list`,
+`help_record_decide`, `find_capability`, `capabilities_list`,
+`capability_declare` and `capability_confirm`. An agent reads the directory as the person it runs for,
 so it sees exactly what that person would see here.
 
 ## For admins: corrections and orphaned agents
@@ -190,6 +263,10 @@ sees:
 - **Show helped counts on cards** (`capabilities.help_counts`, on by default).
   Turn it off and no card shows how many people someone helped; the Help
   Records themselves stay.
+- **Evidence before a Capability is proposed** (`capabilities.propose_after`,
+  3 by default): how many confirmed pieces of work on one topic make a proposal.
+- **Days before a Capability goes stale** (`capabilities.stale_after_days`, 180
+  by default): days without a new confirmation before a Capability is stale.
 - **Groups left out of the People section** (`people.hidden_groups`, empty by
   default). Members of these groups, external guests for example, are not
   listed, not counted in the units and not found by anyone else. Their own card

@@ -197,6 +197,18 @@ const MESSAGES: Record<string, Message> = {
   group_not_allowed: 'That group is too broad to hold edit rights. Pick a specific group.',
   draft_has_no_collaborators: 'Collaborators are set on the app itself, not on a draft.',
   forbidden: 'You do not have permission to do that. Ask the owner of the app or an admin.',
+  capability_name_taken: 'You already have a capability with this name.',
+  capability_name_invalid: 'Give it a name of 1 to 80 characters.',
+  capability_limit: 'You already have 50 capabilities. Retire one first.',
+  capability_holder_forbidden: 'You can only declare a capability for an agent you own.',
+  capability_not_found: 'This capability no longer exists. Reload the page to see what is current.',
+  capability_state_invalid:
+    'This capability has changed meanwhile. Reload the page to see what is current.',
+  capability_evidence_not_found: 'This question is no longer open.',
+  capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
+  capability_evidence_choice_invalid:
+    'That capability can no longer be picked. Pick another one, or answer Yes without one.',
+  capabilities_disabled: 'Capabilities are switched off on this instance.',
 }
 
 const CODE_SHAPE = /^[a-z][a-z0-9_]*$/

@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import { humanError } from '../../api/errorMessages'
 import {
@@ -11,9 +11,29 @@ import {
 } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { pluralize } from '../../patterns/pluralize'
-import { flattenUnits, unitHref, unitParam, type UnitNode } from './model'
+import { flattenUnits, isAgentLed, unitHref, unitParam, type UnitNode } from './model'
 
-export function unitCounts(unit: Pick<UnitNode, 'member_count' | 'agent_count'>): string {
+export function AgentLedBadge() {
+  return (
+    <Badge variant="tag" color="blue-inverse">
+      Agent-led
+    </Badge>
+  )
+}
+
+export function UnitTitle({ unit }: { unit: Pick<UnitNode, 'name' | 'kind'> }) {
+  if (!isAgentLed(unit)) return <>{unit.name}</>
+  return (
+    <>
+      {unit.name} <AgentLedBadge />
+    </>
+  )
+}
+
+export function unitCounts(
+  unit: Pick<UnitNode, 'member_count' | 'agent_count'> & Pick<Partial<UnitNode>, 'kind'>,
+): string {
+  if (isAgentLed(unit)) return pluralize(unit.agent_count, 'agent')
   const parts = [pluralize(unit.member_count, 'person', 'people')]
   if (unit.agent_count > 0) parts.push(pluralize(unit.agent_count, 'agent'))
   return parts.join(' · ')
@@ -74,7 +94,7 @@ function UnitBranch({
           onOpen(param)
         }}
         selected={param === selected}
-        title={unit.name}
+        title={<UnitTitle unit={unit} />}
         sub={unitCounts(unit)}
         clamp={1}
       />
