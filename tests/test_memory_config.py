@@ -55,6 +55,7 @@ def test_memory_is_on_when_enabled(monkeypatch):
         "auto_audience_hints": ("org-wide",),
         "trust_upstream_approval": False,
         "settle_unproven": False,
+        "check_fair_scoring": False,
         **MEMORY_DEFAULTS,
     }
 

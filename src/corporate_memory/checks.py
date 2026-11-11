@@ -65,6 +65,7 @@ def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict],
 
 
 def check_queue() -> list[dict]:
+    from src.corporate_memory.check_recovery import recovery_on
     from src.repositories import improvement_proposals_repo
     from src.session_analysis.skill_checks import checked_target_kinds
 
@@ -73,6 +74,7 @@ def check_queue() -> list[dict]:
         max_evaluations=MAX_EVALUATIONS_WAITING_ON_BUDGET,
         reader=MemoryReader.organisation(),
         target_kinds=checked_target_kinds(),
+        recovering=recovery_on(),
     )
 
 

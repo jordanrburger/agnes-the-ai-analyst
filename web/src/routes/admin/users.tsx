@@ -38,7 +38,7 @@ import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
 
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
-import { refusalText } from '../../features/admin-users/refusals'
+import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
 import type {
   AdminUser,
   CreatedToken,
@@ -83,6 +83,10 @@ function AdminUsersRoute() {
   const [resetting, setResetting] = useState<AdminUser | null>(null)
   const [settingPassword, setSettingPassword] = useState<AdminUser | null>(null)
   const [deleting, setDeleting] = useState<AdminUser | null>(null)
+  const [deletingSyncGroups, setDeletingSyncGroups] = useState<{
+    user: AdminUser
+    message: string
+  } | null>(null)
   const [linkResult, setLinkResult] = useState<LinkResult | null>(null)
   const [inviting, setInviting] = useState(false)
   const [inviteError, setInviteError] = useState<string | null>(null)
@@ -189,15 +193,20 @@ function AdminUsersRoute() {
   })
 
   const remove = useMutation({
-    mutationFn: (user: AdminUser) => client.remove(user.id),
+    mutationFn: ({ user, withSyncGroups }: { user: AdminUser; withSyncGroups: boolean }) =>
+      client.remove(user.id, withSyncGroups),
     onSuccess: () => {
       setDeleting(null)
+      setDeletingSyncGroups(null)
       toast('User deleted', 'success')
       return Promise.all([invalidate('list'), invalidate('summary')])
     },
-    onError: (e: Error) => {
+    onError: (e: Error, { user, withSyncGroups }) => {
       setDeleting(null)
-      failed(e)
+      setDeletingSyncGroups(null)
+      const syncGroups = withSyncGroups ? null : syncGroupsRefusal(e)
+      if (syncGroups) setDeletingSyncGroups({ user, message: syncGroups })
+      else failed(e)
     },
   })
 
@@ -521,7 +530,20 @@ function AdminUsersRoute() {
         tone="danger"
         busy={remove.isPending}
         onCancel={() => setDeleting(null)}
-        onConfirm={() => deleting && remove.mutate(deleting)}
+        onConfirm={() => deleting && remove.mutate({ user: deleting, withSyncGroups: false })}
+      />
+      <ConfirmAction
+        open={deletingSyncGroups !== null}
+        title="Delete its Power BI sync groups too?"
+        body={deletingSyncGroups?.message}
+        confirmLabel="Delete account and groups"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setDeletingSyncGroups(null)}
+        onConfirm={() =>
+          deletingSyncGroups &&
+          remove.mutate({ user: deletingSyncGroups.user, withSyncGroups: true })
+        }
       />
       <ConfirmAction
         open={deactivatingAccount !== null}

@@ -587,6 +587,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/pages/{page_id}/versions": ("artifact page versions", "artifact_page_versions"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/restore": ("artifact page restore", "artifact_page_restore"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/move": ("artifact page move", "artifact_page_move"),
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": ("artifact page reserve-ids", "artifact_page_reserve_ids"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/links": ("artifact page links", "artifact_page_links"),
     "/api/artifacts/{artifact_id}/assets": ("artifact asset list", "artifact_asset_list"),
     "/api/artifacts/{artifact_id}/assets/{sha256}": ("artifact asset show", "artifact_asset_get"),
@@ -2152,6 +2153,13 @@ _EXEMPT: dict[str, str] = {
         "for a single row, not a scriptable task; and it SPENDS MONEY per "
         "call, so an agent must not hold that lever"
     ),
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": (
+        "admin operator action: sends ONE chat conversation's stored signals to corporate "
+        "memory, for a conversation re-extracted after it was captured. Same "
+        "reasoning as /reextract above -- a single-row repair, not a "
+        "scriptable task; and it SPENDS MONEY per call and rewrites stored "
+        "memory signals, so an agent must not hold that lever"
+    ),
     "/api/admin/session-analysis/topics": (
         "admin-console read behind /admin/session-analysis: the topic mix for "
         "the active clustering run, same posture as "
@@ -2526,6 +2534,31 @@ _EXEMPT: dict[str, str] = {
         "class as the credential-provisioning writes above, since deactivating "
         "is what makes the account's already-minted PATs stop authenticating, "
         "and the GET lists those tokens with where they were last used"
+    ),
+    "/api/sync/groups": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/add-members": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/delete": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/sync/groups/remove-members": (
+        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
+        "service account token carrying the Agnes-minted write:sync-groups scope "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
+    "/api/service-problems": (
+        "machine endpoint of service app jobs (TEAG-1344 W23): only a service "
+        "account token carrying the Agnes-minted write:service-problems scope "
+        "may call it, which a person, the CLI and MCP never hold"
     ),
     "/api/admin/sso/config": (
         "external SSO login config (design 2026-08-28) — CLI-reachable via "
@@ -4407,6 +4440,24 @@ _EXEMPT: dict[str, str] = {
         "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
         "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/source-gaps": (
+        "admin reads source gaps with their domain, status and linked questions; CLI only "
+        "(agnes admin memory gaps list), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/source-gaps/{gap_id}/domain": (
+        "admin sets an open source gap's domain; CLI only (agnes admin memory gaps domain), never MCP (spec §7)"
+    ),
+    "/api/memory/source-gaps/domain-confirmations": (
+        "admin confirms the suggested domains of open source gaps; CLI only "
+        "(agnes admin memory gaps confirm-domains), never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/domain-confirmations": (
+        "admin confirms the suggested domains of open knowledge questions; CLI only "
+        "(agnes admin memory questions confirm-domains), never MCP (spec §7)"
+    ),
+    "/api/memory/source-gaps/merge": (
+        "admin merges open source gaps into one; CLI only (agnes admin memory gaps merge), never MCP (spec §7)"
+    ),
     "/api/memory/curated-questions": (
         "a curator reads the open knowledge questions in their domains; CLI only "
         "(agnes admin memory questions curated), never MCP: an agent never curates (spec §7)"
@@ -4715,6 +4766,7 @@ _EXEMPT: dict[str, str] = {
     # relay never needs a real credential.
     "/api/broker/anthropic": _BROKER_REASON,
     "/api/broker/anthropic/{subpath}": _BROKER_REASON,
+    "/api/broker/openai/chat/completions": _BROKER_REASON,
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,

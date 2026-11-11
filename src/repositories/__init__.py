@@ -288,6 +288,8 @@ __all__ = [
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
+    "powerbi_sync_groups_repo",
+    "sync_writer_watermarks_repo",
     "source_enforcement_snapshot_repo",
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
@@ -403,6 +405,7 @@ __all__ = [
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
+    "teams_threads_repo",
 ]
 
 
@@ -1167,6 +1170,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "group_sync_state": {
         PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
     },
+    "powerbi_sync_groups": {
+        PG: ("src.repositories.powerbi_sync_groups_pg", "PowerBiSyncGroupsPgRepository"),
+    },
+    "sync_writer_watermarks": {
+        PG: ("src.repositories.sync_writer_watermarks_pg", "SyncWriterWatermarksPgRepository"),
+    },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
     },
@@ -1524,6 +1533,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "teams_identities": {
         PG: ("src.repositories.teams_identities_pg", "TeamsIdentitiesPgRepository"),
+    },
+    "teams_threads": {
+        PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
 }
 
@@ -2312,6 +2324,14 @@ def group_sync_state_repo() -> Any:
     return _build("group_sync_state")
 
 
+def powerbi_sync_groups_repo() -> Any:
+    return _build("powerbi_sync_groups")
+
+
+def sync_writer_watermarks_repo() -> Any:
+    return _build("sync_writer_watermarks")
+
+
 def source_enforcement_snapshot_repo() -> Any:
     return _build("source_enforcement_snapshot")
 
@@ -2767,6 +2787,10 @@ def voice_dtmf_failures_repo() -> Any:
 
 def teams_identities_repo() -> Any:
     return _build("teams_identities")
+
+
+def teams_threads_repo() -> Any:
+    return _build("teams_threads")
 
 
 def artifact_pages_repo() -> Any:

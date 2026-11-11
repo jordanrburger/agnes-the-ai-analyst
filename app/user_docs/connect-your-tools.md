@@ -37,8 +37,8 @@ If you get a list back, the connection works.
 
 | Tool | How you add {{ brand }} | How you sign in |
 |---|---|---|
-| Claude Desktop | Settings → Connectors → **Add custom connector**, paste the URL | A browser window opens; sign in and click **Allow** |
-| Claude.ai | Settings → Connectors → **Add custom connector**, paste the URL | Browser sign-in, then turn the connector on in a chat |
+| Claude Desktop | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | A browser window opens; sign in and click **Allow** |
+| Claude.ai | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | Browser sign-in, then turn the connector on in a chat |
 | Claude Code | Run one `claude mcp add` command (copy it from the guide) | Restart Claude Code, run `/mcp`, choose **agnes** → **Authenticate** |
 | Cursor | Add the URL to `.cursor/mcp.json` or `~/.cursor/mcp.json` | Settings → MCP, then the sign-in action next to the server |
 | VS Code (Copilot) | **MCP: Add Server** from the Command Palette, or `.vscode/mcp.json` | Browser sign-in; then enable the tools in Copilot Agent mode |

@@ -1159,6 +1159,48 @@ Four keys under `corporate_memory_v2`, read on every call:
   proposal page shows **Stopped early** with which arms finished. Nothing extra
   runs to settle a proposal. Attempts already running finish and are counted.
   Off: every attempt of every check runs.
+- `check_fair_scoring` (default `false`, the `memory_check_fair_scoring` switch) — three changes that keep a
+  check's verdict meaningful. Off: checks are drafted, scored and shown as before.
+  - **Checks that may give their answer away are flagged.** The drafting prompt adds a rule: never word a
+    question so that it contains the claim `must_state` states. A stored check whose question holds at least
+    80% of the content words of its `must_state` (case-folded, filler words dropped, a trailing plural `s`
+    ignored) is flagged: the review API's `may_give_away_answer` is true and the proposal and item pages say
+    *This check's question may give away its answer*. The flag never drops a check, never re-drafts it and
+    never changes a verdict: a question that names both options can still measure something, and a fair
+    question that restates its subject can score as high as one that gives its answer away.
+  - **A neighbouring item's check fails a proposal only when it is reliable and dropped by the margin.**
+    The proposal's own checks keep "any drop fails" and the revised-check rule. A `regression`-role check is
+    reliable when its latest closed run with its own item (the candidate arm of its own proposal's
+    evaluation, or a re-check) before this evaluation started was a clean pass. A check that is not reliable
+    is left out of the verdict, its item is re-checked through the usual re-check request, and the review
+    API lists it in `verification.unstable_checks` (*Not counted* on the proposal page). The left-out check's
+    runs in that evaluation carry `skipped_unreliable` in their `detail`, so nothing is recomputed later. A
+    proposal verified with a neighbour left out is not applied automatically until that check's re-check,
+    run after the evaluation, has settled: a clean pass lets the policy apply it on the next tick; a re-check
+    that is flaky or failing leaves it waiting for a person (`verification.neighbour_hold` is
+    `recheck_pending`, then `unreliable`). When no re-check has closed 3 days after the evaluation finished
+    (the daily budget, a deduplicated request), the hold passes to a person (`recheck_missing`, "the
+    neighbouring check's re-check has not run"). A neighbour whose item is no longer active holds nothing.
+    With `memory_check_recovery` on, Loop health's `review_work.stuck_on_neighbour_recheck` counts the
+    verified proposals in `recheck_pending` that the approval policy would otherwise apply automatically
+    (one that needs a person anyway stays in `waiting_on_person`), aged from when their checks finished; it is null while this
+    switch is off. A reliable check counts only when
+    its worst possible rate without the change minus its best possible rate with it, counting the attempts
+    that never ran as passes on the candidate arm and failures on the baseline arm, is at least
+    `check_margin`. With complete runs that is a plain drop of at least the margin: at 3 runs and a margin
+    of 0.5, 3 of 3 → 2 of 3 no longer fails a proposal, 3 of 3 → 1 of 3 does. The review API's
+    `verification.worse_checks` lists the checks by the same rule, `verification.neighbour_margin` carries
+    the bar, and `evaluation.worse_from` (`own` or `neighbour`) tells the queue which kind failed it. Every
+    run an evaluation closes under these rules carries `fair_scored` in its `detail`; an evaluation without
+    it, scored before the switch was on, keeps its old list. Turning the switch off also lifts every hold.
+  - **A waiting proposal whose only evidence was withdrawn is held.** From the moment its last live support
+    evidence is withdrawn, its **Why** reads *Its only evidence was withdrawn*, the API returns
+    `evidence_withdrawn_at`, and automatic approval never applies it. Under `approval_policy: auto` the
+    check tick rejects it once it has had no live evidence for 7 days, with no reviewer named
+    (`policy_decision` `auto`), a system note and a `memory.proposal_decide` audit row with reason
+    `evidence_withdrawn`. New evidence before then lifts the hold. Under `review` it waits for a person.
+  - Stored verdicts are not re-scored when the switch turns on; only evaluations that finish afterwards use
+    these rules.
 
 ### Cost
 
@@ -1596,6 +1638,32 @@ recorded usage in the window is shown as not attributable yet and left out
 of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
+With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
+off by default), both responses carry `honest_numbers: true` and the page reads them:
+
+- `items_reached` counts the distinct organisation items with any usage row (delivered,
+  returned by a search, cited) in exactly the conversations `conversations_attributed` counts;
+  a personal or agent note is private and not counted. The page
+  shows it instead of `items_delivered`, which counts only `delivered` rows first seen in
+  the window and can read 0 beside conversations an item reached.
+- Each node carries `comparable` (at least 10 conversations on each side, session
+  analysis's `MIN_RATE_COUNT`); the page shows rates only for comparable nodes and counts
+  otherwise.
+- A comparable node whose with-item rate is at least 15 points below the without-item rate
+  (session analysis's Needs attention gap) carries `worse_with_items`, its open or acted-on
+  Topic Findings (while session analysis is on) and up to five organisation
+  items that reached it. On a Category or Theme the gap must also hold inside its Topics
+  (each Topic's gap, weighted by its conversations an item reached), so a node is not flagged
+  only because items reach its harder Topics more often. Flags are computed on every read
+  against the active taxonomy run and never stored: after a cold refit that replaces node ids
+  they follow the new nodes, and earlier flags are gone. The page lists those nodes in one
+  warning with the same caveat.
+- A decision counts as a reviewer's only when its `policy_decision` is `review`. Pipeline
+  judgement rows carry `approved_auto` and `rejected_auto`, impact carries
+  `proposals_applied_auto` and `proposals_rejected_auto`, and the page shows reviewer and
+  automatic decisions apart. Automatic decisions are those the approval policy applied
+  (`auto`), proposals closed as already known or after their evidence was withdrawn.
+
 ## Enabling corporate memory on an instance
 
 Enabling an instance is an admin action on that instance: settings in `/admin/server-config` (or `agnes admin config`), plus the operator steps named below. No Terraform, Secret Manager entry or fleet `tfvars` change is involved. Run it on the development instance first, then on the pilot.
@@ -1627,6 +1695,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.stale_after_days` | — | `90` | M6 default; a two-week pilot never reaches it. |
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
+| `corporate_memory_v2.check_fair_scoring` | `memory_check_fair_scoring` | `false` | Rollout: flags give-away checks, a reliable neighbour fails a proposal only by the margin, holds proposals whose evidence was withdrawn. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 

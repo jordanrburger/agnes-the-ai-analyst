@@ -222,6 +222,7 @@ POSTURE: dict[str, str] = {
     # gets its own cataloged action rather than riding the fallback — who
     # re-ran which conversation, and what it cost, is worth keeping.
     "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
+    "POST /api/admin/session-analysis/facets/chat/{thread_id}/capture": "session_analysis.capture.run",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -664,6 +665,7 @@ POSTURE: dict[str, str] = {
     "POST /api/broker/anthropic": "broker_llm_auth_failure",
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",
     "POST /api/broker/data-apps": "broker_admin_route_rejected",
+    "POST /api/broker/openai/chat/completions": "broker_ticket_scope_mismatch",
     "POST /api/broker/data-apps.git/{slug}/{path:path}": "broker_data_apps_git_rejected",
     # Git broker for agents (§D). The handler writes its own row
     # (`agent.git.fetch` for upload-pack, `agent.git.push` for receive-pack,
@@ -914,6 +916,10 @@ POSTURE: dict[str, str] = {
     "PUT /api/memory/open-questions/{question_id}/split": "memory.open_question_split",
     "DELETE /api/memory/open-questions/{question_id}/split": "memory.open_question_unsplit",
     "PUT /api/memory/open-questions/{question_id}/domain": "memory.open_question_domain_set",
+    "PUT /api/memory/source-gaps/{gap_id}/domain": "memory.source_gap_domain_set",
+    "POST /api/memory/source-gaps/domain-confirmations": "memory.source_gap_domains_confirmed",
+    "POST /api/memory/open-questions/domain-confirmations": "memory.open_question_domains_confirmed",
+    "POST /api/memory/source-gaps/merge": "memory.source_gaps_merged",
     "POST /api/decisions": "decision.record",
     "PATCH /api/decisions/{decision_id}": "decision.update",
     "POST /api/decisions/{decision_id}/supersession": "decision.supersede",
@@ -1121,6 +1127,10 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_update",
     # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
+    "POST /api/sync/groups/remove-members": "user_group.member_removed",
+    "POST /api/sync/groups/add-members": "user_group.member_added",
+    "POST /api/sync/groups/delete": "user_group.deleted",
+    "PUT /api/service-problems": "service_problem.report",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
@@ -1220,6 +1230,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.add",
     "DELETE /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.remove",
     "POST /api/artifacts/{artifact_id}/pages": "artifact.page.create",
+    "POST /api/artifacts/{artifact_id}/pages/reserved-ids": "artifact.page.id.reserve",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/versions": "artifact.page.version.create",
     "PUT /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.page.version.create",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/convert-media": "artifact.page.version.create",
@@ -2273,6 +2284,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
     "GET /api/memory/curated-questions": "memory.signals_browse",
+    "GET /api/memory/source-gaps": "memory.signals_browse",
     "GET /api/decisions/bundle": "decision.bundle_download",
     "GET /api/decisions/people": "decision.people_search",
     "GET /api/decisions": "decision.browse",
@@ -2432,6 +2444,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/service-accounts": "token.list",
     "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
+    "GET /api/sync/groups": "exempt:self",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
     "GET /api/users/summary": "exempt:ui_support",
@@ -2561,7 +2574,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments/mentionable": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
     "GET /api/artifacts/access-requests": "artifact.access_request.list",
-    "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
+    "GET /api/artifacts/access-requests/mine": "artifact.access_request.view",
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",
@@ -3052,6 +3065,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "session-failure-signatures-backfill": "job.run",
     "issue-triage": "job.run",
     "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
@@ -3577,6 +3591,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_page_get": "artifact.read",
     "artifact_page_read": "artifact.read",
     "artifact_page_create": "artifact.page.create",
+    "artifact_page_reserve_ids": "artifact.page.id.reserve",
     "artifact_page_publish": "artifact.page.version.create",
     "artifact_page_trash": "artifact.page.trash",
     "artifact_page_restore": "artifact.page.restore",

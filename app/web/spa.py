@@ -74,6 +74,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_knowledge_enabled,
+    get_learned_check_results_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_mutation_success_toast_enabled,
@@ -162,7 +163,7 @@ def _cant_answer_reports_available() -> bool:
 def _topic_findings_available() -> bool:
     from app.switches import switch_value
 
-    return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
+    return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
 def _review_counts_enabled() -> bool:
@@ -2145,13 +2146,16 @@ def build_bootstrap(
         "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
+        "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "inline_agent_output": get_inline_agent_output_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "compact_agent_panel": get_compact_agent_panel_enabled(),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
+        "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
+        "data_app_service_identity": bool(switch_value("data_app_service_identity")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2222,8 +2226,12 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if switch_value("memory_team_hint_scope"):
+        roles["team_hint"] = True
     if _cant_answer_reports_available():
         roles["data_requests"] = True
+    if _corporate_memory_available() and switch_value("memory_curator_routing"):
+        roles["curator_routing"] = True
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}

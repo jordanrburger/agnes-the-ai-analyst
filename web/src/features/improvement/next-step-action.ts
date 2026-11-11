@@ -5,6 +5,7 @@ export interface NextStepContext {
   isAdmin: boolean
   canDecide: boolean
   canEdit: boolean
+  holdApprove?: boolean
   approve: () => void
   reject: () => void
   edit: () => void
@@ -18,6 +19,7 @@ function noteAction(action: NextStepAction, context: NextStepContext): NoteActio
   if (action.kind === 'edit')
     return context.canEdit ? { label: action.label, onClick: context.edit } : undefined
   if (!context.canDecide) return undefined
+  if (action.kind === 'approve' && context.holdApprove) return undefined
   return {
     label: action.label,
     onClick: action.kind === 'approve' ? context.approve : context.reject,

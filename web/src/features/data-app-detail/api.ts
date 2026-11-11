@@ -24,6 +24,7 @@ import type {
   QueryCostPeriod,
 } from './types'
 import { sessionFetch } from '../../api/sessionExpiry'
+import type { ServiceAccount } from '../admin-users/types'
 
 interface LooseGet {
   GET: (
@@ -115,6 +116,8 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     get: (slug: string): Promise<DataAppDetail> =>
       unwrap(api.GET('/api/data-apps/{slug}', { params: { path: { slug } } })),
+    serviceAccounts: (): Promise<ServiceAccount[]> =>
+      unwrap(api.GET('/api/admin/service-accounts')),
     patch: (slug: string, payload: DataAppPatchPayload): Promise<DataAppPatchResult> =>
       unwrap(
         api.PATCH('/api/data-apps/{slug}', {

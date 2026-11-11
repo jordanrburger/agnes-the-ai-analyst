@@ -4266,6 +4266,128 @@ def test_broker_enforces_routing_transitions_and_rejects_ungoverned_batches(rout
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    ("fixed_by", "unattended_model"),
+    [
+        pytest.param("agent_pin", "qwen-3", id="agent-pin"),
+        pytest.param("conversation_default", "claude-haiku-5-5", id="TEAG-1747-conversation-default"),
+    ],
+)
+def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
+    routing_app, monkeypatch, fixed_by, unattended_model
+):
+    from cryptography.fernet import Fernet
+
+    from app.chat.manager import copilot_runner_policy
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+    from connectors.llm.providers import provider_key_secret
+    from src.repositories import system_secrets_repo
+
+    app, session, settings, engine = routing_app
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "llm.internal:8000")
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    settings["features"].update(copilot_model_providers=True, llm_model_routing_enabled=True)
+    settings["ai"] = {
+        "providers": {
+            "local": {
+                "provider": "openai_compat",
+                "base_url": "http://llm.internal:8000/v1",
+                "models": ["qwen-3", "qwen@3"],
+                "reasoning_effort": "low",
+            }
+        }
+    }
+    system_secrets_repo().upsert(provider_key_secret("local"), "provider-key-1")
+    if fixed_by == "agent_pin":
+        agents_repo().update("route-agent", model="qwen-3")
+    else:
+        settings["chat"]["copilot"] = {"conversation": {"model": "qwen-3"}}
+    stream = (
+        'data: {"model":"qwen-3","choices":[{"delta":{"content":"pong"},"finish_reason":null}]}\n\n'
+        'data: {"model":"qwen-3","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+        'data: {"model":"qwen-3","choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":7,'
+        '"prompt_tokens_details":{"cached_tokens":1000}}}\n\n'
+        "data: [DONE]\n\n"
+    )
+    seen = []
+
+    async def provider(request):
+        seen.append((str(request.url), request.headers.get("authorization"), json.loads(request.content)))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=stream.encode())
+
+    async def run():
+        await _ready(session)
+        policy = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="web", session_id=session.id)
+        assert {key: policy.get(key) for key in ("model", "reasoning_effort", "copilot_wire", "copilot_routing")} == {
+            "model": "qwen-3",
+            "reasoning_effort": "low",
+            "copilot_wire": "openai_completions",
+            "copilot_routing": None,
+        }
+        unattended = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api")
+        assert unattended["model"] == unattended_model
+        headers = {"authorization": "Bearer " + ticket_repo().mint(session.id, "main")}
+        body = {"model": "qwen-3", "stream": True, "messages": [{"role": "user", "content": "ping"}]}
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                served = await client.post("/api/broker/openai/chat/completions", json=body, headers=headers)
+                assert served.status_code == 200 and "pong" in served.text
+                assert seen == [
+                    (
+                        "http://llm.internal:8000/v1/chat/completions",
+                        "Bearer provider-key-1",
+                        {**body, "stream_options": {"include_usage": True}},
+                    )
+                ]
+                foreign = await client.post(
+                    "/api/broker/openai/chat/completions", json={**body, "model": "qwen@3"}, headers=headers
+                )
+                assert (foreign.status_code, foreign.json()["detail"]["code"]) == (403, "model_not_allowed")
+                claude = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json={"model": "claude-haiku-5-5", "max_tokens": 8, "messages": body["messages"]},
+                    headers=headers,
+                )
+                assert (claude.status_code, claude.json()["detail"]["code"]) == (403, "model_not_allowed")
+                settings["features"]["copilot_model_providers"] = False
+                switched_off = await client.post("/api/broker/openai/chat/completions", json=body, headers=headers)
+                assert (switched_off.status_code, switched_off.json()["detail"]["code"]) == (
+                    503,
+                    "copilot_model_providers_disabled",
+                )
+                assert len(seen) == 1
+        usage_accumulator.flush()
+        with engine.connect() as conn:
+            call = (
+                conn.execute(
+                    sa.text(
+                        "SELECT provider, upstream, model_response, input_tokens, cache_read_tokens, output_tokens, "
+                        "status, stop_reason FROM llm_calls WHERE session_id = :id"
+                    ),
+                    {"id": session.id},
+                )
+                .mappings()
+                .one()
+            )
+        assert dict(call) == {
+            "provider": "openai_compat",
+            "upstream": "local",
+            "model_response": "qwen-3",
+            "input_tokens": 200,
+            "cache_read_tokens": 1000,
+            "output_tokens": 7,
+            "status": "ok",
+            "stop_reason": "stop",
+        }
+
+    try:
+        asyncio.run(run())
+    finally:
+        _reset_ephemeral_key_for_tests()
+
+
 def test_account_session_deletion_preserves_the_case_variant_accounts_background_binding(fixed_app):
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface

@@ -2989,6 +2989,7 @@ class _Report:
         self.docs_skipped_no_text = 0
         self.docs_skipped_not_indexed = 0
         self.docs_skipped_excluded = 0
+        self.docs_skipped_before_since = 0
         self.facts_dropped_off_ontology = 0
         self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
         #: A document skipped OUTRIGHT — never sent to the model at all —
@@ -3196,6 +3197,7 @@ class _Report:
             "docs_skipped_no_text": self.docs_skipped_no_text,
             "docs_skipped_not_indexed": self.docs_skipped_not_indexed,
             "docs_skipped_excluded": self.docs_skipped_excluded,
+            "docs_skipped_before_since": self.docs_skipped_before_since,
             "docs_skipped_garbled_text": self.docs_skipped_garbled_text,
             "docs_skipped_too_large_tabular": self.docs_skipped_too_large_tabular,
             "docs_truncated": self.docs_truncated,
@@ -3780,10 +3782,8 @@ def _plan_documents(
     """
     for collection_id in collection_ids_for(connection):
         rows = files_repo.list_for_corpus(collection_id)
-        for file_row in included_files(rows, connection, report, partition, docs_state):
+        for file_row in included_files(rows, connection, report, partition, docs_state, named=bool(wanted_doc_ids)):
             file_id = str(file_row["id"])
-            if partition is not None and partition[1] > 1 and _partition_of(file_id, partition[1]) != partition[0]:
-                continue
             mapping = sources_repo.get(file_id) or {}
             doc_id = mapping.get("source_doc_id")
             if not doc_id:

@@ -368,10 +368,11 @@ def _stored_scope_refused(record: Mapping[str, Any], user: Mapping[str, Any], pa
             lifetime = int(payload.get("exp") or 0) - int(payload.get("iat") or 0)
             return lifetime > DATA_APP_PREVIEW_TOKEN_TTL_S + _TOKEN_LIFETIME_SLACK_S
         if claim.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+            from src.data_apps.identity import runtime_principal_id
             from src.repositories import data_apps_repo
 
             app = data_apps_repo().get_by_slug(claim[len(DATA_APP_SERVICE_SCOPE_PREFIX) :])
-            return app is None or str(app.get("owner_user_id")) != str(record.get("user_id"))
+            return app is None or runtime_principal_id(app) != str(record.get("user_id"))
         if claim != TELEMETRY_SCOPE:
             return False
         stored = claim

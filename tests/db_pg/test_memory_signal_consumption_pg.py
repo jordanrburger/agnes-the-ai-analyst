@@ -220,3 +220,53 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
     assert offered_now == {"c1", "c3", "c4"}
     [c4_corrected] = repo.signals_for_conversation(source="chat", thread_id="c4", prompt_version=new, reader=MemoryReader.organisation())
     assert c4_corrected["consumed_at"] is None
+
+
+def test_an_explicit_same_end_recapture_keeps_consumed_lessons_consumed_and_reconciles_what_it_replaces(repo):
+    _capture(repo)
+    [conversation] = _pending(repo)
+    [first] = repo.signals_for_conversation(
+        source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+    )
+    assert repo.mark_consumed(
+        source="chat",
+        thread_id="c1",
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        updated_at=conversation["updated_at"],
+        proposal_ids={first["id"]: "prop_bench"},
+    )
+    replaced = []
+    fresh = {**_row(1, "Fiscal year starts in July."), "subject": "fiscal year"}
+    repo.replace_for_conversation(
+        source="chat",
+        thread_id="c1",
+        conversation_end=T0,
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[_row(0), fresh],
+        on_superseded=lambda conn, old, new: replaced.append(([o["subject"] for o in old], len(new))),
+        same_end_recapture=True,
+    )
+    assert replaced == [(["definition of bench"], 2)]
+    rows = {
+        r["subject"]: r
+        for r in repo.list_signals(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
+    }
+    assert rows["definition of bench"]["consumed_by_proposal_id"] == "prop_bench"
+    assert rows["definition of bench"]["created_at"] == first["created_at"]
+    assert rows["fiscal year"]["consumed_at"] is None
+    [offered] = _pending(repo)
+    remaining = repo.signals_for_conversation(
+        source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+    )
+    assert [s["subject"] for s in remaining] == ["fiscal year"]
+
+    assert _consume(repo, offered) is True
+    repo.replace_for_conversation(
+        source="chat",
+        thread_id="c1",
+        conversation_end=T0,
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[_row(0), fresh],
+        same_end_recapture=True,
+    )
+    assert _pending(repo) == []

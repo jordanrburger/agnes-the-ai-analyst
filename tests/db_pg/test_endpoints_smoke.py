@@ -926,6 +926,30 @@ class TestMemoryOpenQuestionsSmoke:
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestMemorySourceGapsSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/memory/source-gaps"
+        assert c.get(base, headers=h).status_code == 404
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_curator_routing" or real(name))
+        responses = [
+            c.get(base, headers=h),
+            c.put(f"{base}/prop_x/domain", json={"domain_id": None}, headers=h),
+            c.post(f"{base}/merge", json={"gap_ids": ["prop_x", "prop_y"]}, headers=h),
+            c.post(f"{base}/domain-confirmations", json={"gap_ids": ["prop_x"]}, headers=h),
+            c.post("/api/memory/open-questions/domain-confirmations", json={"question_ids": ["q_x"]}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 5, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404], [r.text for r in responses]
+        assert responses[0].json()["gaps"] == []
+        assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
 class TestMemoryReceivedSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -1589,6 +1613,17 @@ class TestServiceAccountsSmoke:
         r = client.get(f"/api/admin/service-accounts/{created.json()['id']}", headers=headers)
         assert r.status_code == 200, r.text
         assert {"groups", "rights", "tokens"} <= set(r.json())
+
+    def test_sync_groups_refuse_a_person_per_backend(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        assert client.get("/api/sync/groups", headers=headers).status_code == 403
+        body = {"read_at": "2026-11-10T10:00:00+00:00", "identity": "entra_oidc:x", "groups": []}
+        for phase in ("remove-members", "add-members"):
+            assert client.post(f"/api/sync/groups/{phase}", json=body, headers=headers).status_code == 403
+        delete = {"read_at": "2026-11-10T10:00:00+00:00", "names": []}
+        assert client.post("/api/sync/groups/delete", json=delete, headers=headers).status_code == 403
+        assert client.put("/api/service-problems", json={"problems": []}, headers=headers).status_code == 403
 
 
 # ---------------------------------------------------------------------------
@@ -5676,6 +5711,14 @@ class TestSessionAnalysisSmoke:
         env = seeded_app_both
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/reextract",
+            headers=self._headers(env),
+        )
+        assert r.status_code == 409, r.text
+
+    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/capture",
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text

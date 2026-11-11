@@ -18,6 +18,9 @@ Sending `new` starts a conversation from scratch. Approvals and questions the
 agent needs answered are not shown in Teams; the bot sends a link to continue
 the chat on the web.
 
+The bot also answers when someone @mentions it in a channel or a group chat
+you have enabled for it (see [Enable a channel or group chat](#enable-a-channel-or-group-chat)).
+
 Every {{ brand }} instance uses its own bot, registered in your own Microsoft
 tenant. Nothing is shared with other instances.
 
@@ -99,7 +102,8 @@ The fields that matter in `manifest.json`:
   Keep it when you publish a new version.
 - `bots[0].botId`: the app registration's Application (client) ID, the same
   value as **Teams app ID** in {{ brand }}.
-- `bots[0].scopes`: only `personal`. The bot answers only in 1:1 chats.
+- `bots[0].scopes`: `personal` for 1:1 chats. Add `team` and `groupChat` to
+  let people add the bot to a team or a group chat and @mention it there.
 - `bots[0].supportsFiles`: `false`. The bot does not take files.
 - `validDomains`: the host name of this {{ brand }} instance, without
   `https://`, so the links the bot sends open without a warning.
@@ -132,7 +136,7 @@ A minimal `manifest.json`, with placeholders in angle brackets:
   "bots": [
     {
       "botId": "<Application (client) ID of the app registration>",
-      "scopes": ["personal"],
+      "scopes": ["personal", "team", "groupChat"],
       "supportsFiles": false,
       "isNotificationOnly": false
     }
@@ -154,6 +158,40 @@ them with a Teams app setup policy. In a brand new Microsoft 365 tenant, the
 admin center can show that it is setting up your new app management
 experience; uploads stay disabled until it finishes, which can take about 30
 minutes.
+
+## Enable a channel or group chat
+
+In a channel or a group chat the bot answers only when someone @mentions it,
+and only in a place an admin has enabled. Everywhere else it stays silent in
+the conversation and tells the person who mentioned it, in a 1:1 chat, that
+the place is not enabled, together with the place's ID.
+
+To enable one:
+
+1. Add the bot to the team (Teams: **Apps** → the bot → **Add to a team**) or
+   to the group chat.
+2. Mention the bot there once. It sends you the place's ID in a 1:1 chat. A
+   channel's ID looks like `19:…@thread.tacv2`, a group chat's like
+   `19:…@thread.v2`.
+3. In [Access](/admin/access), grant **Everyone** the **Teams channels**
+   resource with that ID.
+
+How answers work there:
+
+- Each channel post that mentions the bot starts a thread with its own
+  conversation. The thread belongs to the person who mentioned the bot first;
+  when someone else mentions it in that thread, the bot tells them in a 1:1
+  chat to start their own post.
+- In a group chat each person has their own conversation with the bot, and
+  sending `new` (with the mention) starts it over.
+- The conversation runs with the access of the person who started it, and
+  everyone in the channel or chat reads the answers. Reads under a person's
+  own source identity are refused there, as in a Slack channel thread; ask in
+  a 1:1 chat for those.
+- The bot never posts a link code in a channel or a group chat. A person who
+  has not linked their account gets the link in a 1:1 chat; if Teams does not
+  let the bot open one, the bot asks them in the thread to message it
+  directly.
 
 ## Troubleshooting
 
@@ -181,6 +219,8 @@ ask them to message the bot again.
 conversation starts the chat sandbox. Later answers in the same conversation
 come faster.
 
-**The bot ignores a group chat or a channel.** This is by design. The bot
-answers only in 1:1 chats, and the Teams app package installs it with the
-`personal` scope only.
+**The bot ignores a group chat or a channel.** Check that the Teams app
+package lists the `team` and `groupChat` scopes (raise `version` and upload
+it again after adding them), that the message @mentions the bot, and that
+the place is enabled in [Access](/admin/access). The bot does not read
+messages that do not mention it.

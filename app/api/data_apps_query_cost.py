@@ -46,7 +46,7 @@ class DataAppQueryCostOut(BaseModel):
     period: QueryCostPeriod
     since: str
     until: str
-    data_identity: Literal["owner", "viewer"]
+    data_identity: Literal["owner", "viewer", "service_account"]
     summary: DataAppQueryCostSummary
     daily: list[DataAppQueryCostDay]
     by_user: list[DataAppQueryCostPerson]

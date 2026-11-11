@@ -67,6 +67,20 @@ def test_default_contains_server_url(conn):
     assert "https://myagnes.example.com" in out
 
 
+@pytest.mark.parametrize("public_url", ["https://agnes.example.com", ""])
+def test_sandbox_links_never_use_the_internal_address(conn, monkeypatch, public_url):
+    for key in ("AGNES_BASE_URL", "SERVER_URL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PUBLIC_URL", public_url)
+    out = compute_default_claude_md(conn, user=_user(), server_url="http://app:8000", is_sandbox=True)
+    assert len([line for line in out.splitlines() if "app:8000" in line]) <= 1
+    assert re.search(r"app:8000/\S", out) is None
+    if public_url:
+        assert f"{public_url}/admin" in out
+    else:
+        assert re.search(r"https?://\S+/admin", out) is None
+
+
 def test_default_contains_user_reference(conn):
     # The footer uses `user.name or user.email` — a user with no name falls back to email.
     user_no_name = {"id": "u1", "email": "bob@example.com", "name": "", "is_admin": False, "groups": []}
@@ -300,6 +314,7 @@ def test_context_exposes_all_documented_keys(conn):
         "now",
         "today",
         "graph",
+        "metric_governance",
     ):
         assert key in ctx, f"missing context key: {key}"
 
@@ -1300,3 +1315,29 @@ def test_metric_sql_from_the_overview_is_named_canonical_but_invention_stays_for
 
 def test_the_cli_branch_ignores_the_flag_entirely(conn):
     assert _render(conn, has_cli=True, data_overview=True) == _render(conn, has_cli=True)
+
+
+def test_definition_order_follows_metric_governance(conn, monkeypatch):
+    from tests.metric_governance_helpers import enable_metric_governance
+
+    off = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow")
+    )
+    assert "Which definition to use first" not in off
+    assert "certified-query" not in off
+
+    enable_metric_governance(monkeypatch)
+    cli = _collapse_ws(
+        _section(render_claude_md(conn, user=_user(), server_url="https://example.com"), "## Metrics Workflow")
+    )
+    assert "Which definition to use first" in cli
+    assert cli.index("An approved metric") < cli.index("A certified query") < cli.index("Any other registered metric")
+    assert "agnes certified-query list" in cli
+
+    mcp = _collapse_ws(
+        _section(
+            render_claude_md(conn, user=_user(), server_url="https://example.com", has_cli=False), "## Metrics Workflow"
+        )
+    )
+    assert "certified_queries_list" in mcp
+    assert "agnes certified-query" not in mcp
