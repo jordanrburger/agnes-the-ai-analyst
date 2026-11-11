@@ -28,6 +28,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_delete, api_get, api_get_stream, api_patch, api_post, api_put
+from cli.lib import access_end
 from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
@@ -1125,6 +1126,7 @@ def show(
     typer.echo(f"id={row.get('id')}")
     typer.echo(f"title={row.get('title')!r}")
     typer.echo(f"status={row.get('status')} visibility={row.get('visibility')} head_version={row.get('head_version')}")
+    _echo_access_ends(row)
     if row.get("cover_source"):
         typer.echo(f"cover={row.get('cover_source')}")
     if row.get("head_summary"):
@@ -1832,11 +1834,19 @@ def share(
         [], "--user", help="Email to grant direct access to (repeatable); role from --level"
     ),
     remove_user: list[str] = typer.Option([], "--remove-user", help="Email to revoke direct access from (repeatable)"),
+    ends: str | None = typer.Option(None, "--ends", help=access_end.ENDS_HELP),
+    no_end: bool = typer.Option(False, "--no-end", help=access_end.NO_END_HELP),
+    tz: str | None = typer.Option(None, "--tz", help=access_end.TZ_HELP),
+    as_json: bool = typer.Option(False, "--json"),
 ):
     """Give people or groups a role on an artifact, or show who has one.
 
     Give a group or specific people a role — Reader, Commenter or Editor — or revoke it;
-    no flags shows the current sharing.
+    no flags shows the current sharing. --ends sets the day their access stops (it stops
+    on every path, the owner is unaffected) and --no-end removes it; both apply only to the
+    people or groups named in the same command, and --group everyone sets the end of the
+    Everyone audience. A later end, or none, widens access and needs the same approval as
+    adding that share.
     """
 
     group_op = group is not None or remove is not None
@@ -1846,11 +1856,20 @@ def share(
         typer.echo("--level needs --group or --user to apply to.", err=True)
         raise typer.Exit(2)
 
+    end_given, end_iso = access_end.end_value(ends, no_end, tz, target_given=(group is not None) or bool(user))
+    if end_given and remove is not None:
+        typer.echo("--ends and --no-end cannot go with --remove.", err=True)
+        raise typer.Exit(2)
+
     if not group_op and not user_op:
         resp = api_get(f"/api/sharing/artifact/{artifact_id}")
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         state = resp.json()
+        if as_json:
+            typer.echo(json.dumps(state, indent=2, default=str))
+            return
+        group_ends = state.get("group_ends") or {}
         levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
         people = state.get("users") or []
@@ -1865,18 +1884,25 @@ def share(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
         for gid in group_ids:
-            typer.echo(f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}")
+            end = group_ends.get(gid) or {}
+            typer.echo(
+                f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}{_end_suffix(end.get('ends_at'), end.get('ended'))}"
+            )
+        if "everyone" in group_ends and "everyone" not in group_ids:
+            end = group_ends["everyone"]
+            typer.echo(f"  everyone  Everyone audience{_end_suffix(end.get('ends_at'), end.get('ended'))}")
         for person in people:
             email = person.get("email")
             person_level = person.get("level", "read")
-            typer.echo(f"  {email}  {ROLE_NAMES.get(person_level, person_level)}")
+            role = ROLE_NAMES.get(person_level, person_level)
+            typer.echo(f"  {email}  {role}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
         return
 
     if group_op and bool(group) == bool(remove):
         typer.echo("Pass exactly one of --group (with --level) or --remove.", err=True)
         raise typer.Exit(2)
     stored = normalize_level(level) if group is not None else None
-    if group is not None and stored is None:
+    if group is not None and stored is None and (level is not None or not end_given):
         typer.echo("--level must be one of: reader, commenter, editor (or read, contribute, manage)", err=True)
         raise typer.Exit(2)
     # --user defaults to Reader when --level is omitted, matching the docs
@@ -1909,8 +1935,10 @@ def share(
             group_ids.add(group)
             if stored == "read":
                 levels.pop(group, None)
-            else:
+            elif stored is not None:
                 levels[group] = stored
+            if end_given:
+                body["group_ends_at"] = {group: end_iso}
         body["group_ids"] = sorted(group_ids)
         body["levels"] = levels
     if user_op:
@@ -1925,19 +1953,47 @@ def share(
             key = email.lower()
             desired.pop(key, None)
             levels_by_email.pop(key, None)
+        targeted = set()
         for email in user:
             key = email.lower()
             desired[key] = key
-            levels_by_email[key] = user_stored
-        body["users"] = [{"email": email, "level": levels_by_email[key]} for key, email in desired.items()]
+            if not (end_given and level is None and key in levels_by_email):
+                levels_by_email[key] = user_stored
+            targeted.add(key)
+        body["users"] = []
+        for key, email in desired.items():
+            entry = {"email": email, "level": levels_by_email[key]}
+            if end_given and key in targeted:
+                entry["ends_at"] = end_iso
+            body["users"].append(entry)
 
     resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
     if resp.status_code not in (200, 202):
         _fail(resp, ref=artifact_id)
     result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2, default=str))
+        return
     typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
     if result.get("users") is not None:
         typer.echo(f"users={result.get('users')}")
+    for gid, end in sorted((result.get("group_ends") or {}).items()):
+        typer.echo(f"  {gid}{_end_suffix(end.get('ends_at'), end.get('ended'))}")
+    for person in result.get("users") or []:
+        if person.get("ends_at"):
+            typer.echo(f"  {person.get('email')}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
+
+
+def _echo_access_ends(row: dict) -> None:
+    for key, name in (("public_link", "public link"), ("everyone", "Everyone audience")):
+        label = access_end.stamp_label(row.get(f"{key}_ends_at"), row.get(f"{key}_ended"))
+        if label:
+            typer.echo(f"{name} {label}")
+
+
+def _end_suffix(ends_at: str | None, ended: bool | None) -> str:
+    label = access_end.stamp_label(ends_at, ended)
+    return f"  ({label})" if label else ""
 
 
 #: Stored sharing level -> product role name, and the names accepted for a
@@ -2051,6 +2107,24 @@ def settings(
     no_chat_questions: bool = typer.Option(
         False, "--no-chat-questions", help="Clear the suggested questions (allowed even while the chat switch is off)."
     ),
+    everyone_ends: str | None = typer.Option(
+        None,
+        "--everyone-ends",
+        help="Last day the Everyone audience may open it, YYYY-MM-DD (through that day, ending at 00:00 the next "
+        "day in --tz) or a full ISO 8601 time. Owner or Admin; needs the Everyone audience.",
+    ),
+    no_everyone_end: bool = typer.Option(
+        False, "--no-everyone-end", help="Remove the end date of the Everyone audience."
+    ),
+    public_link_ends: str | None = typer.Option(
+        None,
+        "--public-link-ends",
+        help="Last day the public link works, same format as --everyone-ends. Needs --visibility public.",
+    ),
+    no_public_link_end: bool = typer.Option(
+        False, "--no-public-link-end", help="Remove the end date of the public link."
+    ),
+    tz: str | None = typer.Option(None, "--tz", help=access_end.TZ_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show or change an artifact's access, lifecycle and Ask Agnes settings.
@@ -2084,6 +2158,16 @@ def settings(
         )
         if v is not None
     }
+    if tz and everyone_ends is None and public_link_ends is None:
+        typer.echo("Error: --tz needs --everyone-ends or --public-link-ends", err=True)
+        raise typer.Exit(2)
+    everyone_given, everyone_iso = access_end.end_value(everyone_ends, no_everyone_end, tz, tz_alone_ok=True)
+    link_given, link_iso = access_end.end_value(public_link_ends, no_public_link_end, tz, tz_alone_ok=True)
+    if everyone_given:
+        fields["everyone_ends_at"] = everyone_iso
+    if link_given and visibility != "public":
+        typer.echo("--public-link-ends and --no-public-link-end need --visibility public.", err=True)
+        raise typer.Exit(2)
     if reader_menu_hide is not None:
         # '' clears back to the full menu (sent as an explicit empty list);
         # any other value is split on commas — the server does the actual
@@ -2128,7 +2212,10 @@ def settings(
         fields["chat_suggested_questions"] = list(chat_question)
     row: dict | None = None
     if visibility is not None:
-        resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
+        visibility_body: dict[str, Any] = {"visibility": visibility}
+        if link_given:
+            visibility_body["ends_at"] = link_iso
+        resp = api_put(f"{_BASE}/{artifact_id}/visibility", json=visibility_body)
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         row = resp.json()
@@ -2172,6 +2259,7 @@ def settings(
     ):
         if key in row:
             typer.echo(f"{key}={row[key]}")
+    _echo_access_ends(row)
 
 
 @artifact_app.command("links", rich_help_panel=_SECTION_FIND)
@@ -2657,12 +2745,38 @@ def cover_clear(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
 
 
 @artifact_app.command("visibility", rich_help_panel=_SECTION_SHARING)
-def visibility(artifact_id: str = _ARTIFACT_REF, value: str = typer.Argument(..., help="instance | public")):
-    """Set an artifact's visibility."""
-    resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": value})
+def visibility(
+    artifact_id: str = _ARTIFACT_REF,
+    value: str = typer.Argument(..., help="instance | public"),
+    ends: str | None = typer.Option(
+        None,
+        "--ends",
+        help="Last day the public link works, YYYY-MM-DD (through that day, ending at 00:00 the next day in --tz) "
+        "or a full ISO 8601 time. Only with public. A later end, or none, needs the owner's approval.",
+    ),
+    no_end: bool = typer.Option(False, "--no-end", help="Remove the end date from the public link."),
+    tz: str | None = typer.Option(None, "--tz", help=access_end.TZ_HELP),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set an artifact's visibility, and optionally the day its public link stops working."""
+    end_given, end_iso = access_end.end_value(ends, no_end, tz)
+    if end_given and value != "public":
+        typer.echo("--ends and --no-end only apply to public.", err=True)
+        raise typer.Exit(2)
+    body: dict[str, Any] = {"visibility": value}
+    if end_given:
+        body["ends_at"] = end_iso
+    resp = api_put(f"{_BASE}/{artifact_id}/visibility", json=body)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
     typer.echo(f"visibility={value}")
+    label = access_end.stamp_label(row.get("public_link_ends_at"), row.get("public_link_ended"))
+    if label:
+        typer.echo(f"public link {label}")
 
 
 @artifact_app.command("password", rich_help_panel=_SECTION_SHARING)

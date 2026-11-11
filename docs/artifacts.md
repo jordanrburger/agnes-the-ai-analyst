@@ -640,6 +640,20 @@ date, an Editor who is neither owner nor Admin cannot change
 on again would bring an ended audience back. Sending the value it already has
 is fine.
 
+CLI and MCP carry the same writes. `agnes artifact share --ends` / `--no-end`
+apply only to the people or groups the same command names (`--group everyone`
+for the Everyone audience), `agnes artifact visibility <id> public --ends` is
+the public link, and `agnes artifact settings --everyone-ends` the Everyone
+audience. A date alone means "through that day": the access ends at 00:00 of the
+next day in `--tz` (default: this computer's zone, computed with the zone's own
+rules, so a daylight-saving change cannot shift it), and the command prints the
+resolved instant with its zone. A full ISO time with an offset is sent as given.
+`artifact_share` takes `ends_at` for the group and people named in the call
+(`"none"` removes it), and `artifact_settings` takes `everyone_ends_at` and
+`public_link_ends_at`; MCP accepts only an ISO instant with an offset, a date
+alone is refused. `share`, `show` and `settings` print the ends ("ends 2026-12-31
+00:00 CET", "ended on ...") and `--json` carries them.
+
 Reads report the dates: the sharing state lists `ends_at` and `ended` per
 person and per group (`group_ends`, with `everyone` for the Everyone
 audience), and the artifact carries `public_link_ends_at`, `everyone_ends_at`
@@ -6615,11 +6629,16 @@ agnes artifact share <id> --group Analysts --level commenter   # reader | commen
 agnes artifact share <id> --remove <group_id>
 agnes artifact share <id> --user alice@example.com --level commenter   # direct grant, repeatable
 agnes artifact share <id> --remove-user alice@example.com              # revoke a direct grant, repeatable
+agnes artifact share <id> --user alice@example.com --level reader --ends 2026-12-31 [--tz Europe/Prague]
+agnes artifact share <id> --group Analysts --ends 2026-12-31T00:00:00+01:00   # --group everyone: the Everyone audience
+agnes artifact share <id> --user alice@example.com --no-end          # remove the end of what this command names
 agnes artifact settings <id>                               # show
 agnes artifact settings <id> --status final --comments-limited --comments-private \
     --audience everyone --reader-menu --readership --title "Q3 review"
 agnes artifact settings <id> --chat --chat-agent my-companion    # Ask Agnes; --no-chat, --chat-agent none
 agnes artifact visibility <id> public
+agnes artifact visibility <id> public --ends 2026-12-31 [--tz Zone] | --no-end   # end of the public link
+agnes artifact settings <id> --everyone-ends 2026-12-31 | --no-everyone-end
 agnes artifact password <id> [--clear]                     # prompts, hidden
 agnes artifact rotate-link <id>
 agnes artifact trash <id>

@@ -2697,6 +2697,24 @@ def _with_share_undo(
     return {**after, "undo": share_undo(artifact_id, before, after, groups, users or [], names)}
 
 
+def _access_end_arg(name: str, value: str | None) -> tuple[bool, str | None]:
+    if value is None:
+        return False, None
+    text = value.strip()
+    if text.lower() == "none":
+        return True, None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        moment = None
+    if moment is None or moment.tzinfo is None or len(text) <= 10:
+        raise ValueError(
+            f"{name} must be an ISO 8601 instant with a UTC offset, e.g. 2026-12-31T00:00:00+01:00 "
+            "(a date alone or a time without an offset is refused), or 'none' to remove the end"
+        )
+    return True, text
+
+
 def _share_state_dict(state: dict, available: list[dict]) -> dict:
     names_by_id = {g["id"]: g["name"] for g in available}
     group_ids = state.get("group_ids") or []
@@ -14869,8 +14887,9 @@ def register_foundation_tools(
     async def artifact_share(
         artifact_id: str,
         group_id: str | None = None,
-        level: Literal["read", "contribute", "manage", "reader", "commenter", "editor"] = "read",
+        level: Literal["read", "contribute", "manage", "reader", "commenter", "editor"] | None = None,
         users: list[str] | None = None,
+        ends_at: str | None = None,
     ) -> dict:
         """Give a group and/or specific people a role on an artifact — Reader, Commenter or Editor; owner or Admin only.
 
@@ -14892,6 +14911,8 @@ def register_foundation_tools(
                              ``"contribute"``/``"commenter"`` |
                              ``"manage"``/``"editor"`` — applies to
                              ``group_id`` and every email in ``users``.
+                             When only ``ends_at`` changes, omit it to keep
+                             each target's current role.
             users:          Emails to grant direct access to, at ``level``.
                              Each must resolve to one active human user.
                              Where sharing from chat is on, a full name
@@ -14900,20 +14921,39 @@ def register_foundation_tools(
                              and pass their email.
                              At least one of ``group_id``/``users`` is
                              required.
+            ends_at:        When the access of every group and person named in
+                             THIS call ends: an ISO 8601 instant WITH a UTC
+                             offset, e.g. ``"2026-12-31T00:00:00+01:00"`` (a
+                             date alone is refused), or ``"none"`` to remove
+                             the end. After it, access stops on every path
+                             (reading, comments, search, links, agents); the
+                             artifact's owner is unaffected. ``group_id``
+                             ``"everyone"`` sets the end of the Everyone
+                             audience. Omit it to leave ends untouched. To give
+                             different people different ends, call once per
+                             end. Setting, extending or removing an end for
+                             Everyone or the public link needs the person's
+                             approval when you act for them: ask first. An end
+                             later than the current one, or none, is checked
+                             like adding that share.
 
         Returns ``{"resource_type", "resource_id", "visibility",
         "group_ids", "pending_group_ids", "levels", "users"}``, plus
         ``undo`` (each group and person this call changed, with its level
-        before and after) where the chat offers an Undo. Mirrors
+        before and after) where the chat offers an Undo, and ``group_ends``
+        plus per-person ``ends_at``/``ended`` where an end is set. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
 
-        stored = normalize_level(level)
-        if stored is None:
+        stored = normalize_level(level) if level is not None else None
+        if level is not None and stored is None:
             raise ValueError("level must be one of read/contribute/manage or reader/commenter/editor")
         if not group_id and not users:
             raise ValueError("group_id or users is required")
+        end_given, end_value = _access_end_arg("ends_at", ends_at)
+        if stored is None and not end_given:
+            stored = "read"
         artifact_id = await _artifact_id(artifact_id)
         users = [await _share_person_email(ref) for ref in users] if users else users
         resolved_group: str | None = None
@@ -14933,21 +14973,32 @@ def register_foundation_tools(
                 levels = dict(state.get("levels") or {})
                 if stored == "read":
                     levels.pop(resolved_group, None)
-                else:
+                elif stored is not None:
                     levels[resolved_group] = stored
                 body["group_ids"] = group_ids
                 body["levels"] = levels
+                if end_given:
+                    body["group_ends_at"] = {resolved_group: end_value}
             if users:
                 # Keyed case-insensitively: re-granting the same person via
                 # a different email case must overwrite their one entry,
                 # never add a second one.
                 existing = {u["email"].lower(): u["email"] for u in (state.get("users") or []) if u.get("email")}
                 levels_by_email = {u["email"].lower(): u["level"] for u in (state.get("users") or []) if u.get("email")}
+                targeted = set()
                 for email in users:
                     key = email.lower()
                     existing[key] = key
-                    levels_by_email[key] = stored
-                body["users"] = [{"email": email, "level": levels_by_email[key]} for key, email in existing.items()]
+                    levels_by_email[key] = stored or levels_by_email.get(key, "read")
+                    targeted.add(key)
+                body["users"] = [
+                    {
+                        "email": email,
+                        "level": levels_by_email[key],
+                        **({"ends_at": end_value} if end_given and key in targeted else {}),
+                    }
+                    for key, email in existing.items()
+                ]
             r = await c.put(
                 f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}",
                 json=body,
@@ -17254,6 +17305,8 @@ def register_foundation_tools(
         chat_enabled: bool | None = None,
         chat_agent: str | None = None,
         chat_suggested_questions: list[str] | None = None,
+        everyone_ends_at: str | None = None,
+        public_link_ends_at: str | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
 
@@ -17337,6 +17390,20 @@ def register_foundation_tools(
                                    are offered none, setting a non-empty
                                    list is ``409 artifact_chat_disabled``,
                                    and clearing is still allowed.
+            everyone_ends_at:     When the Everyone audience's access ends: an
+                                   ISO 8601 instant WITH a UTC offset, e.g.
+                                   ``"2026-12-31T00:00:00+01:00"`` (a date alone
+                                   is refused), or ``"none"`` to remove the end.
+                                   After it, signed-in users who only had access
+                                   through Everyone lose it on every path; the
+                                   owner is unaffected. Owner or Admin. Setting,
+                                   extending or removing it needs the person's
+                                   approval when you act for them: ask first.
+            public_link_ends_at:  Same, for the public link; needs
+                                   ``visibility="public"`` in the same call.
+                                   The link stops working after it (the owner
+                                   still opens the artifact); the same approval
+                                   applies.
 
         Returns the updated artifact row (with ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
@@ -17394,10 +17461,19 @@ def register_foundation_tools(
         if chat_suggested_questions is not None:
             # A list, possibly empty (which clears); the server validates it.
             fields["chat_suggested_questions"] = list(chat_suggested_questions)
+        everyone_given, everyone_value = _access_end_arg("everyone_ends_at", everyone_ends_at)
+        link_given, link_value = _access_end_arg("public_link_ends_at", public_link_ends_at)
+        if everyone_given:
+            fields["everyone_ends_at"] = everyone_value
+        if link_given and visibility != "public":
+            raise ValueError("public_link_ends_at needs visibility='public' in the same call")
         result: dict | None = None
         if visibility is not None:
+            visibility_body: dict[str, Any] = {"visibility": visibility}
+            if link_given:
+                visibility_body["ends_at"] = link_value
             result = await _artifact_call(
-                "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json={"visibility": visibility}
+                "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json=visibility_body
             )
         if fields:
             result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
@@ -17415,9 +17491,13 @@ def register_foundation_tools(
         Returns ``{"visibility", "audience", "group_ids", "groups": [{"id", "name"}],
         "levels": {<group id>: "contribute"|"manage"}, "pending_group_ids",
         "available_groups", "users": [{"user_id", "email", "name",
-        "level"}]}`` — ``contribute`` is the Commenter role, ``manage``
+        "level", "ends_at", "ended"}], "group_ends": {<group id or
+        "everyone">: {"ends_at", "ended"}}}`` — ``contribute`` is the Commenter role, ``manage``
         the Editor role; a group or person absent from ``levels``/``users``
-        is a Reader. ``audience`` is ``"everyone"`` when every signed-in
+        is a Reader. ``ends_at`` is when that access stops (null: no end) and
+        ``ended`` says it already has; the public link's and the Everyone
+        audience's ends are ``public_link_ends_at``/``everyone_ends_at`` of
+        ``artifact_get``. ``audience`` is ``"everyone"`` when every signed-in
         account can open it, ``"public_link"`` when anyone with the link can
         (not workspace access), else null. Mirrors
         ``GET /api/sharing/artifact/{id}`` and ``agnes artifact share``
@@ -17430,6 +17510,7 @@ def register_foundation_tools(
             **_share_state_dict(state, available),
             "levels": dict(state.get("levels") or {}),
             "users": state.get("users") or [],
+            "group_ends": state.get("group_ends") or {},
         }
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Sharing")

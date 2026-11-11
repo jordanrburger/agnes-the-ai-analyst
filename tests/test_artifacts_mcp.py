@@ -144,6 +144,40 @@ class TestArtifactShareTool:
         assert put_url.endswith("/api/sharing/artifact/pub1")
         assert client.put.call_args[1]["json"] == {"group_ids": ["grp_1"], "levels": {"grp_1": "contribute"}}
 
+    def test_ends_at_is_passed_to_the_rest_body_and_date_only_is_refused(self):
+        mod = _import_mod()
+        current_state = {"visibility": "shared", "group_ids": [], "levels": {}, "users": []}
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(current_state)])
+            client.put = AsyncMock(return_value=_mock_resp(current_state))
+            _run(mod.artifact_share("pub1", users=["a@x.com"], ends_at="2026-12-31T00:00:00+01:00"))
+            assert client.put.call_args[1]["json"] == {
+                "users": [{"email": "a@x.com", "level": "read", "ends_at": "2026-12-31T00:00:00+01:00"}]
+            }
+            for bad in ("2026-12-31", "2026-12-31T00:00:00"):
+                with pytest.raises(ValueError, match="UTC offset"):
+                    _run(mod.artifact_share("pub1", users=["a@x.com"], ends_at=bad))
+
+    def test_ends_at_none_clears_and_no_level_keeps_the_role(self):
+        mod = _import_mod()
+        groups = [{"id": "grp_1", "name": "Analysts", "is_everyone": False}]
+        current_state = {"visibility": "shared", "group_ids": ["grp_1"], "levels": {"grp_1": "manage"}}
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(
+                side_effect=[_mock_resp({}, status=404), _mock_resp(groups), _mock_resp(current_state)]
+            )
+            client.put = AsyncMock(return_value=_mock_resp(current_state))
+            _run(mod.artifact_share("pub1", "grp_1", ends_at="none"))
+        assert client.put.call_args[1]["json"] == {
+            "group_ids": ["grp_1"],
+            "levels": {"grp_1": "manage"},
+            "group_ends_at": {"grp_1": None},
+        }
+
     def test_read_level_clears_finer_level(self):
         mod = _import_mod()
         groups = [{"id": "grp_1", "name": "Analysts", "is_everyone": False}]
