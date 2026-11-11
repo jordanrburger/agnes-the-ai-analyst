@@ -9337,7 +9337,11 @@ metered server-side.
   Copilot runtime, which reaches the route through the relay's `/openai`
   prefix. The broker forwards it to the `base_url` of the `openai_compat`
   named provider that lists the model, with that provider's key from the vault,
-  and streams the answer back. The model must be the session agent's pinned
+  and streams the answer back. For a `vertex` named provider's model that is
+  not Claude it forwards to Vertex AI's OpenAI-compatible endpoint of that
+  provider's project and region instead, signed with a Google access token
+  from the server's credentials (`503 chat_provider_credentials_unavailable`
+  without them), with the model sent as `google/<id>`. The model must be the session agent's pinned
   model (`403 model_not_allowed`); the agent's monthly token budget and run
   budget apply (`429` with `x-agnes-budget-refusal`); a session that is not a
   Copilot session is `403 copilot_model_scope_mismatch`; a body that is not a

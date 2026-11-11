@@ -4272,6 +4272,7 @@ def test_broker_enforces_routing_transitions_and_rejects_ungoverned_batches(rout
         pytest.param("agent_pin", "qwen-3", "openai_compat", id="agent-pin"),
         pytest.param("conversation_default", "claude-haiku-5-5", "openai_compat", id="TEAG-1747-conversation-default"),
         pytest.param("agent_pin", "qwen-3", "openai", id="TEAG-1758-openai-responses"),
+        pytest.param("agent_pin", "qwen-3", "vertex", id="TEAG-1771-vertex-keyless"),
     ],
 )
 def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
@@ -4294,7 +4295,40 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
     messages = [{"role": "user", "content": "ping"}]
     completions = "/api/broker/openai/chat/completions"
     responses = "/api/broker/openai/responses"
-    if kind == "openai":
+    bearer, upstream_model = "Bearer provider-key-1", "qwen-3"
+    if kind == "vertex":
+        from app.auth import vertex_gcp
+
+        monkeypatch.setattr(vertex_gcp, "get_vertex_access_token", lambda: "google-token-1")
+        bearer, upstream_model = "Bearer google-token-1", "google/qwen-3"
+        endpoint = {"vertex": {"project_id": "proj-1", "region": "europe-west1"}}
+        path, other_path = completions, responses
+        upstream_url = (
+            "https://europe-west1-aiplatform.googleapis.com/v1/projects/proj-1/locations/europe-west1"
+            "/endpoints/openapi/chat/completions"
+        )
+        wire, stop_reason = "openai_completions", "stop"
+        call = {"id": "call-1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}
+        tool_result = {"role": "tool", "tool_call_id": "call-1", "content": "ok"}
+        body = {
+            "model": "qwen-3",
+            "stream": True,
+            "messages": [*messages, {"role": "assistant", "tool_calls": [call]}, tool_result],
+        }
+        signed = {**call, "extra_content": {"google": {"thought_signature": "skip_thought_signature_validator"}}}
+        forwarded = {
+            "model": upstream_model,
+            "stream": True,
+            "messages": [*messages, {"role": "assistant", "tool_calls": [signed]}, tool_result],
+            "stream_options": {"include_usage": True},
+        }
+        stream = (
+            'data: {"model":"google/qwen-3","choices":[{"delta":{"content":"pong"},"finish_reason":"stop"}]}\n\n'
+            'data: {"model":"google/qwen-3","choices":[],"usage":{"prompt_tokens":1200,"completion_tokens":7,'
+            '"prompt_tokens_details":{"cached_tokens":1000}}}\n\n'
+            "data: [DONE]\n\n"
+        )
+    elif kind == "openai":
         endpoint = {}
         path, other_path, upstream_url = responses, completions, "https://api.openai.com/v1/responses"
         wire, stop_reason = "openai_responses", "completed"
@@ -4324,7 +4358,8 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
             "local": {"provider": kind, **endpoint, "models": ["qwen-3", "qwen@3"], "reasoning_effort": "low"}
         }
     }
-    system_secrets_repo().upsert(provider_key_secret("local"), "provider-key-1")
+    if kind != "vertex":
+        system_secrets_repo().upsert(provider_key_secret("local"), "provider-key-1")
     if fixed_by == "agent_pin":
         agents_repo().update("route-agent", model="qwen-3")
     else:
@@ -4352,7 +4387,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
                 served = await client.post(path, json=body, headers=headers)
                 assert served.status_code == 200 and "pong" in served.text
-                assert seen == [(upstream_url, "Bearer provider-key-1", forwarded)]
+                assert seen == [(upstream_url, bearer, forwarded)]
                 foreign = await client.post(path, json={**body, "model": "qwen@3"}, headers=headers)
                 assert (foreign.status_code, foreign.json()["detail"]["code"]) == (403, "model_not_allowed")
                 other_wire = await client.post(other_path, json=body, headers=headers)
