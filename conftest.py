@@ -618,9 +618,9 @@ def _cpu_model() -> str:
         with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 if line.startswith("model name"):
-                    return line.split(":", 1)[1].strip() or "unavailable"
-    except Exception:
-        pass
+                    return line.partition(":")[2].strip() or "unavailable"
+    except OSError:
+        return "unavailable"
     return "unavailable"
 
 
