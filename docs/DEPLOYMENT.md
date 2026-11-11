@@ -3,7 +3,8 @@
 # Deployment Guide
 
 **Runtime shape.** Every deployment path below runs Agnes as **one app process**
-(`AGNES_ROLE=all`, one uvicorn worker) behind Caddy, with the **in-memory
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
 coordination backend and no Redis**. The shipped configurations add Redis
 in two opt-in shapes only: the extraction worker lane, which adds
 `extraction-worker` containers that run jobs while the web stays one
@@ -1390,8 +1391,9 @@ leaf a deployment pins via an env var; no `extraction` leaf is one today.
 (and several other cross-process concerns) rides on: `memory` (default)
 or `redis`, pointed at `redis.url` / `AGNES_REDIS_URL`. `memory` is
 process-local and is what a default one-process instance runs. `redis` is
-required only by the extraction worker lane and the `mtier` role-split
-profile: as soon as any process is split by role or `UVICORN_WORKERS > 1`.
+required as soon as any process is split by role or `UVICORN_WORKERS > 1`:
+the shipped extraction worker lane and `mtier` role-split profile, and any
+hand-built split or multi-worker topology.
 It is itself one of the three conditions `is_multi_process()` checks
 (alongside a role split and `UVICORN_WORKERS > 1`), so configuring it alone
 is enough to opt a topology into the multi-process startup guards even
