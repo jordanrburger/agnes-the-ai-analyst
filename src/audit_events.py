@@ -3331,6 +3331,26 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin moved a hosted App off a service account and the account's tokens for the App were revoked; "
         "params carry the account id, from/to and whether the container was redeployed.",
     ),
+    "data_app.jobs_apply": AuditEvent(
+        "data_app.jobs_apply",
+        "mutation",
+        "A deploy applied the App's agnes-config/jobs.json, which replaces the App's jobs with the ones the deployed "
+        "code declares (none when the file is missing or refused); params name the outcome, the error code of a "
+        "refused file, the jobs, the deployment and how many jobs were added, changed, removed and left unchanged.",
+    ),
+    "data_app.job_run": AuditEvent(
+        "data_app.job_run",
+        "mutation",
+        "A run of an App job was started, by a person or by the job's schedule, in a one-off container from the "
+        "App's deployed code; params name the job, the run, who started it (`triggered_by`: `schedule` or a user "
+        "id), the deployment and its commit, the data identity the App runs as, the service account when it is "
+        "bound to one, and whether the container started.",
+    ),
+    "data_app.job_run_read": AuditEvent(
+        "data_app.job_run_read",
+        "read",
+        "Someone read one run of an App job with the end of what it printed.",
+    ),
     "data_app.broad_share_risk_on_policy": AuditEvent(
         "data_app.broad_share_risk_on_policy",
         "mutation",

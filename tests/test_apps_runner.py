@@ -19,8 +19,8 @@ class FakeContainer:
     def unpause(self):
         self.unpaused = True
 
-    def logs(self, tail=200):
-        return b"hello\n"
+    def logs(self, tail=200, stream=False, **kw):
+        return iter([b"hello\n"]) if stream else b"hello\n"
 
 
 class FakeVolumes:
@@ -65,6 +65,7 @@ class FakeDocker:
         self.run_calls = []
         self.by_name = {}
         self.networks_created = set()
+        self.network_kwargs = {}
         self.raise_on_run = None
         self.containers = self
         self.networks = self
@@ -103,6 +104,7 @@ class FakeDocker:
     # networks API (idempotent ensure)
     def create(self, name, **kw):
         self.networks_created.add(name)
+        self.network_kwargs[name] = kw
 
 
 @pytest.fixture
@@ -479,6 +481,89 @@ def test_up_creates_the_apps_network_despite_a_substring_named_leftover(client):
 
     assert r.status_code == 200
     assert "agnes-apps" in fake.networks_created
+
+
+JOB_RUN = "0123456789abcdef0123456789abcdef"
+RUNNER_TOKEN = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+
+
+def _job_spec(tmp, **change):
+    return {
+        **SPEC(tmp),
+        "name": "agnes-dataapp-other",
+        "network": "bridge",
+        "ports": {"8888/tcp": 18888},
+        "cap_drop": [],
+        "security_opt": [],
+        "labels": {"agnes.data-app": "app_1", "agnes.data-app-job-run": "f" * 32},
+        "config_dir": str(tmp / "apps" / ".jobs" / JOB_RUN),
+        "entrypoint": ["/usr/bin/timeout", "600", "/usr/bin/bash", "-c", "echo hi"],
+        **change,
+    }
+
+
+def test_a_job_container_runs_confined_whatever_its_spec_asks(client):
+    c, fake, tmp = client
+    r = c.post(
+        f"/apps/sales/jobs/{JOB_RUN}/up",
+        headers=RUNNER_TOKEN,
+        json={"spec": _job_spec(tmp), "config_json": {"dataApp": {}}},
+    )
+    assert r.status_code == 200, r.text
+    _, kw = fake.run_calls[-1]
+    assert (kw["name"], kw["network"]) == (f"agnes-dataapp-sales_job-{JOB_RUN}", "agnes-dataapps-internal")
+    assert fake.network_kwargs["agnes-dataapps-internal"]["internal"] is True
+    assert (kw["cap_drop"], kw["security_opt"], kw["restart_policy"], kw["init"]) == (
+        ["ALL"],
+        ["no-new-privileges:true"],
+        {"Name": "no"},
+        True,
+    )
+    assert "ports" not in kw
+    assert (kw["labels"]["agnes.data-app-job-run"], kw["entrypoint"][-1]) == (JOB_RUN, "echo hi")
+    assert [mount["mode"] for mount in kw["volumes"].values()] == ["ro", "rw"]
+    assert (tmp / "apps" / ".jobs" / JOB_RUN / "config.json").exists()
+
+    fake.networks_created.add("agnes-dataapps-internal")
+    fake.network_kwargs.clear()
+    routable = c.post(
+        f"/apps/sales/jobs/{JOB_RUN}/up", headers=RUNNER_TOKEN, json={"spec": _job_spec(tmp), "config_json": {}}
+    )
+    assert (routable.status_code, routable.json()["detail"]) == (400, "network_not_internal")
+
+
+@pytest.mark.parametrize(
+    ("run_id", "change", "detail"),
+    [
+        ("not-a-run-id", {}, "bad_job_id"),
+        (JOB_RUN, {"config_dir": "/data/state"}, "bad_job_config_dir"),
+        (JOB_RUN, {"entrypoint": "echo hi"}, "bad_job_entrypoint"),
+        (JOB_RUN, {"mem_limit": None}, "bad_job_resources"),
+    ],
+)
+def test_a_job_spec_the_runner_cannot_confine_is_refused(client, run_id, change, detail):
+    c, fake, tmp = client
+    r = c.post(
+        f"/apps/sales/jobs/{run_id}/up",
+        headers=RUNNER_TOKEN,
+        json={"spec": _job_spec(tmp, **change), "config_json": {}},
+    )
+    assert (r.status_code, r.json()["detail"], fake.run_calls) == (400, detail, [])
+
+
+def test_a_finished_job_reports_its_exit_and_output_and_rm_removes_it_with_its_config(client):
+    c, fake, tmp = client
+    name = f"agnes-dataapp-sales_job-{JOB_RUN}"
+    config_dir = tmp / "apps" / ".jobs" / JOB_RUN
+    config_dir.mkdir(parents=True)
+    fake.by_name[name] = FakeContainer(name, status="exited", attrs={"State": {"Status": "exited", "ExitCode": 3}})
+    status = c.get(f"/apps/sales/jobs/{JOB_RUN}/status", headers=RUNNER_TOKEN).json()
+    assert (status["container"], status["exit_code"]) == ("exited", 3)
+    assert c.get(f"/apps/sales/jobs/{JOB_RUN}/logs", headers=RUNNER_TOKEN).json() == {"logs": "hello\n"}
+    removed = c.post(f"/apps/sales/jobs/{JOB_RUN}/rm", headers=RUNNER_TOKEN, json={"config_dir": str(config_dir)})
+    assert (removed.json(), fake.by_name[name].removed, config_dir.exists()) == ({"status": "removed"}, True, False)
+    absent = c.get(f"/apps/sales/jobs/{'a' * 32}/status", headers=RUNNER_TOKEN).json()
+    assert absent["container"] == "absent"
 
 
 def test_docker_client_gets_a_pull_sized_timeout(monkeypatch):

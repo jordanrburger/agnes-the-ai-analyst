@@ -285,6 +285,19 @@ _ERROR_MESSAGES = {
     "invalid_app_size": f"--size must be one of {', '.join(sizes.SIZES)}.",
     "admin_required_for_app_size": "Only an Admin can set an app's size (xsmall, small, medium, large).",
     "operation_in_progress": "Another operation on this app is in progress. Try again in a moment.",
+    "service_account_unavailable": (
+        "The service account this app runs as is deactivated or gone. An admin turns it back on, or binds the app"
+        " to another service account or back to its owner."
+    ),
+    "data_app_jobs_disabled": (
+        "App jobs are switched off on this instance; an admin turns them on in Instance settings."
+    ),
+    "data_app_job_running": "A run of this job is still running. Wait for it to finish, then start the next one.",
+    "data_app_job_not_found": "This app has no job by that name. List them with `agnes app jobs list <slug>`.",
+    "data_app_job_run_not_found": "This job has no run with that id. List them with `agnes app jobs runs <slug> <job>`.",
+    "data_app_not_deployed": "Deploy the app before you run its jobs: `agnes app deploy <slug>`.",
+    "data_app_owner_inactive": "The app's owner is deactivated, so its jobs have no one to run as.",
+    "invalid_cursor": "That cursor is not one this server handed out.",
     "broad_share_needs_confirmation": (
         "This app is shared broadly while still in 'owner' data identity — every viewer will"
         " see the OWNER's own row-level slice of its declared data package(s), not their own."
@@ -483,6 +496,20 @@ def _print_tables_result(result: dict | None) -> None:
     typer.echo("Tables:")
     for line in lines:
         typer.echo(line)
+
+
+def _print_jobs_result(result: dict | None) -> None:
+    if not result or result.get("status") == "skipped":
+        return
+    if result.get("status") == "error":
+        typer.echo(f"Jobs: agnes-config/jobs.json was not applied ({result.get('error')}), so the app has no jobs.")
+        return
+    names = result.get("jobs") or []
+    off = "" if result.get("enabled") else " (App jobs are switched off on this instance, so none runs)"
+    typer.echo(f"Jobs: {', '.join(names) if names else 'none'}{off}")
+    for key in ("added", "changed", "removed"):
+        if result.get(key):
+            typer.echo(f"  {key}: {', '.join(result[key])}")
 
 
 def _not_found(slug: str) -> None:
@@ -866,6 +893,7 @@ def deploy_app(
         typer.echo(f"State: {_state_word(body)}  deployed_sha={body.get('deployed_sha', '')}")
         _print_deploy_check(body.get("deploy_check"))
         _print_tables_result(body.get("tables"))
+        _print_jobs_result(body.get("jobs"))
         if starting and not wait:
             typer.echo(
                 "The app is still starting. Re-run with --wait to block until it serves, or check `agnes app show`."
@@ -2420,6 +2448,183 @@ def files_rm(
     typer.echo(f"Deleted {remote_path} from {slug}")
 
 
+jobs_app = typer.Typer(help="Run an app's jobs and read their runs.")
+data_apps_app.add_typer(jobs_app, name="jobs", rich_help_panel=_SECTION_RUN)
+
+_JOB_WAIT_POLL_S = 5.0
+_JOB_WAIT_MARGIN_S = 300.0
+
+
+def _jobs_fail(resp, slug: str) -> None:
+    if resp.status_code == 404 and _raw_detail(resp) == "data_app_not_found":
+        _not_found(slug)
+    _fail(resp)
+
+
+def _run_line(run: dict) -> str:
+    by = run.get("triggered_by")
+    who = "schedule" if by == "schedule" else (run.get("triggered_by_email") or by or "-")
+    exit_code = run.get("exit_code")
+    code = "-" if exit_code is None else str(exit_code)
+    return f"{run.get('id', ''):34s} {run.get('status', ''):10s} {code:>4s} {run.get('started_at') or '':26s} {who}"
+
+
+def _wait_for_run(slug: str, job: str, run: dict) -> dict:
+    deadline = time.monotonic() + float(run.get("timeout_s") or 3600) + _JOB_WAIT_MARGIN_S
+    while run.get("status") == "running" and time.monotonic() < deadline:
+        time.sleep(_JOB_WAIT_POLL_S)
+        resp = api_get(f"/api/data-apps/{slug}/jobs/{job}/runs", params={"limit": 50})
+        if resp.status_code != 200:
+            _jobs_fail(resp, slug)
+        run = next((r for r in resp.json().get("data") or [] if r.get("id") == run["id"]), run)
+    return run
+
+
+@jobs_app.command("list")
+def jobs_list(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List an app's jobs with their schedule and last run.
+
+    The owner, Collaborators and admins. The jobs come from the app's deployed agnes-config/jobs.json, so a deploy
+    or a rollback replaces them.
+
+    Server-only: an app's jobs and their runs live on the server and are never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    resp = api_get(f"/api/data-apps/{slug}/jobs")
+    if resp.status_code != 200:
+        _jobs_fail(resp, slug)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    if not body.get("enabled"):
+        typer.echo("App jobs are switched off on this instance, so none of these runs.")
+    jobs = body.get("data") or []
+    if not jobs:
+        typer.echo("No jobs. Declare them in agnes-config/jobs.json and deploy the app.")
+    for job in jobs:
+        typer.echo(
+            f"{job['name']}: {job.get('schedule_words') or job.get('schedule')}, timeout {job.get('timeout_s')} s"
+        )
+        typer.echo(f"  command:  {job.get('command')}")
+        last = job.get("last_run")
+        if last:
+            typer.echo(
+                f"  last run: {last.get('status')} {last.get('started_at')}  {last.get('summary') or ''}".rstrip()
+            )
+        else:
+            typer.echo("  last run: not run yet")
+        if job.get("next_run_at"):
+            typer.echo(f"  next run: {job['next_run_at']}")
+    typer.echo("source: server")
+
+
+@jobs_app.command("run")
+def jobs_run(
+    slug: str = typer.Argument(..., help="App slug"),
+    job: str = typer.Argument(..., help="Job name from `agnes app jobs list`"),
+    wait: bool = typer.Option(False, "--wait", help="Wait for the run to finish; exit non-zero unless it succeeded"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Start one run of an app's job now.
+
+    The owner, Collaborators and admins. The run starts in its own container from the app's deployed code and runs
+    as the app's data identity. With --wait the command waits until the run finishes, which the server notices
+    within about a minute of the container exiting, and exits non-zero unless the run succeeded.
+    """
+    resp = api_post(f"/api/data-apps/{slug}/jobs/{job}/runs", json={})
+    if resp.status_code != 202:
+        _jobs_fail(resp, slug)
+    run = resp.json()
+    if wait:
+        run = _wait_for_run(slug, job, run)
+    if json:
+        typer.echo(json_lib.dumps(run, indent=2, default=str))
+    else:
+        typer.echo(f"Run {run.get('id')}: {run.get('status')}")
+        if run.get("summary"):
+            typer.echo(f"  {run['summary']}")
+        if not wait:
+            typer.echo(f"Follow it with: agnes app jobs show {slug} {job} {run.get('id')}")
+    if wait and run.get("status") != "succeeded":
+        raise typer.Exit(1)
+
+
+@jobs_app.command("runs")
+def jobs_runs(
+    slug: str = typer.Argument(..., help="App slug"),
+    job: str = typer.Argument(..., help="Job name from `agnes app jobs list`"),
+    limit: int = typer.Option(20, "--limit", min=1, max=50, help="Max runs to list"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """List the recent runs of an app's job, newest first.
+
+    The owner, Collaborators and admins. The last 50 runs of each job are kept.
+
+    Server-only: an app's jobs and their runs live on the server and are never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    resp = api_get(f"/api/data-apps/{slug}/jobs/{job}/runs", params={"limit": limit})
+    if resp.status_code != 200:
+        _jobs_fail(resp, slug)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo("No runs yet.")
+        typer.echo(f"Try: agnes app jobs run {slug} {job}")
+    else:
+        typer.echo(f"{'ID':34s} {'STATUS':10s} {'EXIT':>4s} {'STARTED':26s} BY")
+        for run in rows:
+            typer.echo(_run_line(run))
+            if run.get("summary"):
+                typer.echo(f"    {run['summary']}")
+    typer.echo("source: server")
+
+
+@jobs_app.command("show")
+def jobs_show(
+    slug: str = typer.Argument(..., help="App slug"),
+    job: str = typer.Argument(..., help="Job name from `agnes app jobs list`"),
+    run_id: str = typer.Argument(..., metavar="RUN_ID", help="Run id from `agnes app jobs runs`"),
+    log: bool = typer.Option(False, "--log", help="Print only what the run printed"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show one run of an app's job with the end of what it printed.
+
+    The owner, Collaborators and admins. The log is the last 64 KiB the run printed.
+
+    Server-only: an app's jobs and their runs live on the server and are never pulled locally, so there is no
+    --scope. Text output ends with `source: server`.
+    """
+    resp = api_get(f"/api/data-apps/{slug}/jobs/{job}/runs/{run_id}")
+    if resp.status_code != 200:
+        _jobs_fail(resp, slug)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    if log:
+        typer.echo(body.get("log_tail", ""))
+        return
+    exit_code = body.get("exit_code")
+    typer.echo(f"Run {body.get('id')} of {body.get('job')}: {body.get('status')}")
+    typer.echo(f"  started:  {body.get('started_at')}  finished: {body.get('finished_at') or '-'}")
+    typer.echo(f"  exit code: {'-' if exit_code is None else exit_code}  timeout: {body.get('timeout_s')} s")
+    by = body.get("triggered_by")
+    typer.echo(f"  started by: {'schedule' if by == 'schedule' else body.get('triggered_by_email') or by}")
+    if body.get("summary"):
+        typer.echo(f"  summary:  {body['summary']}")
+    typer.echo("--- log tail ---")
+    typer.echo(body.get("log_tail", ""))
+    typer.echo("source: server")
+
+
 deployments_app = typer.Typer(help="List an app's deployments, read their logs and roll back.")
 data_apps_app.add_typer(deployments_app, name="deployments", rich_help_panel=_SECTION_DEPLOY)
 
@@ -2865,3 +3070,4 @@ def alerts_log(
             f"{row.get('created_at')}  {row.get('event')}  {row.get('channel')}{target}  {row.get('status')}{note}"
         )
     typer.echo("source: server")
+    _print_jobs_result(body.get("jobs"))

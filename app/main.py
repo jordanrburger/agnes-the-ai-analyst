@@ -910,6 +910,7 @@ from app.api.cowork_bundle import (
 from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
 from app.api.data_apps_alerts import router as data_apps_alerts_router
+from app.api.data_apps_jobs import router as data_apps_jobs_router
 from app.api.data_apps_collaborators import router as data_apps_collaborators_router
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
@@ -4357,6 +4358,7 @@ def create_app() -> FastAPI:
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.
     app.include_router(data_apps_router)
+    app.include_router(data_apps_jobs_router)
     app.include_router(data_apps_tables_router)
     app.include_router(data_apps_files_router)
     app.include_router(data_apps_secrets_router)

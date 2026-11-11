@@ -6,6 +6,7 @@ is SQLAlchemy Core over the singleton engine from ``src.db_pg``.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -525,6 +526,7 @@ class UsersPgRepository:
         owner_group_id: str | None = None,
         purpose: str | None = None,
         own_group_id: str | None = None,
+        job_scopes: list[str] | None = None,
     ) -> None:
         """Create a `kind='service'` row. Never a password holder — a
         service account authenticates only via a PAT minted for it
@@ -536,9 +538,9 @@ class UsersPgRepository:
                 sa.text(
                     """INSERT INTO users
                        (id, email, name, password_hash, kind, owner_group_id, purpose, own_group_id,
-                        created_at, updated_at)
+                        job_scopes, created_at, updated_at)
                        VALUES (:id, :email, :name, NULL, 'service', :owner_group_id, :purpose, :own_group_id,
-                               :created_at, :updated_at)"""
+                               CAST(:job_scopes AS JSONB), :created_at, :updated_at)"""
                 ),
                 {
                     "id": id,
@@ -547,6 +549,7 @@ class UsersPgRepository:
                     "owner_group_id": owner_group_id,
                     "purpose": purpose,
                     "own_group_id": own_group_id,
+                    "job_scopes": json.dumps(list(job_scopes or [])),
                     "created_at": now,
                     "updated_at": now,
                 },
@@ -565,6 +568,16 @@ class UsersPgRepository:
                     "now": datetime.now(UTC),
                     "id": user_id,
                 },
+            )
+
+    def set_service_account_job_scopes(self, user_id: str, job_scopes: list[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE users SET job_scopes = CAST(:job_scopes AS JSONB), updated_at = :now "
+                    "WHERE id = :id AND kind = 'service'"
+                ),
+                {"job_scopes": json.dumps(list(job_scopes)), "now": datetime.now(UTC), "id": user_id},
             )
 
     def list_service_accounts(self) -> List[Dict[str, Any]]:
@@ -594,6 +607,7 @@ class UsersPgRepository:
             SELECT
                 u.id, u.email, u.name, u.active, u.created_at, u.deactivated_at,
                 u.purpose, u.owner_group_id, og.name AS owner_group_name, u.own_group_id AS group_id,
+                u.job_scopes,
                 COUNT(t.id) FILTER (WHERE t.revoked_at IS NULL) AS token_count,
                 MAX(t.last_used_at) AS last_used_at,
                 MIN(t.expires_at) FILTER (WHERE t.revoked_at IS NULL) AS soonest_expiry
@@ -602,7 +616,7 @@ class UsersPgRepository:
             LEFT JOIN personal_access_tokens t ON t.user_id = u.id
             WHERE u.kind = 'service' {only_one}
             GROUP BY u.id, u.email, u.name, u.active, u.created_at, u.deactivated_at,
-                     u.purpose, u.owner_group_id, og.name, u.own_group_id
+                     u.purpose, u.owner_group_id, og.name, u.own_group_id, u.job_scopes
             ORDER BY u.created_at DESC NULLS LAST, u.email
         """
         params: dict[str, Any] = {}

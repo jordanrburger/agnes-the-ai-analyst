@@ -10,6 +10,7 @@ import {
   StatusMark,
   Timestamp,
   TitleCell,
+  relativeAgo,
   type Column,
   type DetailSection,
   type OverflowMenuItem,
@@ -18,10 +19,12 @@ import {
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { pluralize } from '../../patterns/pluralize'
 import { accessHref, membershipSourceLabel } from '../admin-user-detail/sections'
+import { jobRunMark } from '../data-app-detail/present'
 import { TOKEN_STATUS, computeStatus } from '../tokens/status'
 import type { TokenStatus } from '../tokens/types'
 import {
   READ_DATA_SCOPE,
+  type AccountAppJob,
   type AccountBoundApp,
   type AccountGroup,
   type AccountRight,
@@ -59,6 +62,17 @@ function GroupChip({ id, name }: { id: string; name?: string | null }) {
   return <ResourceChip kind="group" size="sm" name={name || id} href={accessHref(id)} />
 }
 
+export const JOB_RIGHT_WORDS = {
+  'write:sync-groups': 'Manage its own groups',
+  'write:service-problems': 'Report service problems',
+} as const
+
+export function jobRightsWords(scopes: string[]): string {
+  return scopes
+    .map((scope) => (JOB_RIGHT_WORDS as Record<string, string>)[scope] ?? scope)
+    .join(', ')
+}
+
 export function headerFacts(account: ServiceAccountDetail, now: number): StripFact[] {
   return [
     { label: 'Email', value: account.email },
@@ -70,6 +84,9 @@ export function headerFacts(account: ServiceAccountDetail, now: number): StripFa
         'No owner'
       ),
     },
+    ...((account.job_scopes ?? []).length > 0
+      ? [{ label: 'Job rights', value: jobRightsWords(account.job_scopes ?? []) }]
+      : []),
     { label: 'Created', value: <Timestamp value={account.created_at} /> },
     {
       label: 'Last used',
@@ -162,6 +179,7 @@ const appColumns: Column<AccountBoundApp>[] = [
     ),
   },
   { id: 'state', header: 'State', cell: (app) => app.state_label },
+  { id: 'jobs', header: 'Last job runs', cell: (app) => <AppJobs jobs={app.jobs ?? []} /> },
 ]
 
 function reachText(token: AccountToken): string {
@@ -253,6 +271,28 @@ function RelatedTable<T>({
 
 function countMeta(count: number, one: string, many: string): string | undefined {
   return count > 0 ? pluralize(count, one, many) : undefined
+}
+
+function AppJobs({ jobs }: { jobs: AccountAppJob[] }) {
+  if (jobs.length === 0) return <span className="tw:text-sm tw:text-muted-foreground">No jobs</span>
+  const now = new Date()
+  return (
+    <span className="tw:flex tw:flex-col tw:gap-1">
+      {jobs.map((job) => (
+        <span key={job.name} className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
+          <span>{job.name}</span>
+          {job.last_run_status ? (
+            <>
+              <StatusMark {...jobRunMark(job.last_run_status)} />
+              <span className="tw:text-muted-foreground">{relativeAgo(job.last_run_at, now)}</span>
+            </>
+          ) : (
+            <StatusMark tone="scheduled" />
+          )}
+        </span>
+      ))}
+    </span>
+  )
 }
 
 export interface SectionInputs {

@@ -24,7 +24,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { AppLink } from '../../patterns/AppLink'
 import { ErrorLine, FormDialog } from '../admin-users/dialogs'
 import type { AdminGroup, CreatedToken, ServiceAccount, TokenKind } from '../admin-users/types'
-import { accountName, activeTokens, boundAppHref, scopeWords } from './sections'
+import { JOB_RIGHT_WORDS, accountName, activeTokens, boundAppHref, scopeWords } from './sections'
 import {
   READ_DATA_SCOPE,
   type AccountChange,
@@ -124,6 +124,52 @@ function OwnerGroupField({
   )
 }
 
+const JOB_RIGHTS: { scope: string; label: string; description: string }[] = [
+  {
+    scope: 'write:sync-groups',
+    label: JOB_RIGHT_WORDS['write:sync-groups'],
+    description: 'Create and delete the groups it owns and set their members.',
+  },
+  {
+    scope: 'write:service-problems',
+    label: JOB_RIGHT_WORDS['write:service-problems'],
+    description: "Tell every admin in their inbox when the app's sync fails.",
+  },
+]
+
+function JobRightsField({
+  value,
+  onChange,
+}: {
+  value: string[]
+  onChange: (value: string[]) => void
+}) {
+  return (
+    <FormGroup>
+      <Label>Job rights</Label>
+      {JOB_RIGHTS.map((right) => (
+        <Checkbox
+          key={right.scope}
+          checked={value.includes(right.scope)}
+          description={right.description}
+          onCheckedChange={(on) =>
+            onChange(
+              on === true
+                ? [...value.filter((scope) => scope !== right.scope), right.scope].sort()
+                : value.filter((scope) => scope !== right.scope),
+            )
+          }
+        >
+          {right.label}
+        </Checkbox>
+      ))}
+      <FormGroup.Help>
+        Only the jobs of apps bound to this account get these, on each run's own token.
+      </FormGroup.Help>
+    </FormGroup>
+  )
+}
+
 function PurposeField({
   id,
   value,
@@ -159,6 +205,7 @@ export function CreateServiceAccountDialog({
   busy,
   error,
   accountsV2,
+  jobsEnabled = false,
   groups,
   onCancel,
   onSubmit,
@@ -167,6 +214,7 @@ export function CreateServiceAccountDialog({
   busy: boolean
   error: string | null
   accountsV2: boolean
+  jobsEnabled?: boolean
   groups: GroupsState
   onCancel: () => void
   onSubmit: (body: NewServiceAccount) => void
@@ -177,8 +225,10 @@ export function CreateServiceAccountDialog({
   const [purpose, setPurpose] = useState('')
   const [owner, setOwner] = useState<string | null>(null)
   const [ownGroup, setOwnGroup] = useState(true)
+  const [jobRights, setJobRights] = useState<string[]>([])
   useEffect(() => {
     if (open) {
+      setJobRights([])
       setName('')
       setSlug('')
       setSlugTouched(false)
@@ -194,6 +244,7 @@ export function CreateServiceAccountDialog({
       ...(accountsV2 && purpose.trim() ? { purpose: purpose.trim() } : {}),
       ...(accountsV2 && owner ? { owner_group_id: owner } : {}),
       ...(accountsV2 ? { create_group: ownGroup } : {}),
+      ...(jobsEnabled && jobRights.length > 0 ? { job_scopes: jobRights } : {}),
     })
   return (
     <FormDialog
@@ -259,6 +310,7 @@ export function CreateServiceAccountDialog({
           </Checkbox>
         </>
       )}
+      {jobsEnabled && <JobRightsField value={jobRights} onChange={setJobRights} />}
       <ErrorLine message={error} />
     </FormDialog>
   )
@@ -267,6 +319,7 @@ export function CreateServiceAccountDialog({
 export function EditDialog({
   account,
   open,
+  jobsEnabled = false,
   groups,
   busy,
   error,
@@ -275,6 +328,7 @@ export function EditDialog({
 }: {
   account: ServiceAccountDetail
   open: boolean
+  jobsEnabled?: boolean
   groups: GroupsState
   busy: boolean
   error: string | null
@@ -283,12 +337,14 @@ export function EditDialog({
 }) {
   const [purpose, setPurpose] = useState(account.purpose ?? '')
   const [picked, setPicked] = useState<{ owner: string | null } | null>(null)
+  const [jobRights, setJobRights] = useState<string[]>(account.job_scopes ?? [])
   useEffect(() => {
     if (open) {
       setPurpose(account.purpose ?? '')
       setPicked(null)
+      setJobRights(account.job_scopes ?? [])
     }
-  }, [open, account.purpose])
+  }, [open, account.purpose, account.job_scopes])
   const owner = picked ? picked.owner : ownerChoice(account.owner_group_id, groups.data)
   return (
     <FormDialog
@@ -304,6 +360,7 @@ export function EditDialog({
         onSubmit({
           purpose: purpose.trim() || null,
           ...(picked ? { owner_group_id: picked.owner } : {}),
+          ...(jobsEnabled ? { job_scopes: jobRights } : {}),
         })
       }
     >
@@ -315,6 +372,7 @@ export function EditDialog({
         unowned={!picked && !account.owner_group_id}
         onChange={(next) => setPicked({ owner: next })}
       />
+      {jobsEnabled && <JobRightsField value={jobRights} onChange={setJobRights} />}
       <ErrorLine message={error} />
     </FormDialog>
   )

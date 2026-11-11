@@ -17,6 +17,7 @@ sweep by construction).
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import UTC, datetime
@@ -81,12 +82,21 @@ router = APIRouter(
 PURPOSE_MAX_LENGTH = 500
 
 
+JOB_SCOPES_FIELD = Field(
+    default=None,
+    description="What the jobs of the apps bound to this account may do beyond reading data: "
+    "`write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). "
+    "Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+)
+
+
 class CreateServiceAccountRequest(BaseModel):
     name: str
     slug: str
     purpose: str | None = Field(default=None, max_length=PURPOSE_MAX_LENGTH)
     owner_group_id: str | None = None
     create_group: bool | None = None
+    job_scopes: list[str] | None = JOB_SCOPES_FIELD
 
 
 class ServiceAccountResponse(BaseModel):
@@ -103,6 +113,9 @@ class ServiceAccountResponse(BaseModel):
     owner_group_id: str | None = None
     owner_group_name: str | None = None
     group_id: str | None = None
+    job_scopes: list[str] = Field(
+        default_factory=list, description="What the jobs of the apps bound to this account may do beyond reading data."
+    )
 
 
 class ServiceAccountGroup(BaseModel):
@@ -158,11 +171,25 @@ class ServiceAccountToken(BaseModel):
     revoked_at: str | None = None
 
 
+class ServiceAccountAppJob(BaseModel):
+    name: str
+    schedule: str = Field(description="When the job runs, as its app's `agnes-config/jobs.json` says.")
+    last_run_status: str | None = Field(
+        default=None,
+        description="`running`, `succeeded`, `failed`, `timed_out` or `lost`; null when the job has not run yet.",
+    )
+    last_run_at: datetime | None = Field(default=None, description="When its last run started.")
+    last_run_summary: str = Field(default="", description="The last line its last run printed.")
+
+
 class ServiceAccountBoundApp(BaseModel):
     slug: str
     name: str
     state: str
     state_label: str = Field(description="The app's state in words, as its page shows it, such as `not deployed`.")
+    jobs: list[ServiceAccountAppJob] = Field(
+        default_factory=list, description="The app's jobs, each with its last run; they run as this account."
+    )
 
 
 class ServiceAccountDetailResponse(ServiceAccountResponse):
@@ -178,10 +205,19 @@ class ServiceAccountDetailResponse(ServiceAccountResponse):
 
 def _bound_apps(account_id: str) -> list[ServiceAccountBoundApp]:
     from app.api.data_apps import state_label
+    from app.services.data_app_jobs import jobs_by_app
 
+    rows = data_apps_repo().list_for_service_account(account_id)
+    jobs = jobs_by_app([str(r["id"]) for r in rows])
     return [
-        ServiceAccountBoundApp(slug=r["slug"], name=r["name"], state=r["state"], state_label=state_label(r["state"]))
-        for r in data_apps_repo().list_for_service_account(account_id)
+        ServiceAccountBoundApp(
+            slug=r["slug"],
+            name=r["name"],
+            state=r["state"],
+            state_label=state_label(r["state"]),
+            jobs=[ServiceAccountAppJob(**job) for job in jobs.get(str(r["id"]), [])],
+        )
+        for r in rows
     ]
 
 
@@ -205,7 +241,53 @@ def _to_response(row: dict) -> ServiceAccountResponse:
         owner_group_id=row.get("owner_group_id") if profile else None,
         owner_group_name=row.get("owner_group_name") if profile else None,
         group_id=row.get("group_id") if profile else None,
+        job_scopes=_stored_job_scopes(row),
     )
+
+
+def _stored_job_scopes(row: dict) -> list[str]:
+    value = row.get("job_scopes")
+    if isinstance(value, str):
+        value = json.loads(value)
+    return [str(scope) for scope in value] if isinstance(value, list) else []
+
+
+def _revoke_job_runs(account_id: str) -> list[str]:
+    from app.services.data_app_jobs import revoke_running_run_credentials
+
+    slugs: list[str] = []
+    for row in data_apps_repo().list_for_service_account(account_id):
+        if revoke_running_run_credentials(row):
+            slugs.append(str(row["slug"]))
+    return slugs
+
+
+def _clean_job_scopes(requested: list[str] | None) -> list[str]:
+    from app.auth.token_scopes import SERVER_MINTED_SCOPES
+    from src.data_apps.jobs import jobs_enabled
+
+    if not jobs_enabled():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "data_app_jobs_disabled",
+                "message": "Job rights of service accounts need App jobs, which are switched off.",
+                "setting_href": setting_path("features.data_app_jobs"),
+            },
+        )
+    scopes = sorted(set(requested or []))
+    unknown = [scope for scope in scopes if scope not in SERVER_MINTED_SCOPES]
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "job_scope_invalid",
+                "scope": unknown[0],
+                "allowed": sorted(SERVER_MINTED_SCOPES),
+                "message": f"{unknown[0]!r} is not a job right; use any of {', '.join(sorted(SERVER_MINTED_SCOPES))}.",
+            },
+        )
+    return scopes
 
 
 def _v2_disabled() -> HTTPException:
@@ -328,6 +410,7 @@ async def create_service_account(
     if not v2 and {"purpose", "owner_group_id"} & payload.model_fields_set:
         raise _v2_disabled()
 
+    job_scopes = _clean_job_scopes(payload.job_scopes) if "job_scopes" in payload.model_fields_set else []
     repo = users_repo()
     if repo.get_by_email(email):
         raise HTTPException(status_code=409, detail=f"slug '{slug}' is already in use")
@@ -354,6 +437,7 @@ async def create_service_account(
             owner_group_id=owner_group_id,
             purpose=_clean_purpose(payload.purpose),
             own_group_id=group_id,
+            job_scopes=job_scopes,
         )
     except Exception:
         if group_id is not None:
@@ -371,7 +455,13 @@ async def create_service_account(
         user_id=admin["id"],
         action="user.service_account_create",
         resource=f"user:{account_id}",
-        params={"slug": slug, "name": name, "owner_group_id": owner_group_id, "group_id": group_id},
+        params={
+            "slug": slug,
+            "name": name,
+            "owner_group_id": owner_group_id,
+            "group_id": group_id,
+            "job_scopes": job_scopes,
+        },
     )
     return _to_response(repo.get_service_account(account_id))
 
@@ -445,6 +535,7 @@ class UpdateServiceAccountRequest(BaseModel):
     active: bool | None = None
     purpose: str | None = Field(default=None, max_length=PURPOSE_MAX_LENGTH)
     owner_group_id: str | None = None
+    job_scopes: list[str] | None = JOB_SCOPES_FIELD
 
 
 @router.patch("/{service_account_id}", response_model=ServiceAccountResponse)
@@ -464,9 +555,16 @@ async def update_service_account(
     profile = {"purpose", "owner_group_id"} & payload.model_fields_set
     if profile and not service_accounts_v2_enabled():
         raise _v2_disabled()
-    if payload.active is None and not profile:
-        raise HTTPException(status_code=400, detail="Nothing to change: send active, purpose or owner_group_id")
+    job_scopes = _clean_job_scopes(payload.job_scopes) if "job_scopes" in payload.model_fields_set else None
+    if payload.active is None and not profile and job_scopes is None:
+        raise HTTPException(
+            status_code=400, detail="Nothing to change: send active, purpose, owner_group_id or job_scopes"
+        )
     repo = users_repo()
+    stopped_runs: list[str] = []
+    if job_scopes is not None and job_scopes != _stored_job_scopes(account):
+        repo.set_service_account_job_scopes(account["id"], job_scopes)
+        stopped_runs = _revoke_job_runs(account["id"])
     revoked_apps: list[str] = []
     if profile:
         owner_group_id = (
@@ -489,6 +587,10 @@ async def update_service_account(
     else:
         action = "user.service_account_activate" if payload.active else "user.service_account_deactivate"
     params: dict[str, Any] = {"email": account["email"], "fields": sorted(payload.model_fields_set)}
+    if job_scopes is not None:
+        params["job_scopes"] = job_scopes
+    if stopped_runs:
+        params["job_runs_revoked"] = stopped_runs
     if revoked_apps:
         params["bound_apps"] = revoked_apps
     log_safe(user_id=admin["id"], action=action, resource=f"user:{account['id']}", params=params)
