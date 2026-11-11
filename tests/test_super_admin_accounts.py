@@ -113,7 +113,23 @@ def _no_email(monkeypatch) -> None:
     monkeypatch.delenv("SMTP_HOST", raising=False)
 
 
+class _LockedRowStub:
+    def execute(self, *args, **kwargs):
+        return self
+
+    def first(self):
+        return ("locked",)
+
+
+class _EngineStub:
+    @contextmanager
+    def begin(self):
+        yield _LockedRowStub()
+
+
 class _ArtifactsStub:
+    engine = _EngineStub()
+
     @contextmanager
     def reach_lock(self, artifact_id: str):
         yield
