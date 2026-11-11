@@ -2427,6 +2427,18 @@ def test_an_agent_creating_viewer_data_is_judged_as_the_human_the_version_is_aut
     assert len(svc.repo.list_all()) == 1
 
 
+def test_data_settings_changes_do_not_need_the_head_queries_when_no_identity_check_runs(svc, store, catalog, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    monkeypatch.setattr(svc, "_request_code_review", lambda artifact_id, **kw: None)
+    pub = _create(svc, queries=_REMOTE_QUERIES, data_settings=_VIEWER_ON)
+    del store.objects[svc.repo.get_version(pub["id"], 1)["queries_key"]]
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], refresh_min_interval_s=600)
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="none", remote_allowed=False)
+    settings = svc.data_settings(pub["id"])
+    assert settings["refresh_min_interval_s"] == 600
+    assert settings["data_mode"] == "none" and settings["remote_allowed"] is False
+
+
 def test_data_settings_default_to_off(svc):
     pub = _create(svc)
     assert svc.data_settings(pub["id"]) == {

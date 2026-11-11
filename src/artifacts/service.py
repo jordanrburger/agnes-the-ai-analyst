@@ -1538,14 +1538,7 @@ class ArtifactsService:
         properties: Any = None,
         data_settings: dict[str, Any] | None = None,
     ) -> dict:
-        """Create an artifact and its first, ``live`` version.
-
-        ``data_settings`` carries the same fields as :meth:`set_data_settings`
-        and goes through the same gate, so a first publish whose queries read
-        remote tables succeeds in one call. Every refusal the gate can give is
-        raised before anything is written when it is predictable, and the
-        settings are written before the first version exists.
-        """
+        """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)

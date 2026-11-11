@@ -156,7 +156,7 @@ Checked when you publish and again at every refresh:
   …) are refused.
 - A query on a remote (warehouse) table is refused unless the artifact's
   `remote_allowed` is on — send it in `data_settings` when creating (see the
-publish order below).
+  publish order below).
 - The query never decides who sees what: it runs as the service account
   (`shared`) or the reader (`viewer`), and that identity's catalog access
   and row/column policies filter the result.
