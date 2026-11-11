@@ -1224,6 +1224,7 @@ def status_bar_script_tag(
     support_url: str | None,
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
+    connect_base: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -1263,6 +1264,8 @@ def status_bar_script_tag(
         attrs.append(("data-hold-message", hold_message))
     if support_url:
         attrs.append(("data-support-url", support_url))
+    if connect_base:
+        attrs.append(("data-connect-base", connect_base))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
