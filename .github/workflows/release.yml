@@ -826,7 +826,7 @@ jobs:
           deadline=$((SECONDS + 240))
           until body="$(curl -sf --max-time 5 http://localhost:8000/api/health 2>/dev/null)" \
                 && [ -n "$body" ] \
-                && printf '%s' "$body" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("status") != "unhealthy" else 1)' 2>/dev/null; do
+                && printf '%s' "$body" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("status") == "ok" else 1)' 2>/dev/null; do
             if [ "$SECONDS" -ge "$deadline" ]; then
               echo "::error::app did not report a healthy /api/health within 240s (last body: ${body:-<none>})"
               $compose ps
