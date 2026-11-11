@@ -1085,14 +1085,14 @@ def update_artifact_settings(
     user, pub, level = ctx
     approved = _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
     fields = body.fields()
-    cleared = _require_end_step_up(request, user, "everyone_ends_at" in fields, pub, SHARE_WITH_EVERYONE)
+    cleared = approved or _require_end_step_up(request, user, "everyone_ends_at" in fields, pub, SHARE_WITH_EVERYONE)
     end_changes: list[dict] = []
     try:
         updated = svc.update_settings(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
             end_changes=end_changes,
-            widening_cleared=cleared or approved,
+            widening_cleared=cleared,
             **fields,
         )
     except ArtifactError as exc:
@@ -1113,7 +1113,7 @@ def set_visibility(
     user, pub, level = ctx
     approved = _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
     wants_end = "ends_at" in body.model_fields_set
-    cleared = _require_end_step_up(request, user, wants_end, pub, MAKE_PUBLIC) or approved
+    cleared = approved or _require_end_step_up(request, user, wants_end, pub, MAKE_PUBLIC)
     end_changes: list[dict] = []
     try:
         updated = svc.set_visibility(

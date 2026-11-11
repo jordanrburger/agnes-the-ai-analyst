@@ -1294,3 +1294,45 @@ def test_a_pure_narrowing_of_the_public_end_is_not_refused_by_the_audience_rule(
         f"{base}/visibility", json={"visibility": "public", "ends_at": _future(20).isoformat()}, headers=headers
     )
     assert wider.status_code == 409 and _error(wider) == "audience_exceeded", wider.text
+
+
+def test_one_approval_is_enough_for_a_request_that_widens_and_sets_an_end(world, monkeypatch):
+    from fastapi import HTTPException
+
+    permits = {"left": 0}
+
+    def gate(request, user, *, what, resource):
+        if permits["left"] <= 0:
+            raise HTTPException(status_code=403, detail="person_approval_required")
+        permits["left"] -= 1
+
+    for target in ("app.auth.critical_actions", "app.api.sharing", "app.api.artifacts"):
+        monkeypatch.setattr(f"{target}.require_person_ok", gate)
+    headers = world.tokens[OWNER]
+    end = _future(3).isoformat()
+
+    permits["left"] = 1
+    visibility = _make(world)
+    response = world.client.put(
+        f"/api/artifacts/{visibility['id']}/visibility",
+        json={"visibility": "public", "ends_at": end},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert permits["left"] == 0
+
+    permits["left"] = 1
+    settings = _make(world)
+    response = world.client.patch(
+        f"/api/artifacts/{settings['id']}",
+        json={"instance_audience": "everyone", "everyone_ends_at": end},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert permits["left"] == 0
+
+    permits["left"] = 1
+    sharing = _make(world)
+    response = _put(world, sharing, group_ids=["everyone"], group_ends_at={"everyone": end})
+    assert response.status_code == 200, response.text
+    assert permits["left"] == 0
