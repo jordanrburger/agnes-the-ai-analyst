@@ -202,9 +202,9 @@ def _activity(
 
 
 def _field_origins(definition: Any) -> dict[str, Any]:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
-    if not definition or not get_agent_workflows_enabled():
+    if not definition or not get_agent_workflows_works():
         return {}
     try:
         return console_origins(definition)

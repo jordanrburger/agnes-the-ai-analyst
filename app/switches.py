@@ -1433,9 +1433,10 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Copilot conversations on a named provider's models. On, together with `llm_model_routing`, an agent "
-            "on the Copilot chat engine that pins a model an `openai_compat` named provider lists in "
+            "on the Copilot chat engine that pins a model an `openai_compat` or `openai` named provider lists in "
             "`ai.providers` runs its conversations on that provider: the broker sends each call to the "
-            "provider's `base_url` with the provider's own key from the vault, checks the agent's budgets and "
+            "provider's `base_url`, or to OpenAI for an `openai` provider (which also needs "
+            "`inprocess_llm_runtime`), with the provider's own key from the vault, checks the agent's budgets and "
             "records the call in `llm_calls` under the provider's name. A provider's optional `reasoning_effort` "
             "(low, medium or high) is sent with every call; without it the model is sent no reasoning effort. "
             "The same holds for every conversation with no pinned model once `chat.copilot.conversation.model` "
@@ -2210,6 +2211,25 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
             "list, over REST, the CLI and MCP. Needs a Postgres-backed instance. Off by default: "
+            "staged before every instance gets it."
+        ),
+    ),
+    Switch(
+        name="data_app_owner_alerts",
+        purpose="rollout",
+        issue=6610,
+        introduced="2026-11-05",
+        config_keys=("features", "data_app_owner_alerts_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Owner alerts for hosted apps: the owner of an app is told when a deploy succeeds or "
+            "fails and when the app errors, on the Agnes bell, their own Telegram chat, Slack "
+            "channels and signed webhooks. Needs a Postgres-backed instance. Off by default: "
             "staged before every instance gets it."
         ),
     ),
@@ -3199,12 +3219,15 @@ SWITCHES: tuple[Switch, ...] = (
             "the apps list and the admin apps list. Names stay as today: the Access analytics readers and "
             "the app Usage viewers list only opens recorded while the owner's tracking was on. Off: opens "
             "are recorded only where the owner turned tracking on, and only managers see the counts. "
+            "A hosted app's opens are also counted per page (the normalized path of each page the app's "
+            "server serves, at most 200 per app) and listed in the app's usage report to its owner, "
+            "collaborators and admins. "
             "It also adds an Apps page to the Activity center (`/admin/app-usage`) with opens, different "
             "people and last opened per app for the window chosen at the top of the page, and lets the "
             "optional `days` of `GET /api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the "
             "MCP tool `admin_data_apps_usage` limit the same counts to a period. Off: that page and its "
-            "menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time. "
-            "Postgres only. Read on every open and every list."
+            "menu entry are hidden, the page answers 404 and `days` is ignored, so the counts stay all-time, and no per-page counts are recorded or returned. "
+            "Postgres only. Read on every open, every list and every report."
         ),
     ),
     Switch(
@@ -3803,8 +3826,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Agentic workflows: processes written in a declarative language, stored as a workflow "
             "Artifact, validated before they can run, with their API (/api/workflows*), `agnes workflow` "
             "and the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. Off by "
-            "default. Off: every workflow surface answers 404 and the MCP tools are hidden. "
-            "Read on every request."
+            "default. Off: every workflow surface answers 404 and the MCP tools are hidden, unless "
+            "agent_workflows_engine is on. Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_workflows_engine",
+        purpose="rollout",
+        issue=7081,
+        introduced="2026-11-10",
+        config_keys=("features", "agent_workflows_engine"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflows work without being visible: the engine, schedules, actions and signed triggers "
+            "run as with agent_workflows on, while agent_workflows stays off. Non-admins get 404 on "
+            "every workflow surface; admins see only instance workflows (owned by the Agnes system "
+            "identity) and cannot create a workflow; the designer, its skill, the workflow docs and "
+            "the workflow MCP tools stay hidden. Pause, deactivate, run cancel and run reads work by "
+            "artifact access as with the switch off. Off by default. Read on every request."
         ),
     ),
     Switch(
@@ -4267,6 +4311,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Cmd/Ctrl+Enter sends and Esc closes an empty comment box; the passage lock is on a computer, not on a phone; the reader menu shows the Open comments count. "
             "Off: selecting text replaces the passage as before and Cmd/Ctrl+C copies nothing from the document. "
             "Live, read per page load."
+        ),
+    ),
+    Switch(
+        name="artifact_embeds",
+        purpose="rollout",
+        issue=7082,
+        introduced="2026-11-10",
+        config_keys=("features", "artifact_embeds"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Embeds in HTML artifact pages: a link marked `data-agnes-embed` to YouTube, Vimeo, Loom or Figma "
+            "shows as a card that plays in a window outside the page's sandbox (`GET /_embed/play` on the reader "
+            "host, or a dialog in the Agnes app), and a marked Google Sheets or Docs link shows inline on pages "
+            "without live data or form responses. Publishing a page with an embed the reader would only see as a "
+            "link adds a `notices` entry to the publish response. Off: no helper script is added, the page "
+            "policy is unchanged (no frames), `/_embed/play` answers 404, the Agnes app ignores play requests and "
+            "no notices are returned; every marked link stays an ordinary link. Live, read per request; pages "
+            "already open keep what they loaded."
         ),
     ),
     Switch(

@@ -87,9 +87,9 @@ def enqueue_run_event_in(conn: Connection, root_run_id: str, event_type: str) ->
     ).first()
     if hooked is None:
         return None
-    from app.switches import switch_value
+    from src.workflows import exposure
 
-    if not switch_value("agent_workflows"):
+    if not exposure.engine_on():
         return None
     facts = conn.execute(sa.text(_RUN_FACTS), {"root": root_run_id}).mappings().first()
     if facts is None:

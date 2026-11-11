@@ -23,6 +23,30 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "app labels",
         "exempt: agents read their labels as my_labels on data_apps_list, so a separate tool would repeat it",
     ),
+    "alerts_read": ("GET /api/data-apps/{slug}/alerts", "app alerts show", "data_app_alerts"),
+    "alerts_set": ("PUT /api/data-apps/{slug}/alerts", "app alerts set", "data_app_alerts_set"),
+    "alert_slack_add": (
+        "POST /api/data-apps/{slug}/alerts/slack-channels",
+        "app alerts slack add",
+        "data_app_alert_slack_channel_add",
+    ),
+    "alert_slack_remove": (
+        "DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}",
+        "app alerts slack remove",
+        "data_app_alert_slack_channel_remove",
+    ),
+    "alert_webhook_add": (
+        "POST /api/data-apps/{slug}/alerts/webhooks",
+        "app alerts webhook add",
+        "data_app_alert_webhook_add",
+    ),
+    "alert_webhook_remove": (
+        "DELETE /api/data-apps/{slug}/alerts/webhooks/{webhook_id}",
+        "app alerts webhook remove",
+        "data_app_alert_webhook_remove",
+    ),
+    "alerts_test": ("POST /api/data-apps/{slug}/alerts/test", "app alerts test", "data_app_alerts_test"),
+    "alerts_log": ("GET /api/data-apps/{slug}/alerts/deliveries", "app alerts log", "data_app_alerts_deliveries"),
     "delete": ("DELETE /api/data-apps/{slug}", "app delete", "data_app_delete"),
     "deploy": ("POST /api/data-apps/{slug}/deploy", "app deploy", "data_app_deploy"),
     "stop": ("POST /api/data-apps/{slug}/stop", "app stop", "data_app_stop"),
@@ -111,6 +135,14 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "set_size": ("web/src/routes/apps/detail.$slug.tsx", "dda-size-select"),
     "label": ("web/src/features/data-app-detail/LabelsSection.tsx", "My labels section"),
     "labels_list": ("", "exempt: the web app builds its label list from my_labels on each listed app, not from this route"),
+    "alerts_read": ("web/src/features/data-app-detail/AlertsSection.tsx", "Alerts section"),
+    "alerts_set": ("web/src/features/data-app-detail/AlertsSection.tsx", "Send to"),
+    "alert_slack_add": ("web/src/features/data-app-detail/AlertsSection.tsx", "Slack channel"),
+    "alert_slack_remove": ("web/src/features/data-app-detail/AlertsSection.tsx", "Slack channel"),
+    "alert_webhook_add": ("web/src/features/data-app-detail/AlertsSection.tsx", "Webhook"),
+    "alert_webhook_remove": ("web/src/features/data-app-detail/AlertsSection.tsx", "Webhook"),
+    "alerts_test": ("web/src/features/data-app-detail/AlertsSection.tsx", "Send test"),
+    "alerts_log": ("web/src/features/data-app-detail/AlertsSection.tsx", "Delivery log"),
     "delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-delete-btn"),
     "deploy": ("web/src/routes/apps/detail.$slug.tsx", "dda-deploy-btn"),
     "stop": ("web/src/routes/apps/detail.$slug.tsx", "dda-stop-btn"),
@@ -238,6 +270,30 @@ def test_every_capability_mcp_tool_is_registered_on_both_transports():
         if not _is_exempt(t) and t not in HTTP_ONLY_TOOLS and t not in stdio
     }
     assert not missing_stdio, f"stdio MCP tools missing: {missing_stdio}"
+
+
+def test_no_error_state_is_written_outside_the_alert_helper():
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+
+    def writes_error_state(tree: ast.AST) -> bool:
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "set_state"):
+                continue
+            values = [*node.args[1:2], *(kw.value for kw in node.keywords if kw.arg in {"state", "new_state"})]
+            if any(isinstance(v, ast.Constant) and v.value == "error" for v in values):
+                return True
+        return False
+
+    offenders = [
+        str(path.relative_to(root))
+        for folder in ("app", "src", "services")
+        for path in (root / folder).rglob("*.py")
+        if path.name != "alerts.py" and writes_error_state(ast.parse(path.read_text(encoding="utf-8")))
+    ]
+    assert not offenders, f"write the error state through src.data_apps.alerts.mark_error: {offenders}"
 
 
 def test_no_mcp_tool_sets_a_secret():

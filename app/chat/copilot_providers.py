@@ -3,16 +3,17 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlparse
 
-from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, SUPPORTED_MODELS, purpose_for
+from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, OPENAI_RESPONSES_WIRE, SUPPORTED_MODELS, purpose_for
 
 logger = logging.getLogger(__name__)
 
 SWITCH = "copilot_model_providers"
 PROVIDER_EFFORTS = frozenset({"low", "medium", "high"})
 EFFORT_FIELD = "reasoning_effort"
-WIRE_BY_KIND = {"openai_compat": OPENAI_COMPLETIONS_WIRE}
+WIRE_BY_KIND = {"openai_compat": OPENAI_COMPLETIONS_WIRE, "openai": OPENAI_RESPONSES_WIRE}
 
 
 class ChatProviderUnavailable(Exception):
@@ -31,6 +32,7 @@ class ChatProviderModel:
 @dataclass(frozen=True)
 class ChatProviderTarget:
     name: str
+    kind: str
     wire: str
     base_url: str
     api_key: str
@@ -108,24 +110,18 @@ def _base_url_problem(base_url: object) -> str | None:
     return None
 
 
-def resolve(model: str) -> ChatProviderTarget:
-    from connectors.llm.factory import provider_key
-    from connectors.llm.providers import named_providers
+def _endpoint(provider: Any) -> str:
     from src.orchestrator_security import is_llm_base_url_host_allowed
 
-    if not enabled():
-        raise ChatProviderUnavailable(
-            "copilot_model_providers_disabled",
-            f"the {SWITCH} switch or model routing is off",
-        )
-    ai_config = _ai_config()
-    served = provider_models(ai_config).get(model)
-    if served is None:
-        raise ChatProviderUnavailable(
-            "chat_provider_model_unknown",
-            "no named provider that chat can use lists this model",
-        )
-    provider = named_providers(ai_config)[served.provider]
+    if provider.kind == "openai":
+        from connectors.llm import runtime
+
+        if not runtime.runtime_enabled():
+            raise ChatProviderUnavailable(
+                "chat_provider_runtime_off",
+                f"{provider.path} is an openai provider, which needs the {runtime.SWITCH} switch on",
+            )
+        return runtime.OPENAI_BASE_URL
     base_url = provider.settings.get("base_url")
     problem = _base_url_problem(base_url)
     if problem:
@@ -141,10 +137,31 @@ def resolve(model: str) -> ChatProviderTarget:
             "chat_provider_tls_verification_required",
             f"{provider.path} turns certificate checks off, which chat does not support",
         )
+    return base_url.strip().rstrip("/")
+
+
+def resolve(model: str) -> ChatProviderTarget:
+    from connectors.llm.factory import provider_key
+    from connectors.llm.providers import named_providers
+
+    if not enabled():
+        raise ChatProviderUnavailable(
+            "copilot_model_providers_disabled",
+            f"the {SWITCH} switch or model routing is off",
+        )
+    ai_config = _ai_config()
+    served = provider_models(ai_config).get(model)
+    if served is None:
+        raise ChatProviderUnavailable(
+            "chat_provider_model_unknown",
+            "no named provider that chat can use lists this model",
+        )
+    provider = named_providers(ai_config)[served.provider]
+    base_url = _endpoint(provider)
     key = provider_key(provider.name)
     if not key:
         raise ChatProviderUnavailable(
             "chat_provider_key_missing",
             f"{provider.path} has no key; set it with agnes admin ai-key set --provider {provider.name}",
         )
-    return ChatProviderTarget(provider.name, served.wire, base_url.strip().rstrip("/"), key)
+    return ChatProviderTarget(provider.name, provider.kind, served.wire, base_url, key)

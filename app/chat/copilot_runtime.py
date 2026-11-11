@@ -21,6 +21,11 @@ from src.llm_pricing import resolve_price
 _MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
 _ANTHROPIC_WIRE = "anthropic"
 _OPENAI_COMPLETIONS_WIRE = "openai_completions"
+_OPENAI_RESPONSES_WIRE = "openai_responses"
+_OPENAI_WIRES = {
+    _OPENAI_COMPLETIONS_WIRE: ("completions", "/chat/completions"),
+    _OPENAI_RESPONSES_WIRE: ("responses", "/responses"),
+}
 _PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:/-]{0,127}")
 _RUNTIME_PATH = "/opt/agnes-copilot/copilot-runtime"
 _MAINTENANCE_DRAIN_SECONDS = 30.0
@@ -85,7 +90,7 @@ def canonical_tool(name: str, server: str | None = None, tool: str | None = None
 
 def _wire(value: dict) -> str:
     wire = value.get("copilot_wire", _ANTHROPIC_WIRE)
-    if wire not in (_ANTHROPIC_WIRE, _OPENAI_COMPLETIONS_WIRE):
+    if wire != _ANTHROPIC_WIRE and wire not in _OPENAI_WIRES:
         raise ValueError("Unsupported Copilot model provider")
     return wire
 
@@ -95,7 +100,7 @@ def _policy(value: dict, *, fast_conversation: bool = False) -> tuple[str, str |
 
     model = value.get("model")
     effort = value.get("reasoning_effort")
-    if _wire(value) == _OPENAI_COMPLETIONS_WIRE:
+    if _wire(value) in _OPENAI_WIRES:
         if (
             fast_conversation
             or value.get("copilot_fast_conversation", False)
@@ -131,10 +136,10 @@ def _provider(wire: str = _ANTHROPIC_WIRE) -> dict:
         raise ValueError("Copilot requires the Agnes loopback model relay")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("Invalid Copilot model relay")
-    if wire == _OPENAI_COMPLETIONS_WIRE:
+    if wire in _OPENAI_WIRES:
         return {
             "type": "openai",
-            "wire_api": "completions",
+            "wire_api": _OPENAI_WIRES[wire][0],
             "base_url": base[: -len("/anthropic")] + "/openai",
             "api_key": "sk-dummy-broker",
         }
@@ -201,8 +206,8 @@ def _model_request_handler(bridge: Any) -> Any:
                 relay.hostname,
                 relay.port,
             )
-            openai = bridge.wire == _OPENAI_COMPLETIONS_WIRE
-            inference = destination.path == relay.path + ("/chat/completions" if openai else "/v1/messages")
+            openai = bridge.wire in _OPENAI_WIRES
+            inference = destination.path == relay.path + (_OPENAI_WIRES[bridge.wire][1] if openai else "/v1/messages")
             count_tokens = not openai and destination.path == relay.path + "/v1/messages/count_tokens"
             trace = trace_at_entry
             if (
@@ -1426,7 +1431,7 @@ def _session_options(
     ]
     if lazy:
         prompt.append(
-            "Your listed tools are only a starting subset of what Agnes can do. When a request needs a capability whose concrete tool is not listed, including agent creation, skills, schedules, jobs, artifacts and external services, call agnes_tools_search first, naming the action rather than only the object, for example \"share artifact\" or \"artifact_settings\" rather than \"artifact\". When more_available is true and the tool you need is not in the result, search again with narrower words. Never tell the person a tool does not exist or that you cannot do something until those searches came back without it. It only discovers metadata; call the returned canonical tool separately with its required approval."
+            'Your listed tools are only a starting subset of what Agnes can do. When a request needs a capability whose concrete tool is not listed, including agent creation, skills, schedules, jobs, artifacts and external services, call agnes_tools_search first, naming the action rather than only the object, for example "share artifact" or "artifact_settings" rather than "artifact". When more_available is true and the tool you need is not in the result, search again with narrower words. Never tell the person a tool does not exist or that you cannot do something until those searches came back without it. It only discovers metadata; call the returned canonical tool separately with its required approval.'
         )
     if instructions:
         prompt.append(instructions)

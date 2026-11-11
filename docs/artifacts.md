@@ -1397,6 +1397,34 @@ approved author (no model spend on data that could not be served anyway).
   (`<script/>` opens a script in a browser; every WHATWG JavaScript MIME
   type, `text/javascript1.0`–`1.5` included, runs, and an unknown `type` is
   read as code). Everything else is context for the model.
+- **Pages built with the report components pass on their own.** Agnes's own
+  scripts the check trusts are pinned in
+  `src/artifacts/code_review_trusted.py` (`TRUSTED_SCRIPTS`): today
+  `/_static/agnes-components.js` and `/_static/chart.umd.min.js`, each with
+  the sha256 of the file `GET /_static/{name}` serves. A file whose bytes no
+  longer match its pin is not trusted (a test fails first, so a change to
+  either file is re-audited and re-pinned in the same PR; a change that
+  alters what a pinned file does with rows also bumps `POLICY_VERSION`, so
+  approvals made under the old file are reviewed again). While the
+  automatic check is on, a document is approved by the scan without a model
+  call when its only active-content
+  marker is `<script`, and every `<script` in its raw text is exactly
+  `<script src="<trusted path>"></script>` (any quote style, ASCII
+  whitespace only, nothing between the tags), with no `<svg`, `<math`,
+  `<link` or `style` anywhere (author CSS can select on what a component
+  rendered, such as `:has()` on a row's `data-agnes-key`, and reveal a link
+  or load a font only for some values): decided on the raw text, never on what the scan's parser made of
+  it, because the parser reads attribute separators and SVG scripts
+  differently from a browser. That covers the report starter's skeleton and a page
+  of `<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>` and filters. The
+  components render rows into their own elements only (text, a table, a
+  Chart.js canvas) and link only to the reader host's own `/numbers` and
+  `/actions/{id}` pages, and nothing the author wrote runs. A page that also
+  has its own script still goes to the model, which is told on the system
+  channel what each trusted script it loads does with rows and which
+  attributes feed it; author code that reads rows back out of a component is
+  judged like any other code. Other `/_static/` scripts are not trusted:
+  `ask-helper.js`, for one, posts selected page text to its parent frame.
 - **The model** (the instance's server-side LLM, the same `ai:` resolution
   summaries use) is asked one question — can data from the live-data helper,
   or anything derived from it, leave the reader's page by any means — with
@@ -6469,8 +6497,16 @@ in `src/artifacts/viewer_authors.py`.
   the reading page's read-only data token and therefore the reading page's
   `connect-src` — the reader host and nothing else. In both, `frame-ancestors`
   names exactly the main Agnes origin. No other origin is reachable from
-  author code in any mode. *Check:* `tests/test_artifacts_headers.py`,
-  `tests/test_artifacts_embed_codes.py`.
+  author code in any mode, with two exceptions that exist only while the
+  rollout switch `artifact_embeds` is on (see *Embeds* in the security model):
+  a page without live data and without form responses may frame the two
+  Google paths `https://docs.google.com/spreadsheets/` and
+  `https://docs.google.com/document/` (`frame-src`, decided per response, never
+  on a preview that is marked inert), and a marked link to YouTube, Vimeo,
+  Loom or Figma plays outside the sandbox, on the reader host's own player
+  page, after the reader chose to play it. *Check:*
+  `tests/test_artifacts_headers.py`, `tests/test_artifacts_embed_codes.py`,
+  `tests/test_artifacts_embeds_reader.py`.
 - **ART-6 — Author code has no write path, with one narrow exception.** A
   comment or form response is saved by a reader-host page under the reader's own
   session and CSRF token, never by the document. The exception is
@@ -6535,6 +6571,88 @@ Link: </context>; rel="describedby", </llms.txt>; rel="help"
 names in author content — a lookup can carry data in the name even where no
 request follows. Live data in `viewer` mode additionally waits for a
 per-version security check (see [Viewer data](#viewer-data-approved-authors-and-a-security-check-per-version)).
+
+**Embeds (switch `artifact_embeds`).** An author marks a link
+`<a href="PROVIDER URL" data-agnes-embed>Title</a>`. With the switch off,
+outside Agnes, without JavaScript and for an agent it is an ordinary working
+link. With it on, the reader host appends `/_static/embeds.js` to every route
+that serves a document for reading (`/p/{s}`, `/p/{s}/v/{n}`, HTML subpages,
+`/p/{s}/v/{n}/embed`, both review frames and the working-copy preview
+`/w/{id}/preview`; not `/raw`, downloads or the visual diff). The script
+tag carries `data-mode`, `data-google`, `data-parent-origin` and `data-player`
+for convenience only: author code shares the realm and can change any of it,
+so the boundary is the response's CSP and the checks the receiving parent
+makes, never those attributes.
+
+- *Google Sheets and Docs inline.* `frame-src 'none'` becomes
+  `frame-src https://docs.google.com/spreadsheets/ https://docs.google.com/document/`
+  only when the switch is on, the artifact has no live data
+  (`data_mode = none`), form responses are off and the response is not an
+  inert preview (`?inert=1`, which the list and chat previews send). The
+  decision is computed once per response and used for both the header and the
+  helper tag. Nothing else in the policy changes: the sandbox flags, `connect-src`
+  and `img-src` stay, and the document's `Referrer-Policy: no-referrer` stands
+  for the Google frames. A password or group restriction does not change the
+  decision (they guard entry, not what the document can send). Accepted: with
+  the paths open, any script in that response may ask Google for any URL under
+  the two prefixes, and after a redirect any `docs.google.com` path (CSP path
+  matching does not follow redirects), so Google Forms is not made
+  impossible; the sandbox still prevents form submission. The data is sent to
+  Google, not shown to be readable by the author. A static page can still hold
+  confidential text: the exception is gated by data mode, not by content
+  classification. A setting changed after a page loaded (live data or a public
+  snapshot enabled) applies from the next load.
+- *YouTube, Vimeo, Loom and Figma as a card.* The helper draws a card (the
+  provider name comes from the registry, never from the author; the author's
+  link text is the title, as text). Play opens `GET /_embed/play` outside the
+  sandbox: in a popup window on a computer when the page is the top-level
+  document, in a new tab on a phone, and as a dialog in the Agnes app when the
+  page is framed (a framed document cannot open windows; it posts a request
+  to its parent instead). The player page is a public, credential-free wrapper
+  of one validated provider player: no author content, no artifact binding,
+  `404` while the switch is off, Google providers rejected, every parameter
+  validated against a bounded pattern, `Cache-Control: private, no-store`,
+  `Referrer-Policy: strict-origin-when-cross-origin` (the provider needs an
+  origin; YouTube refuses a player without one), a `frame-src` naming only
+  that provider's player origin, and a `Permissions-Policy` that delegates
+  fullscreen and autoplay to that origin only. The player URL is not secret
+  free (an unlisted Vimeo hash is a capability and is part of it) and the
+  query is kept out of audit parameters. Anyone can send an Agnes URL that
+  shows any valid video or design; the page names the provider in a persistent
+  bar and is `noindex`.
+- *The parent decides.* The Agnes app and the review page accept a play
+  request only from a frame they registered, with a strict schema (provider
+  in the external set, bounded fields, title at most 200 characters), build the
+  player address from their own trusted reader origin, show one player at a
+  time and accept at most one request a second per frame. A player mounts at
+  once only when all three hold: the browser reports a recent user
+  interaction (`navigator.userActivation.isActive`), the focused element of
+  the page is exactly the requesting frame (a click inside the frame moves
+  focus to it; a click in a chat input or on the dialog's Close button does
+  not), and no player from that frame was dismissed since its current
+  document loaded. Otherwise the dialog opens staged: provider name, title, a
+  Play button and nothing loaded from the provider. After a dismissal every
+  later request from that frame is staged until the frame's document reloads.
+  The residual risk is that a click inside the frame on anything, not
+  necessarily the card, lets the page's own script open an unstaged player
+  once. Escape inside a cross-origin player does not reach the parent, so the
+  dialog has a visible Close button. In the docked pane's "pick" selection
+  mode the pane's capture of the click wins over the card on purpose: the
+  reader is choosing a passage to ask about, so selecting the card is correct.
+- *Accepted and not solved here.* The provider's own page can load other
+  hosts (our policy limits only which frame we create). `youtube-nocookie.com`
+  is privacy-enhanced embedding, not a promise of no tracking. A script that
+  ends the document inside `<script>`, `<textarea>` or a comment swallows the
+  appended helper tail (the link still works). Markers added after load are
+  not processed (at most 50 markers and 10 Google frames, on load only). A
+  plain link inside a sandboxed Agnes frame may be blocked: "a working link"
+  is a property of the page elsewhere. Provider access is separate from Agnes
+  access: a Workspace-restricted file, or another signed-in Google account,
+  shows the provider's own prompt, and removing someone's Agnes access does
+  not revoke a provider link they copied. A switch turned off or a changed
+  setting reaches pages when they are next requested; a page that is open
+  keeps what it loaded. The publish notice (`embeds_google_hidden`) and the
+  code-review scan (`embedded_frame` stays) are advisory, never gates.
 
 **An artifact cannot drive the main origin (audited 2026-09-24).** The
 reader host is same-site with the main app, and with hosted data apps the

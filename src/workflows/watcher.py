@@ -44,10 +44,10 @@ SYSTEM_PROMPT = (
 
 
 def enabled() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
     from src.repositories import use_pg
 
-    return use_pg() and get_agent_workflows_enabled()
+    return use_pg() and get_agent_workflows_works()
 
 
 def default_max_failures() -> int:

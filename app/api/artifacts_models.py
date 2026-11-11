@@ -439,6 +439,15 @@ class ArtifactVersion(_Imported):
     finalized_at: Stamp | None = None
 
 
+class ArtifactNotice(_Out):
+    code: str
+    message: str
+
+
+class ArtifactCreated(ArtifactOut):
+    notices: list[ArtifactNotice] = Field(default_factory=list)
+
+
 class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
 
@@ -448,6 +457,7 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
 
     head_version: int | None = None
     head_pinned: bool = False
+    notices: list[ArtifactNotice] = Field(default_factory=list)
 
 
 class ArtifactVersionsResponse(_Out):

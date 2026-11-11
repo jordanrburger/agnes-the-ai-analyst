@@ -1583,6 +1583,24 @@ and log any error, so a bookkeeping failure never fails or changes a deploy.
 History is pruned to `data_apps.deployments_keep` (default 50, read on each
 insert) in the same transaction as the insert, and removed with the app.
 
+### Owner alerts
+
+Behind the `data_app_owner_alerts` switch, the owner of a hosted app (and only the owner) is told about
+production deploys and app errors. `_finish_deployment` (`app/api/data_apps.py`), the single writer of a deployment
+result, calls `src/data_apps/alerts.py::emit_deploy_result`; every error-state write goes through
+`alerts.mark_error`, which sets the state and emits `app_error` unless a recorded deployment already reports the
+failure (a context variable set by `recorded_deployment` and `run_recorded_deploy`). `emit` never raises, re-reads
+the owner and the active flag at send time, and records one `data_app_alert_events` row per event under a unique
+dedupe key; a repeat of the same error reason, a failed wake or a repeat of the same deploy failure inside
+`data_apps.alerts.cooldown_minutes` is stored as `suppressed`; a suppressed failed deploy still reaches the bell (while the bell is on for the app), every other
+destination records `suppressed`. Destinations are per app: the bell, the owner's linked Telegram chat, Slack channels (posted with
+`services/slack_bot/sender.py::post_channel_message_checked`, which returns Slack's answer) and signed webhooks.
+A webhook is delivered by the `data-app-alert-deliver` job through the pinned-IP transport of
+`app/chat/webhook_delivery.py` (https only, public addresses, re-validated before each send), with three attempts a
+minute apart; its signing key and full address are sealed together with the vault key, and the table keeps only the host (`https://host/…`). Every delivery lands in `data_app_alert_deliveries`
+(last 50 per app). A Slack channel or webhook belongs to the app's owner when it is added (an admin adding one for someone else records that owner; the audit entry names the admin) and is used only while that person is still the owner. On an ownership transfer the webhooks are switched off and the Telegram and Slack destinations are
+cleared. The tables are Postgres-only.
+
 ### Secrets and runtime settings
 
 A hosted app's secrets live in the one Fernet-encrypted `data_apps.secrets_enc`

@@ -197,6 +197,29 @@ def test_heterogeneous_json_params_materialize_and_stay_queryable_both_backends(
     assert rows2[0][0] == "Read", f"[{_env}] params must be queryable JSON text: {rows2}"
 
 
+def test_empty_builtin_table_copy_keeps_column_types_both_backends(_env):
+    from connectors.internal.access import execute_internal_query
+
+    cols, rows, _ = execute_internal_query(
+        system_db_path="",
+        user={"id": "nobody", "email": "nobody@example.com"},
+        is_admin=False,
+        sql="SELECT date_trunc('day', timestamp) AS d, lower(action) AS a, count(*) AS n FROM agnes_audit GROUP BY 1, 2",
+        limit=100,
+    )
+    assert rows == [], f"[{_env}] a caller with no rows gets an empty result, got {rows}"
+
+    if _env == "pg":
+        _cols, rows, _ = execute_internal_query(
+            system_db_path="",
+            user={"id": "admin", "email": "admin@example.com"},
+            is_admin=True,
+            sql="SELECT date_trunc('day', created_at) AS d, sum(cost_usd) AS c FROM agnes_llm_calls GROUP BY 1",
+            limit=100,
+        )
+        assert rows == [], f"[{_env}] an empty numeric and timestamp copy stays aggregatable, got {rows}"
+
+
 def test_schema_drift_between_model_and_physical_table_degrades_not_breaks(_env):
     """The JSON→text projection must follow the PHYSICAL table's columns,
     with the model metadata only choosing which of them get the cast
@@ -312,3 +335,25 @@ def test_busy_internal_copy_is_refused_and_frees_its_slot_pg(_env, monkeypatch):
     assert access.execute_internal_query(**query)[1] == [(0,)]
     slots.acquire()
     slots.release()
+
+
+def test_database_error_while_copying_is_an_access_error_and_frees_its_slot_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the copy reads from Postgres only on the Postgres backend")
+    from connectors.internal import access
+    from src.db_pg import get_engine
+
+    slots = access._InternalCopySlots()
+    monkeypatch.setattr(access, "_internal_copy_slots", slots)
+    with get_engine().begin() as pg:
+        pg.exec_driver_sql(f'DROP TABLE "{access.INTERNAL_TABLES_BY_ID["agnes_audit"].source_table}" CASCADE')
+
+    with pytest.raises(access.InternalAccessError):
+        access.execute_internal_query(
+            system_db_path="",
+            user={"id": "ua", "email": "a@example.com"},
+            is_admin=False,
+            sql="SELECT COUNT(*) FROM agnes_audit",
+            limit=1,
+        )
+    assert slots._active == 0

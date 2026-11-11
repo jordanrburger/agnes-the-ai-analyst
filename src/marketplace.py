@@ -176,8 +176,8 @@ def describe_token(row: dict[str, Any], provenance: dict[str, Any] | None = None
     return ", ".join(parts)
 
 
-def token_warning(row: dict[str, Any]) -> str | None:
-    state = token_expiry(row)
+def token_warning(row: dict[str, Any], now: datetime | None = None) -> str | None:
+    state = token_expiry(row, now)
     if state["status"] == "expired":
         return f"marketplace token expired on {_short_day(state['expires_at'])}; the next sync will fail once the host rejects it"
     if state["status"] == "expiring":

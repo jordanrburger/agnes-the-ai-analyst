@@ -6,7 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.workflows import people_info, require_workflows_enabled
+from app.api.workflows import people_info, require_workflows_surface
 from app.artifacts.access import effective_level, human_id
 from app.auth.access import is_admin_session
 from app.auth.dependencies import get_current_user, require_person_credential
@@ -18,7 +18,7 @@ from src.workflows import handover as handover_rules
 from src.workflows import operators
 from src.workflows.operators import Operator
 
-router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
 safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
 

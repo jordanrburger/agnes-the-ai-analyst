@@ -318,9 +318,9 @@ def _gate_desktop_app_download() -> bool:
 
 
 def _gate_agent_workflows() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from src.workflows import exposure
 
-    return get_agent_workflows_enabled() and _gate_artifacts()
+    return exposure.visible() and _gate_artifacts()
 
 
 def _gate_workflow_data_reads() -> bool:

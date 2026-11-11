@@ -8,6 +8,7 @@ from yaml import YAMLError
 
 ANTHROPIC_WIRE = "anthropic"
 OPENAI_COMPLETIONS_WIRE = "openai_completions"
+OPENAI_RESPONSES_WIRE = "openai_responses"
 
 
 @dataclass(frozen=True)
@@ -160,7 +161,8 @@ def select_model_policy(
         return CopilotModelPolicy(model, served.reasoning_effort, served.wire)
     if not isinstance(model, str) or model not in SUPPORTED_MODELS:
         raise ValueError(
-            "Unsupported Copilot model; use an enabled Claude 5.5 model or a model an openai_compat named provider lists"
+            "Unsupported Copilot model; use an enabled Claude 5.5 model or a model an openai or openai_compat named "
+            "provider lists"
         )
     if not isinstance(effort, str) or effort not in SUPPORTED_EFFORTS:
         raise ValueError("Unsupported Copilot reasoning effort")

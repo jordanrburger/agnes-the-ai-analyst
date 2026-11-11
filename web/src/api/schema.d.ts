@@ -17064,6 +17064,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/openai/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Responses
+         * @description Forward one Responses call of a Copilot chat session to the OpenAI named provider that lists its model.
+         */
+        post: operations["broker_openai_responses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/otlp/v1/{signal}": {
         parameters: {
             query?: never;
@@ -19809,6 +19829,126 @@ export interface paths {
         patch: operations["patch_data_app_api_data_apps__slug__patch"];
         trace?: never;
     };
+    "/api/data-apps/{slug}/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Alerts */
+        get: operations["get_alerts_api_data_apps__slug__alerts_get"];
+        /** Update Alerts */
+        put: operations["update_alerts_api_data_apps__slug__alerts_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Alert Deliveries */
+        get: operations["list_alert_deliveries_api_data_apps__slug__alerts_deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/slack-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Slack Channel */
+        post: operations["add_slack_channel_api_data_apps__slug__alerts_slack_channels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/slack-channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Slack Channel */
+        delete: operations["remove_slack_channel_api_data_apps__slug__alerts_slack_channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Test Alert */
+        post: operations["send_test_alert_api_data_apps__slug__alerts_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Webhook */
+        post: operations["add_webhook_api_data_apps__slug__alerts_webhooks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-apps/{slug}/alerts/webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Webhook */
+        delete: operations["remove_webhook_api_data_apps__slug__alerts_webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/collaborators": {
         parameters: {
             query?: never;
@@ -20357,7 +20497,9 @@ export interface paths {
          *     Owner, collaborator or Admin only. Opens are counted for every app while the instance's
          *     ``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``
          *     lists only opens recorded with ``usage_tracking`` on. An open is one signed-in person
-         *     loading the app's page, counted at most once per person per 15 minutes.
+         *     loading the app's page, counted at most once per person per 15 minutes. While the
+         *     ``open_counts`` switch is on, ``paths`` lists each page (normalized path) with its
+         *     opens, distinct people, share of the app's people and last opened time.
          */
         get: operations["get_data_app_usage_api_data_apps__slug__usage_get"];
         put?: never;
@@ -43522,6 +43664,159 @@ export interface components {
              */
             writing_style?: string | null;
         };
+        /** ArtifactCreated */
+        ArtifactCreated: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Agent Name */
+            chat_agent_name?: string | null;
+            /** Chat Available */
+            chat_available?: boolean | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id?: string | null;
+            /** Created By Context */
+            created_by_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Generation */
+            data_generation?: number | null;
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /**
+             * Effective Created At
+             * @description original_created_at when the import switch is on and it is set, else created_at.
+             */
+            effective_created_at?: string | null;
+            /** Effective Expiry Reminder Days */
+            effective_expiry_reminder_days?: number | null;
+            /**
+             * Effective Updated At
+             * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
+             */
+            effective_updated_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Expiry Reminder Enforced */
+            expiry_reminder_enforced?: boolean | null;
+            /** Expiry Revision */
+            expiry_revision?: number | null;
+            /** Form Responses */
+            form_responses?: boolean | null;
+            /** Has Password */
+            has_password?: boolean | null;
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Imported From
+             * @description Where an imported artifact came from; absent for one made here.
+             */
+            imported_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /**
+             * Last Edited At
+             * @description The last real publish after an import; absent until one happens.
+             */
+            last_edited_at?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Notices */
+            notices?: components["schemas"]["ArtifactNotice"][];
+            /**
+             * Origin
+             * @description Where it came from: person, agent, confluence or notion.
+             */
+            origin?: string | null;
+            /**
+             * Original Created At
+             * @description When an imported artifact was first created at its source; absent for one made here.
+             */
+            original_created_at?: string | null;
+            /**
+             * Original Updated At
+             * @description When an imported artifact last changed at its source; absent for one made here.
+             */
+            original_updated_at?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Password Active */
+            password_active?: boolean | null;
+            /** Password Epoch */
+            password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Share Generation */
+            share_generation?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Source Type
+             * @description Set by some publish paths; absent otherwise.
+             */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
+        };
         /** ArtifactDataPanel */
         ArtifactDataPanel: {
             /** Backing Accounts */
@@ -44678,6 +44973,13 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** ArtifactNotice */
+        ArtifactNotice: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
         /**
          * ArtifactOut
          * @description One artifact as the service hands it out (``_decorated``): the stored
@@ -45530,6 +45832,8 @@ export interface components {
             meta_url?: string | null;
             /** Note */
             note?: string | null;
+            /** Notices */
+            notices?: components["schemas"]["ArtifactNotice"][];
             /** Number */
             number: number;
             /** Properties */
@@ -52494,6 +52798,87 @@ export interface components {
             /** Zone */
             zone: string;
         };
+        /** DataAppAlertSettingsOut */
+        DataAppAlertSettingsOut: {
+            /** Bell */
+            bell: boolean;
+            /** Events */
+            events: ("deploy_succeeded" | "deploy_failed" | "app_error")[];
+            /** Telegram */
+            telegram: boolean;
+            /**
+             * Telegram Status
+             * @enum {string}
+             */
+            telegram_status: "ready" | "not_linked" | "not_configured";
+        };
+        /** DataAppAlertsOut */
+        DataAppAlertsOut: {
+            settings: components["schemas"]["DataAppAlertSettingsOut"];
+            /** Slack Channels */
+            slack_channels: components["schemas"]["DataAppSlackChannelOut"][];
+            /** Slug */
+            slug: string;
+            /** Webhook Limit */
+            webhook_limit: number;
+            /** Webhooks */
+            webhooks: components["schemas"]["DataAppWebhookOut"][];
+        };
+        /** DataAppAlertsTestOut */
+        DataAppAlertsTestOut: {
+            /** Results */
+            results: components["schemas"]["DataAppTestResultOut"][];
+            /** Slug */
+            slug: string;
+        };
+        /** DataAppAlertsUpdate */
+        DataAppAlertsUpdate: {
+            /** Bell */
+            bell?: boolean | null;
+            /** Events */
+            events?: ("deploy_succeeded" | "deploy_failed" | "app_error")[] | null;
+            /** Telegram */
+            telegram?: boolean | null;
+        };
+        /** DataAppDeliveriesOut */
+        DataAppDeliveriesOut: {
+            /** Data */
+            data: components["schemas"]["DataAppDeliveryOut"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Slug */
+            slug: string;
+        };
+        /** DataAppDeliveryOut */
+        DataAppDeliveryOut: {
+            /** Attempts */
+            attempts: number;
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "bell" | "telegram" | "slack" | "webhook";
+            /** Created At */
+            created_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Event */
+            event: string;
+            /** Id */
+            id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "sent" | "failed" | "skipped" | "suppressed" | "pending";
+            /** Target */
+            target?: string | null;
+        };
         /**
          * DataAppDeployOut
          * @description Body of `POST /api/data-apps/{slug}/deploy`.
@@ -52603,6 +52988,8 @@ export interface components {
          *     detail page resolved both itself; this is the first JSON caller).
          */
         DataAppDetailOut: {
+            /** Alerts Available */
+            alerts_available?: boolean | null;
             /** Can Edit */
             can_edit: boolean;
             /** Cover Url */
@@ -52858,6 +53245,15 @@ export interface components {
             labels: string[];
             /** Slug */
             slug: string;
+        };
+        /** DataAppLastDeliveryOut */
+        DataAppLastDeliveryOut: {
+            /** At */
+            at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Status */
+            status: string;
         };
         /** DataAppLastDeploymentOut */
         DataAppLastDeploymentOut: {
@@ -53256,6 +53652,26 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /** DataAppSlackChannelAdd */
+        DataAppSlackChannelAdd: {
+            /** Channel */
+            channel: string;
+        };
+        /** DataAppSlackChannelAddedOut */
+        DataAppSlackChannelAddedOut: {
+            /** Channel Id */
+            channel_id: string;
+            /** Created */
+            created: boolean;
+        };
+        /** DataAppSlackChannelOut */
+        DataAppSlackChannelOut: {
+            /** Channel Id */
+            channel_id: string;
+            /** Created At */
+            created_at?: string | null;
+            last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+        };
         /**
          * DataAppStopOut
          * @description Body of `POST /api/data-apps/{slug}/stop`.
@@ -53266,6 +53682,20 @@ export interface components {
              * @enum {string}
              */
             state: "created" | "stopped";
+        };
+        /** DataAppTestResultOut */
+        DataAppTestResultOut: {
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "bell" | "telegram" | "slack" | "webhook";
+            /** Error */
+            error?: string | null;
+            /** Status */
+            status: string;
+            /** Target */
+            target?: string | null;
         };
         /** DataAppUsageDay */
         DataAppUsageDay: {
@@ -53282,6 +53712,8 @@ export interface components {
             daily: components["schemas"]["DataAppUsageDay"][];
             /** Days */
             days: number;
+            /** Paths */
+            paths?: components["schemas"]["DataAppUsagePath"][] | null;
             /** Slug */
             slug: string;
             summary: components["schemas"]["DataAppUsageSummary"];
@@ -53289,6 +53721,19 @@ export interface components {
             usage_tracking: boolean;
             /** Viewers */
             viewers: components["schemas"]["DataAppUsageViewer"][];
+        };
+        /** DataAppUsagePath */
+        DataAppUsagePath: {
+            /** Last Opened At */
+            last_opened_at?: string | null;
+            /** Opens */
+            opens: number;
+            /** Path */
+            path: string;
+            /** Share */
+            share: number;
+            /** Unique Viewers */
+            unique_viewers: number;
         };
         /** DataAppUsageSummary */
         DataAppUsageSummary: {
@@ -53311,6 +53756,51 @@ export interface components {
             opens: number;
             /** User Id */
             user_id: string;
+        };
+        /** DataAppWebhookAdd */
+        DataAppWebhookAdd: {
+            /** Events */
+            events?: ("deploy_succeeded" | "deploy_failed" | "app_error")[] | null;
+            /** Url */
+            url: string;
+        };
+        /** DataAppWebhookCreatedOut */
+        DataAppWebhookCreatedOut: {
+            /** Active */
+            active: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Disabled Reason */
+            disabled_reason?: string | null;
+            /** Events */
+            events: ("deploy_succeeded" | "deploy_failed" | "app_error")[];
+            /** Failures */
+            failures: number;
+            /** Id */
+            id: string;
+            last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+            /** Secret */
+            secret: string;
+            /** Url */
+            url: string;
+        };
+        /** DataAppWebhookOut */
+        DataAppWebhookOut: {
+            /** Active */
+            active: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Disabled Reason */
+            disabled_reason?: string | null;
+            /** Events */
+            events: ("deploy_succeeded" | "deploy_failed" | "app_error")[];
+            /** Failures */
+            failures: number;
+            /** Id */
+            id: string;
+            last_delivery?: components["schemas"]["DataAppLastDeliveryOut"] | null;
+            /** Url */
+            url: string;
         };
         /** DataGap */
         DataGap: {
@@ -69427,6 +69917,68 @@ export interface components {
             unpublished_changes: boolean;
             /** Working Copy Id */
             working_copy_id: string;
+        };
+        /** PagePublished */
+        PagePublished: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Canonical Id */
+            canonical_id?: string | null;
+            /** Effective Created At */
+            effective_created_at?: string | null;
+            /** Effective Updated At */
+            effective_updated_at?: string | null;
+            /** Head Pinned */
+            head_pinned?: boolean | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Keywords */
+            keywords?: string[];
+            /** Kind */
+            kind?: ("home" | "page") | null;
+            /** Last Edited At */
+            last_edited_at?: string | null;
+            /** Latest Version */
+            latest_version?: number | null;
+            /** Notices */
+            notices?: {
+                [key: string]: string;
+            }[];
+            /** Original Created At */
+            original_created_at?: string | null;
+            /** Original Updated At */
+            original_updated_at?: string | null;
+            /** Parent Page Id */
+            parent_page_id?: string | null;
+            /**
+             * Position
+             * @default 0
+             */
+            position: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
+            /** Published Version */
+            published_version?: number | null;
+            /** Reader Url */
+            reader_url?: string | null;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title: string;
+            /** Trashed At */
+            trashed_at?: string | null;
         };
         /** PageVersion */
         PageVersion: {
@@ -116164,7 +116716,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ArtifactOut"];
+                    "application/json": components["schemas"]["ArtifactCreated"];
                 };
             };
             /** @description Not authenticated */
@@ -120102,7 +120654,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageItem"];
+                    "application/json": components["schemas"]["PagePublished"];
                 };
             };
             /** @description Not authenticated */
@@ -120754,7 +121306,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageItem"];
+                    "application/json": components["schemas"]["PagePublished"];
                 };
             };
             /** @description Not authenticated */
@@ -123330,6 +123882,40 @@ export interface operations {
         };
     };
     broker_openai_chat_completions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider's completion, passed through as it arrives */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    broker_openai_responses: {
         parameters: {
             query?: never;
             header?: never;
@@ -128191,6 +128777,392 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DataAppPatchOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_alerts_api_data_apps__slug__alerts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppAlertsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_alerts_api_data_apps__slug__alerts_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppAlertsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppAlertsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_alert_deliveries_api_data_apps__slug__alerts_deliveries_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeliveriesOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_slack_channel_api_data_apps__slug__alerts_slack_channels_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppSlackChannelAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppSlackChannelAddedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_slack_channel_api_data_apps__slug__alerts_slack_channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_test_alert_api_data_apps__slug__alerts_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppAlertsTestOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_webhook_api_data_apps__slug__alerts_webhooks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataAppWebhookAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppWebhookCreatedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_webhook_api_data_apps__slug__alerts_webhooks__webhook_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

@@ -1431,6 +1431,14 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_collaborator_add",
     "data_app_collaborator_remove",
     "data_app_label",
+    "data_app_alerts",
+    "data_app_alerts_set",
+    "data_app_alert_slack_channel_add",
+    "data_app_alert_slack_channel_remove",
+    "data_app_alert_webhook_add",
+    "data_app_alert_webhook_remove",
+    "data_app_alerts_test",
+    "data_app_alerts_deliveries",
     # Which identity a data app's own server-side data calls run as (owner or
     # the viewer currently loading it) — PG-only (A3 ratchet). Triple-surface
     # with PATCH /api/data-apps/{slug} + `agnes app set-identity`.
@@ -1689,6 +1697,14 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_collaborator_add",
     "data_app_collaborator_remove",
     "data_app_label",
+    "data_app_alerts",
+    "data_app_alerts_set",
+    "data_app_alert_slack_channel_add",
+    "data_app_alert_slack_channel_remove",
+    "data_app_alert_webhook_add",
+    "data_app_alert_webhook_remove",
+    "data_app_alerts_test",
+    "data_app_alerts_deliveries",
     "data_app_set_data_identity",
     "data_app_set_data_package_ids",
     "data_app_tables_list",
@@ -2387,9 +2403,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not skill_read_on:
         hidden.add("skill_read")
     try:
-        from app.switches import switch_value
+        from src.workflows import exposure
 
-        workflows_on = bool(switch_value("agent_workflows"))
+        workflows_on = exposure.visible()
     except Exception:  # noqa: BLE001
         workflows_on = False
     try:
@@ -12616,6 +12632,177 @@ def register_foundation_tools(
             r = await c.put(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/labels",
                 json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    def _alert_channel_id(channel: str) -> str:
+        from src.data_apps.alerts import InvalidSlackChannel, parse_slack_channel
+
+        try:
+            return parse_slack_channel(channel)
+        except InvalidSlackChannel as exc:
+            raise ValueError(str(exc)) from exc
+
+    @tool(read_only=True, title="Read App Alerts")
+    async def data_app_alerts(slug: str) -> dict:
+        """Show where a data app's alerts go — app owner or Admin only.
+
+        Alerts tell the app's owner about deploys and errors. Returns ``{"slug", "settings": {"events", "bell",
+        "telegram", "telegram_status"}, "slack_channels": [...], "webhooks": [...], "webhook_limit"}``; a webhook's
+        signing secret is never returned. Mirrors ``GET /api/data-apps/{slug}/alerts`` and ``agnes app alerts``.
+        Answers ``data_app_owner_alerts_disabled`` while the ``data_app_owner_alerts`` rollout switch is off."""
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Set App Alerts")
+    async def data_app_alerts_set(
+        slug: str, events: list[str] | None = None, bell: bool | None = None, telegram: bool | None = None
+    ) -> dict:
+        """Choose which events alert the owner of a data app and where they go — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            events: Any of ``deploy_succeeded``, ``deploy_failed``, ``app_error`` (all three are on by default).
+            bell: Send to the Agnes bell (on by default).
+            telegram: Send to the owner's own linked Telegram chat; refused with a hint when it is not linked.
+
+        Returns the same shape as ``data_app_alerts``. Mirrors ``PUT /api/data-apps/{slug}/alerts`` and
+        ``agnes app alerts set``. Answers ``data_app_owner_alerts_disabled`` while the rollout switch is off."""
+        payload: dict[str, Any] = {}
+        if events is not None:
+            payload["events"] = events
+        if bell is not None:
+            payload["bell"] = bell
+        if telegram is not None:
+            payload["telegram"] = telegram
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Add App Alert Slack Channel")
+    async def data_app_alert_slack_channel_add(slug: str, channel: str) -> dict:
+        """Add a Slack channel to a data app's alerts — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            channel: The Slack channel ID (it starts with C or G) or a link to the channel. A channel name cannot be used.
+
+        Nothing is posted when you add a channel. Invite the Agnes bot to the channel, then run ``data_app_alerts_test``
+        to check it. Returns ``{"channel_id", "created"}``. Mirrors ``POST /api/data-apps/{slug}/alerts/slack-channels``
+        and ``agnes app alerts slack add``."""
+        payload: dict[str, Any] = {"channel": channel}
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/slack-channels",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Slack Channel")
+    async def data_app_alert_slack_channel_remove(slug: str, channel: str) -> dict:
+        """Remove a Slack channel from a data app's alerts — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            channel: The Slack channel ID or a link to the channel.
+
+        Returns ``{"removed": true}``. Mirrors ``DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}`` and
+        ``agnes app alerts slack remove``."""
+        channel_id = _alert_channel_id(channel)
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/slack-channels/{quote(channel_id, safe='')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"removed": True}
+
+    @tool(read_only=False, title="Add App Alert Webhook")
+    async def data_app_alert_webhook_add(slug: str, url: str, events: list[str] | None = None) -> dict:
+        """Add a signed webhook to a data app's alerts — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            url: An HTTPS address that is reachable from the internet.
+            events: Any of ``deploy_succeeded``, ``deploy_failed``, ``app_error`` (all three by default).
+
+        Returns the webhook with its ``secret``, which is shown once and never returned again. Each request carries an
+        ``x-agnes-signature: sha256=<HMAC-SHA256 of the raw body with the secret>`` header; the body has no email address
+        and no error text. Mirrors ``POST /api/data-apps/{slug}/alerts/webhooks`` and ``agnes app alerts webhook add``."""
+        payload: dict[str, Any] = {"url": url, **({"events": events} if events is not None else {})}
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/webhooks",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True, title="Remove App Alert Webhook")
+    async def data_app_alert_webhook_remove(slug: str, webhook_id: str) -> dict:
+        """Remove a webhook from a data app's alerts — app owner or Admin only.
+
+        Args:
+            slug: The app's slug.
+            webhook_id: The webhook id from ``data_app_alerts``.
+
+        Returns ``{"removed": true}``. Mirrors ``DELETE /api/data-apps/{slug}/alerts/webhooks/{webhook_id}`` and
+        ``agnes app alerts webhook remove``."""
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/webhooks/{_app_segment(webhook_id, 'webhook_id')}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"removed": True}
+
+    @tool(read_only=False, title="Send App Test Alert")
+    async def data_app_alerts_test(slug: str) -> dict:
+        """Send one test alert to every place a data app's alerts go — app owner or Admin only.
+
+        Returns ``{"slug", "results": [{"channel", "target", "status", "error"}]}``. A Slack channel the Agnes bot is not
+        in fails with the reason Slack gave and a reminder to invite the bot. Limited per app per hour. Mirrors
+        ``POST /api/data-apps/{slug}/alerts/test`` and ``agnes app alerts test``."""
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/test",
+                json={},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Read App Alert Delivery Log")
+    async def data_app_alerts_deliveries(slug: str) -> dict:
+        """Show the delivery log of a data app's alerts: the last 50 deliveries with event, channel, status and error —
+        app owner or Admin only.
+
+        Returns ``{"slug", "data": [...], "has_more", "next_cursor"}``. Mirrors ``GET /api/data-apps/{slug}/alerts/deliveries`` and
+        ``agnes app alerts log``."""
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts/deliveries",
                 headers=headers_fn(),
                 timeout=30,
             )

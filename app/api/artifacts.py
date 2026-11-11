@@ -52,6 +52,7 @@ from app.api.artifacts_models import (
     ArtifactContentResponse,
     ArtifactContextResponse,
     ArtifactCover,
+    ArtifactCreated,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
@@ -93,6 +94,7 @@ from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
 from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.data_reads import read_once_per_request
+from src.artifacts.embeds import publish_notices
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
@@ -520,6 +522,7 @@ def _list_filters(
     uid = human_id(user)
     out: dict = {
         "group_ids": pub_access._group_ids(uid),
+        "include_everyone": pub_access._reaches_everyone(uid),
         "view": view,
         "is_admin": sees_every_artifact,
         "tag": _normalized_tag_or_400(tag) if tag else None,
@@ -853,7 +856,7 @@ def _guard_widening(
         require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
 
 
-@router.post("", status_code=201, response_model=ArtifactOut, response_model_exclude_unset=True)
+@router.post("", status_code=201, response_model=ArtifactCreated, response_model_exclude_unset=True)
 def create_artifact(
     body: ArtifactCreate, request: Request, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
@@ -919,7 +922,7 @@ def create_artifact(
         resource=pub["id"],
         params={"visibility": pub["visibility"], "source_type": pub.get("source_type")},
     )
-    return pub
+    return {**pub, "notices": publish_notices(body.html, pub)}
 
 
 # ---------------------------------------------------------------------------
@@ -1157,6 +1160,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         **svc.reader_urls(pub),
         "head_version": fresh.get("head_version"),
         "head_pinned": fresh.get("head_mode") == "pinned",
+        "notices": publish_notices(body.html, fresh),
     }
 
 

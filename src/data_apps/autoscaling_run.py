@@ -3,12 +3,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_value
-from src.data_apps import autoscaling, sizes
+from src.data_apps import alerts, autoscaling, sizes
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 
 logger = logging.getLogger(__name__)
@@ -148,12 +149,14 @@ def _restore(repo: Any, row: dict, previous: str | None) -> None:
         repo.set_state(row["id"], "deploying", "starting")
         readiness = _await_container_ready(row["slug"], _deploy_wait_seconds())
         if readiness == "failed":
-            repo.set_state(row["id"], "error", "container exited after the autoscaling rollback")
+            alerts.mark_error(repo, row["id"], "container exited after the autoscaling rollback")
         elif readiness == "ready":
             repo.set_state(row["id"], "running")
     except Exception:
         logger.exception("autoscaling: rollback of %s to %s failed", row["slug"], previous)
-        repo.set_state(row["id"], "error", "autoscaling rollback failed")
+        current = repo.get(row["id"])
+        if current is None or current.get("state") != "error":
+            alerts.mark_error(repo, row["id"], "autoscaling rollback failed")
 
 
 def _stored_size(slug: str) -> str | None:
@@ -164,6 +167,33 @@ def _stored_size(slug: str) -> str | None:
     except Exception:
         logger.exception("autoscaling: could not re-read the size of %s", slug)
         return None
+
+
+_SERVING_SETTLE_S = 90.0
+_SERVING_POLL_S = 3.0
+
+
+def _is_serving(status: dict[str, Any]) -> bool:
+    if status.get("container") in ("stopped", "absent", "paused"):
+        return False
+    return bool(status.get("serving", True))
+
+
+def _serving_after_resize(slug: str) -> bool:
+    from app.api.data_apps import _runner
+
+    deadline = time.monotonic() + _SERVING_SETTLE_S
+    verdict = True
+    while True:
+        try:
+            if _is_serving(_runner().status(slug, serving=True)):
+                return True
+            verdict = False
+        except (RunnerUnavailable, RunnerError):
+            logger.warning("autoscaling: could not probe %s after the resize", slug)
+        if time.monotonic() >= deadline:
+            return verdict
+        time.sleep(_SERVING_POLL_S)
 
 
 def _apply(row: dict, target: str, expected_size: str, expected_criticality: int) -> tuple[bool, str]:
@@ -204,6 +234,10 @@ def _apply(row: dict, target: str, expected_size: str, expected_criticality: int
             _restore(repo, fresh, previous)
             return False, "app_failed_to_start"
         if readiness == "ready":
+            if not _serving_after_resize(row["slug"]):
+                logger.warning("autoscaling: %s is not serving at %s", row["slug"], target)
+                _restore(repo, fresh, previous)
+                return False, "app_not_serving"
             repo.set_state(fresh["id"], "running")
         return True, "applied"
     finally:

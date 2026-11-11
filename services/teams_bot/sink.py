@@ -206,9 +206,11 @@ class TeamsSinkBridge:
         if not await self._replace_working(sender.text_activity(text)):
             await sender.send_text(self._service_url, self._conversation_id, text)
 
-    async def _post_working(self) -> str | None:
-        note = sender.text_activity(f"_{self._brand} is working on it…_")
-        return await sender.post_activity(self._service_url, self._conversation_id, note)
+    def adopt_working(self, task: asyncio.Task[str | None]) -> bool:
+        if self._closed.is_set() or self._working is not None:
+            return False
+        self._working = task
+        return True
 
     async def _take_working(self) -> str | None:
         task, self._working = self._working, None
@@ -268,7 +270,6 @@ class TeamsSinkBridge:
                 if not self._threaded:
                     await sender.send_typing(self._service_url, self._conversation_id)
                 await asyncio.sleep(TYPING_INTERVAL_SECONDS)
-            await self.withdraw_working()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -280,8 +281,6 @@ class TeamsSinkBridge:
         until = time.monotonic() + for_seconds
         if self._typing_task is None or self._typing_task.done() or until > self._typing_until:
             self._typing_until = until
-        if self._threaded and self._working is None:
-            self._working = asyncio.get_running_loop().create_task(self._post_working())
         if self._typing_task is None or self._typing_task.done():
             self._typing_task = asyncio.get_running_loop().create_task(self._typing_loop())
 
