@@ -1363,9 +1363,7 @@ def _release_slug(slug: str) -> bool:
     return True
 
 
-def _mint_service_token(
-    slug: str, holder: dict, *, lifetime: timedelta | None = None, name: str | None = None
-) -> tuple[str, str]:
+def _mint_service_token(slug: str, holder: dict) -> tuple[str, str]:
     """Mint a PAT for this app's owner, store it via `access_token_repo().create`,
     and return the new token id.
 
@@ -1390,7 +1388,7 @@ def _mint_service_token(
     (as `#password`/`AGNES_TOKEN`), never returned to the caller.
     """
     token_id = str(uuid.uuid4())
-    ttl = lifetime or timedelta(days=MAX_PAT_TTL_DAYS)
+    ttl = timedelta(days=MAX_PAT_TTL_DAYS)
     expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
         user_id=holder["id"],
@@ -1405,7 +1403,7 @@ def _mint_service_token(
     access_token_repo().create(
         id=token_id,
         user_id=holder["id"],
-        name=name or f"data-app:{slug}",
+        name=f"data-app:{slug}",
         token_hash=token_hash,
         prefix=prefix,
         expires_at=expires_at,

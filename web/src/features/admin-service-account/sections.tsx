@@ -58,6 +58,17 @@ function GroupChip({ id, name }: { id: string; name?: string | null }) {
   return <ResourceChip kind="group" size="sm" name={name || id} href={accessHref(id)} />
 }
 
+export const JOB_RIGHT_WORDS = {
+  'write:sync-groups': 'Manage its own groups',
+  'write:service-problems': 'Report service problems',
+} as const
+
+export function jobRightsWords(scopes: string[]): string {
+  return scopes
+    .map((scope) => (JOB_RIGHT_WORDS as Record<string, string>)[scope] ?? scope)
+    .join(', ')
+}
+
 export function headerFacts(account: ServiceAccountDetail, now: number): StripFact[] {
   return [
     { label: 'Email', value: account.email },
@@ -69,6 +80,9 @@ export function headerFacts(account: ServiceAccountDetail, now: number): StripFa
         'No owner'
       ),
     },
+    ...((account.job_scopes ?? []).length > 0
+      ? [{ label: 'Job rights', value: jobRightsWords(account.job_scopes ?? []) }]
+      : []),
     { label: 'Created', value: <Timestamp value={account.created_at} /> },
     {
       label: 'Last used',

@@ -1,4 +1,5 @@
-"""data_app_jobs: the jobs an App's deployed agnes-config/jobs.json declares, and the runs of each.
+"""data_app_jobs: the jobs an App's deployed agnes-config/jobs.json declares, the runs of each, and the job
+rights of a service account.
 
 Revision ID: 0523_data_app_jobs
 Revises: 0522_data_app_owner_alerts
@@ -20,6 +21,10 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.add_column(
+        "users",
+        sa.Column("job_scopes", JSONB(), server_default=sa.text("'[]'::jsonb"), nullable=False),
+    )
     op.create_table(
         "data_app_jobs",
         sa.Column("app_id", sa.String(), sa.ForeignKey("data_apps.id", ondelete="CASCADE"), nullable=False),
@@ -75,3 +80,4 @@ def downgrade() -> None:
     op.drop_index("ix_data_app_job_runs_app_job_started", table_name="data_app_job_runs")
     op.drop_table("data_app_job_runs")
     op.drop_table("data_app_jobs")
+    op.drop_column("users", "job_scopes")

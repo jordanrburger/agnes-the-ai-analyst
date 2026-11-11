@@ -101,6 +101,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
         "service_accounts_v2": True,
         "data_app_table_snapshots": True,
         "data_app_service_identity": True,
+        "synced_row_rules": True,
     }
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
@@ -409,3 +410,66 @@ def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env)
         ("sync", "succeeded", "pushed 1 row"),
         ("report", "succeeded", "ok"),
     ]
+
+
+def test_a_job_token_reaches_only_its_app_and_the_job_rights_of_its_account(env):
+    import jwt as pyjwt
+
+    from src.repositories import data_app_jobs_repo
+
+    client, owner, admin, runner = env["client"], env["owner"], env["admin"], env["runner"]
+    refused = client.post(
+        "/api/admin/service-accounts",
+        json={"name": "Bad", "slug": "bad", "job_scopes": ["read:data"]},
+        headers=admin,
+    )
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (422, "job_scope_invalid")
+    plain = client.post("/api/admin/service-accounts", json={"name": "Plain", "slug": "plain"}, headers=admin).json()
+    assert plain["job_scopes"] == []
+    granted = client.post(
+        "/api/admin/service-accounts",
+        json={"name": "Sync", "slug": "sync-acct", "job_scopes": ["write:sync-groups"]},
+        headers=admin,
+    ).json()
+    assert granted["job_scopes"] == ["write:sync-groups"]
+    _deploy(env, JOBS)
+
+    def job_token(account_id: str | None) -> tuple[dict, dict]:
+        identity = f"service_account:{account_id}" if account_id else "owner"
+        assert client.patch("/api/data-apps/sync", json={"data_identity": identity}, headers=admin).status_code == 200
+        run = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
+        token = runner.jobs[run["id"]]["config"]["dataApp"]["secrets"]["AGNES_TOKEN"]
+        return run, _auth(token)
+
+    run, token = job_token(granted["id"])
+    claims = pyjwt.decode(token["Authorization"].split()[1], options={"verify_signature": False})
+    assert (claims["scopes"], claims["job_run"]) == (["data-app:sync", "write:sync-groups"], run["id"])
+    assert client.get("/api/sync/groups", headers=token).status_code == 200
+    assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 200
+    assert client.get("/api/data-apps/other/tables", headers=token).status_code == 401
+    assert client.get("/api/admin/service-accounts", headers=token).status_code == 401
+    assert client.post("/auth/tokens", json={"name": "x", "expires_in_days": 1}, headers=token).status_code == 401
+    web = runner.up_calls[-1][2]["dataApp"]["secrets"]["AGNES_TOKEN"]
+    assert "scopes" not in pyjwt.decode(web, options={"verify_signature": False})
+    assert client.get("/api/sync/groups", headers=_auth(web)).status_code == 401
+    _sql("UPDATE data_app_job_runs SET status = 'succeeded' WHERE id = :id", id=run["id"])
+    assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 401
+
+    run, token = job_token(plain["id"])
+    assert client.get("/api/sync/groups", headers=token).status_code == 401
+    assert client.get("/api/data-apps/sync/tables", headers=token).status_code == 200
+    _sql("UPDATE data_app_job_runs SET status = 'succeeded' WHERE id = :id", id=run["id"])
+
+    run, token = job_token(None)
+    claims = pyjwt.decode(token["Authorization"].split()[1], options={"verify_signature": False})
+    assert claims["scopes"] == ["data-app:sync"]
+    assert client.get("/api/sync/groups", headers=token).status_code == 401
+    assert data_app_jobs_repo().running_runs()[0]["id"] == run["id"]
+
+    changed = client.patch(
+        f"/api/admin/service-accounts/{plain['id']}", json={"job_scopes": ["write:service-problems"]}, headers=admin
+    )
+    assert changed.json()["job_scopes"] == ["write:service-problems"]
+    env["flags"]["data_app_jobs"] = False
+    off = client.patch(f"/api/admin/service-accounts/{plain['id']}", json={"job_scopes": []}, headers=admin)
+    assert (off.status_code, off.json()["detail"]["error"]) == (409, "data_app_jobs_disabled")

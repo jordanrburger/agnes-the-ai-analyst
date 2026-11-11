@@ -52471,6 +52471,11 @@ export interface components {
         CreateServiceAccountRequest: {
             /** Create Group */
             create_group?: boolean | null;
+            /**
+             * Job Scopes
+             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
+             */
+            job_scopes?: string[] | null;
             /** Name */
             name: string;
             /** Owner Group Id */
@@ -77346,6 +77351,11 @@ export interface components {
             groups?: components["schemas"]["ServiceAccountGroup"][];
             /** Id */
             id: string;
+            /**
+             * Job Scopes
+             * @description What the jobs of the apps bound to this account may do beyond reading data.
+             */
+            job_scopes?: string[];
             /** Last Used At */
             last_used_at?: string | null;
             /** Name */
@@ -77398,6 +77408,11 @@ export interface components {
             group_id?: string | null;
             /** Id */
             id: string;
+            /**
+             * Job Scopes
+             * @description What the jobs of the apps bound to this account may do beyond reading data.
+             */
+            job_scopes?: string[];
             /** Last Used At */
             last_used_at?: string | null;
             /** Name */
@@ -84598,6 +84613,11 @@ export interface components {
         UpdateServiceAccountRequest: {
             /** Active */
             active?: boolean | null;
+            /**
+             * Job Scopes
+             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
+             */
+            job_scopes?: string[] | null;
             /** Owner Group Id */
             owner_group_id?: string | null;
             /** Purpose */

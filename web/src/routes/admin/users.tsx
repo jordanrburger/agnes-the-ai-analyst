@@ -72,6 +72,7 @@ function AdminUsersRoute() {
   const client = useMemo(() => adminUsersApi(api), [api])
   const accountsClient = useMemo(() => serviceAccountApi(api), [api])
   const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
   const [searchText, setSearchText] = useState('')
@@ -583,6 +584,7 @@ function AdminUsersRoute() {
         busy={createAccount.isPending}
         error={createError}
         accountsV2={accountsV2}
+        jobsEnabled={jobsEnabled}
         groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}

@@ -283,6 +283,18 @@ class DataAppJobsPgRepository:
             )
         return dict(row) if row else None
 
+    def get_run_by_id(self, run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT id, app_id, app_slug, job_name, status FROM data_app_job_runs WHERE id = :id"),
+                    {"id": run_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
     def delete_for_app(self, app_id: str) -> int:
         with self._engine.begin() as conn:
             runs = conn.execute(sa.text("DELETE FROM data_app_job_runs WHERE app_id = :app_id"), {"app_id": app_id})

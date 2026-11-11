@@ -192,6 +192,7 @@ function ServiceAccountRoute() {
         <EditDialog
           account={query.data}
           open={editing}
+          jobsEnabled={bootstrap.flags?.guards.data_app_jobs === true}
           groups={groups}
           busy={save.isPending}
           error={editError}

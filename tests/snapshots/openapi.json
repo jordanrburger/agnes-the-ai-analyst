@@ -40702,6 +40702,21 @@
             ],
             "title": "Create Group"
           },
+          "job_scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+            "title": "Job Scopes"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -111811,6 +111826,14 @@
             "title": "Id",
             "type": "string"
           },
+          "job_scopes": {
+            "description": "What the jobs of the apps bound to this account may do beyond reading data.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Job Scopes",
+            "type": "array"
+          },
           "last_used_at": {
             "anyOf": [
               {
@@ -111991,6 +112014,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "job_scopes": {
+            "description": "What the jobs of the apps bound to this account may do beyond reading data.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Job Scopes",
+            "type": "array"
           },
           "last_used_at": {
             "anyOf": [
@@ -134055,6 +134086,21 @@
               }
             ],
             "title": "Active"
+          },
+          "job_scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+            "title": "Job Scopes"
           },
           "owner_group_id": {
             "anyOf": [

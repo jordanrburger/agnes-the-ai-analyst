@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import uuid
@@ -177,13 +178,60 @@ def _require_same_identity(row: dict, identity: dict) -> None:
         raise JobIdentityChanged(row["slug"])
 
 
+def job_token_scopes(row: dict, identity: dict) -> list[str]:
+    from app.auth.token_scopes import SERVER_MINTED_SCOPES, data_app_scope
+
+    from src.service_accounts import is_service_account
+
+    bound = service_account_of(row) is not None and is_service_account(identity)
+    granted = identity.get("job_scopes") if bound else None
+    if isinstance(granted, str):
+        granted = json.loads(granted)
+    allowed = sorted(str(scope) for scope in granted or [] if scope in SERVER_MINTED_SCOPES)
+    return [data_app_scope(row["slug"]), *allowed]
+
+
+def _mint_job_token(row: dict, identity: dict, *, run_id: str, lifetime: timedelta) -> tuple[str, str]:
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX, JOB_RUN_CLAIM, TOKEN_SCOPES_CLAIM
+
+    slug = row["slug"]
+    scopes = job_token_scopes(row, identity)
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(
+        user_id=identity["id"],
+        email=identity["email"],
+        token_id=token_id,
+        typ="pat",
+        expires_delta=lifetime,
+        extra_claims={
+            "scope": f"{DATA_APP_SERVICE_SCOPE_PREFIX}{slug}",
+            TOKEN_SCOPES_CLAIM: scopes,
+            JOB_RUN_CLAIM: run_id,
+        },
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=identity["id"],
+        name=f"data-app-job:{slug}",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        expires_at=datetime.now(UTC) + lifetime,
+        surface="stack",
+        token_scopes=scopes,
+    )
+    return token_id, jwt_token
+
+
 def mint_job_credentials(row: dict, identity: dict, *, run_id: str, lifetime: timedelta) -> tuple[list[str], dict]:
     from app.api import data_apps as api
     from app.auth.data_app_viewer import derive_viewer_secret
     from src.data_apps.spec import AGNES_INTERNAL_URL, build_config_json
 
     slug = row["slug"]
-    token_id, jwt_token = api._mint_service_token(slug, identity, lifetime=lifetime, name=f"data-app-job:{slug}")
+    token_id, jwt_token = _mint_job_token(row, identity, run_id=run_id, lifetime=lifetime)
     credentials = [token_id]
     try:
         git_token_id, git_token = api._mint_container_git_token(
