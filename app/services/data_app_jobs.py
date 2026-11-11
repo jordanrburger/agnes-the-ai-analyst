@@ -155,7 +155,7 @@ def start_run(row: dict, job: dict, *, triggered_by: str, actor_id: str | None) 
         lifetime = timedelta(seconds=int(job["timeout_s"]) + CREDENTIAL_MARGIN_S)
         credentials, config_json = mint_job_credentials(row, identity, run_id=run_id, lifetime=lifetime)
         repo.set_credentials(run_id, credentials)
-        _require_same_identity(row, identity)
+        _require_same_identity(row, identity, job_token_scopes(row, identity))
         spec = build_job_spec(row, job, run_id=run_id, defaults=api._effective_config(), data_dir=_data_dir())
         api._runner().job_up(slug, run_id, spec, config_json)
     except Exception as exc:
@@ -167,14 +167,16 @@ def start_run(row: dict, job: dict, *, triggered_by: str, actor_id: str | None) 
     return {**run, "credential_ids": credentials}
 
 
-def _require_same_identity(row: dict, identity: dict) -> None:
+def _require_same_identity(row: dict, identity: dict, minted: list[str]) -> None:
     from app.api import data_apps as api
 
     fresh = data_apps_repo().get(row["id"])
-    if fresh is None:
+    if fresh is None or not schedulable(fresh):
         raise JobIdentityChanged(row["slug"])
     current = api._runtime_identity(fresh)
     if str(current["id"]) != str(identity["id"]) or not bool(current.get("active", True)):
+        raise JobIdentityChanged(row["slug"])
+    if job_token_scopes(fresh, current) != minted:
         raise JobIdentityChanged(row["slug"])
 
 
@@ -258,7 +260,9 @@ def start_failure(exc: Exception) -> str:
     if isinstance(exc, ServiceAccountUnavailableError):
         return "The service account this app runs as is deactivated or gone."
     if isinstance(exc, JobIdentityChanged):
-        return "The identity the app runs as changed while the job was starting; it did not start."
+        return (
+            "The app, the identity it runs as or its job rights changed while the job was starting; it did not start."
+        )
     if isinstance(exc, JobIdentityInactive):
         return "The app's owner is deactivated, so the job has no one to run as."
     if isinstance(exc, OwnerNotFoundError):
