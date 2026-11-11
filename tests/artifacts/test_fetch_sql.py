@@ -307,7 +307,7 @@ def test_child_env_carries_no_parent_secrets(monkeypatch, tmp_path):
     stdout, _ = proc.communicate(timeout=60)
     env = json.loads(stdout)
     assert "s3cr3t-value" not in stdout.decode()
-    assert set(env) <= {"PATH", "LANG", "TMPDIR", "HOME", "LC_CTYPE"}
+    assert set(env) <= {"PATH", "LANG", "TMPDIR", "HOME", "LC_CTYPE", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"}
     assert env["TMPDIR"] == str(tmp_path)
     out = _run([_one_col("t", "BIGINT", [1])], [{"name": "q", "sql": "SELECT getenv('AGNES_FAKE_SECRET') AS v"}])
     assert "s3cr3t-value" not in json.dumps(out)

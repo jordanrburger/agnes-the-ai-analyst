@@ -21,7 +21,7 @@ from src.artifacts.queries import HARD_MAX_ROWS, NAME_RE, _sql_error
 logger = logging.getLogger(__name__)
 
 SQL_TYPES = frozenset({"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "JSON"})
-CHILD_ADDRESS_SPACE_BYTES = 512 * 1024 * 1024
+CHILD_ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
 CHILD_OPEN_FILES = 32
 MAX_COLUMNS = 64
 _CHILD_SCRIPT = Path(__file__).with_name("fetch_sql_child.py")
@@ -180,7 +180,14 @@ def isolation_available() -> bool:
 
 
 def child_env(workdir: str) -> dict[str, str]:
-    return {"PATH": os.defpath, "LANG": "C.UTF-8", "TMPDIR": workdir, "HOME": workdir}
+    return {
+        "PATH": os.defpath,
+        "LANG": "C.UTF-8",
+        "TMPDIR": workdir,
+        "HOME": workdir,
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+    }
 
 
 def start_child(argv: list[str], workdir: str) -> subprocess.Popen:

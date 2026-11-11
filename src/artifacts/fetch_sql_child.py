@@ -4,6 +4,7 @@ import datetime
 import decimal
 import json
 import math
+import os
 import re
 import resource
 import sys
@@ -249,4 +250,6 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    exit_code = main(sys.argv)
+    sys.stdout.flush()
+    os._exit(exit_code)
