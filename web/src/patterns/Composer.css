@@ -27,7 +27,7 @@
 }
 
 .composer__box[data-dragging] {
-  border-color: var(--ds-primary);
+  border-color: var(--ds-accent);
 }
 
 .composer__box[data-disabled] {
@@ -49,7 +49,7 @@
 }
 
 .composer__lead {
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .composer__icon {
@@ -91,7 +91,7 @@
   height: 36px;
   margin: 2px;
   cursor: pointer;
-  background: var(--ds-primary);
+  background: var(--ds-action);
   color: var(--ds-primary-ink);
   transition:
     background 0.15s ease,

@@ -153,13 +153,13 @@
 }
 
 :root .artifact-cards.index-cards > .index-card--activatable:hover {
-  border-color: color-mix(in srgb, var(--ds-primary) 32%, var(--ds-border));
+  border-color: color-mix(in srgb, var(--ds-accent) 32%, var(--ds-border));
   box-shadow: none;
   transform: translateY(-1px);
 }
 
 :root .artifact-cards.index-cards > .index-card--activatable.is-selected {
-  border-color: var(--ds-primary);
+  border-color: var(--ds-accent);
 }
 
 .artifact-card {
