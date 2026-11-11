@@ -3051,11 +3051,11 @@ def alerts_log(
 
     Server-only: the log is kept on the server, so there is no --scope.
     """
-    resp = api_get(_alerts_path(slug, "/deliveries"))
+    resp = api_get(_alerts_path(slug, "/deliveries"), params={"limit": limit})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    rows = (body.get("data") or [])[:limit]
+    rows = body.get("data") or []
     if json:
         typer.echo(json_lib.dumps({**body, "data": rows}, indent=2, default=str))
         return
