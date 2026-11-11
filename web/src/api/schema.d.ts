@@ -2795,7 +2795,7 @@ export interface paths {
         };
         /**
          * List Directory Corrections
-         * @description The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first. Each shows what the directory has now (`current`) and which source it came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.
+         * @description The reports people made about a wrong manager, unit or title in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["list_directory_corrections_api_admin_directory_corrections_get"];
         put?: never;
@@ -2817,7 +2817,7 @@ export interface paths {
         put?: never;
         /**
          * Decide Directory Correction
-         * @description Apply or decline one correction report. `apply` writes the proposal as the person's directory row from source `admin`, keeping their other fields: a manager must be an email address, a unit may be a path with ` / ` between the levels. A later import of any source does not overwrite or delete an `admin` row. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`.
+         * @description Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): no later import or sync overwrites it, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`, which no import overwrites or deletes; a person an import supplied still leaves the directory when a later import of that source no longer lists them. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`.
          */
         post: operations["decide_directory_correction_api_admin_directory_corrections__correction_id__decide_post"];
         delete?: never;
@@ -21250,7 +21250,7 @@ export interface paths {
         };
         /**
          * Find Capabilities
-         * @description Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         * @description Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`.
          */
         get: operations["find_capabilities_api_directory_capabilities_get"];
         put?: never;
@@ -21290,7 +21290,7 @@ export interface paths {
         };
         /**
          * List My Capabilities
-         * @description Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         * @description Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off it answers `409 capabilities_disabled`.
          */
         get: operations["list_my_capabilities_api_directory_me_capabilities_get"];
         put?: never;
@@ -21422,7 +21422,7 @@ export interface paths {
         };
         /**
          * Get Units
-         * @description The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers every agent and names none. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         * @description The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers every agent and names none. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; `lead` is null when the lead is an agent you may not see (another person's draft or an agent not shared with you), so only its owner, the people it is shared with and admins learn its name; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["get_units_api_directory_units_get"];
         put?: never;
@@ -33228,7 +33228,7 @@ export interface paths {
         };
         /**
          * Get Capability Evidence
-         * @description Read one piece of work someone did for you that Agnes asks you about: its kind, who did it, when, a summary built from the kind and the holder (never from the conversation), whether you answered (`open`, `confirmed`, `declined`), and the holder's declared, confirmed and stale Capabilities you may pick from (`choices`, with `suggested_capability_id`). Only the person the work was done for can read it; anyone else gets `404 capability_evidence_not_found`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Read one piece of work someone did for you that Agnes asks you about: its kind, who did it, when, a summary built from the kind and the holder (never from the conversation), whether you answered (`open`, `confirmed`, `declined`), and the holder's declared, confirmed and stale Capabilities you may pick from (`choices`, with `suggested_capability_id`). Only the person the work was done for can read it; anyone else gets `404 capability_evidence_not_found`, and an agent shared with them `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
          */
         get: operations["get_capability_evidence_api_v1_capability_evidence__evidence_key__get"];
         put?: never;
@@ -34469,7 +34469,7 @@ export interface paths {
         };
         /**
          * List Help Records
-         * @description Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`). Nobody else's records are listed; an admin sees only the counts on a person's card. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
          */
         get: operations["list_help_records_api_v1_help_records_get"];
         put?: never;
@@ -52439,11 +52439,20 @@ export interface components {
         CorrectionList: {
             /** Items */
             items: components["schemas"]["CorrectionOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
             /**
              * Open Count
              * @description How many reports wait for a decision.
              */
             open_count: number;
+            /**
+             * Total
+             * @description How many reports match `state`, across every page.
+             */
+            total: number;
         };
         /** CorrectionOut */
         CorrectionOut: {
@@ -55972,7 +55981,7 @@ export interface components {
             escalation?: components["schemas"]["EscalationStepOut"][];
             /**
              * Field Sources
-             * @description Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider.
+             * @description Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider. Null while the People section is off.
              */
             field_sources?: {
                 [key: string]: string;
@@ -56045,7 +56054,7 @@ export interface components {
             email: string;
             /**
              * Field Sources
-             * @description Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider.
+             * @description Which source each known field came from (`unit`, `manager_email`, `title`): an import's name, `admin` or a `sync:` provider. Null while the People section is off.
              */
             field_sources?: {
                 [key: string]: string;
@@ -85087,7 +85096,7 @@ export interface components {
              * @enum {string}
              */
             kind: "people" | "agent_led";
-            /** @description An Agent-led Unit's lead agent. */
+            /** @description An Agent-led Unit's lead agent; null on an Agent-led Unit whose lead is an agent you may not see. */
             lead?: components["schemas"]["AgentRefOut"] | null;
             /**
              * Member Count
@@ -94639,6 +94648,8 @@ export interface operations {
             query?: {
                 /** @description `open` for the reports that wait, `all` for every report. */
                 state?: "open" | "all";
+                limit?: number;
+                offset?: number;
             };
             header?: {
                 authorization?: string | null;
