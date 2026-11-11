@@ -217,7 +217,11 @@ function AgentLedDetail({
         facts: [
           {
             label: 'Led by',
-            value: lead ? <AppLink href={agentHref(lead.id)}>{lead.name}</AppLink> : 'No lead',
+            value: lead ? (
+              <AppLink href={agentHref(lead.id)}>{lead.name}</AppLink>
+            ) : (
+              'An agent you cannot see'
+            ),
           },
           {
             label: 'Accountable person',

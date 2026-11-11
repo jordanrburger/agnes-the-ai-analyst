@@ -133,7 +133,9 @@ owner's manager from the directory.
 An agent can lead a unit of agents: a Refunds desk, say, with the agents that
 do refunds under it. The unit sits under the lead agent's own unit in Units and
 in the tree, marked **Agent-led**, and shows the lead agent and the person who
-answers for it. Its members are the agents under its lead, and only agents: a
+answers for it. When the lead is an agent you cannot see (not shared with you,
+or still a draft), the unit says so instead of naming it; its owner, the people
+it is shared with and admins see the name. Its members are the agents under its lead, and only agents: a
 person is never a member, so nobody reports to an agent. It counts toward its
 parent unit's agents, not its people.
 

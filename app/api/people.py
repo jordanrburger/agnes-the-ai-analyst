@@ -70,8 +70,11 @@ def get_units(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers every agent and names none. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`."""
-    return people_search.unit_tree()
+    """The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers every agent and names none. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; `lead` is null when the lead is an agent you may not see (another person's draft or an agent not shared with you), so only its owner, the people it is shared with and admins learn its name; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    from app.auth.access import is_admin_session
+
+    caller = _caller(user)
+    return people_search.unit_tree(str(caller.get("id") or ""), admin=is_admin_session(user))
 
 
 @router.get("/me/job-description", response_model=JobDescriptionOut)

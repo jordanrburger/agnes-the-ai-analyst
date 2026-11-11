@@ -118,7 +118,10 @@ class UnitNode(BaseModel):
         default="people", description="An Agent-led Unit's members are the agents under its lead agent."
     )
     unit_id: str | None = Field(default=None, description="The Agent-led Unit's id; null for a people unit.")
-    lead: AgentRefOut | None = Field(default=None, description="An Agent-led Unit's lead agent.")
+    lead: AgentRefOut | None = Field(
+        default=None,
+        description="An Agent-led Unit's lead agent; null on an Agent-led Unit whose lead is an agent you may not see.",
+    )
     accountable: PersonRefOut | None = Field(
         default=None, description="The person who answers for an Agent-led Unit: its lead agent's owner."
     )

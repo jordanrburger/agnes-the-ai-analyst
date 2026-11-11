@@ -4,7 +4,7 @@ from typing import Any
 
 from src.directory.units import attributes_unit_path
 from src.people.hidden import hidden_people
-from src.people.place import accountability_for, effective_unit, person_ref, visible_agent_ids
+from src.people.place import accountability_for, effective_unit, nameable_agent_ids, person_ref, visible_agent_ids
 from src.people.switch import capabilities_enabled
 from src.people.text import fold, terms
 from src.repositories import agent_place_repo, agents_repo, directory_repo, job_descriptions_repo, users_repo
@@ -347,7 +347,7 @@ def _sorted(nodes: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def unit_tree() -> dict[str, Any]:
+def unit_tree(caller_id: str, *, admin: bool) -> dict[str, Any]:
     hidden = hidden_people()
     attributes = {e: a for e, a in directory_repo().attributes_by_email().items() if e not in hidden}
     roots: dict[str, dict[str, Any]] = {}
@@ -381,7 +381,7 @@ def unit_tree() -> dict[str, Any]:
         target = list(branches[0]) if branches else [leaf]
         for node in ensure(target):
             node["member_count"] += 1
-    _add_agent_led(roots, by_path, set(hidden.values()))
+    _add_agent_led(roots, by_path, set(hidden.values()), caller_id, admin)
     for path in _all_effective_units(set(hidden.values())):
         for depth in range(1, len(path) + 1):
             found = by_path.get(tuple(path[:depth]))
@@ -391,11 +391,16 @@ def unit_tree() -> dict[str, Any]:
 
 
 def _add_agent_led(
-    roots: dict[str, dict[str, Any]], by_path: dict[tuple[str, ...], dict[str, Any]], hidden_ids: set[str]
+    roots: dict[str, dict[str, Any]],
+    by_path: dict[tuple[str, ...], dict[str, Any]],
+    hidden_ids: set[str],
+    caller_id: str,
+    admin: bool,
 ) -> None:
     from src.people.agent_units import unit_records
 
     records = [r for r in unit_records() if r["accountable"].get("user_id") not in hidden_ids]
+    named = nameable_agent_ids(caller_id, [r["lead"]["id"] for r in records], admin=admin)
     for record in sorted(records, key=lambda r: len(r["parent_path"])):
         parent = by_path.get(tuple(record["parent_path"]))
         level = parent["_children"] if parent is not None else roots
@@ -403,7 +408,7 @@ def _add_agent_led(
             **_node(record["name"], list(record["unit_path"])),
             "kind": "agent_led",
             "unit_id": record["id"],
-            "lead": record["lead"],
+            "lead": record["lead"] if record["lead"]["id"] in named else None,
             "accountable": record["accountable"],
             "_children": {},
         }

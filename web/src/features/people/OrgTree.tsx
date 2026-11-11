@@ -20,9 +20,15 @@ import {
 import { AgentBadge, PersonFace, rowHref } from './PeopleTable'
 import { AgentLedBadge } from './UnitTreePane'
 
-export function ledByLine(unit: Pick<UnitNode, 'lead' | 'accountable'>): string | undefined {
+export function ledByLine(
+  unit: Pick<UnitNode, 'kind' | 'lead' | 'accountable'>,
+): string | undefined {
   const parts = [
-    unit.lead ? `Led by ${unit.lead.name}` : null,
+    unit.lead
+      ? `Led by ${unit.lead.name}`
+      : unit.kind === 'agent_led'
+        ? 'Led by an agent you cannot see'
+        : null,
     unit.accountable ? `answers for it: ${personName(unit.accountable)}` : null,
   ].filter((part): part is string => part !== null)
   return parts.length > 0 ? parts.join(' · ') : undefined

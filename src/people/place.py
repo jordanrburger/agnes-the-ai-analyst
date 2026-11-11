@@ -96,6 +96,36 @@ def visible_agent_ids(user_id: str) -> set[str]:
     return visible
 
 
+def _is_admin(user_id: str) -> bool:
+    from app.auth.access import is_user_admin
+
+    return bool(user_id) and is_user_admin(user_id)
+
+
+def nameable_agent_ids(caller_id: str, agent_ids: list[str], *, admin: bool | None = None) -> set[str]:
+    wanted = sorted({a for a in agent_ids if a})
+    if not wanted:
+        return set()
+    live = {aid: r for aid, r in agents_repo().get_by_ids(wanted).items() if r.get("deleted_at") is None}
+    if admin is None:
+        admin = _is_admin(caller_id)
+    if admin:
+        return set(live)
+    shared: set[str] | None = None
+    named: set[str] = set()
+    for aid, r in live.items():
+        if caller_id and r.get("owner_user_id") == caller_id:
+            named.add(aid)
+            continue
+        if r.get("is_default") or r.get("status") != "ready":
+            continue
+        if shared is None:
+            shared = visible_agent_ids(caller_id) if caller_id else set()
+        if aid in shared:
+            named.add(aid)
+    return named
+
+
 def _places_with_ancestors(agent_ids: list[str]) -> dict[str, dict[str, Any]]:
     repo = agent_place_repo()
     places: dict[str, dict[str, Any]] = dict(repo.places(agent_ids))
@@ -157,6 +187,8 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
         **{aid: a.get("name") for aid, a in known.items()},
         **{k: v.get("name") for k, v in parent_rows.items()},
     }
+    child_ids = [c["id"] for i in ids for c in children.get(i, [])]
+    named = nameable_agent_ids(caller_id, [*parent_ids, *child_ids])
     managers: dict[str, dict[str, Any]] = {}
     for attrs in owner_attrs.values():
         email = normalize_email(attrs.get("manager_email"))
@@ -166,7 +198,6 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
                 email, account.get("id") if account else None, account.get("name") if account else None
             )
     hidden = hidden_people()
-    visible = visible_agent_ids(caller_id) if any(children.get(i) for i in ids) else set()
     owner_units: dict[str, list[str] | None] = {}
     for a in rows:
         attrs = owner_attrs.get(a.get("owner_user_id") or "") or {}
@@ -200,11 +231,13 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
         out[aid] = {
             "owner": owner,
             "backup": backup,
-            "parent": {"id": parent_id, "name": parent_names.get(parent_id) or ""} if parent_id else None,
+            "parent": {"id": parent_id, "name": parent_names.get(parent_id) or ""}
+            if parent_id and parent_id in named
+            else None,
             "unit_path": unit_path,
             "unit_source": unit_source,
             "escalation": escalation(owner, backup, manager),
-            "children": [{"id": c["id"], "name": c["name"]} for c in children.get(aid, []) if c["id"] in visible],
+            "children": [{"id": c["id"], "name": c["name"]} for c in children.get(aid, []) if c["id"] in named],
             "trust": trust_words(check_before_of(a.get("system_prompt") or ""), a.get("run_review")),
             "leads_unit": {
                 "id": lead_of["id"],

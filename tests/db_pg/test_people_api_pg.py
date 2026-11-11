@@ -352,6 +352,22 @@ class TestAgentPlace:
             "owner",
         )
 
+        led = world.client.put(f"/api/v1/agents/{ids['A']}", json={"leads_unit": "Bots"}, headers=_auth(world.owner))
+        assert led.status_code == 200, led.text
+
+        def lead_seen_by(token):
+            pending = list(world.client.get("/api/directory/units", headers=_auth(token)).json()["units"])
+            while pending:
+                node = pending.pop()
+                if node.get("kind") == "agent_led" and node["name"] == "Bots":
+                    return node["lead"]
+                pending.extend(node["children"])
+            raise AssertionError("the agent-led unit is missing")
+
+        assert lead_seen_by(world.owner) == {"id": ids["A"], "name": "Agent A"}
+        assert lead_seen_by(world.admin) == {"id": ids["A"], "name": "Agent A"}
+        assert lead_seen_by(create_access_token("petra1", "petra@test.com")) is None
+
     def test_place_keys_are_refused_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
         world = self._world(tmp_path, monkeypatch, pg_engine)
         _set_people_switch(tmp_path, False)
