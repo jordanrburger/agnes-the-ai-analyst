@@ -8,7 +8,7 @@ scripts add `@$DOMAIN` to a user.
 | Key | What it holds | Applied by | Checked by `verify.py` |
 |---|---|---|---|
 | `licences` | SKU, trial or paid, quantity, end date, recurring billing, whether the one trial extension is used | the user (pro-trial.md) | quantity, trial flag and end date through Graph `directory/subscriptions`; recurring billing only in the admin center |
-| `personas` | user names; each gets a Pro licence | `create-personas.sh` | through the rows they see |
+| `personas` | user names; each gets a Pro licence unless `licences[].except` lists it (a role member who never signs in) | `create-personas.sh` | through the rows they see, and each licence through Graph `licenseDetails` |
 | `apps` | app registrations: `credential` (`secret` or `certificate`), `reads` (`scanner`: the app `verify.py` uses for admin APIs; `definitions`: the app it uses for `getDefinition`), and for a sign-in app `redirect_uris`, `delegated` Graph permissions, `admin_consent`, `assignment_required`, `assigned_to: personas` | `setup_apps.py` | credential type, redirect URIs, assignment required, admin consent scopes and assigned users through Graph; the scanner and getDefinition calls they make |
 | `groups` | security groups and their members (`users`, `apps`) | `setup-groups.sh` | membership of every listed member |
 | `tenant_settings` | Power BI tenant settings, the groups they are enabled for, the value before the change (the undo) | browser (tenant-settings.md) | enabled and group list through the Fabric admin API |

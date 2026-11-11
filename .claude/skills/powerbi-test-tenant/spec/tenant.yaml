@@ -6,6 +6,7 @@ licences:
     recurring_billing: cancel_on_expiration
     extension_used: true
     assigned_to: [personas, global_admin]
+    except: [rehearsal-nolink]
 
 personas:
   - pbi-owner
@@ -17,6 +18,7 @@ personas:
   - pbi-member
   - pbi-partner
   - pbi-ws-group-user
+  - rehearsal-nolink
 
 apps:
   - name: pbi-admin-reader
@@ -222,7 +224,7 @@ workspaces:
         relationships:
           - {from: Engagements.order_id, to: Accruals.order_id}
         roles:
-          - {name: Accruals Acme, table: Accruals, filter: '[customer_name] = "Acme Corp"', members: {users: [pbi-viewer-acme]}}
+          - {name: Accruals Acme, table: Accruals, filter: '[customer_name] = "Acme Corp"', members: {users: [pbi-viewer-acme, rehearsal-nolink]}}
           - {name: Accruals Globex, table: Accruals, filter: '[customer_name] = "Globex"', members: {users: [pbi-viewer-globex]}}
           - {name: Accruals Key Umbrella, table: Accruals, filter: '[Customer Key] = "UMBRELLA"', members: {users: [pbi-viewer-globex]}, sync: skip and alert (calculated column)}
           - {name: Accruals Initech, table: Accruals, filter: '[customer_name] = "Initech"', members: {users: [pbi-viewer-initech]}}
@@ -280,6 +282,11 @@ expected:
     pbi-sales: RLSNotAuthorizedForModel
     pbi-finance: RLSNotAuthorizedForModel
     pbi-accruals: RLSNotAuthorizedForModel
+  - persona: rehearsal-nolink
+    via: impersonate
+    pbi-sales: RLSNotAuthorizedForModel
+    pbi-finance: RLSNotAuthorizedForModel
+    pbi-accruals: {Accruals: [1001, 1002, 1003], Engagements: [E1, E2]}
   - {persona: pbi-ws-group-user, via: own, pbi-sales: all, pbi-finance: all, pbi-accruals: all}
   - {persona: pbi-contributor, via: own, pbi-sales: all, pbi-finance: all, pbi-accruals: all}
   - {persona: pbi-member, via: own, pbi-sales: all, pbi-finance: all, pbi-accruals: all}

@@ -55,6 +55,12 @@ def licences(s: dict) -> None:
         active = [x for x in subs if x["skuPartNumber"] == lic["sku"] and x["status"] == "Enabled"]
         got = [(x["isTrial"], x["totalLicenses"], x["nextLifecycleDateTime"][:10]) for x in active]
         check(f"licence {lic['sku']}", got, [(lic["kind"] == "trial", lic["quantity"], str(lic["ends"]))])
+    users = directory()["users"]
+    for persona in s["personas"]:
+        held = graph(f"https://graph.microsoft.com/v1.0/users/{users[persona]}/licenseDetails")["value"]
+        got_skus = sorted(x["skuPartNumber"] for x in held)
+        want_skus = [] if persona in spec.unlicensed(s) else [lic["sku"] for lic in s["licences"]]
+        check(f"licence of {persona}", got_skus, sorted(want_skus))
 
 
 def groups(s: dict) -> None:
@@ -195,7 +201,7 @@ def personas(s: dict, ws: dict, ws_id: str, ids: dict) -> None:
     owner = pbi.client(pbi.user_token(ws["created_by"]))
     for exp in s["expected"]:
         persona = exp["persona"]
-        own = pbi.client(pbi.user_token(persona))
+        own = pbi.client(pbi.user_token(persona)) if exp["via"] == "own" or roles.get(persona) == "Viewer" else None
         c, impersonate = (owner, persona) if exp["via"] == "impersonate" else (own, None)
         for model_name, by_table in tables.items():
             want_model = exp.get(model_name)
