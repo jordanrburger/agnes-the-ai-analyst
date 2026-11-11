@@ -13,7 +13,8 @@
     "0522_data_app_owner_alerts",
     "0523_data_app_jobs",
     "0524_sync_state_disk_wait",
-    "0525_artifact_owner_transfers"
+    "0525_artifact_owner_transfers",
+    "0526_artifact_access_ends"
   ],
-  "stamp": "0526_data_app_trash"
+  "stamp": "0527_data_app_trash"
 }

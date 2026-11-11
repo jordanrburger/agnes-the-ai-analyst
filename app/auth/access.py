@@ -457,6 +457,10 @@ def _allowed_ids_for_user(
     from src.repositories import use_pg, resource_grants_repo
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
+    if resource_type == ResourceType.ARTIFACT.value and use_pg():
+        from src.repositories import artifacts_repo
+
+        return frozenset(artifacts_repo().granted_ids_for_groups(list(group_ids), include_everyone))
     if conn is not None and not use_pg():
         from src.repositories.resource_grants import ResourceGrantsRepository
 

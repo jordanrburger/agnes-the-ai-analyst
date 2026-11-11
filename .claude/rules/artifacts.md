@@ -9,7 +9,8 @@ the instance, so these rules hold the boundary between author code, readers'
 data and the main origin. ART numbers match `docs/artifacts.md` → *Invariants*.
 
 1. Change data mode, data identity or any other live-data setting only through
-   `ArtifactsService.set_data_settings`, because that is where `viewer` mode
+   `ArtifactsService.set_data_settings` (or `ArtifactsService.create` with
+   `data_settings`, which runs the same gate), because that is where `viewer` mode
    requires an approved author and `shared` an audience-covering account. A new
    MCP tool, CLI command, clone or bulk endpoint calls the service, never the
    repository (ART-1). Check: `tests/test_artifacts_invariants.py`.
