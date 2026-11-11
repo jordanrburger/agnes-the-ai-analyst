@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
 from src.accounts.catalog import fk_user_id_columns
+from src.corporate_memory.scope import KIND_AGENT_USER, KIND_USER, Scope
 from src.user_identity import normalize_email
 
 AUDIT_TRAIL = "audit trail"
@@ -18,6 +19,7 @@ IDENTITY_SWAP = "identity swap"
 IDENTITY_CACHE = "identity cache"
 IMPORT_OWNED = "import-owned"
 MERGE_RECORD = "merge record"
+WORKFLOW_BINDINGS = "workflow_versions.definition"
 
 
 @dataclass(frozen=True)
@@ -267,6 +269,7 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("improvement_proposal_evidence", "user_id"),
     *_not_refs("improvement_proposal_evidence", "confirmed_by_user"),
     *_moves("improvement_proposals", "created_by", "decided_by"),
+    _handler("improvement_proposals", "payload", "improvement_proposal_scope"),
     *_not_refs("improvement_proposals", "subject"),
     *_moves("knowledge_digests", "created_by"),
     *_moves("knowledge_repositories", "user_id"),
@@ -282,6 +285,7 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("memory_domains", "created_by"),
     *_moves("memory_item_dismissals", "user_id"),
     *_moves("memory_item_revisions", "created_by"),
+    _handler("memory_item_revisions", "scope", "memory_revision_scope"),
     *_moves("memory_item_usage", "user_id"),
     *_moves("memory_items", "retired_by", "scope_user_id"),
     *_moves("memory_open_question_groups", "updated_by"),
@@ -409,7 +413,7 @@ def _agent_exchange_allowed_emails(conn: Connection, old: str, new: str) -> int:
     rows = conn.execute(
         sa.text(
             "SELECT owner_user_id, allowed_emails FROM agent_exchange_policies "
-            "WHERE allowed_emails @> CAST(:needle AS jsonb)"
+            "WHERE allowed_emails @> CAST(:needle AS jsonb) FOR UPDATE"
         ),
         {"needle": json.dumps([old_key])},
     ).all()
@@ -427,7 +431,7 @@ def _workflow_person_bindings(conn: Connection, old: str, new: str) -> int:
     rows = conn.execute(
         sa.text(
             "SELECT artifact_id, version_number, definition FROM workflow_versions "
-            "WHERE strpos(lower(CAST(definition AS text)), :needle) > 0"
+            "WHERE strpos(lower(CAST(definition AS text)), :needle) > 0 FOR UPDATE"
         ),
         {"needle": old_key},
     ).all()
@@ -587,6 +591,68 @@ def _chat_shared_reads_owners(conn: Connection, old: str, new: str) -> int:
     return len(rows)
 
 
+def _scope_for(value: Any, old: str, new: str) -> Any:
+    if not isinstance(value, str):
+        return value
+    try:
+        scope = Scope.parse(value)
+    except ValueError:
+        return value
+    if scope.kind not in (KIND_USER, KIND_AGENT_USER) or scope.user_id != old:
+        return value
+    return str(replace(scope, user_id=new))
+
+
+def _scope_needles(old: str) -> dict[str, Any]:
+    suffix = f"/user:{old}"
+    return {"plain": f"user:{old}", "suffix": suffix, "n": len(suffix)}
+
+
+def _memory_revision_scope(conn: Connection, old: str, new: str) -> int:
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, scope FROM memory_item_revisions WHERE scope = :plain "
+            "OR (scope LIKE 'agent:%' AND right(scope, :n) = :suffix) FOR UPDATE"
+        ),
+        _scope_needles(old),
+    ).all()
+    changed = 0
+    for row in rows:
+        scope = _scope_for(row.scope, old, new)
+        if scope == row.scope:
+            continue
+        conn.execute(
+            sa.text("UPDATE memory_item_revisions SET scope = :scope WHERE id = :id"), {"scope": scope, "id": row.id}
+        )
+        changed += 1
+    return changed
+
+
+def _improvement_proposal_scope(conn: Connection, old: str, new: str) -> int:
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, payload->>'scope' AS scope FROM improvement_proposals "
+            "WHERE jsonb_typeof(payload) = 'object' AND (payload->>'scope' = :plain "
+            "OR (payload->>'scope' LIKE 'agent:%' AND right(payload->>'scope', :n) = :suffix)) FOR UPDATE"
+        ),
+        _scope_needles(old),
+    ).all()
+    changed = 0
+    for row in rows:
+        scope = _scope_for(row.scope, old, new)
+        if scope == row.scope:
+            continue
+        conn.execute(
+            sa.text(
+                "UPDATE improvement_proposals SET payload = jsonb_set(payload, '{scope}', to_jsonb(CAST(:scope AS text))) "
+                "WHERE id = :id"
+            ),
+            {"scope": scope, "id": row.id},
+        )
+        changed += 1
+    return changed
+
+
 def _artifact_authorship(conn: Connection, old: str, new: str) -> int:
     from src.artifacts.service import ArtifactsService
 
@@ -602,6 +668,8 @@ HANDLERS: dict[str, Callable[[Connection, str, str], int]] = {
     "wallet_notice_recipients": _wallet_notice_recipients,
     "chat_shared_reads_owners": _chat_shared_reads_owners,
     "artifact_authorship": _artifact_authorship,
+    "memory_revision_scope": _memory_revision_scope,
+    "improvement_proposal_scope": _improvement_proposal_scope,
 }
 
 

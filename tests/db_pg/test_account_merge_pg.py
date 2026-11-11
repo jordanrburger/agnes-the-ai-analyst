@@ -90,6 +90,28 @@ def _seed_artifact(env, owner: str) -> None:
         )
 
 
+def _seed_scoped_memory(env) -> None:
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals (id, action, status, subject, payload) VALUES "
+                "('p1', 'create', 'unverified', 's', CAST('{\"scope\": \"agent:a1/user:dup1\"}' AS jsonb))"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_items (id, current_revision, provenance, scope_kind, scope_user_id) "
+                "VALUES ('m1', 1, 'session', 'user', 'dup1')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_item_revisions (id, item_id, revision, title, statement, scope) VALUES "
+                "('r1', 'm1', 1, 't', 's', 'user:dup1'), ('r2', 'm1', 2, 't', 's', 'user:dup10')"
+            )
+        )
+
+
 def test_merge_moves_everything_and_deactivates_duplicate(env):
     from app.chat.types import Surface
     from src.repositories import (
@@ -111,6 +133,7 @@ def test_merge_moves_everything_and_deactivates_duplicate(env):
     members.add_member("dup1", own, source="admin")
     access_token_repo().create(id="pat1", user_id="dup1", name="laptop", token_hash="h", prefix="p")
     _seed_artifact(env, "dup1")
+    _seed_scoped_memory(env)
     (env.data_dir / "users" / ORIGINAL).mkdir(parents=True)
     (env.data_dir / "users" / ORIGINAL / "notes.txt").write_text("survivor")
     (env.data_dir / "users" / DUPLICATE / "workspace").mkdir(parents=True)
@@ -131,6 +154,12 @@ def test_merge_moves_everything_and_deactivates_duplicate(env):
     assert _scalar(env, "SELECT user_id FROM personal_access_tokens WHERE id = 'pat1'") == "analyst1"
     assert _scalar(env, "SELECT owner_user_id FROM artifacts WHERE id = 'a1'") == "analyst1"
     assert _scalar(env, "SELECT author_user_id FROM artifact_versions WHERE artifact_id = 'a1'") == "analyst1"
+    assert _scalar(env, "SELECT string_agg(scope, ',' ORDER BY id) FROM memory_item_revisions") == (
+        "user:analyst1,user:dup10"
+    )
+    assert (
+        _scalar(env, "SELECT payload->>'scope' FROM improvement_proposals WHERE id = 'p1'") == "agent:a1/user:analyst1"
+    )
     record = account_merges_repo().get("dup1")
     assert (record["survivor_user_id"], record["files_status"]) == ("analyst1", "done")
     assert record["report"]["moved"]["personal_access_tokens.user_id"]["moved"] == 1

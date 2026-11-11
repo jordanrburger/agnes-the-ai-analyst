@@ -15,7 +15,15 @@ from src.accounts.errors import AccountChangeRefused
 from src.accounts.files import merge_user_paths
 from src.accounts.guards import privileged_addresses, require_person
 from src.accounts.moves import ColumnResult, move_all, remaining, scan_unhandled_json
-from src.accounts.references import IDENTITY_TABLES, NOT_A_USER_REFERENCE, REFS, Ref, email_live_refs, id_refs
+from src.accounts.references import (
+    IDENTITY_TABLES,
+    NOT_A_USER_REFERENCE,
+    REFS,
+    WORKFLOW_BINDINGS,
+    Ref,
+    email_live_refs,
+    id_refs,
+)
 from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -47,6 +55,15 @@ class MergeReport:
 
 def tombstone_email(merged_id: str) -> str:
     return normalize_email(f"{merged_id}@{TOMBSTONE_DOMAIN}")
+
+
+def workflow_versions_rebound(report: MergeReport) -> int:
+    renamed = report.moved.get(f"email:renamed:{WORKFLOW_BINDINGS}")
+    joined = report.moved.get(WORKFLOW_BINDINGS)
+    count = renamed.moved if renamed else 0
+    if joined and normalize_email(report.final_email) != normalize_email(report.merged_email):
+        count += joined.moved
+    return count
 
 
 def _quote(conn: Connection, name: str) -> str:
@@ -215,10 +232,11 @@ def _kept_by_policy() -> dict[str, str]:
     }
 
 
-def _unhandled_json(merged: dict, final_email: str) -> dict[str, int]:
+def _unhandled_json(survivor: dict, merged: dict, final_email: str) -> dict[str, int]:
     needles = [merged["id"]]
-    if normalize_email(merged["email"]) != normalize_email(final_email):
-        needles.append(merged["email"])
+    for account in (merged, survivor):
+        if normalize_email(account["email"]) != normalize_email(final_email):
+            needles.append(account["email"])
     exclude = {f"{ref.table}.{ref.column}" for ref in REFS if ref.kind == "handler"} | {"account_merges"}
     with _engine().connect() as conn:
         return scan_unhandled_json(conn, needles, json_columns(conn), exclude)
@@ -376,7 +394,7 @@ def merge_accounts(
     with engine.connect() as conn:
         survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=False)
     final = survivor["email"] if keep_email == "survivor" else merged["email"]
-    unhandled = _unhandled_json(merged, final)
+    unhandled = _unhandled_json(survivor, merged, final)
     with engine.connect() as conn, conn.begin() as transaction:
         for user_id in sorted((survivor_id, merged_id)):
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:id))"), {"id": user_id})

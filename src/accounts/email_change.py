@@ -11,7 +11,7 @@ from src.accounts.errors import AccountChangeRefused
 from src.accounts.files import move_email_paths
 from src.accounts.guards import privileged_addresses, require_person
 from src.accounts.moves import ColumnResult, move_all
-from src.accounts.references import email_live_refs
+from src.accounts.references import WORKFLOW_BINDINGS, email_live_refs
 from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -142,6 +142,9 @@ def _audit(report: EmailChangeReport, *, actor_id: str, source: str) -> None:
             "rows_moved": sum(result.moved for result in report.rewritten.values()),
             "rows_kept": sum(result.kept_conflict for result in report.rewritten.values()),
             "orphans_replaced": report.orphans_replaced,
+            "workflow_versions_rebound": report.rewritten[WORKFLOW_BINDINGS].moved
+            if WORKFLOW_BINDINGS in report.rewritten
+            else 0,
             "files_failed": sum(1 for outcome in report.files.values() if outcome.startswith("error:")),
         },
     )

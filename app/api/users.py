@@ -1146,7 +1146,7 @@ async def merge_user_accounts(
 
     from src.accounts.email_change import EMAIL_CHANGE_KILL_REASON
     from src.accounts.errors import AccountChangeRefused
-    from src.accounts.merge import MERGE_KILL_REASON, check_merge, merge_accounts
+    from src.accounts.merge import MERGE_KILL_REASON, check_merge, merge_accounts, workflow_versions_rebound
     from src.audit_helpers import log_safe
     from src.repositories.agent_runs_pg import ACCOUNT_EMAIL_CHANGE_CANCELLER, MERGE_CANCELLER
 
@@ -1202,6 +1202,7 @@ async def merge_user_accounts(
             "dry_run": report.dry_run,
             "rows_moved": sum(result.moved for result in report.moved.values()),
             "rows_kept": sum(result.kept_conflict for result in report.moved.values()),
+            "workflow_versions_rebound": workflow_versions_rebound(report),
             "files_status": report.files_status,
         },
     )
