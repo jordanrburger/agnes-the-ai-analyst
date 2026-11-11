@@ -3998,7 +3998,8 @@ async def trash_data_app(
             drafts = await run_in_threadpool(repo.list_drafts, current["id"])
             for draft in drafts:
                 draft_holders[draft["slug"]] = await run_in_threadpool(require_op_lease, draft["slug"])
-            if not (current.get("state") == "created" and not current.get("deployed_sha")):
+            never_ran = current.get("state") == "created" and not current.get("deployed_sha")
+            if not never_ran and current.get("state") != "stopped":
                 try:
                     await run_in_threadpool(_runner().stop, slug, "recreate")
                 except (RunnerUnavailable, RunnerError) as exc:
