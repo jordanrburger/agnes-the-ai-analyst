@@ -40,9 +40,9 @@ def _now() -> datetime:
 
 
 def _switch_on() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
-    return get_agent_workflows_enabled()
+    return get_agent_workflows_works()
 
 
 def task_text(ctx: StepContext) -> str | None:

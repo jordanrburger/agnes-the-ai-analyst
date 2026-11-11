@@ -228,9 +228,9 @@ def note_step_refusal(session_id: str | None, code: str, tool: str | None = None
 
 
 def _switch_on() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
-    return get_agent_workflows_enabled()
+    return get_agent_workflows_works()
 
 
 def live_refusal(

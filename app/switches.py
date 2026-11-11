@@ -3806,8 +3806,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Agentic workflows: processes written in a declarative language, stored as a workflow "
             "Artifact, validated before they can run, with their API (/api/workflows*), `agnes workflow` "
             "and the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. Off by "
-            "default. Off: every workflow surface answers 404 and the MCP tools are hidden. "
-            "Read on every request."
+            "default. Off: every workflow surface answers 404 and the MCP tools are hidden, unless "
+            "agent_workflows_engine is on. Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_workflows_engine",
+        purpose="rollout",
+        issue=7081,
+        introduced="2026-11-10",
+        config_keys=("features", "agent_workflows_engine"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflows work without being visible: the engine, schedules, actions and signed triggers "
+            "run as with agent_workflows on, while agent_workflows stays off. Non-admins get 404 on "
+            "every workflow surface; admins see only instance workflows (owned by the Agnes system "
+            "identity) and cannot create a workflow; the designer, its skill, the workflow docs and "
+            "the workflow MCP tools stay hidden. Pause, deactivate, run cancel and run reads work by "
+            "artifact access as with the switch off. Off by default. Read on every request."
         ),
     ),
     Switch(
