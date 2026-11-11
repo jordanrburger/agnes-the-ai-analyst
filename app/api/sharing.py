@@ -957,8 +957,8 @@ def _guard_artifact_audience(
     A group's level (Commenter/Editor) does not change who reaches the
     artifact, so raising it on an already-shared group is not a widening.
     """
-    from app.artifacts.access import at_least, audience_ok
-    from src.artifacts.audience import everyone_group_id
+    from app.artifacts.access import at_least
+    from src.artifacts.audience import audience_covers, everyone_group_id, live_reach
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import artifacts_repo, resource_grants_repo
 
@@ -993,10 +993,11 @@ def _guard_artifact_audience(
                 kept = {_norm(g) for g in shareable} | {_norm(g) for g in requested}
                 gone = {_norm(g) for g in removed or ()}
                 prospective += sorted(g for g in stored_groups if g not in kept and g not in gone)
-            if not audience_ok(artifact, prospective, user_ids):
+            reach = live_reach(artifact, prospective, user_ids)
+            if not audience_covers(artifact, **reach):
                 from src.artifacts.audience import audience_gap
 
-                _raise_audience_exceeded(audience_gap(artifact, prospective, grant_user_ids=user_ids))
+                _raise_audience_exceeded(audience_gap(artifact, **reach))
             return
     if user_grants is None:
         return
@@ -1331,8 +1332,7 @@ def _write_access_ends(
     must stay covered by a ``shared`` data account (``409
     audience_exceeded``). A request that only shortens ends is never refused
     on that account."""
-    from app.artifacts.access import audience_ok
-    from src.artifacts.audience import audience_gap, everyone_group_id
+    from src.artifacts.audience import audience_covers, audience_gap, everyone_group_id, live_reach
 
     artifact_id = str(artifact["id"])
     presence = Presence(
@@ -1372,8 +1372,9 @@ def _write_access_ends(
             for g in sorted((read_after | set(levels_after)) - inactive_groups)
         ]
         user_ids = sorted(users_after - inactive_users)
-        if not audience_ok(artifact, prospective, user_ids):
-            _raise_audience_exceeded(audience_gap(artifact, prospective, grant_user_ids=user_ids))
+        reach = live_reach(artifact, prospective, user_ids, inactive=outcome.inactive)
+        if not audience_covers(artifact, **reach):
+            _raise_audience_exceeded(audience_gap(artifact, **reach))
         return outcome
     uncovered = _uncovered_people(artifact, widened_users)
     if uncovered:

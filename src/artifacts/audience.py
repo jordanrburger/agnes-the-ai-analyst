@@ -66,6 +66,62 @@ def reaches_everyone(artifact: dict, *, visibility: str | None = None, instance_
     return vis == "public" or (vis == "instance" and aud == "everyone")
 
 
+def ended_targets(artifact_id: str) -> set[tuple[str, str]]:
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
+
+    try:
+        rows = artifact_access_ends_repo().list_for(artifact_id)
+    except RequiresPostgresBackend:
+        return set()
+    return {(str(r["target_kind"]), str(r["target_id"])) for r in rows if r.get("ended")}
+
+
+def live_reach(
+    artifact: dict,
+    grant_group_ids: Iterable[str] | None = None,
+    grant_user_ids: Iterable[str] | None = None,
+    *,
+    visibility: str | None = None,
+    instance_audience: str | None = None,
+    inactive: set[tuple[str, str]] | None = None,
+) -> dict:
+    from src.artifacts.access_ends import EVERYONE, GROUP, PUBLIC_LINK, USER
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    if inactive is None:
+        inactive = ended_targets(str(artifact["id"]))
+    if not inactive:
+        return {
+            "grant_group_ids": grant_group_ids,
+            "grant_user_ids": grant_user_ids,
+            "visibility": visibility,
+            "instance_audience": instance_audience,
+        }
+    vis = visibility if visibility is not None else artifact.get("visibility")
+    aud = instance_audience if instance_audience is not None else artifact.get("instance_audience")
+    if vis == "public" and (PUBLIC_LINK, "") in inactive:
+        vis, aud = "instance", "shared"
+    everyone_out = (EVERYONE, "") in inactive
+    if vis == "instance" and aud == "everyone" and everyone_out:
+        aud = "shared"
+    if grant_group_ids is None:
+        from src.artifacts.service import service
+
+        grant_group_ids = service().share_group_ids(str(artifact["id"]))
+    if grant_user_ids is None:
+        from src.repositories import artifacts_repo
+
+        grant_user_ids = artifacts_repo().share_user_ids(str(artifact["id"]))
+    everyone_ids = {EVERYONE_TARGET_ID, everyone_group_id()}
+    groups = [
+        g
+        for g in grant_group_ids
+        if g and (GROUP, str(g)) not in inactive and not (everyone_out and str(g) in everyone_ids)
+    ]
+    users = [u for u in grant_user_ids if (USER, str(u)) not in inactive]
+    return {"grant_group_ids": groups, "grant_user_ids": users, "visibility": vis, "instance_audience": aud}
+
+
 def effective_audience(
     artifact: dict,
     grant_group_ids: Iterable[str] | None = None,

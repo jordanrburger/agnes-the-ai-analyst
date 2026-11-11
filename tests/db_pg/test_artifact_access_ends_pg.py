@@ -1296,6 +1296,52 @@ def test_a_pure_narrowing_of_the_public_end_is_not_refused_by_the_audience_rule(
     assert wider.status_code == 409 and _error(wider) == "audience_exceeded", wider.text
 
 
+def _shared_with_ended_broad_access(world, kind: str, **columns) -> tuple[dict, str]:
+    from src.artifacts.audience import everyone_group_id
+
+    g1 = world.groups["g1"]
+    account = _account_covering(world, [everyone_group_id()])
+    artifact = _make(world, **columns)
+    live = world.client.put(
+        f"/api/artifacts/{artifact['id']}/data-settings",
+        json={"data_mode": "shared", "data_identity_user_id": account},
+        headers=world.tokens[OWNER],
+    )
+    assert live.status_code == 200, live.text
+    seeded = _put(world, artifact, group_ids=[g1], group_ends_at={g1: _future(3).isoformat()})
+    assert seeded.status_code == 200, seeded.text
+    _end(artifact, kind)
+    _set_audience(world, account, [g1])
+    return artifact, g1
+
+
+def test_an_ended_public_link_does_not_count_when_a_covered_group_end_is_extended(world):
+    artifact, g1 = _shared_with_ended_broad_access(world, "public_link", visibility="public")
+    extended = _put(world, artifact, group_ends_at={g1: _future(9).isoformat()})
+    assert extended.status_code == 200, extended.text
+
+
+def test_an_ended_everyone_audience_does_not_count_when_a_covered_group_end_is_extended(world):
+    artifact, g1 = _shared_with_ended_broad_access(world, "everyone", instance_audience="everyone")
+    extended = _put(world, artifact, group_ends_at={g1: _future(9).isoformat()})
+    assert extended.status_code == 200, extended.text
+    revived = world.client.patch(
+        f"/api/artifacts/{artifact['id']}",
+        json={"everyone_ends_at": _future(9).isoformat()},
+        headers=world.tokens[OWNER],
+    )
+    assert revived.status_code == 409 and _error(revived) == "audience_exceeded", revived.text
+
+
+def test_reviving_an_ended_public_link_still_faces_the_audience_rule(world):
+    artifact, _ = _shared_with_ended_broad_access(world, "public_link", visibility="public")
+    url = f"/api/artifacts/{artifact['id']}/visibility"
+    for value in (_future(9).isoformat(), None):
+        revived = world.client.put(url, json={"visibility": "public", "ends_at": value}, headers=world.tokens[OWNER])
+        assert revived.status_code == 409 and _error(revived) == "audience_exceeded", (value, revived.text)
+    assert _stored(artifact)[("public_link", "")]["ended"]
+
+
 def test_one_approval_is_enough_for_a_request_that_widens_and_sets_an_end(world, monkeypatch):
     from fastapi import HTTPException
 

@@ -2278,7 +2278,7 @@ class ArtifactsService:
             actor_id=self._user_id(actor, required=False),
         )
         if outcome.widened:
-            self._require_reach_covered(artifact, actor=actor, instance_audience=audience)
+            self._require_reach_covered(artifact, actor=actor, instance_audience=audience, inactive=outcome.inactive)
         return outcome
 
     def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
@@ -2326,6 +2326,7 @@ class ArtifactsService:
         actor: Any = None,
         visibility: str | None = None,
         instance_audience: str | None = None,
+        inactive: set[access_ends.Key] | None = None,
     ) -> None:
         """Refuse a visibility/audience change that would leave a ``shared``
         artifact reaching more people than its backing account may serve —
@@ -2338,26 +2339,29 @@ class ArtifactsService:
         (:func:`src.artifacts.audience.audience_hint`). People are named to
         the owner and Admins only; an Editor gets a count.
         """
-        from src.artifacts.audience import audience_covers, audience_exceeded, audience_gap, reaches_everyone
+        from src.artifacts.audience import (
+            audience_covers,
+            audience_exceeded,
+            audience_gap,
+            live_reach,
+            reaches_everyone,
+        )
 
         artifact_id = str(artifact["id"])
         groups = self.share_group_ids(artifact_id)
         users = self.share_user_ids(artifact_id)
-        if audience_covers(
-            artifact, groups, grant_user_ids=users, visibility=visibility, instance_audience=instance_audience
-        ):
+        reach = live_reach(
+            artifact, groups, users, visibility=visibility, instance_audience=instance_audience, inactive=inactive
+        )
+        if audience_covers(artifact, **reach):
             return
-        widens = reaches_everyone(artifact, visibility=visibility, instance_audience=instance_audience) and (
-            not reaches_everyone(artifact)
+        before = live_reach(artifact, groups, users)
+        widens = reaches_everyone(
+            artifact, visibility=reach["visibility"], instance_audience=reach["instance_audience"]
+        ) and not reaches_everyone(
+            artifact, visibility=before["visibility"], instance_audience=before["instance_audience"]
         )
-        gap = audience_gap(
-            artifact,
-            groups,
-            grant_user_ids=users,
-            visibility=visibility,
-            instance_audience=instance_audience,
-            name_people=self._names_people(actor, artifact),
-        )
+        gap = audience_gap(artifact, **reach, name_people=self._names_people(actor, artifact))
         if widens:
             raise audience_exceeded(
                 "this change would open the artifact to people its backing account may not serve",
@@ -2723,7 +2727,7 @@ class ArtifactsService:
         identity_user_id: str,
         actor: Any = None,
     ) -> None:
-        from src.artifacts.audience import audience_covers
+        from src.artifacts.audience import audience_covers, live_reach
         from src.repositories import users_repo
 
         audience = users_repo().artifact_audience(identity_user_id)
@@ -2734,19 +2738,13 @@ class ArtifactsService:
                 "this account may not back an artifact",
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
-        if not audience_covers(
-            artifact,
-            groups,
-            grant_user_ids=users,
-            identity_user_id=identity_user_id,
-            data_mode="shared",
-        ):
+        reach = live_reach(artifact, groups, users)
+        if not audience_covers(artifact, **reach, identity_user_id=identity_user_id, data_mode="shared"):
             from src.artifacts.audience import audience_exceeded, audience_gap
 
             gap = audience_gap(
                 artifact,
-                groups,
-                grant_user_ids=users,
+                **reach,
                 identity_user_id=identity_user_id,
                 name_people=self._names_people(actor, artifact),
             )
@@ -2942,7 +2940,7 @@ class ArtifactsService:
                 outcomes.append(outcome)
                 if outcome.widened:
                     self._require_widening_cleared(widening_cleared)
-                    self._require_reach_covered(artifact, actor=actor, visibility=visibility)
+                    self._require_reach_covered(artifact, actor=actor, visibility=visibility, inactive=outcome.inactive)
                 if outcome.changes and not changed:
                     self.repo.bump_share_generation(conn, artifact_id)
 
