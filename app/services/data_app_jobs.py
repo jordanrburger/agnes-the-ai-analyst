@@ -158,14 +158,21 @@ def start_run(row: dict, job: dict, *, triggered_by: str, actor_id: str | None) 
         _require_same_identity(row, identity, job_token_scopes(row, identity))
         spec = build_job_spec(row, job, run_id=run_id, defaults=api._effective_config(), data_dir=_data_dir())
         api._runner().job_up(slug, run_id, spec, config_json)
-        repo.mark_started(run_id)
     except Exception as exc:
         _abandon(run, credentials, exc)
         _audit_start(row, job, run_id, triggered_by, actor_id, outcome="failed")
         report_job_problems([row["id"]])
         raise
     _audit_start(row, job, run_id, triggered_by, actor_id, outcome="started")
-    return {**run, "credential_ids": credentials}
+    return {**run, "started_at": _mark_started(repo, run), "credential_ids": credentials}
+
+
+def _mark_started(repo: Any, run: dict) -> Any:
+    try:
+        return repo.mark_started(run["id"]) or run["started_at"]
+    except Exception:
+        logger.warning("could not record when job run %s started; its insert time stands", run["id"], exc_info=True)
+        return run["started_at"]
 
 
 def _require_same_identity(row: dict, identity: dict, minted: list[str]) -> None:

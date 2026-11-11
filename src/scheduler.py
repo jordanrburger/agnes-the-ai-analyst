@@ -723,9 +723,16 @@ def shortest_gap_minutes(schedule: str | None) -> int | None:
 
 
 def _cron_runs_on_consecutive_days(fields: list[set[int]]) -> bool:
-    first = date(2024, 1, 1)
-    days = [first + timedelta(days=offset) for offset in range(366 * 4 + 1)]
-    return any(_cron_date_matches(day, fields) and _cron_date_matches(later, fields) for day, later in pairwise(days))
+    for year in range(2000, 2400):
+        for month in sorted(fields[3]):
+            for day_of_month in sorted(fields[2]):
+                try:
+                    day = date(year, month, day_of_month)
+                except ValueError:
+                    continue
+                if _cron_date_matches(day, fields) and _cron_date_matches(day + timedelta(days=1), fields):
+                    return True
+    return False
 
 
 def next_due_at(
