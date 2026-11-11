@@ -332,12 +332,13 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     # Static base — strict validation lives in config.loader.
     base: dict = {}
     try:
+        from config.loader import InstanceConfigNotFoundError
         from config.loader import load_instance_config as _load
 
         base = normalize_renamed_feature_keys(_load() or {})
         _static_config_error = None
         logger.info("Loaded instance.yaml base from config/")
-    except FileNotFoundError as e:
+    except InstanceConfigNotFoundError as e:
         _static_config_error = str(e)
         if overlay_path.exists():
             logger.info(

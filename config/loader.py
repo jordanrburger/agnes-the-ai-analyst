@@ -84,6 +84,10 @@ def _validate_config_version(config: dict) -> None:
         )
 
 
+class InstanceConfigNotFoundError(FileNotFoundError):
+    pass
+
+
 def load_instance_config() -> dict[str, Any]:
     """Load instance configuration from instance.yaml.
 
@@ -103,7 +107,7 @@ def load_instance_config() -> dict[str, Any]:
         path = Path("./config/instance.yaml")
 
     if not path.exists():
-        raise FileNotFoundError(
+        raise InstanceConfigNotFoundError(
             "Instance configuration not found. "
             "Copy config/instance.yaml.example to config/instance.yaml "
             "and fill in your values."
