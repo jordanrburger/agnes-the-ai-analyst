@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import re
@@ -51,7 +52,7 @@ def backoff_seconds(status: int, headers: dict[str, str], body: bytes, attempt: 
     if status not in (403, 429):
         return None
     if headers.get("retry-after"):
-        return retry_after_seconds(headers["retry-after"])
+        return max(retry_after_seconds(headers["retry-after"]), 1.0)
     if headers.get("x-ratelimit-remaining") == "0":
         return max(float(headers.get("x-ratelimit-reset", "0")) - time.time(), 0) + 5
     if status == 429 or b"rate limit" in body.lower():
@@ -126,11 +127,12 @@ class GitHub:
             raise BudgetExhausted("the deadline passed")
         request = urllib.request.Request(url, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=min(60.0, remaining)) as response:
-                return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
-        except urllib.error.HTTPError as error:
-            return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read()
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            try:
+                with urllib.request.urlopen(request, timeout=min(60.0, remaining)) as response:
+                    return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
+            except urllib.error.HTTPError as error:
+                return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read()
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as error:
             if time.monotonic() >= self.deadline:
                 raise BudgetExhausted("the deadline passed during a request") from error
             return NETWORK_ERROR, {}, str(error).encode()
