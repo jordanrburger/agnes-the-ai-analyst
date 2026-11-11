@@ -336,9 +336,10 @@ toward the publisher's daily version limit for that Artifact
 (`artifacts.limits.max_versions_per_day`, 200 by default, reset at midnight
 UTC), and readers see the empty Pages in between.
 
-In Markdown, write `[label](agnes-page:ap_<32 hex>)`. Markdown links become
-links only in a version published while `artifact_web_editor` is on; a version
-published with it off keeps them unresolved. In an HTML Page or HTML
+In Markdown, write `[label](agnes-page:ap_<32 hex>)`. On the reader's rendered
+page, Markdown links become links only in a version published while
+`artifact_web_editor` is on; the Page's Markdown read resolves them at read
+time either way. In an HTML Page or HTML
 Home Page, put `<meta name="agnes-page-links" content="NONCE">` near the start
 of `<head>`, within the first 16 KiB of the document, where NONCE is 16
 characters 0-9 and a-f, and write each link exactly as
