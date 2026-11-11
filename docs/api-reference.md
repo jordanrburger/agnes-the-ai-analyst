@@ -5015,9 +5015,9 @@ fields for an account the directory does not know; without `email` it is the cal
 `GET /unit?name=` answers one unit: its path, the units directly below it, how many people sit in it
 or below it, and the people whose own unit it is; `name` may be a path with ` / ` between levels (a
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
-several branches answers `409 directory_unit_ambiguous` with the paths. People imported with the
-unit but no path are listed under the name's only branch; a path lookup lists only the people whose
-path matches. 404 for an unknown email or unit name, `409 directory_disabled` while the
+several branches answers `409 directory_unit_ambiguous` with the paths. A person imported with a
+unit but no path is counted and listed where the Units tree puts them: under the only branch with
+that name, else in the deepest unit its branches share, else in no unit. 404 for an unknown email or unit name, `409 directory_disabled` while the
 `directory` switch is off. Audited as
 `directory.person_read` and `directory.unit_read`. CLI: `agnes directory person [email]` and
 `agnes directory unit <name>`.

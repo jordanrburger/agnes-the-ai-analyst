@@ -134,6 +134,8 @@ class TestPeopleSearchAndJobDescription:
         assert {row["key"] for row in mine["items"]} == {"analyst@test.com", "flat@test.com"}
         units = client.get("/api/directory/units", headers=_auth(analyst)).json()["units"]
         assert [(u["name"], u["member_count"]) for u in units] == [("Finance", 5)]
+        page = client.get("/api/directory/unit", params={"name": "Finance"}, headers=_auth(analyst)).json()
+        assert (page["member_count"], [m["email"] for m in page["members"]]) == (5, ["admin@test.com", "flat@test.com"])
 
         apart = [*flat, {"email": "sales@test.com", "unit_path": ["Sales", "Controlling"]}]
         assert _import(client, admin_token, apart, source="it").status_code == 200

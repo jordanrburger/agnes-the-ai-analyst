@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.directory.units import placed_units
 from src.repositories import RequiresPostgresBackend, directory_repo, users_repo
 from src.user_identity import normalize_email
 
@@ -95,48 +96,40 @@ PATH_SEPARATOR = "/"
 _Row = tuple[dict[str, Any], list[str], int]
 
 
-def _candidates(
-    members: list[dict[str, Any]], leaf: str
-) -> tuple[dict[tuple[str, ...], list[_Row]], list[dict[str, Any]]]:
+def _branches(leaf: str, skip: frozenset[str]) -> dict[tuple[str, ...], list[_Row]]:
+    attributes = {e: a for e, a in directory_repo().attributes_by_email().items() if normalize_email(e) not in skip}
     branches: dict[tuple[str, ...], list[_Row]] = {}
-    unplaced: list[dict[str, Any]] = []
-    for member in members:
-        path = list(member.get("unit_path") or [])
+    for email, path in placed_units(attributes).items():
         if not path:
-            if member.get("unit") == leaf:
-                unplaced.append(member)
             continue
         for index, part in enumerate(path):
             if part == leaf:
-                branches.setdefault(tuple(path[:index]), []).append((member, path, index))
-    return branches, unplaced
+                branches.setdefault(tuple(path[:index]), []).append((attributes[email], path, index))
+    return branches
 
 
-def _unit_view(leaf: str, parents: list[str], rows: list[_Row], unplaced: list[dict[str, Any]]) -> dict[str, Any]:
-    direct = [member for member, path, index in rows if index == len(path) - 1] + unplaced
+def _unit_view(leaf: str, parents: list[str], rows: list[_Row]) -> dict[str, Any]:
+    direct = sorted((member for member, path, index in rows if index == len(path) - 1), key=lambda m: m["email"])
     sub_units = sorted({path[index + 1] for _member, path, index in rows if index + 1 < len(path)})
     return {
         "unit": leaf,
         "unit_path": [*parents, leaf],
         "sub_units": sub_units,
-        "member_count": len(rows) + len(unplaced),
+        "member_count": len(rows),
         "members": [_person_view(m["email"], m, _account(m["email"])) for m in direct],
     }
 
 
 def _resolve(leaf: str, wanted_parents: list[str] | None, skip: frozenset[str]) -> dict[str, Any] | None:
-    members = [m for m in directory_repo().members_of_unit(leaf) if normalize_email(m.get("email")) not in skip]
-    branches, unplaced = _candidates(members, leaf)
+    branches = _branches(leaf, skip)
     if wanted_parents is not None:
         rows = branches.get(tuple(wanted_parents))
-        return _unit_view(leaf, wanted_parents, rows, []) if rows else None
+        return _unit_view(leaf, wanted_parents, rows) if rows else None
     if len(branches) > 1:
         return {"ambiguous": [[*parents, leaf] for parents in sorted(branches)]}
     if branches:
         ((parents, rows),) = branches.items()
-        return _unit_view(leaf, list(parents), rows, unplaced)
-    if unplaced:
-        return _unit_view(leaf, [], [], unplaced)
+        return _unit_view(leaf, list(parents), rows)
     return None
 
 
