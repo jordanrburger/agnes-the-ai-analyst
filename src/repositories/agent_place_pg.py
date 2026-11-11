@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 _MAX_DEPTH = 64
 
@@ -26,6 +26,42 @@ def _path(value: Any) -> list[str] | None:
 
 def _ids(agent_ids: Iterable[str]) -> list[str]:
     return sorted({a for a in agent_ids if a})
+
+
+def detach_on(conn: Connection, agent_id: str) -> dict[str, Any]:
+    parent = (
+        conn.execute(
+            sa.text(
+                "SELECT p.id, p.name FROM agents a JOIN agents p ON p.id = a.parent_agent_id "
+                "WHERE a.id = :a FOR UPDATE OF a"
+            ),
+            {"a": agent_id},
+        )
+        .mappings()
+        .first()
+    )
+    children = (
+        conn.execute(
+            sa.text(
+                "UPDATE agents SET parent_agent_id = NULL, updated_at = now() "
+                "WHERE parent_agent_id = :a AND deleted_at IS NULL AND id <> :a RETURNING id, name"
+            ),
+            {"a": agent_id},
+        )
+        .mappings()
+        .all()
+    )
+    if parent is not None:
+        conn.execute(
+            sa.text("UPDATE agents SET parent_agent_id = NULL, updated_at = now() WHERE id = :a"), {"a": agent_id}
+        )
+    return {
+        "parent": {"id": parent["id"], "name": parent["name"] or ""} if parent is not None else None,
+        "children": sorted(
+            ({"id": r["id"], "name": r["name"] or ""} for r in children),
+            key=lambda c: (c["name"].lower(), c["id"]),
+        ),
+    }
 
 
 class AgentPlacePgRepository:
@@ -81,40 +117,25 @@ class AgentPlacePgRepository:
 
     def detach(self, agent_id: str) -> dict[str, Any]:
         with self._engine.begin() as conn:
-            parent = (
-                conn.execute(
-                    sa.text(
-                        "SELECT p.id, p.name FROM agents a JOIN agents p ON p.id = a.parent_agent_id "
-                        "WHERE a.id = :a FOR UPDATE OF a"
-                    ),
-                    {"a": agent_id},
-                )
-                .mappings()
-                .first()
+            return detach_on(conn, agent_id)
+
+    def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> dict[str, Any] | None:
+        from src.agents_managed import assert_unmanaged
+        from src.repositories.agent_questions_pg import clear_backup_on
+        from src.repositories.agents_pg import transfer_owner_on
+
+        assert_unmanaged(agent_id)
+        with self._engine.connect() as conn, conn.begin() as tx:
+            place = detach_on(conn, agent_id)
+            if not transfer_owner_on(conn, agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug):
+                tx.rollback()
+                return None
+            conn.execute(
+                sa.text("UPDATE agents SET unit_path = NULL WHERE id = :a AND unit_path IS NOT NULL"), {"a": agent_id}
             )
-            children = (
-                conn.execute(
-                    sa.text(
-                        "UPDATE agents SET parent_agent_id = NULL, updated_at = now() "
-                        "WHERE parent_agent_id = :a AND deleted_at IS NULL AND id <> :a RETURNING id, name"
-                    ),
-                    {"a": agent_id},
-                )
-                .mappings()
-                .all()
-            )
-            if parent is not None:
-                conn.execute(
-                    sa.text("UPDATE agents SET parent_agent_id = NULL, updated_at = now() WHERE id = :a"),
-                    {"a": agent_id},
-                )
-        return {
-            "parent": {"id": parent["id"], "name": parent["name"] or ""} if parent is not None else None,
-            "children": sorted(
-                ({"id": r["id"], "name": r["name"] or ""} for r in children),
-                key=lambda c: (c["name"].lower(), c["id"]),
-            ),
-        }
+            conn.execute(sa.text("DELETE FROM agent_units WHERE lead_agent_id = :a"), {"a": agent_id})
+            clear_backup_on(conn, agent_id)
+        return place
 
     def ancestors(self, agent_id: str) -> list[str]:
         with self._engine.connect() as conn:

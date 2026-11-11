@@ -282,7 +282,9 @@ two things that need an admin:
   with their owner, keep their own unit and sit directly under their owner from
   then on, because an agent never sits under another person's agent. For the
   same reason the transferred agent no longer sits under the agent it sat
-  under; it keeps its own unit.
+  under. It takes its place from the new owner: it sits in the new owner's
+  unit, no longer leads an agent-led unit, and has no backup until the new
+  owner names one. A transfer that fails changes none of this.
 
 Two settings in [Instance settings](/admin/server-config) shape what everyone
 sees:

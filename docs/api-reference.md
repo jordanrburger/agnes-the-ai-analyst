@@ -1887,8 +1887,11 @@ owner chose), live agent PATs are revoked and the new owner
 gets an `agent_transferred` Inbox notice. On Postgres the agents that sat under
 it (`parent_agent_id`) stay with their owner and are detached from it, each
 keeping its own unit, and the agent itself no longer sits under the agent it
-sat under (it keeps its own unit), so a parent never belongs to another owner;
-these place changes are written before the owner changes. The audit params
+sat under, so a parent never belongs to another owner. The agent takes its
+place from the new owner: its own unit (`unit_path`) is cleared so it sits in
+the new owner's unit, the agent-led unit it led is removed and its backup is
+cleared. These place changes and the owner change are one transaction: a
+refused transfer leaves every link as it was. The audit params
 carry the children's count as `detached` and the former parent's id as
 `detached_from`. Answers
 `{agent_id, owner_id, owner_name, slug, previous_owner_id, revoked_tokens, shared_groups, detached_agents, detached_from}`

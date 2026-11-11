@@ -697,4 +697,4 @@ class TestCapabilitiesSwitchAndHiddenGroups:
         )
         assert moved_leaf.status_code == 200, moved_leaf.text
         assert moved_leaf.json()["detached_from"] == {"id": child, "name": "Child agent"}
-        assert agent_place_repo().places([leaf])[leaf] == {"parent_agent_id": None, "unit_path": ["Finance"]}
+        assert agent_place_repo().places([leaf])[leaf] == {"parent_agent_id": None, "unit_path": None}

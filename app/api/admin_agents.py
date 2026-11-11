@@ -78,7 +78,7 @@ class AdminAgentTransferred(BaseModel):
     )
     detached_from: AgentRefOut | None = Field(
         default=None,
-        description="The agent this one sat under before the transfer; it no longer sits under it and keeps its own unit.",
+        description="The agent this one sat under before the transfer; it no longer sits under it and now sits in the new owner's unit.",
     )
 
 
@@ -331,12 +331,13 @@ def _notify_new_owner(agent: dict[str, Any], new_owner_id: str, admin_id: str) -
         logger.warning("admin agents: new-owner notice failed for %s", agent.get("id"), exc_info=True)
 
 
-def _detach(agent_id: str) -> dict[str, Any]:
+def _transfer(agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> dict[str, Any] | None:
     from src.repositories import agent_place_repo, use_pg
 
     if not use_pg():
-        return {"parent": None, "children": []}
-    return agent_place_repo().detach(agent_id)
+        moved = agents_repo().transfer_owner(agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug)
+        return {"parent": None, "children": []} if moved else None
+    return agent_place_repo().transfer_owner(agent_id, from_user_id=from_user_id, to_user_id=to_user_id, slug=slug)
 
 
 @router.post("/{agent_id}/transfer-ownership", response_model=AdminAgentTransferred)
@@ -357,8 +358,10 @@ def admin_transfer_agent(
     deactivated person, and the current owner. The agents that sat under it
     stay with their owner and no longer sit under it (each keeps its own
     unit); they are listed in ``detached_agents``. The agent itself no longer
-    sits under the agent it sat under (it keeps its own unit), named in
-    ``detached_from``.
+    sits under the agent it sat under, named in ``detached_from``, and takes
+    its place from the new owner: it sits in the new owner's unit, leads no
+    agent-led unit and has no backup until the new owner names one. The
+    transfer is all or nothing: a refused one leaves every link as it was.
     """
     from app.api.agents_builder_shared import _DEFAULT_AGENT_SLUG, _looks_like_agent_id, _unique_slug
 
@@ -398,14 +401,13 @@ def admin_transfer_agent(
     live = [
         t for t in access_token_repo().list_for_agent(agent_id, include_revoked=False) or [] if not pat_is_expired(t)
     ]
-    place = _detach(agent_id)
-    detached = place["children"]
     try:
-        moved = agents_repo().transfer_owner(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
+        place = _transfer(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        moved = False
-    if not moved:
+        place = None
+    if place is None:
         raise _transfer_refusal(409, "agent_changed", "the agent changed while it was being transferred — try again")
+    detached = place["children"]
     shared_groups = {
         str(g["group_id"])
         for g in resource_grants_repo().list_all(resource_type=ResourceType.AGENT.value)

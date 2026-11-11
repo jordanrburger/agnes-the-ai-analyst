@@ -221,6 +221,12 @@ def contacts_on(conn: Connection, agent_id: str) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def clear_backup_on(conn: Connection, agent_id: str) -> None:
+    conn.execute(
+        sa.text("UPDATE agent_contacts SET is_backup = false WHERE agent_id = :a AND is_backup"), {"a": agent_id}
+    )
+
+
 class AgentQuestionsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -296,10 +302,7 @@ class AgentQuestionsPgRepository:
 
     def set_backup(self, agent_id: str, user_id: str | None, *, added_by_user_id: str, now: datetime) -> None:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE agent_contacts SET is_backup = false WHERE agent_id = :a AND is_backup"),
-                {"a": agent_id},
-            )
+            clear_backup_on(conn, agent_id)
             if user_id:
                 conn.execute(
                     sa.text(

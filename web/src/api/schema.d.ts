@@ -1130,8 +1130,10 @@ export interface paths {
          *     deactivated person, and the current owner. The agents that sat under it
          *     stay with their owner and no longer sit under it (each keeps its own
          *     unit); they are listed in ``detached_agents``. The agent itself no longer
-         *     sits under the agent it sat under (it keeps its own unit), named in
-         *     ``detached_from``.
+         *     sits under the agent it sat under, named in ``detached_from``, and takes
+         *     its place from the new owner: it sits in the new owner's unit, leads no
+         *     agent-led unit and has no backup until the new owner names one. The
+         *     transfer is all or nothing: a refused one leaves every link as it was.
          */
         post: operations["admin_transfer_agent_api_admin_agents__agent_id__transfer_ownership_post"];
         delete?: never;
@@ -40949,7 +40951,7 @@ export interface components {
              * @description The agents that sat under this one; they stay with their owner and no longer sit under it.
              */
             detached_agents?: components["schemas"]["AgentRefOut"][];
-            /** @description The agent this one sat under before the transfer; it no longer sits under it and keeps its own unit. */
+            /** @description The agent this one sat under before the transfer; it no longer sits under it and now sits in the new owner's unit. */
             detached_from?: components["schemas"]["AgentRefOut"] | null;
             /** Owner Id */
             owner_id: string;
