@@ -785,6 +785,7 @@ from app.api.admin_service_accounts import router as admin_service_accounts_rout
 from app.api.sync_groups import router as sync_groups_router
 from app.api.service_problems import router as service_problems_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
+from app.api.admin_session_sensitivity import router as admin_session_sensitivity_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
 from app.api.admin_session_taxonomy_findings import router as admin_session_taxonomy_findings_router
 from app.api.admin_session_taxonomy_health import router as admin_session_taxonomy_health_router
@@ -4302,6 +4303,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_telemetry_health_router)
     app.include_router(admin_session_analysis_router)
+    app.include_router(admin_session_sensitivity_router)
     app.include_router(admin_session_taxonomy_router)
     app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_session_taxonomy_findings_router)

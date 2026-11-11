@@ -1391,6 +1391,48 @@ instance only, and a week of real output (issues filed, clusters, false
 positives) decides whether the default flips. A noisy first version must not
 reach the support tracker from every instance.
 
+## Session sensitivity
+
+With the rollout switch `session_sensitivity` on (and `session_analysis` on), the
+facet call for an analyst or telemetry session also returns, per configured
+category, a probability from 0 to 1 and a reason of at most 160 characters. There
+is no second model call. The shipped categories are `mnpi`, `personal` and
+`pii_high`; each has a definition, an action (`restricted` or `not_saved`) and a
+threshold under `session_analysis.sensitivity.categories`.
+
+The decision is `not_saved` when a `not_saved` category scores at or above its
+threshold, else `restricted` when a `restricted` category does, else `normal`. A
+missing category score, or a session with no score, is `restricted`. The result is
+stored in `session_classification` (Postgres-only) with the thresholds version
+(`session_analysis.sensitivity.thresholds_version`), model and prompt version.
+Raising the version after editing a definition or threshold does not re-score by
+itself; the prompt version rises by 100 while scoring is on, so sessions analysed
+before it was turned on are analysed once more, at the normal run cadence.
+
+| Decision | Who reads the session's messages | What happens to the content |
+|---|---|---|
+| `normal` | Everyone who could before | nothing |
+| `restricted` | A super admin (super admin mode on) and the person who ran the session | kept |
+| `not_saved` | Same as `restricted` until it is erased | erased after `session_analysis.sensitivity.not_saved_hold_days` (default 7) through the private-session path: messages, tool results, facets, memory signals, proposal evidence and raw telemetry batches; trail `session_not_saved` of the daily retention sweep |
+
+Restricted enforcement covers the admin session viewer and download
+(`/api/admin/sessions/...`), the per-user session downloads, session search, and the
+extraction view and re-extraction of session analysis. The sessions list keeps the
+row, adds `sensitivity: "held_back"` and, for a viewer who cannot read it,
+`content_hidden: true`. Facets stay PII-free summaries, so counts and topics still
+include the session. Chat conversations are not scored.
+
+With super admin mode off, every admin counts as a super admin, so `restricted`
+hides a session from other people but not from admins. Turn super admin mode on
+for the rule to bind admins.
+
+`GET /api/admin/session-analysis/sensitivity?days=` returns the counts per decision,
+how many decisions were overridden or purged, how many analysed sessions are still
+unclassified, and the 100 most recent held-back sessions with scores and reasons.
+`PUT /api/admin/session-analysis/sensitivity/analyst/{thread_id}/override` (super
+admin only, audited as `session_analysis.sensitivity_override`) sets or clears
+(`{"decision": null}`) the decision that applies instead of the model's.
+
 ## Known limitations
 
 - **A thumbs-down on a technical failure is filed as behavioral.** Rule 1

@@ -1,9 +1,13 @@
 ### Added
-- **Session sensitivity scoring (off by default).** With the `session_sensitivity`
-  switch on, session analysis also scores each uploaded or telemetry session per
-  category (shipped: `mnpi`, `personal`, `pii_high`) in the same AI call, and
-  stores the scores with a decision (`normal`, `restricted` or `not_saved`) and the
-  thresholds version. Categories, definitions, actions and thresholds are set in
-  `session_analysis.sensitivity` in `instance.yaml`. Nothing is hidden or deleted
-  yet: this step only records the scores. Sessions analysed with it on are
-  re-analysed once.
+- **Session sensitivity (off by default).** With the `session_sensitivity` switch on,
+  session analysis also scores each uploaded or telemetry session per category
+  (shipped: `mnpi`, `personal`, `pii_high`) in the same AI call and decides
+  `normal`, `restricted` or `not_saved`. A `restricted` session stays listed with its
+  label, but its messages are readable only by a super admin (super admin mode on)
+  and its owner. A `not_saved` session has its content erased through the
+  private-session path after `session_analysis.sensitivity.not_saved_hold_days`
+  (default 7). `GET /api/admin/session-analysis/sensitivity` reports the counts, the
+  held-back sessions and how many sessions are still unclassified, and a super admin
+  can override one session's decision. Categories, definitions, actions and
+  thresholds are set in `session_analysis.sensitivity` in `instance.yaml`. Sessions
+  analysed with it on are re-analysed once.

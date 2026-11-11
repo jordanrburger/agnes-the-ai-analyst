@@ -259,6 +259,12 @@ CATALOG: dict[str, AuditEvent] = {
         "session-analysis Audit view. Cataloged like session_analysis.run: it "
         "spends money (one LLM call) and overwrites the conversation's stored verdict.",
     ),
+    "session_analysis.sensitivity_override": AuditEvent(
+        "session_analysis.sensitivity_override",
+        "mutation",
+        "A super admin set or cleared the decision on one session's sensitivity classification, "
+        "which replaces the model's decision for who can read the session.",
+    ),
     "session_analysis.capture.run": AuditEvent(
         "session_analysis.capture.run",
         "system",

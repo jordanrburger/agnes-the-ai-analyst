@@ -111,6 +111,16 @@ and the agent, nothing the tools were given or returned, and no folder
 fingerprint; which tools it used, and its usage, stay. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
+#### When your administrator turns on sensitivity checks
+
+If your administrator turns on sensitivity checks, {{ brand }} also rates each
+session you upload or send as telemetry for material non-public information, for
+content unrelated to work, and for bulk or high-risk personal data. A session rated
+as sensitive stays listed, but only you and a super admin can read its messages.
+A session rated as unrelated to work is erased from the server after a hold period
+that your administrator sets, 7 days by default. You can always mark a session
+private yourself, and it is never rated afterwards.
+
 #### When your workspace's export policy is off
 
 When your administrator has turned on *Apply the workspace export policy to

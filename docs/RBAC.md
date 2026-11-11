@@ -107,6 +107,11 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
   principals get 403 on it and service accounts and system identities read
   only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
+- **Sensitive sessions.** When session analysis decides a session is `restricted` or
+  `not_saved` (switch `session_sensitivity`), only a super admin (super admin mode
+  on) and the person who ran it read its messages in the admin session viewer,
+  downloads, search and the extraction view; other admins see the row and its label.
+  See [`session-analysis.md`](session-analysis.md#session-sensitivity).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows
   for everyone else. With super admin mode off the right is the admin role,

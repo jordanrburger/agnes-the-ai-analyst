@@ -223,6 +223,7 @@ POSTURE: dict[str, str] = {
     # re-ran which conversation, and what it cost, is worth keeping.
     "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
     "POST /api/admin/session-analysis/facets/chat/{thread_id}/capture": "session_analysis.capture.run",
+    "PUT /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": "session_analysis.sensitivity_override",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -1618,6 +1619,7 @@ READ_POSTURE: dict[str, str] = {
     # one reconstructs and returns a CLIPPED TRANSCRIPT of another user's
     # conversation, not just its summary fields.
     "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
+    "GET /api/admin/session-analysis/sensitivity": "exempt:ui_support",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/health": "exempt:ui_support",
