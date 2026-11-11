@@ -73,6 +73,7 @@ class LocalPeer:
         self.pending_vis: str | None = None
         self.wake = asyncio.Event()
         self.closing = False
+        self.receiver: asyncio.Task | None = None
 
     @property
     def visible(self) -> bool:
@@ -145,6 +146,12 @@ async def _close(ws: WebSocket, code: int, reason: str) -> None:
         await ws.close(code=code, reason=reason)
     except Exception:
         log.debug("presence socket already closed", exc_info=True)
+
+
+async def _close_and_stop(peer: LocalPeer, code: int, reason: str) -> None:
+    await _close(peer.ws, code, reason)
+    if peer.receiver is not None and not peer.receiver.done():
+        peer.receiver.cancel()
 
 
 class PresenceHub:
@@ -335,7 +342,7 @@ class PresenceHub:
     def close_peer(self, peer: LocalPeer, code: int, reason: str) -> None:
         if not peer.closing:
             peer.closing = True
-            self.loop.create_task(_close(peer.ws, code, reason))
+            self.loop.create_task(_close_and_stop(peer, code, reason))
 
     def _tick_room(self, room: Room, now: float) -> None:
         self._deliver(room)
@@ -457,12 +464,19 @@ async def serve(ws: WebSocket, share_id: str) -> None:
             current._up(room, peer)
         sender = asyncio.create_task(current.sender(room, peer))
         current.watch_sender(peer, sender)
-        await _receive(current, room, peer)
+        peer.receiver = asyncio.create_task(_receive(current, room, peer))
+        try:
+            await peer.receiver
+        except asyncio.CancelledError:
+            if not (peer.closing and peer.receiver.cancelled()):
+                raise
     except Exception:
         log.debug("live cursors socket ended", exc_info=True)
     finally:
         if sender is not None:
             sender.cancel()
+        if peer.receiver is not None:
+            peer.receiver.cancel()
         current.leave(room, peer)
 
 

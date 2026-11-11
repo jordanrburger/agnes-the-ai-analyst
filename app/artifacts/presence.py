@@ -68,11 +68,18 @@ class PresenceReader:
 def limits() -> dict[str, int]:
     from app.instance_config import get_value
 
-    out: dict[str, int] = {}
-    for key, default in LIMIT_DEFAULTS.items():
-        raw = get_value("artifacts", "live_cursors", key, default=None)
-        out[key] = raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else default
-    return out
+    configured = {
+        "max_sockets_per_user": get_value("artifacts", "live_cursors", "max_sockets_per_user", default=None),
+        "max_sockets_per_room": get_value("artifacts", "live_cursors", "max_sockets_per_room", default=None),
+        "max_sockets_per_process": get_value("artifacts", "live_cursors", "max_sockets_per_process", default=None),
+        "max_unauthenticated_sockets": get_value(
+            "artifacts", "live_cursors", "max_unauthenticated_sockets", default=None
+        ),
+    }
+    return {
+        key: raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else LIMIT_DEFAULTS[key]
+        for key, raw in configured.items()
+    }
 
 
 def switch_on() -> bool:

@@ -372,14 +372,21 @@ def test_the_recheck_never_raises_visibility(one_loop, reader_state, live):
     ws, _ = _connect(one_loop, reader_state, "u1")
     try:
         live["prefs"].values["u1"] = "visible"
-        _in_loop(one_loop, presence_hub.hub().recheck)
+        _in_loop(one_loop, lambda: presence_hub.hub().recheck())
         assert _peer("u1").visibility == "unset"
     finally:
         ws.__exit__(None, None, None)
 
 
+def _schedule(client, start):
+    async def _start():
+        return [start()]
+
+    return client.portal.call(_start)[0]
+
+
 def _schedule_refresh(client, user_id: str):
-    return client.portal.call(lambda: presence_hub.hub().refresh_visibility(user_id))
+    return _schedule(client, lambda: presence_hub.hub().refresh_visibility(user_id))
 
 
 def _wait(client, task) -> None:
@@ -465,7 +472,7 @@ def test_a_recheck_leaves_a_newer_choice_alone(one_loop, reader_state, live, mon
 
     monkeypatch.setattr(presence, "open_artifact", _slow)
     try:
-        recheck = one_loop.portal.call(lambda: presence_hub.hub().loop.create_task(presence_hub.hub().recheck()))
+        recheck = _schedule(one_loop, lambda: presence_hub.hub().loop.create_task(presence_hub.hub().recheck()))
         assert started.wait(5)
         live["prefs"].values["u1"] = "visible"
         _wait(one_loop, _schedule_refresh(one_loop, "u1"))

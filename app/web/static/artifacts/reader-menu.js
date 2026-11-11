@@ -798,12 +798,14 @@ html.agnes-presenting .pubmenu-notice { display: none; }
      menu -- everything else is a compact text row below. Omitted entirely
      when both are hidden/unavailable. */
   var actions = el("div", "pubmenu-actions");
+  var actionCount = 0;
   var copy = null;
   var field = null;
   if (!isHidden("copy_link")) {
     copy = el("button", "pubmenu-action", "Copy link");
     copy.type = "button";
     actions.appendChild(copy);
+    actionCount += 1;
     field = document.createElement("input");
     field.className = "pubmenu-url";
     field.readOnly = true;
@@ -816,8 +818,9 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     var commentLink = el("a", "pubmenu-action", showCommentCount ? "Open comments (" + openComments + ")" : "Comment");
     commentLink.href = base + (pageId && /^[1-9][0-9]{0,8}$/.test(version) ? "/v/" + version : "") + "/review";
     actions.appendChild(commentLink);
+    actionCount += 1;
   }
-  if (actions.childNodes.length) {
+  if (actionCount) {
     panel.appendChild(actions);
     if (field) { panel.appendChild(field); }
   }
