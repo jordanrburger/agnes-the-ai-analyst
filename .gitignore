@@ -229,3 +229,5 @@ tests/fixtures/eval/outfitters_wide/generated/
 .eval-cache/
 
 /desktop-dist/
+
+scripts/dev/lab/.env.lab
