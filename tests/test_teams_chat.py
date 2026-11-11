@@ -326,6 +326,25 @@ def test_sink_posts_files_from_the_run_as_links_only_in_a_personal_chat(outbox, 
     assert "[report.csv](https://agnes.example.com/f/1) (2.0 KB)" in outbox.sent[0]
     assert "https://" not in outbox.sent[1] and "1 file" in outbox.sent[1]
 
+    refusals = [False]
+    real_send = sender.send_text
+
+    async def flaky_send(service_url, conversation_id, text):
+        return refusals.pop() if refusals else await real_send(service_url, conversation_id, text)
+
+    monkeypatch.setattr(sender, "send_text", flaky_send)
+
+    async def retry():
+        bridge = sink_mod.TeamsSinkBridge(
+            service_url=SERVICE_URL, conversation_id="a:2", chat_id="c1", owner="dana@x.com"
+        )
+        for turn in ("t1", "t2"):
+            await bridge.send_json({"type": "done", "turn_id": turn})
+            await bridge.drain_file_delivery()
+
+    asyncio.run(retry())
+    assert len(outbox.sent) == 3 and "report.csv" in outbox.sent[2]
+
 
 class FakeManager:
     def __init__(self, live: bool = False):

@@ -350,8 +350,9 @@ class TeamsSinkBridge:
             ):
                 continue
             logger.warning("Teams refused an answer card for %s; sending the rest as text", self._chat_id)
-            await self._say_markdown(render_elements(message.rest))
+            await self._say_markdown(self._with_turn_link(render_elements(message.rest)))
             return True
+        self._turn_linked = self._turn_linked or self._web_link() is not None
         return True
 
     async def _typing_loop(self) -> None:
@@ -427,7 +428,6 @@ class TeamsSinkBridge:
             self._turn_text, self._answer_start = "", 0
             card = build_reply_card(raw)
             if cards.wants_card(card) and await self._send_cards(card, raw):
-                self._turn_linked = True
                 return
             text = render_elements(card.elements)
             if text.strip():
@@ -571,39 +571,54 @@ class TeamsSinkBridge:
                     return
                 files = await session_file_delivery.deliverable_files(self._chat_id, self._owner)
                 fresh = [f for f in files if f.key not in self._announced_files]
-                fresh = [f for f in fresh if await self._first_announcement(f.key)]
-                if not fresh or self._closed.is_set():
-                    return
-                announced = fresh
-                text = self._files_text(fresh)
-                if not self._shared:
-                    links = await asyncio.to_thread(
-                        session_file_delivery.mint_links, self._owner, fresh, surface="teams"
-                    )
-                    if links is not None:
-                        text = self._file_links_text(links)
-                        announced = [entry.file for entry in links.linked]
-                if self._closed.is_set():
-                    return
-                await sender.send_text(self._service_url, self._conversation_id, text)
-                self._announced_files.update(f.key for f in announced)
+                batch = len(fresh) if self._shared else session_file_delivery.MAX_LINKS
+                for start in range(0, len(fresh), batch or 1):
+                    if not await self._announce_files(fresh[start : start + batch]):
+                        return
             except Exception:
                 logger.warning("could not post session files for %s", self._chat_id, exc_info=True)
 
-    async def _first_announcement(self, key: tuple[str, str, int]) -> bool:
+    async def _announce_files(self, files: list[Any]) -> bool:
+        claimed = [f for f in files if await self._claim_file(f.key)]
+        if not claimed:
+            return True
+        text = self._files_text(claimed)
+        if not self._shared:
+            links = await asyncio.to_thread(session_file_delivery.mint_links, self._owner, claimed, surface="teams")
+            if links is not None:
+                text = self._file_links_text(links)
+        sent = not self._closed.is_set() and await sender.send_text(self._service_url, self._conversation_id, text)
+        if not sent:
+            for f in claimed:
+                await self._release_file(f.key)
+            return False
+        self._announced_files.update(f.key for f in claimed)
+        return True
+
+    def _file_receipt(self, key: tuple[str, str, int]) -> str:
+        digest = hashlib.sha256(repr(key).encode()).hexdigest()[:32]
+        return f"teams:file:{self._conversation_id}:{digest}"
+
+    async def _claim_file(self, key: tuple[str, str, int]) -> bool:
         from app.coordination.factory import coordination
 
-        digest = hashlib.sha256(repr(key).encode()).hexdigest()[:32]
-        name = f"teams:file:{self._conversation_id}:{digest}"
         try:
             return await asyncio.to_thread(
-                coordination().lease_acquire, name, self._chat_id, ttl_s=FILE_RECEIPT_TTL_SECONDS
+                coordination().lease_acquire, self._file_receipt(key), self._chat_id, ttl_s=FILE_RECEIPT_TTL_SECONDS
             )
         except Exception:
             logger.warning(
                 "Teams file receipt for %s could not be checked; announcing it", self._chat_id, exc_info=True
             )
             return True
+
+    async def _release_file(self, key: tuple[str, str, int]) -> None:
+        from app.coordination.factory import coordination
+
+        try:
+            await asyncio.to_thread(coordination().lease_release, self._file_receipt(key), self._chat_id)
+        except Exception:
+            logger.warning("Teams file receipt for %s could not be released", self._chat_id, exc_info=True)
 
     def _files_text(self, files: list[Any]) -> str:
         count = len(files)
