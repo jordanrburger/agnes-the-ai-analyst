@@ -545,6 +545,8 @@ def test_the_list_pages_and_says_when_more_exist(env):
     assert len(second["data"]) == 1 and second["has_more"] is False and second["next_cursor"] is None
     bad = c.get("/api/me/artifact-ownership-transfers?cursor=junk!", headers=h)
     assert bad.status_code == 400
+    huge = c.get("/api/me/artifact-ownership-transfers?cursor=bzo5MjIzMzcyMDM2ODU0Nzc1ODA4", headers=h)
+    assert huge.status_code == 400 and huge.json()["detail"]["error"] == "invalid_cursor"
 
 
 def test_a_failing_offer_read_never_breaks_the_artifact_page(env, monkeypatch):

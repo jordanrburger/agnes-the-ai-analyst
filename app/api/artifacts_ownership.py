@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from app.api.artifacts import _translate
 from app.api.artifacts_models import OwnershipTransfer
 from app.auth.dependencies import get_current_user, require_person_credential
-from app.cursor import decode_cursor, encode_cursor, raise_invalid_cursor
+from app.cursor import MAX_OFFSET, decode_cursor, encode_cursor, raise_invalid_cursor
 from src.artifacts import ownership_offer_notify, ownership_offers
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
@@ -206,6 +206,8 @@ def list_my_ownership_transfers(
     try:
         offset = decode_cursor(cursor)
     except ValueError:
+        raise_invalid_cursor()
+    if offset > MAX_OFFSET:
         raise_invalid_cursor()
     try:
         rows, has_more = ownership_offers.list_pending(user, direction=direction, limit=limit, offset=offset)
