@@ -1950,6 +1950,16 @@ def _echo_merge_report(body: dict) -> None:
         typer.echo(
             f"  {table} of the already deactivated duplicate: {'would end' if preview else 'ended'}{origin} {count}"
         )
+    if body.get("phone_numbers_kept"):
+        typer.echo(
+            f"  phone numbers of the already deactivated duplicate: {'would keep' if preview else 'kept'}{origin} "
+            f"{body['phone_numbers_kept']} on that account, not carried over"
+        )
+    for table, count in sorted((body.get("default_agent_disabled") or {}).items()):
+        typer.echo(
+            f"  {table} of the duplicate's default agent: {'would switch off' if preview else 'switched off'}{origin} "
+            f"{count}"
+        )
     for kind in ("agents", "workflows"):
         if body.get(f"{kind}_paused"):
             typer.echo(

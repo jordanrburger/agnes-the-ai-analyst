@@ -1142,13 +1142,21 @@ class AccountMergeResponse(BaseModel):
     deactivated_credentials_revoked: dict[str, int] = Field(
         description="Per table, the credentials of a merged account that was already deactivated before the merge, "
         "ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and "
-        "refresh tokens, unused MCP authorization codes and setup tokens are revoked, the phone PIN is locked and "
-        "pending phone enrolments expire; the PIN, the enrolments and the phone numbers stay on the deactivated "
-        "account."
+        "refresh tokens, unused MCP authorization codes and setup tokens are revoked, an unlocked phone PIN is "
+        "locked and pending phone enrolments expire; the PIN and the enrolments stay on the deactivated account."
+    )
+    phone_numbers_kept: int = Field(
+        description="Phone numbers of a merged account that was already deactivated before the merge, kept on the "
+        "deactivated account instead of moving, so a call from them is not recognised as the survivor."
     )
     agents_paused: int = Field(
-        description="Agents of a merged account that was already deactivated before the merge, paused as they move "
-        "so their schedules and triggers do not start again by themselves (its default agent is not paused)."
+        description="Agents of a merged account that was already deactivated before the merge that moved to the "
+        "survivor paused, so their schedules and triggers do not start again by themselves; its default agent is not "
+        "paused (see `default_agent_disabled`)."
+    )
+    default_agent_disabled: dict[str, int] = Field(
+        description="Per table, the enabled schedules and inbound triggers of the default agent of a merged account "
+        "that was already deactivated before the merge, switched off because a default agent cannot be paused."
     )
     workflows_paused: int = Field(
         description="Workflows of a merged account that was already deactivated before the merge, paused as they "
@@ -1244,7 +1252,9 @@ async def merge_user_accounts(
             "workflow_versions_rebound": workflow_versions_rebound(report),
             "oauth_tokens_revoked": report.oauth_tokens_revoked,
             "deactivated_credentials_revoked": sum(report.deactivated_credentials_revoked.values()),
+            "phone_numbers_kept": report.phone_numbers_kept,
             "agents_paused": report.agents_paused,
+            "default_agent_disabled": sum(report.default_agent_disabled.values()),
             "workflows_paused": report.workflows_paused,
             "files_status": report.files_status,
         },

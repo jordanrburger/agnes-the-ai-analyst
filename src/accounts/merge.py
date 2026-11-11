@@ -36,7 +36,7 @@ INACTIVE_CREDENTIALS = {
     "oauth_auth_codes": "UPDATE oauth_auth_codes SET expires_at = 0 WHERE subject = :id AND expires_at > :epoch",
     "setup_tokens": "UPDATE setup_tokens SET used_at = :now WHERE user_id = :id AND used_at IS NULL "
     "AND expires_at > :now",
-    "user_phone_pins": "UPDATE user_phone_pins SET locked_at = coalesce(locked_at, :now) WHERE user_id = :id",
+    "user_phone_pins": "UPDATE user_phone_pins SET locked_at = :now WHERE user_id = :id AND locked_at IS NULL",
     "phone_enrolment_challenges": "UPDATE phone_enrolment_challenges SET expires_at = :now WHERE user_id = :id "
     "AND consumed_at IS NULL AND expires_at > :now",
 }
@@ -60,7 +60,9 @@ class MergeReport:
     unhandled_json: dict[str, int]
     oauth_tokens_revoked: int
     deactivated_credentials_revoked: dict[str, int]
+    phone_numbers_kept: int
     agents_paused: int
+    default_agent_disabled: dict[str, int]
     workflows_paused: int
     files_status: str
     files: dict[str, str]
@@ -131,17 +133,23 @@ def _revoke_inactive_credentials(conn: Connection, merged: dict, now: datetime) 
         return {}
     params = {"id": merged["id"], "now": now, "epoch": int(now.timestamp())}
     revoked = {table: conn.execute(sa.text(sql), params).rowcount or 0 for table, sql in INACTIVE_CREDENTIALS.items()}
-    revoked["user_phone_numbers"] = (
-        conn.execute(sa.text("SELECT count(*) FROM user_phone_numbers WHERE user_id = :id"), params).scalar() or 0
-    )
     return {table: int(count) for table, count in revoked.items() if count}
 
 
-def _pause_inactive_agents(conn: Connection, merged: dict, actor_id: str, now: datetime) -> int:
+def _phone_numbers_kept(conn: Connection, merged: dict) -> int:
     if merged.get("active", True):
         return 0
+    count = conn.execute(
+        sa.text("SELECT count(*) FROM user_phone_numbers WHERE user_id = :id"), {"id": merged["id"]}
+    ).scalar()
+    return int(count or 0)
+
+
+def _pause_inactive_agents(conn: Connection, merged: dict, actor_id: str, now: datetime) -> list[str]:
+    if merged.get("active", True):
+        return []
     from src.agents_managed import MANAGED_PREFIX
-    from src.repositories.agent_pauses_pg import lock_agent_exclusive_on
+    from src.repositories import agent_pauses_repo
 
     agent_ids = (
         conn.execute(
@@ -154,20 +162,50 @@ def _pause_inactive_agents(conn: Connection, merged: dict, actor_id: str, now: d
         .scalars()
         .all()
     )
-    paused = 0
-    for agent_id in agent_ids:
-        lock_agent_exclusive_on(conn, agent_id)
-        paused += (
-            conn.execute(
-                sa.text(
-                    "INSERT INTO agent_pauses (agent_id, paused_at, paused_by_user_id) VALUES (:a, :now, :by) "
-                    "ON CONFLICT (agent_id) DO NOTHING"
-                ),
-                {"a": agent_id, "now": now, "by": actor_id},
-            ).rowcount
-            or 0
+    pauses = agent_pauses_repo()
+    return [agent_id for agent_id in agent_ids if pauses.pause_on(conn, agent_id, actor_id, now=now)["created"]]
+
+
+def _moved_to(conn: Connection, agent_ids: list[str], survivor_id: str) -> int:
+    if not agent_ids:
+        return 0
+    count = conn.execute(
+        sa.text("SELECT count(*) FROM agents WHERE id = ANY(:ids) AND owner_user_id = :survivor"),
+        {"ids": agent_ids, "survivor": survivor_id},
+    ).scalar()
+    return int(count or 0)
+
+
+def _disable_default_agent_automation(conn: Connection, merged: dict) -> dict[str, int]:
+    if merged.get("active", True):
+        return {}
+    from src.repositories import agent_triggers_repo
+    from src.repositories.agent_schedules_pg import update_on as update_schedule_on
+
+    owned = "SELECT id FROM agents WHERE owner_user_id = :id AND is_default AND deleted_at IS NULL"
+    schedules = (
+        conn.execute(
+            sa.text(f"SELECT id FROM agent_schedules WHERE enabled AND agent_id IN ({owned}) ORDER BY id"),
+            {"id": merged["id"]},
         )
-    return paused
+        .scalars()
+        .all()
+    )
+    for schedule_id in schedules:
+        update_schedule_on(conn, schedule_id, {"enabled": False})
+    triggers = (
+        conn.execute(
+            sa.text(f"SELECT id FROM agent_triggers WHERE enabled AND agent_id IN ({owned}) ORDER BY id"),
+            {"id": merged["id"]},
+        )
+        .scalars()
+        .all()
+    )
+    trigger_repo = agent_triggers_repo()
+    for trigger_id in triggers:
+        trigger_repo.update_on(conn, trigger_id, enabled=False)
+    disabled = {"agent_schedules": len(schedules), "agent_triggers": len(triggers)}
+    return {table: count for table, count in disabled.items() if count}
 
 
 def _pause_inactive_workflows(conn: Connection, merged: dict) -> int:
@@ -340,7 +378,9 @@ def _merge_rows(
     now = datetime.now(UTC)
     inactive = not merged.get("active", True)
     inactive_credentials = _revoke_inactive_credentials(conn, merged, now)
-    agents_paused = _pause_inactive_agents(conn, merged, actor_id, now)
+    phone_numbers_kept = _phone_numbers_kept(conn, merged)
+    paused_agents = _pause_inactive_agents(conn, merged, actor_id, now)
+    default_agent_disabled = _disable_default_agent_automation(conn, merged)
     workflows_paused = _pause_inactive_workflows(conn, merged)
     stale_tokens = _revoke_stale_oauth_tokens(conn, merged, now)
     conn.execute(
@@ -361,6 +401,7 @@ def _merge_rows(
         **move_all(conn, refs, merged_id, survivor_id),
         "users.deactivated_by": _move_deactivated_by(conn, merged_id, survivor_id),
     }
+    agents_paused = _moved_to(conn, paused_agents, survivor_id)
     email_refs = email_live_refs()
     joined = move_all(conn, email_refs, tombstone, final)
     swaps = _swap_identities(conn, survivor_id, merged_id)
@@ -396,7 +437,9 @@ def _merge_rows(
         unhandled_json=unhandled,
         oauth_tokens_revoked=stale_tokens,
         deactivated_credentials_revoked=inactive_credentials,
+        phone_numbers_kept=phone_numbers_kept,
         agents_paused=agents_paused,
+        default_agent_disabled=default_agent_disabled,
         workflows_paused=workflows_paused,
         files_status="pending",
         files={},
@@ -485,7 +528,9 @@ def _replay(record: dict[str, Any], *, dry_run: bool) -> MergeReport:
         unhandled_json=stored["unhandled_json"],
         oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
         deactivated_credentials_revoked=stored.get("deactivated_credentials_revoked", {}),
+        phone_numbers_kept=stored.get("phone_numbers_kept", 0),
         agents_paused=stored.get("agents_paused", 0),
+        default_agent_disabled=stored.get("default_agent_disabled", {}),
         workflows_paused=stored.get("workflows_paused", 0),
         files_status=record["files_status"],
         files={},

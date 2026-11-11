@@ -272,6 +272,11 @@ class AgentTriggersPgRepository:
             )
 
     def update(self, trigger_id: str, **fields: Any) -> None:
+        with self._engine.begin() as conn:
+            self.update_on(conn, trigger_id, **fields)
+
+    @staticmethod
+    def update_on(conn: Any, trigger_id: str, **fields: Any) -> None:
         unknown = set(fields) - _UPDATABLE
         if unknown:
             raise ValueError(f"not updatable: {sorted(unknown)}")
@@ -284,11 +289,10 @@ class AgentTriggersPgRepository:
                 value = json.dumps(list(value or []))
             sets.append(f"{key} = :{key}")
             params[key] = value
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(f"UPDATE agent_triggers SET {', '.join(sets)}, updated_at = :now WHERE id = :id"),
-                params,
-            )
+        conn.execute(
+            sa.text(f"UPDATE agent_triggers SET {', '.join(sets)}, updated_at = :now WHERE id = :id"),
+            params,
+        )
 
     def set_secret(self, trigger_id: str, secret_enc: bytes) -> None:
         with self._engine.begin() as conn:

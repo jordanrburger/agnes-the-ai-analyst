@@ -2047,7 +2047,7 @@
       "AccountMergeResponse": {
         "properties": {
           "agents_paused": {
-            "description": "Agents of a merged account that was already deactivated before the merge, paused as they move so their schedules and triggers do not start again by themselves (its default agent is not paused).",
+            "description": "Agents of a merged account that was already deactivated before the merge that moved to the survivor paused, so their schedules and triggers do not start again by themselves; its default agent is not paused (see `default_agent_disabled`).",
             "title": "Agents Paused",
             "type": "integer"
           },
@@ -2055,8 +2055,16 @@
             "additionalProperties": {
               "type": "integer"
             },
-            "description": "Per table, the credentials of a merged account that was already deactivated before the merge, ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens are revoked, the phone PIN is locked and pending phone enrolments expire; the PIN, the enrolments and the phone numbers stay on the deactivated account.",
+            "description": "Per table, the credentials of a merged account that was already deactivated before the merge, ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens are revoked, an unlocked phone PIN is locked and pending phone enrolments expire; the PIN and the enrolments stay on the deactivated account.",
             "title": "Deactivated Credentials Revoked",
+            "type": "object"
+          },
+          "default_agent_disabled": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Per table, the enabled schedules and inbound triggers of the default agent of a merged account that was already deactivated before the merge, switched off because a default agent cannot be paused.",
+            "title": "Default Agent Disabled",
             "type": "object"
           },
           "dry_run": {
@@ -2125,6 +2133,11 @@
             "title": "Oauth Tokens Revoked",
             "type": "integer"
           },
+          "phone_numbers_kept": {
+            "description": "Phone numbers of a merged account that was already deactivated before the merge, kept on the deactivated account instead of moving, so a call from them is not recognised as the survivor.",
+            "title": "Phone Numbers Kept",
+            "type": "integer"
+          },
           "replay": {
             "description": "The pair was already merged: this call only finished the files step, `files` is what it moved now, and the row counts in `moved` are those the original merge recorded.",
             "title": "Replay",
@@ -2172,7 +2185,9 @@
           "unhandled_json",
           "oauth_tokens_revoked",
           "deactivated_credentials_revoked",
+          "phone_numbers_kept",
           "agents_paused",
+          "default_agent_disabled",
           "workflows_paused",
           "files_status",
           "files",

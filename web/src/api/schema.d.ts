@@ -40041,14 +40041,21 @@ export interface components {
         AccountMergeResponse: {
             /**
              * Agents Paused
-             * @description Agents of a merged account that was already deactivated before the merge, paused as they move so their schedules and triggers do not start again by themselves (its default agent is not paused).
+             * @description Agents of a merged account that was already deactivated before the merge that moved to the survivor paused, so their schedules and triggers do not start again by themselves; its default agent is not paused (see `default_agent_disabled`).
              */
             agents_paused: number;
             /**
              * Deactivated Credentials Revoked
-             * @description Per table, the credentials of a merged account that was already deactivated before the merge, ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens are revoked, the phone PIN is locked and pending phone enrolments expire; the PIN, the enrolments and the phone numbers stay on the deactivated account.
+             * @description Per table, the credentials of a merged account that was already deactivated before the merge, ended so they do not come back as the survivor: personal access and agent tokens, MCP OAuth access and refresh tokens, unused MCP authorization codes and setup tokens are revoked, an unlocked phone PIN is locked and pending phone enrolments expire; the PIN and the enrolments stay on the deactivated account.
              */
             deactivated_credentials_revoked: {
+                [key: string]: number;
+            };
+            /**
+             * Default Agent Disabled
+             * @description Per table, the enabled schedules and inbound triggers of the default agent of a merged account that was already deactivated before the merge, switched off because a default agent cannot be paused.
+             */
+            default_agent_disabled: {
                 [key: string]: number;
             };
             /** Dry Run */
@@ -40094,6 +40101,11 @@ export interface components {
              * @description MCP OAuth access tokens of the merged account issued before its sessions were last revoked (sign-out, password reset, admin revoke), revoked so the merge does not bring them back.
              */
             oauth_tokens_revoked: number;
+            /**
+             * Phone Numbers Kept
+             * @description Phone numbers of a merged account that was already deactivated before the merge, kept on the deactivated account instead of moving, so a call from them is not recognised as the survivor.
+             */
+            phone_numbers_kept: number;
             /**
              * Replay
              * @description The pair was already merged: this call only finished the files step, `files` is what it moved now, and the row counts in `moved` are those the original merge recorded.

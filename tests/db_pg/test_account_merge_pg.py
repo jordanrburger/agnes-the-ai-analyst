@@ -726,6 +726,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
 
     _switch_on(env)
     _agent("dup1")
+    default = agents_repo().get_or_create_default("dup1")["id"]
     with env.engine.begin() as conn:
         for sql in (
             "INSERT INTO user_phone_numbers (id, user_id, e164, verified_at) VALUES ('ph1', 'dup1', '+15550100', now())",
@@ -737,19 +738,21 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
             "INSERT INTO artifacts (id, share_id, owner_user_id, title, head_version) "
             "VALUES ('wf1', 'wf1', 'dup1', 'w', 1)",
             "INSERT INTO workflows (artifact_id, owner_user_id) VALUES ('wf1', 'dup1')",
+            "INSERT INTO agent_schedules (id, agent_id, name, schedule, prompt) "
+            "VALUES ('sch-default', :default, 'daily', '0 9 * * *', 'p')",
+            "INSERT INTO agent_triggers (id, agent_id, name, verifier, secret_enc, prompt_template, created_by) "
+            "VALUES ('trg-default', :default, 'inbound', 'agnes', decode('00', 'hex'), 'p', 'dup1')",
         ):
-            conn.execute(sa.text(sql))
+            conn.execute(sa.text(sql), {"default": default})
     assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
 
     merged = _api_merge(env)
 
     assert merged.status_code == 200, merged.text
-    assert merged.json()["deactivated_credentials_revoked"] == {
-        "user_phone_numbers": 1,
-        "user_phone_pins": 1,
-        "phone_enrolment_challenges": 1,
-    }
-    assert (merged.json()["agents_paused"], merged.json()["workflows_paused"]) == (1, 1)
+    body = merged.json()
+    assert body["deactivated_credentials_revoked"] == {"user_phone_pins": 1, "phone_enrolment_challenges": 1}
+    assert (body["phone_numbers_kept"], body["agents_paused"], body["workflows_paused"]) == (1, 1, 1)
+    assert body["default_agent_disabled"] == {"agent_schedules": 1, "agent_triggers": 1}
     assert user_phone_numbers_repo().lookup_active_user("+15550100") is None
     assert user_phone_numbers_repo().list_for_user("analyst1") == []
     assert user_phone_numbers_repo().get_challenge("ch1", "analyst1") is None
@@ -762,6 +765,10 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
     assert _scalar(env, "SELECT owner_user_id || ':' || paused_reason FROM workflows WHERE artifact_id = 'wf1'") == (
         "analyst1:ownership_transfer"
     )
+    assert agents_repo().get_by_id(default)["owner_user_id"] == "analyst1"
+    assert not agent_pauses_repo().is_paused(default)
+    assert _scalar(env, "SELECT bool_or(enabled) FROM agent_schedules WHERE agent_id = :a", a=default) is False
+    assert _scalar(env, "SELECT bool_or(enabled) FROM agent_triggers WHERE agent_id = :a", a=default) is False
 
 
 def test_streamable_mcp_caller_after_a_merge_is_the_survivor(env, monkeypatch):
