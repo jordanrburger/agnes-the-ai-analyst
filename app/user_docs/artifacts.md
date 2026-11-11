@@ -1303,6 +1303,45 @@ that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
 
+### Numbers from your connected tools
+
+When your admin has turned this on, a report can also take its numbers from
+a tool you are signed in to, such as Linear or GitHub: open issues by
+status, pull requests merged this month. The report asks the tool as you,
+with your own sign-in, so you see only what that tool lets you see, and
+nobody else sees your numbers. This works only in a report that shows each
+reader their own data, and only with tools your admin has approved as
+read-only. Anyone opening the report through a public link sees no numbers.
+
+What the document menu may tell you:
+
+- **Connect <source>.** You have not connected that tool yet, or your
+  connection expired. The link opens [Connections](/settings/connections);
+  connect, come back and reload the report.
+- **No access to <source>.** The tool, your access to it, or the report's
+  permission to use it was turned off. Connecting again does not help; ask
+  the report's author or your admin.
+- **Numbers may be incomplete.** The tool returned more results than the
+  report reads, or said itself that its answer was incomplete. The numbers
+  shown are real but may undercount.
+- **Daily limit reached.** The report has used up its calls to the tool for
+  today (the day is counted in UTC). It shows the numbers from its last
+  refresh, with their date, until tomorrow.
+- **Some numbers are from an earlier refresh.** The last refresh failed for
+  a passing reason, such as the tool being slow or busy, so the report
+  shows the last numbers it had, with their date.
+
+When your admin changes something on the {{ brand }} side (turns the feature
+or the tool off, removes your access, or you disconnect the tool), the report
+stops showing those numbers the next time it is opened. A change made inside
+the tool itself, such as being removed from a Linear team, shows up only when
+the report next asks the tool, which is at most two refresh periods later.
+
+Asking a tool page by page is not an exact snapshot: an item that changes
+while the report reads can be repeated or missed. Use these reports
+for an up-to-date view, not as a record you need to reconcile to the last
+item.
+
 ### Actions in a report
 
 When your administrator has turned report actions on, an author can publish
