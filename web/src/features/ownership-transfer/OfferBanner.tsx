@@ -23,28 +23,33 @@ export function OfferBanner({ api, artifactId, offer }: OfferBannerProps) {
     if (decision.pending) return
     decision.decide(offer.id, kind)
   }
+  const label = (kind: 'accept' | 'decline') =>
+    decision.pending && decision.decision === kind
+      ? kind === 'accept'
+        ? 'Accepting…'
+        : 'Declining…'
+      : kind === 'accept'
+        ? 'Accept'
+        : 'Decline'
   return (
-    <Note
-      tone="neutral"
-      role="status"
-      heading={`${personName(offer.from_user)} offers you ownership of this artifact`}
-      actions={[
-        {
-          label: decision.pending && decision.decision === 'accept' ? 'Accepting…' : 'Accept',
-          onClick: () => act('accept'),
-        },
-        { label: 'Decline', onClick: () => act('decline') },
-      ]}
-    >
-      {offer.message ? <p className="tw:m-0 tw:whitespace-pre-wrap">{offer.message}</p> : null}
-      <p className="tw:m-0">
+    <>
+      <Note
+        tone="neutral"
+        role="status"
+        heading={`${personName(offer.from_user)} offers you ownership of this artifact`}
+        actions={[
+          { label: label('accept'), onClick: () => act('accept') },
+          { label: label('decline'), onClick: () => act('decline') },
+        ]}
+      >
+        {offer.message ? <span className="tw:whitespace-pre-wrap">{offer.message} </span> : null}
         You take the artifact as it is when you accept. The current owner stays on as an Editor.
-      </p>
+      </Note>
       {decision.error && (
-        <p role="alert" className="tw:m-0">
+        <Note tone="danger" role="alert">
           {decision.error}
-        </p>
+        </Note>
       )}
-    </Note>
+    </>
   )
 }

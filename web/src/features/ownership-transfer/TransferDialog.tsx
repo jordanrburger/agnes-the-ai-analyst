@@ -3,10 +3,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction } from '../../patterns'
-import { PersonPicker, personLabel, type PersonOption } from '../../patterns/PersonPicker'
+import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { toast } from '../../patterns/toast'
 import { artifactDetailApi } from '../artifact-detail/api'
-import { invalidateTransfer, ownershipTransferApi } from './api'
+import { invalidateTransfer, ownershipTransferApi, personName } from './api'
 import { transferError } from './errors'
 
 export const MESSAGE_MAX = 1000
@@ -37,9 +37,10 @@ export function TransferDialog({ api, artifactId, ownerId, open, onClose }: Tran
     [people],
   )
   const send = useMutation({
-    mutationFn: () => client.offer(artifactId, { to_user_id: person!.id, message: message.trim() }),
-    onSuccess: () => {
-      toast.success(`Offer sent to ${personLabel(person!)}`)
+    mutationFn: (draft: { toUserId: string; message: string }) =>
+      client.offer(artifactId, { to_user_id: draft.toUserId, message: draft.message }),
+    onSuccess: (offer) => {
+      toast.success(`Offer sent to ${personName(offer.to_user)}`)
       invalidateTransfer(queryClient, artifactId)
       close()
     },
@@ -53,7 +54,7 @@ export function TransferDialog({ api, artifactId, ownerId, open, onClose }: Tran
   return (
     <ConfirmAction
       open={open}
-      title="Transfer ownership"
+      title="Offer ownership"
       body="Nothing changes until the person you pick accepts. You stay on as an Editor. They take the artifact as it is when they accept. The artifact’s title and your message are sent to them by email and chat."
       confirmLabel="Send offer"
       busyLabel="Sending…"
@@ -63,7 +64,9 @@ export function TransferDialog({ api, artifactId, ownerId, open, onClose }: Tran
       error={send.error ? transferError(send.error) : undefined}
       initialFocusId={personId}
       onCancel={close}
-      onConfirm={() => send.mutate()}
+      onConfirm={() => {
+        if (person) send.mutate({ toUserId: person.id, message: message.trim() })
+      }}
     >
       <FormGroup>
         <Label htmlFor={personId}>New owner</Label>
@@ -74,6 +77,7 @@ export function TransferDialog({ api, artifactId, ownerId, open, onClose }: Tran
           search={search}
           value={person}
           onChange={setPerson}
+          disabled={send.isPending}
           taken={(candidate) => (candidate.id === ownerId ? 'You' : null)}
         />
       </FormGroup>
@@ -81,6 +85,7 @@ export function TransferDialog({ api, artifactId, ownerId, open, onClose }: Tran
         <Label htmlFor={messageId}>Message (optional)</Label>
         <Textarea
           id={messageId}
+          disabled={send.isPending}
           value={message}
           maxLength={MESSAGE_MAX}
           minRows={3}

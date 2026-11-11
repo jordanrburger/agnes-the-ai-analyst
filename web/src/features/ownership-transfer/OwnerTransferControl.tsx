@@ -47,7 +47,7 @@ export function OwnerTransferControl({
             },
           }}
         >
-          Waiting for {personName(pending.to_user)} to accept · Nothing changes until they do.
+          Waiting for {personName(pending.to_user)} to accept. Nothing changes until they do.
         </Note>
         {cancel.error && (
           <Note tone="danger" role="alert">
@@ -61,7 +61,7 @@ export function OwnerTransferControl({
   return (
     <div>
       <Button variant="secondary" size="small" onClick={() => setOpen(true)}>
-        Transfer ownership…
+        Offer ownership…
       </Button>
       <TransferDialog
         api={api}

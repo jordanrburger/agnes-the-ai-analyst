@@ -44,7 +44,7 @@ describe('OwnerTransferControl', () => {
     })
     const user = userEvent.setup()
     mount(null)
-    await user.click(screen.getByRole('button', { name: 'Transfer ownership…' }))
+    await user.click(screen.getByRole('button', { name: 'Offer ownership…' }))
     expect(screen.getByText(/Nothing changes until the person you pick accepts/)).toBeVisible()
     await user.type(screen.getByRole('combobox', { name: 'New owner' }), 'ada')
     await user.click(await screen.findByRole('option', { name: /Ada Lovelace/ }))
@@ -56,6 +56,30 @@ describe('OwnerTransferControl', () => {
     expect(post?.body).toEqual({ to_user_id: 'u_ada', message: 'Yours now' })
   })
 
+  it('freezes the form while sending and names the person the server returns', async () => {
+    let release: (response: Response) => void = () => undefined
+    stubApi({
+      'GET /api/artifacts/people': () =>
+        json({ data: [{ user_id: 'u_ada', email: 'ada@example.com', name: 'Ada Lovelace' }] }),
+      'POST /api/artifacts/art_7/ownership-transfer': () =>
+        new Promise<Response>((resolve) => {
+          release = resolve
+        }),
+    })
+    const user = userEvent.setup()
+    mount(null)
+    await user.click(screen.getByRole('button', { name: 'Offer ownership…' }))
+    await user.type(screen.getByRole('combobox', { name: 'New owner' }), 'ada')
+    await user.click(await screen.findByRole('option', { name: /Ada Lovelace/ }))
+    await user.click(screen.getByRole('button', { name: 'Send offer' }))
+    expect(screen.getByRole('combobox', { name: 'New owner' })).toBeDisabled()
+    expect(screen.getByLabelText('Message (optional)')).toBeDisabled()
+    release(
+      json({ ...OFFER, to_user: { id: 'u_ada', name: 'Ada L.', email: 'ada@example.com' } }, 201),
+    )
+    await screen.findByText('Offer sent to Ada L.')
+  })
+
   it('shows a pending offer and cancels it by transfer id', async () => {
     const calls = stubApi({
       'POST /api/artifact-ownership-transfers/tr_1/cancel': () =>
@@ -63,7 +87,9 @@ describe('OwnerTransferControl', () => {
     })
     const user = userEvent.setup()
     mount(OFFER)
-    expect(screen.getByText(/Waiting for Ada Lovelace to accept/)).toBeVisible()
+    expect(
+      screen.getByText(/Waiting for Ada Lovelace to accept\. Nothing changes until they do/),
+    ).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Cancel offer' }))
     await screen.findByText('Offer cancelled')
     expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(

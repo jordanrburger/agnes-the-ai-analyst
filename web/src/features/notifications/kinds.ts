@@ -40,7 +40,7 @@ const KINDS: Record<string, KindStyle> = {
   artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
   artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
   artifact_ownership_offer: { label: 'Ownership offer', glyph: 'doc', tone: 'library' },
-  artifact_ownership_answered: { label: 'Ownership offer', glyph: 'doc', tone: 'library' },
+  artifact_ownership_answered: { label: 'Offer answered', glyph: 'doc', tone: 'library' },
   artifact_share: { label: 'Shared with you', glyph: 'doc', tone: 'library' },
   artifact_watch: { label: 'Watch', glyph: 'doc', tone: 'library' },
   store_verification: { label: 'Store', glyph: 'plugins', tone: 'plugin' },

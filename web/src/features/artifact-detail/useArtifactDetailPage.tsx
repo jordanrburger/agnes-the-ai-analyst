@@ -33,6 +33,7 @@ import {
   type PageContext,
 } from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
+import { AccessBody } from './AccessBody'
 import { AccessSection } from './AccessSection'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
@@ -1064,37 +1065,41 @@ export function useArtifactDetailPage(
           meta: inlineSharing ? undefined : accessMeta(artifact, context),
           collapsible: 'open' as const,
           body: (
-            <>
-              inlineSharing ? (
-              <SharingEditor
-                sharing={sharing}
-                ownerLabel={context.owner_label}
-                brand={instanceName}
-                summaryInEditor
-              />
-              ) : (
-              <AccessSection
-                api={api}
-                client={client}
-                artifact={artifact}
-                groups={context.shared_groups ?? []}
-                people={context.shared_people ?? []}
-                peopleCount={context.shared_people_count}
-                ownerLabel={context.owner_label}
-                brand={instanceName}
-                publicLinks={context.public_links}
-                canShare={can.owner && !can.trashed}
-                canEditRules={can.manage && !can.trashed && !redesigned}
-              />
-              )
-              <OwnerTransferControl
-                api={api}
-                artifactId={artifactId}
-                ownerId={artifact.owner_user_id}
-                offer={context.is_owner ? artifact.ownership_transfer : null}
-                canOffer={context.is_owner && !can.trashed}
-              />
-            </>
+            <AccessBody
+              inlineSharing={Boolean(inlineSharing)}
+              editor={
+                <SharingEditor
+                  sharing={sharing}
+                  ownerLabel={context.owner_label}
+                  brand={instanceName}
+                  summaryInEditor
+                />
+              }
+              classic={
+                <AccessSection
+                  api={api}
+                  client={client}
+                  artifact={artifact}
+                  groups={context.shared_groups ?? []}
+                  people={context.shared_people ?? []}
+                  peopleCount={context.shared_people_count}
+                  ownerLabel={context.owner_label}
+                  brand={instanceName}
+                  publicLinks={context.public_links}
+                  canShare={can.owner && !can.trashed}
+                  canEditRules={can.manage && !can.trashed && !redesigned}
+                />
+              }
+              transfer={
+                <OwnerTransferControl
+                  api={api}
+                  artifactId={artifactId}
+                  ownerId={artifact.owner_user_id}
+                  offer={context.is_owner ? artifact.ownership_transfer : null}
+                  canOffer={context.is_owner && !can.trashed}
+                />
+              }
+            />
           ),
         },
         {
