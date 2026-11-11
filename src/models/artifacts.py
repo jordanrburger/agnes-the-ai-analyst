@@ -1657,6 +1657,35 @@ class ArtifactAgentContentGrant(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
+class ArtifactAccessEnd(Base):
+    __tablename__ = "artifact_access_ends"
+    __table_args__ = (
+        CheckConstraint(
+            "target_kind IN ('public_link', 'everyone', 'group', 'user')", name="ck_artifact_access_ends_kind"
+        ),
+        CheckConstraint(
+            "(target_kind IN ('public_link', 'everyone')) = (target_id = '')", name="ck_artifact_access_ends_target"
+        ),
+        CheckConstraint(
+            "ends_at > '-infinity'::timestamptz AND ends_at < 'infinity'::timestamptz",
+            name="ck_artifact_access_ends_finite",
+        ),
+        Index("ix_artifact_access_ends_ends_at", "ends_at"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    target_kind: Mapped[str] = mapped_column(String, primary_key=True)
+    target_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    schedule_id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), nullable=False)
+    set_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    ended_recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 for _table, _statements in (
     (Artifact.__table__, db_home_page_ddl.ARTIFACTS_STATEMENTS),
     (ArtifactPage.__table__, db_home_page_ddl.PAGES_STATEMENTS),

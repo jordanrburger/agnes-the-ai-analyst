@@ -642,6 +642,10 @@ _Avoid_: Theme, style, layout
 Artifact search that ranks by meaning: the current version of each Artifact and of each of its Pages is split into **sections** at its headings, an embedding model the admin connected compares them with the query, and the result is merged with word matching and optionally re-ranked by a second model. Each result may name its **best section**, the heading of the part that matched best and, when that part is on a Page, the Page. When the model cannot answer in time the search is **degraded**: it answers with word matching only. Only Artifacts the person can open are compared.
 _Avoid_: Vector search, AI search, smart search
 
+**Access end date**:
+The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
+_Avoid_: Valid until, expiry, expiration, revoke date
+
 ## Apps
 
 **App**:

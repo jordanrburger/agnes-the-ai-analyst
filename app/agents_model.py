@@ -277,7 +277,7 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, A
     # what keeps `management` from contradicting `_load_agent`'s own gate
     # for the admin-manageable system-agent carve-out (Task 8 review,
     # Important 4).
-    owns = may_manage_agent(row, uid=auth.account_id, is_admin=auth.is_admin)
+    owns = may_manage_agent(row, uid=auth.account_id, is_admin=auth.admin_elevated)
     return {
         "status": "ready" if (row.get("status") or "") == "ready" else "draft",
         "role": row.get("role") or "",
