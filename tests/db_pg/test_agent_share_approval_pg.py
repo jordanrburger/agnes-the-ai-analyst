@@ -440,7 +440,7 @@ def test_approve_everyone_is_exempt_from_the_membership_check(tmp_path, monkeypa
 
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
-    agent_id = _queue_request(client, env, "everyone")
+    _queue_request(client, env, "everyone")
     request_id = _pending_request_id(client, admin_token)
     carrier = carrier_group_id()
     if user_group_members_repo().has_membership("owner1", carrier):

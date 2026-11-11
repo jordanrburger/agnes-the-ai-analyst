@@ -54,6 +54,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts.code_review_scan import ScanResult, raw_script_tag_count, scan_html
+from src.artifacts.code_review_trusted import only_trusted_scripts, system_section, verified_scripts
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -604,9 +605,17 @@ person who reads the check, saying what the code does with the live data and why
 (for an approve, where the data ends up and why it stays on the page). Keep each field under 300 characters."""
 
 
-def _prompt(chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str) -> str:
+def _prompt(
+    chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str, verified: frozenset[str]
+) -> str:
     notes = [f"- [{f.severity}] {f.rule} at {f.where}: {f.why}" for f in scan.findings[:40]]
-    external = ", ".join(scan.external_scripts[:20]) or "none"
+    external = (
+        ", ".join(
+            f"{src} (Agnes's own, described in your instructions)" if src in verified else src
+            for src in scan.external_scripts[:20]
+        )
+        or "none"
+    )
     what = (
         "the full HTML document"
         if mode == "html"
@@ -1033,6 +1042,14 @@ def run_code_review_job(payload: dict) -> dict:
             reviewer=None,
             note="the automatic check is switched off on this instance; an admin approves each version",
         )
+    verified = verified_scripts()
+    if only_trusted_scripts(html, scan, verified):
+        return finish(
+            "approved",
+            [],
+            reviewer="scan",
+            note="the document's only scripts are Agnes's own report components, which keep the data on the page",
+        )
     try:
         extractor = _extractor(cfg)
     except ValueError:
@@ -1072,6 +1089,8 @@ def run_code_review_job(payload: dict) -> dict:
     llm_findings: list[dict] = []
     assessments: list[tuple[str, str]] = []  # (chunk verdict, its assessment)
     title = str(version.get("title") or "")
+    section = system_section(scan.external_scripts, verified)
+    system = f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
     for index, chunk in enumerate(chunks, start=1):
         remaining = deadline - time.monotonic()
         if remaining <= 1:
@@ -1079,11 +1098,13 @@ def run_code_review_job(payload: dict) -> dict:
         try:
             with llm_context(workload="artifacts", purpose="artifact_code_review", subject_id=artifact_id):
                 result = extractor.extract_json(
-                    prompt=_prompt(chunk, part=index, parts=len(chunks), mode=mode, scan=scan, title=title),
+                    prompt=_prompt(
+                        chunk, part=index, parts=len(chunks), mode=mode, scan=scan, title=title, verified=verified
+                    ),
                     max_tokens=LLM_MAX_OUTPUT_TOKENS,
                     json_schema=REVIEW_SCHEMA,
                     schema_name="artifact_code_review",
-                    system=SYSTEM_PROMPT,
+                    system=system,
                     timeout_s=remaining,
                 )
         except Exception as exc:  # noqa: BLE001 - LLMError, timeouts, transport: all fail closed

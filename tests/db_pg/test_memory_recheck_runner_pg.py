@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa

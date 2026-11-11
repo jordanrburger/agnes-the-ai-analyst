@@ -40,7 +40,9 @@ On [People](/admin/users), select a service account's name to open its page.
 It shows its owner group and purpose, the groups it is in (its own group
 marked), everything those groups are granted, and its tokens with what each
 can do, when it expires and when and from which address it was last used.
-From there you mint and revoke its tokens, edit it, and deactivate or
+When the account has [job rights](#job-rights), the page shows them too.
+Where apps run as the account, **Apps running as this account** lists them,
+each linked to its page, with the last run of each of their jobs. From there you mint and revoke its tokens, edit it, and deactivate or
 activate it. `agnes admin service-account show <slug>` lists the same.
 
 ## What a service account may hold
@@ -93,13 +95,13 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
-- `write:sync-groups` lets the Power BI sync job keep its own `pbi:` groups.
-  {{ brand }} gives it only to the job's token for one run; you cannot mint
-  it yourself.
+- `write:sync-groups` lets a job keep the groups it owns: create and delete
+  them and set their members.
 - `write:service-problems` lets a job tell every admin about a problem it
-  cannot fix itself, such as a failed run or a Power BI role it left out.
-  {{ brand }} gives it only to the job's token for one run; you cannot mint
-  it yourself.
+  cannot fix itself, such as a failed run.
+
+You cannot mint the last two yourself. They are [job rights](#job-rights):
+{{ brand }} puts them only on the token of one job run.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
 gets `read:data`; untick it only when the automation needs more. A token
@@ -120,9 +122,33 @@ each viewer. `agnes admin service-account show` lists the apps that run as an
 account.
 
 Deactivating the account revokes the tokens of every app that runs as it, so
-those apps stop reading data. Turning the account back on does not restore
+those apps stop reading data. The Deactivate and Delete dialogs name those
+apps before you confirm. Turning the account back on does not restore
 them: an admin redeploys the app, or the app gets a new token at its next
 daily credential renewal.
+
+## Job rights
+
+Where your admin has turned on **App jobs**, the [jobs](/documentation/data-apps#running-jobs-on-a-schedule)
+of an app bound to a service account can do a little more than read data.
+Tick **Job rights** when you create the account or with **Edit** on its page:
+
+- **Manage its own groups** (`write:sync-groups`): create and delete the
+  groups it owns and set their members.
+- **Report service problems** (`write:service-problems`): tell every admin
+  in their inbox about a problem the job cannot fix itself.
+
+An account has no job rights until you give them. Changing them deletes
+the tokens of the jobs that are running for its apps at once: those runs lose
+their access to Agnes and fail, and the next runs get the new rights. {{ brand }} puts them only
+on the token of one job run of an app bound to the account, never on the
+app's web part and never on a token you mint. Each job run token also names
+its app: it reads data and its own app's tables and files, and nothing of
+another app. It stops working as soon as the run ends.
+
+Job rights belong to the account, not to one app. Two apps bound to the same
+account get the same job rights, so bind an app that should not have them to
+another account.
 
 ## Tips
 
@@ -144,6 +170,8 @@ agnes admin service-account create "Warehouse sync" --slug sync-dw \
 agnes admin service-account show sync-dw
 agnes admin service-account update sync-dw --purpose "Nightly load and checks"
 agnes admin service-account update sync-dw --owner-group ""
+agnes admin service-account update sync-dw --job-right write:service-problems
+agnes admin service-account update sync-dw --no-job-rights
 agnes admin service-account token sync-dw --name github-actions \
   --scope read:data --ttl 90d --raw
 agnes admin service-account revoke-token <token id>
@@ -153,4 +181,6 @@ agnes admin service-account deactivate sync-dw
 `--scope` can be given several times; `--ttl` takes days or hours (`30d`,
 `12h`) and, when left out, the lifetime from Instance settings.
 `--owner-group` takes a group's name or id; an empty value gives the account
-back to Admin.
+back to Admin. `--job-right` can be given several times, on `create` and on
+`update`; on `update` it replaces the account's job rights, and
+`--no-job-rights` takes them all away.

@@ -333,6 +333,42 @@ def test_an_app_that_does_not_serve_after_the_resize_is_rolled_back(world, monke
     monkeypatch.setattr(data_apps_api, "_await_container_ready", lambda slug, budget: "ready")
     monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 1.0)
     monkeypatch.setattr(run, "_serving_after_resize", lambda slug: False)
-    monkeypatch.setattr(run, "_restore", lambda repo_, fresh, previous: restored.append(previous))
+    monkeypatch.setattr(run, "_restore", lambda repo_, fresh, previous: restored.append(previous) or True)
     assert run._apply(apps.rows[0], "small", "xsmall", 1) == (False, "app_not_serving")
     assert restored == ["xsmall"]
+    monkeypatch.setattr(run, "_restore", lambda repo_, fresh, previous: False)
+    assert run._apply(apps.rows[0], "small", "xsmall", 1) == (False, "rollback_failed")
+
+
+def _item(**kw):
+    base = {
+        "name": "Crit",
+        "action": "scale_up",
+        "applied": False,
+        "attempted": True,
+        "reason": "app_not_serving",
+        "from_size": "xsmall",
+        "to_size": "small",
+    }
+    return {**base, **kw}
+
+
+def test_a_resize_that_was_put_back_says_so():
+    text = run._wording(_item(), run.MODE_AUTO)
+    assert "put back" in text and "app not serving" in text
+
+
+def test_a_resize_that_never_ran_is_not_called_a_change():
+    for reason in ("operation_in_progress", "redeploy_failed"):
+        text = run._wording(_item(reason=reason), run.MODE_AUTO)
+        assert "could not be scaled" in text and "put back" not in text
+
+
+def test_a_failed_rollback_is_not_reported_as_put_back():
+    text = run._wording(_item(reason="rollback_failed"), run.MODE_AUTO)
+    assert "could not be put back" in text
+
+
+def test_a_dry_run_decision_still_says_would_scale_up():
+    text = run._wording(_item(attempted=False, reason="memory_pressure"), run.MODE_DRY_RUN)
+    assert "would scale up" in text

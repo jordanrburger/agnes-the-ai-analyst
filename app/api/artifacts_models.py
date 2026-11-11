@@ -841,6 +841,10 @@ class ArtifactFilteredRun(_Out):
     status: str = Field(description="running, ready or failed.")
     name: str | None = None
     result_url: str | None = None
+    max_wait_s: int | None = Field(
+        default=None,
+        description="On a 202 from the POST: how long the run may stay in flight, queue wait included; poll until then.",
+    )
     mode: str | None = None
     columns: list[Any] | None = None
     rows: list[Any] | None = None

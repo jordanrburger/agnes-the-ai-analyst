@@ -3,7 +3,6 @@
 Uses canonical fixtures (Conventions section): seeded_app["client"] + admin_user
 headers + get_system_db() for direct DB access.
 """
-import pytest
 from src.db import get_system_db
 
 

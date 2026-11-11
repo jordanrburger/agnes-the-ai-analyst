@@ -1556,7 +1556,7 @@ Analyst-workspace bootstrap: clones, validates and zips the Initial Workspace Te
 The hosted data apps control plane (deploy, readiness, app-owned tables, idle reaping), git smart HTTP for app repositories, and the /apps/\<slug> ingress that checks RBAC on every request, wakes a sleeping app and bridges HTTP and WebSocket to its container; plus the container spec, which gives an app no route out except its egress proxy. Only apps-runner touches Docker.
 
 - Uses:
-  - → `appsRunner` apps-runner — Up, stop, resume, status and logs [HTTP]
+  - → `appsRunner` apps-runner — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
   - → `dataApp` Hosted data app — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
   - → `apiConfig` Runtime configuration, switches and secrets — App secrets [in-process]
   - → `coordination` Coordination backend — Wake lease and last-request touch [Redis]
@@ -2377,6 +2377,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
   - → `analytics` Analytics plane — Rebuilds master views under the rebuild mutex [DuckDB]
   - → `coordination` Coordination backend — Singleton leases for some job kinds; publishes notify:{user} [Redis]
   - → `stateDisk` Instance data disk — Marketplace clones, packaged knowledge, collected sessions [File]
+  - → `appsRunner` apps-runner — Starts, polls, stops and removes App job containers [HTTP]
 - Used by:
   - ← `api` role: api — Queues jobs [job queue]
   - ← `gateway` role: gateway — Queues agent_response and agent_run jobs [job queue]
@@ -2424,6 +2425,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry [in-process]
+  - → `appsRunner` apps-runner — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]
   - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
   - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 - Used by:
@@ -3135,17 +3137,19 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `sandbox` Chat sandbox — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
   - → `api` role: api — Reports data-app container lifecycle events for the audit log [HTTP]
-  - → `dataApp` Hosted data app — Creates, wakes and sleeps the container [Docker socket]
+  - → `dataApp` Hosted data app — Creates, wakes and sleeps the container, and runs and removes the one-off containers of its jobs [Docker socket]
   - → `apiDataApps` Hosted data apps — Reports data-app container lifecycle events for the audit log [HTTP]
   - → `stateDisk` Instance data disk — Data-app config.json, kai-sandbox state records, live memory reserve and shared admission lock [File]
 - Used by:
   - ← `api` role: api — Data-app container control [HTTP]
   - ← `gateway` role: gateway — Creates the docker sandbox; stdin and frame stream [HTTP]
+  - ← `worker` role: worker — Starts, polls, stops and removes App job containers [HTTP]
   - ← `kaiAgent` kai-agent engine — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
   - ← `nativeRuntimeHost` Native runtime host operations — Recreates the pinned runner as part of the selected host topology [Docker socket]
-  - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs [HTTP]
+  - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
   - ← `apiInstanceAdmin` Instance admin and operations — Support bundle probes the sidecar [HTTP]
   - ← `gwProvider` Sandbox providers — up, pause, resume, rm and stdin; NDJSON frame stream; file read and write [HTTP + bearer]
+  - ← `wkRuntime` Job runtime — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]
 
 ### egress-proxy — `egressProxy`
 
@@ -3225,7 +3229,7 @@ External turn engine deployed next to Agnes and the default chat provider: its o
 
 *Container · Docker*
 
-Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/\<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy.
+Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/\<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy.
 
 - Uses:
   - → `api` role: api — Agnes API with a scoped token [HTTP]
@@ -3233,7 +3237,7 @@ Analyst-authored Flask, Dash or static app next to the data, reached only throug
   - → `dataAppsEgressProxy` dataapps-egress-proxy — Every other outbound connection [CONNECT]
 - Used by:
   - ← `api` role: api — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
-  - ← `appsRunner` apps-runner — Creates, wakes and sleeps the container [Docker socket]
+  - ← `appsRunner` apps-runner — Creates, wakes and sleeps the container, and runs and removes the one-off containers of its jobs [Docker socket]
   - ← `apiDataApps` Hosted data apps — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
 
 ### Coordination backend — `coordination`

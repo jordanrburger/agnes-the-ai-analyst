@@ -870,8 +870,14 @@ intersection returns zero rows. A reader time range is resolved once, in UTC,
 half-open, and must lie within the entry's own `time_range`.
 
 `shared` mode queues an `artifacts-filtered-run` worker job under the
-artifact's data identity (`202 {run_key, result_url}`, poll `GET
-.../runs/{run_key}`); `viewer` mode runs inline as the reader and is verified like any other run
+artifact's data identity (`202 {run_key, result_url, max_wait_s}`, poll `GET
+.../runs/{run_key}`). The job shares the worker's light lane with bundle
+refreshes, so its running entry and its in-flight lease live for one full
+refresh at the configured query timeout (every query of a full bundle, plus
+margin) plus one run (`query_timeout_s` plus margin); that sum is `max_wait_s`.
+When the worker picks the job up it renews both to one run from that moment,
+so a long queue wait cannot expire the entry under a run that has started,
+and an entry whose job never starts expires after `max_wait_s`. `viewer` mode runs inline as the reader and is verified like any other run
 (`verified_narrowed` when the reader's access narrowed it); a remote table
 stays `remote_table`. The result
 is cached for the artifact's refresh interval under a key made of the
@@ -1300,7 +1306,13 @@ allowlist with no author callbacks.
   on the listed components; each re-requests through `Agnes.run(name,
   {filters, time_range})`, which admits a filtered run and follows it
   (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves
-  with `{rows, columns, verification, result_id, filters_echo}`. The
+  with `{rows, columns, verification, result_id, filters_echo}`. It follows a
+  queued run for up to the `max_wait_s` the 202 carries (polls growing to 5 s,
+  then to 10 s after two minutes); a network error, a 429 or a 5xx keeps it
+  following, another 4xx ends it, and at `max_wait_s` (or when the run has
+  expired on the server, `run_not_found`) it rejects with `code: "run_timeout"`. While a run is out a component shows "Updating for
+  ...", after 15 s "Still running for ..." with a note that large selections
+  can take a few minutes, and draws the numbers when they land. The
   contract stays version 1 (additive elements). A component keys its request
   by query plus canonical selection, ignores a response for an older
   selection, shows a pending card while the run is out (never new selection
@@ -1397,6 +1409,34 @@ approved author (no model spend on data that could not be served anyway).
   (`<script/>` opens a script in a browser; every WHATWG JavaScript MIME
   type, `text/javascript1.0`–`1.5` included, runs, and an unknown `type` is
   read as code). Everything else is context for the model.
+- **Pages built with the report components pass on their own.** Agnes's own
+  scripts the check trusts are pinned in
+  `src/artifacts/code_review_trusted.py` (`TRUSTED_SCRIPTS`): today
+  `/_static/agnes-components.js` and `/_static/chart.umd.min.js`, each with
+  the sha256 of the file `GET /_static/{name}` serves. A file whose bytes no
+  longer match its pin is not trusted (a test fails first, so a change to
+  either file is re-audited and re-pinned in the same PR; a change that
+  alters what a pinned file does with rows also bumps `POLICY_VERSION`, so
+  approvals made under the old file are reviewed again). While the
+  automatic check is on, a document is approved by the scan without a model
+  call when its only active-content
+  marker is `<script`, and every `<script` in its raw text is exactly
+  `<script src="<trusted path>"></script>` (any quote style, ASCII
+  whitespace only, nothing between the tags), with no `<svg`, `<math`,
+  `<link` or `style` anywhere (author CSS can select on what a component
+  rendered, such as `:has()` on a row's `data-agnes-key`, and reveal a link
+  or load a font only for some values): decided on the raw text, never on what the scan's parser made of
+  it, because the parser reads attribute separators and SVG scripts
+  differently from a browser. That covers the report starter's skeleton and a page
+  of `<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>` and filters. The
+  components render rows into their own elements only (text, a table, a
+  Chart.js canvas) and link only to the reader host's own `/numbers` and
+  `/actions/{id}` pages, and nothing the author wrote runs. A page that also
+  has its own script still goes to the model, which is told on the system
+  channel what each trusted script it loads does with rows and which
+  attributes feed it; author code that reads rows back out of a component is
+  judged like any other code. Other `/_static/` scripts are not trusted:
+  `ask-helper.js`, for one, posts selected page text to its parent frame.
 - **The model** (the instance's server-side LLM, the same `ai:` resolution
   summaries use) is asked one question — can data from the live-data helper,
   or anything derived from it, leave the reader's page by any means — with
@@ -5965,6 +6005,26 @@ the parent artifact's data tokens, snapshot helper or form-response helper;
 those capabilities are bound to a different document/version. Rich inline
 HTML, CSS, JavaScript, SVG and data images remain supported. Page-specific
 live-data capabilities require a separate author/version/review contract.
+
+**Page links in HTML documents.** Every reader
+route that streams a stored document passes it through
+`artifacts_reader._linked`, which runs `page_links.rewrite_stream` for a
+`markdown` version and for an `html` one: the
+homepage, its numbered versions, the review and embed documents and HTML
+Pages. The rewrite is opt-in per document: it starts only when
+`<meta name="agnes-page-links" content="<16 hex>">` appears in the first
+16 KiB, and then replaces only exact markers carrying that nonce,
+`<a href="agnes-page:<ref>" data-agnes-page="<ref>" data-agnes-n="<nonce>">`
+(optionally ` title="…"`) up to `</a><!--/agnes-page:<nonce>-->`, with the
+target's current reader URL from `PageLinkResolver`, or a `<span>` when the
+target is not a live page. So a document without the meta is served
+unchanged, and the link
+follows `rotate-link` because the URL is resolved at read time. Backlinks
+come from the Markdown companion as before (`artifact_revision_links`), so
+an HTML page's links count once the companion carries the same
+`agnes-page:` targets. The author chooses the nonce; a forged marker can only
+link the author's own document to a page of the same artifact. The `raw`
+route stays as published.
 
 ### Spaces
 

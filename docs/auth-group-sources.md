@@ -73,6 +73,15 @@ example `grp_foundryai_`.
   cleared until an admin unlinks it. An Okta user already bound to another
   account is `unavailable:binding_conflict`; two Okta users with one email are
   `unavailable:ambiguous_login`.
+- Okta lists suspended and deactivated users (`SUSPENDED`, `DEPROVISIONED`)
+  among a group's members. Agnes skips them, the same two statuses per-user
+  mode treats as gone: an account bound to such a user is `user_gone` and
+  loses every Okta group, including the groups Okta refused on that refresh;
+  an account never binds to such a user; and the member counts **Test**
+  reports leave them out. Reactivating the user in Okta restores the groups
+  at the next refresh. When a group read fails and its last snapshot
+  disagrees with another group's, the most recent successful read decides
+  the user's status.
 - Group IDs (`--groups 00g1abc,00g2def`) are a fallback, used when Okta refuses to
   list groups, and the only source when the prefix is empty. The group name is
   fetched with `GET /api/v1/groups/{id}`, and the ID is shown when that is

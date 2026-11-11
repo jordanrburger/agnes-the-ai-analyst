@@ -19,10 +19,8 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
 from unittest.mock import patch, MagicMock
 
-import pytest
 
 
 def test_cleanup_removes_stale_process_env_pointing_at_missing_file(monkeypatch, tmp_path):

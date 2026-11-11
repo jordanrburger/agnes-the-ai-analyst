@@ -18,6 +18,11 @@ export type DataAppDeploymentDetail = components['schemas']['DataAppDeploymentDe
 export type DataAppFile = components['schemas']['DataAppFileOut']
 export type DataAppFilesList = components['schemas']['DataAppFilesOut']
 export type DataAppFilePutResult = components['schemas']['DataAppFilePutOut']
+export type DataAppJob = components['schemas']['DataAppJobOut']
+export type DataAppJobsList = components['schemas']['DataAppJobsOut']
+export type DataAppJobRun = components['schemas']['DataAppJobRunOut']
+export type DataAppJobRunsList = components['schemas']['DataAppJobRunsOut']
+export type DataAppJobRunDetail = components['schemas']['DataAppJobRunDetailOut']
 
 export interface DataAppUsage {
   slug: string

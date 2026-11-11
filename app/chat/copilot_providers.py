@@ -13,7 +13,12 @@ logger = logging.getLogger(__name__)
 SWITCH = "copilot_model_providers"
 PROVIDER_EFFORTS = frozenset({"low", "medium", "high"})
 EFFORT_FIELD = "reasoning_effort"
-WIRE_BY_KIND = {"openai_compat": OPENAI_COMPLETIONS_WIRE, "openai": OPENAI_RESPONSES_WIRE}
+WIRE_BY_KIND = {
+    "openai_compat": OPENAI_COMPLETIONS_WIRE,
+    "openai": OPENAI_RESPONSES_WIRE,
+    "vertex": OPENAI_COMPLETIONS_WIRE,
+}
+VERTEX_PUBLISHER = "google"
 
 
 class ChatProviderUnavailable(Exception):
@@ -36,6 +41,7 @@ class ChatProviderTarget:
     wire: str
     base_url: str
     api_key: str
+    model: str
 
 
 def enabled() -> bool:
@@ -73,7 +79,8 @@ def provider_models(ai_config: dict | None) -> dict[str, ChatProviderModel]:
             continue
         effort = provider_effort(provider.settings.get(EFFORT_FIELD))
         for model in provider.models:
-            if listed[model] == 1 and model not in SUPPORTED_MODELS:
+            claude_on_vertex = provider.kind == "vertex" and model.lower().rsplit("/", 1)[-1].startswith("claude")
+            if listed[model] == 1 and model not in SUPPORTED_MODELS and not claude_on_vertex:
                 models[model] = ChatProviderModel(provider.name, wire, effort)
     return models
 
@@ -122,6 +129,18 @@ def _endpoint(provider: Any) -> str:
                 f"{provider.path} is an openai provider, which needs the {runtime.SWITCH} switch on",
             )
         return runtime.OPENAI_BASE_URL
+    if provider.kind == "vertex":
+        from connectors.llm.vertex_provider import invalid_vertex_setting, vertex_api_base
+
+        block = provider.settings.get("vertex")
+        vertex = block if isinstance(block, dict) else {}
+        project_id = str(vertex.get("project_id") or "").strip()
+        region = str(vertex.get("region") or "").strip().lower() or "global"
+        if not project_id or invalid_vertex_setting(project_id, region):
+            raise ChatProviderUnavailable(
+                "chat_provider_unconfigured", f"{provider.path}.vertex needs a valid project_id and region"
+            )
+        return f"{vertex_api_base(region)}/v1/projects/{project_id}/locations/{region}/endpoints/openapi"
     base_url = provider.settings.get("base_url")
     problem = _base_url_problem(base_url)
     if problem:
@@ -140,8 +159,29 @@ def _endpoint(provider: Any) -> str:
     return base_url.strip().rstrip("/")
 
 
-def resolve(model: str) -> ChatProviderTarget:
+def _credential(provider: Any) -> str:
+    if provider.kind == "vertex":
+        from app.auth.vertex_gcp import VertexAuthError, get_vertex_access_token
+
+        try:
+            return get_vertex_access_token()
+        except VertexAuthError as exc:
+            raise ChatProviderUnavailable(
+                "chat_provider_credentials_unavailable",
+                f"{provider.path} is a vertex provider and the server has no usable Google credentials: {exc}",
+            ) from exc
     from connectors.llm.factory import provider_key
+
+    key = provider_key(provider.name)
+    if not key:
+        raise ChatProviderUnavailable(
+            "chat_provider_key_missing",
+            f"{provider.path} has no key; set it with agnes admin ai-key set --provider {provider.name}",
+        )
+    return key
+
+
+def resolve(model: str) -> ChatProviderTarget:
     from connectors.llm.providers import named_providers
 
     if not enabled():
@@ -158,10 +198,7 @@ def resolve(model: str) -> ChatProviderTarget:
         )
     provider = named_providers(ai_config)[served.provider]
     base_url = _endpoint(provider)
-    key = provider_key(provider.name)
-    if not key:
-        raise ChatProviderUnavailable(
-            "chat_provider_key_missing",
-            f"{provider.path} has no key; set it with agnes admin ai-key set --provider {provider.name}",
-        )
-    return ChatProviderTarget(provider.name, provider.kind, served.wire, base_url, key)
+    upstream_model = f"{VERTEX_PUBLISHER}/{model}" if provider.kind == "vertex" and "/" not in model else model
+    return ChatProviderTarget(
+        provider.name, provider.kind, served.wire, base_url, _credential(provider), upstream_model
+    )

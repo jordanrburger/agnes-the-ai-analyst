@@ -534,12 +534,9 @@ def schema(
         if isinstance(exc, NotFound):
             raise HTTPException(status_code=404, detail=f"table {table_id!r} not found")
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(table_id, user),
-            )
+            raise deny_table(user, table_id, surface="catalog.schema")
         if isinstance(exc, ValueError):
             raise HTTPException(
                 status_code=400,
