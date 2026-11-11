@@ -425,10 +425,11 @@ RULES: tuple[Rule, ...] = (
         Verdict.ESCALATE,
         lambda s, now: s.release_cut and s.ejection is not None,
         "The merge queue took release cut #{n} out ({ejection}). Read the merge-group run: gh run list --workflow "
-        "ci.yml --event merge_group --limit 5. A cut goes back in by a person's hand, never by armed auto-merge. "
+        "ci.yml --event merge_group --limit 5. A cut goes back in by gh pr merge, never by armed auto-merge: the release orchestrator "
+        "(agnes-release) requeues a back-merge from release-branch-cut.yml itself, a person any other cut. "
         + TELL
         + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, queue it again "
-        "with gh pr merge {n} --merge.'",
+        "with gh pr merge {n} --merge --match-head-commit <approved sha>.'",
         author_can_clear=False,
     ),
     Rule(
@@ -649,7 +650,7 @@ RULES: tuple[Rule, ...] = (
         "once the approval names the current head, never armed auto-merge. The release orchestrator (agnes-release) queues a back-merge from "
         "release-branch-cut.yml itself; a person queues any other cut: "
         + TELL
-        + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge.'",
+        + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge --match-head-commit <approved sha>.'",
         author_can_clear=False,
     ),
     Rule(

@@ -162,7 +162,7 @@ the merge queue:
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, dispatched with the version (by the fleet's `agnes-release` skill) |
 | Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
-| Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
+| Queue it | **a person** — `gh pr merge <N> --merge --match-head-commit <approved sha>` once its checks are green and the approval names the current head (a back-merge from `release-branch-cut.yml`: also the release orchestrator) |
 | Merge it | the merge queue, once the required checks pass on `main` + the cut |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry, dispatch the `:vX.Y.Z` image build | `tag-release.yml`, fired by the version bump landing on `main` |
 
@@ -281,8 +281,8 @@ To enable it:
    starts the parked `pull_request` run with the second (§ A cut PR's CI
    arrives parked). A token carrying only the first still approves, and the
    cut then waits on the click instead of the review. Do not add
-   **Contents**: it is what a merge-queue entry needs, and queueing the cut
-   is deliberately left to a person.
+   **Contents**: it is what a merge-queue entry needs, and the approver
+   deliberately never queues the cut.
 3. Add it as `RELEASE_CUT_APPROVE_TOKEN` under *Settings → Environments →
    `devin-bridge` → Environment secrets*, and set that environment's
    deployment-branch policy to **main only**. The policy is what stops a

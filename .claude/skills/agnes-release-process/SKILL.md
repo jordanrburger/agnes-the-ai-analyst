@@ -67,7 +67,7 @@ labeled `release-cut`. Starting a release and taking it to every instance is
 the `agnes-release` skill in keboola/agnes-fleet; it is what dispatches the
 cut. It does not arm auto-merge — `release-cut-approve.yml`
 approves the PR once its content verifies and starts its parked CI run; a
-human then queues it (`gh pr merge <N> --merge`), which pins the queue entry
+human then queues it (`gh pr merge <N> --merge --match-head-commit <approved sha>`), which pins the queue entry
 to that commit. Without `RELEASE_CUT_APPROVE_TOKEN` the human also approves
 it and starts the run. It cuts one at a time, but an open cut of an untagged version older
 than three days is closed by the next run and re-cut on current `main` (a released back-merge from `release-branch-cut.yml` is never closed): a
