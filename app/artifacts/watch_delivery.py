@@ -491,6 +491,29 @@ def relay_agent_result(payload: dict) -> None:
     relay_agent_result_outcome(payload)
 
 
+RELAY_SOURCES_READABLE = "readable"
+RELAY_SOURCES_UNKNOWN = "unknown"
+RELAY_SOURCES_DENIED = "denied"
+
+
+def _relay_sources(user_id: str, metadata: dict) -> str:
+    if metadata.get("test"):
+        return RELAY_SOURCES_READABLE
+    ids = metadata.get("artifact_ids")
+    if not isinstance(ids, list) or not ids:
+        return RELAY_SOURCES_UNKNOWN
+    from src.repositories import artifacts_repo, users_repo
+
+    user = users_repo().get_by_id(user_id)
+    if user is None or user.get("active") is False:
+        return RELAY_SOURCES_DENIED
+    keys = [str(i) for i in ids]
+    artifacts = artifacts_repo().get_many(keys)
+    if all(key in artifacts and _subscriber_level(user, artifacts[key]) is not None for key in keys):
+        return RELAY_SOURCES_READABLE
+    return RELAY_SOURCES_DENIED
+
+
 def relay_agent_result_outcome(payload: dict) -> str:
     from src.repositories import jobs_repo
 
@@ -498,9 +521,18 @@ def relay_agent_result_outcome(payload: dict) -> str:
     if channel is None:
         return RELAY_PERMANENT
     job = jobs_repo().get(payload.get("job_id") or "") or {}
-    result = (job.get("payload_json") or {}).get("result") or {}
     completed = payload.get("status") == "completed"
+    sources = (
+        _relay_sources(channel["user_id"], (job.get("payload_json") or {}).get("metadata") or {})
+        if completed
+        else RELAY_SOURCES_READABLE
+    )
+    if sources == RELAY_SOURCES_DENIED:
+        return RELAY_PERMANENT
+    result = (job.get("payload_json") or {}).get("result") or {}
     answer = str(result.get("answer") or "").strip() if completed else ""
+    if completed and sources == RELAY_SOURCES_UNKNOWN:
+        answer = "(your watch agent finished — open the session in Agnes to see the answer)"
     if completed and not answer:
         answer = "(your agent finished without an answer — open the session in Agnes)"
     if not completed:

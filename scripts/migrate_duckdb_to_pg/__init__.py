@@ -119,6 +119,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "otlp_lock_wait_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
+    "artifact_access_ends": ["artifact_id", "target_kind", "target_id"],
     "artifact_agent_content_grants": ["artifact_id", "agent_id"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],

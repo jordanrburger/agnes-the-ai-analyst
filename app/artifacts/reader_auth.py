@@ -421,13 +421,13 @@ def reader_level(user: Any, artifact: dict) -> str | None:
     answer "no such artifact". ``external_access: deny`` collapses
     ``public`` down to ``instance``, so it opens nothing there.
     """
-    from app.artifacts.access import effective_level
+    from app.artifacts.access import effective_level, public_link_active
     from app.instance_config import artifacts_config
 
     level = effective_level(_without_admin(user), artifact)
     if level is not None:
         return level
-    if artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
+    if public_link_active(artifact) and artifacts_config().get("external_access") != "deny":
         return "read"
     return None
 
@@ -965,7 +965,7 @@ def resolve_reader_context(
     ``need="meta"`` waives the password gate (metadata is readable while
     locked); everything else is identical.
     """
-    from app.artifacts.access import at_least
+    from app.artifacts.access import at_least, public_link_active
     from app.instance_config import artifacts_config
     from src.repositories import artifacts_repo
 
@@ -987,7 +987,7 @@ def resolve_reader_context(
     # Visibility gate. `public` with external access allowed is the only case
     # an anonymous caller passes; `deny` collapses public down to instance,
     # which is the whole point of the switch.
-    needs_identity = artifact["visibility"] != "public" or external_denied
+    needs_identity = not public_link_active(artifact) or external_denied
     if needs_identity and credentials.actor is None:
         nonce = _secrets.token_urlsafe(32)
         raise HandoffRequired(
@@ -1037,7 +1037,7 @@ def resolve_space_members(
     *,
     repo: Any,
 ) -> dict[str, ReaderContext]:
-    from app.artifacts.access import effective_levels, human_id
+    from app.artifacts.access import effective_levels, human_id, public_link_active
     from app.instance_config import artifacts_config
     from src.artifacts.errors import ArtifactError
 
@@ -1048,7 +1048,7 @@ def resolve_space_members(
     for key, artifact in artifacts.items():
         level = levels.get(key)
         if user is not None:
-            if level is None and artifact.get("visibility") == "public" and external_allowed:
+            if level is None and public_link_active(artifact) and external_allowed:
                 level = "read"
             if level is None:
                 continue
@@ -1501,12 +1501,13 @@ def public_snapshot_allowed(artifact: dict) -> bool:
     one reader. The backing account's audience rule is checked by the
     caller, exactly as for a token.
     """
+    from app.artifacts.access import public_link_active
     from app.instance_config import artifacts_config
 
     return (
         bool(artifact.get("public_snapshot_allowed"))
         and (artifact.get("data_mode") or "none") == "shared"
-        and artifact.get("visibility") == "public"
+        and public_link_active(artifact)
         and artifact.get("status") != "trashed"
         and not password_active(artifact)
         and artifacts_config().get("external_access") != "deny"

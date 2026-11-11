@@ -28,8 +28,8 @@ const now = {
   group_ids: ['g-sales', 'g-ops'],
   levels: { 'g-sales': 'manage', 'g-ops': 'contribute' },
   users: [
-    { user_id: 'u1', email: 'Pavel@x.com', level: 'read' },
-    { user_id: 'u2', email: 'dana@x.com', level: 'read' },
+    { user_id: 'u1', email: 'Pavel@x.com', level: 'read', ended: false },
+    { user_id: 'u2', email: 'dana@x.com', level: 'read', ended: false },
   ],
 }
 
