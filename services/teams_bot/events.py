@@ -480,7 +480,7 @@ async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, e
     await _reply(activity, new_conversation_message())
 
 
-async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: str) -> bool:
+async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: str) -> TeamsSinkBridge | None:
     from app.instance_config import get_instance_brand, get_public_url
 
     sink = TeamsSinkBridge(
@@ -494,8 +494,8 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: s
     schedule(mgr.attach(chat_id, sink))
     if not await mgr.wait_until_live(chat_id, timeout=LIVE_WAIT_SECONDS):
         await _tell(activity, starting_message(get_instance_brand()))
-        return False
-    return True
+        return None
+    return sink
 
 
 async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> None:
@@ -625,22 +625,22 @@ async def _deliver(
             ),
         )
         return
-    attached = any(s.conversation_id == activity.conversation_id for s in _teams_sinks(mgr, chat_id))
-    if not attached and not await _attach_sink(mgr, activity, chat_id, email):
-        return
-    await _drop_other_conversations(mgr, chat_id, activity.conversation_id)
     sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
-    if sink is not None:
-        if note is not None:
-            note.hand_to(sink)
-        sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
+    if sink is None:
+        sink = await _attach_sink(mgr, activity, chat_id, email)
+        if sink is None:
+            return
+    await _drop_other_conversations(mgr, chat_id, activity.conversation_id)
+    if note is not None:
+        note.hand_to(sink)
+    sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
     sent = False
     try:
         sent = await _send_or_explain(
             app, activity, lambda: mgr.send_user_message(chat_id, text, client_msg_id=client_msg_id)
         )
     finally:
-        if not sent and sink is not None:
+        if not sent:
             await sink.stop_typing()
             await sink.withdraw_working()
 
