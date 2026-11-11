@@ -163,6 +163,12 @@ same shape. It follows the same rules as the Entra preset:
   `reason` (`email_taken`, `privileged_address`, `not_a_person`, `invalid_email`) says why;
   `email_taken` means a second account holds the address, and the fix is to
   merge it into this one. With the switch off the drift is only logged.
+  Okta is trusted: when a linked user starts asserting an address no account
+  holds yet (from an allowed domain), the account takes it, and the person
+  who really owns that address is later refused with `sso_identity_conflict`
+  at their first sign-in. Correct the address in Okta and rename the account
+  back (`agnes admin change-email`); do not unlink it, or the owner's next
+  sign-in would attach to that account by email.
 - **A different Okta user** resolving to an already-bound mailbox is refused
   with `sso_identity_conflict` (email recycling after offboarding); recovery
   is `agnes admin sso unlink <user-id>` or deactivating the old account.

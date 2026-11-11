@@ -229,7 +229,14 @@ that contained:
   admin sees an `sso.identity.email_drift` audit row whose `reason`
   (`email_taken`, `privileged_address`, `not_a_person`, `invalid_email`) says why;
   `email_taken` means a second account holds the address, and the fix is to
-  merge it into this one. With the switch off the drift is only logged. A
+  merge it into this one. With the switch off the drift is only logged. The
+  tenant is trusted: when a linked identity starts asserting an address no
+  account holds yet (from an allowed domain), the account takes it, and the
+  person who really owns that address is later refused with
+  `sso_identity_conflict` at their first sign-in. Correct the address in the
+  tenant and rename the account back (`agnes admin change-email`); do not
+  unlink it, or the owner's next sign-in would attach to that account by
+  email. A
   *different* principal resolving to the same mailbox (canonically: email
   recycling after offboarding) is **refused** with `sso_identity_conflict`;
   the recovery is an explicit admin decision (`agnes admin sso unlink

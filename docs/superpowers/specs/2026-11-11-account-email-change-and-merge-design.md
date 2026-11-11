@@ -465,6 +465,16 @@ Where the build deviated from this design:
   kill reason, not the account delete's. A rename fences only the person's
   own conversations; a merge fences every run of the merged account and also
   stops the survivor's sessions when the survivor's address changes.
+- The `user.merge` audit row is written right after the database part
+  commits (or after the dry run's rollback, or before a replay's files
+  step), so a files step that then fails cannot leave a merge unaudited; the
+  files outcome lives in `account_merges.files_status` and the report.
+- The SSO follow trusts the identity provider: a linked identity that starts
+  asserting an address no account holds (from an allowed domain) takes it,
+  and the real owner of that address is later refused with
+  `sso_identity_conflict` at first sign-in; the admin corrects the address
+  at the identity provider and renames the account back (unlinking would let
+  the owner's next sign-in attach to it by email).
 - A merge revokes the merged account's web sessions inside its transaction,
   where it sets the session floor. Before it does, it revokes the merged
   account's live MCP OAuth access tokens issued before its previous floor (a
@@ -488,7 +498,19 @@ Where the build deviated from this design:
   paused workflow), are paused through `AgentPausesPgRepository.pause_on`;
   `agents_paused` counts the paused agents that moved. Its default agent
   cannot be paused, so its enabled schedules and inbound triggers are
-  switched off through their writers (`default_agent_disabled`). Its
+  switched off through their writers (`default_agent_disabled`); it moves
+  only when the survivor has no default agent, otherwise (the usual case,
+  the slugs collide) it stays on the deactivated account. Its group
+  memberships and direct access grants (`artifact_user_grants`,
+  `chat_channel_artifact_grants`, user-principal `data_app_collaborators`,
+  `chat_channel_members`, `chat_channel_invitations`, `workflow_deputies`,
+  user-principal `spending_mandate_spenders`, `wallet_allowances`,
+  `metric_owners`) stay on the deactivated account too (excluded from the
+  move, listed in `kept_by_policy`) and are listed by name in `access_kept`,
+  so a deactivated duplicate's dormant rights, Admin included, do not pass
+  to the survivor. For an active duplicate they move as before, and
+  `groups_brought` lists the groups the survivor gains, marking Admin,
+  Super admin and groups that grant transcript or audit log access. Its
   workflows move paused with reason `ownership_transfer`, as a hand-over
   pauses them (`workflows_paused`). Hosted data-app jobs have no pause, so
   they are not paused. Its phone numbers can be enrolled on the survivor

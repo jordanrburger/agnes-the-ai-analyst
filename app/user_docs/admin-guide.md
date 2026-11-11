@@ -268,10 +268,18 @@ What to know before you run them:
     (`phone_numbers_kept`), its phone PIN (locked) and pending phone
     enrolments stay on the deactivated account, so a call from its number is
     not recognised as the original.
+  - Its group memberships and the access granted to it directly (shares of
+    artifacts and data apps, chat channel memberships and invitations,
+    workflow deputy roles, spending mandates, wallet allowances, metric
+    ownership) stay on the deactivated account, so the original gains no
+    rights from it, Admin included. The report and the dry run list them by
+    name (`access_kept`); give the original any of them deliberately.
   - Its agents move to the original but are paused (`agents_paused`); an
     admin or the person resumes them. Its default agent cannot be paused, so
-    its schedules and inbound triggers are switched off instead
-    (`default_agent_disabled`); switch them on again when they should run.
+    its schedules and inbound triggers are switched off
+    (`default_agent_disabled`). It moves to the original only when the
+    original has no default agent; usually the original has one, and it
+    stays on the deactivated account.
   - Its workflows move paused (`workflows_paused`); the person resumes them
     as their owner. Copies of agents that a workflow uses are not paused:
     they run only through their workflow, which is paused.
@@ -289,6 +297,11 @@ What to know before you run them:
   synced membership) or still owns artifacts or design systems (transfer or
   delete them first).
   While removal is refused, that number cannot be enrolled on the original.
+- **Groups the duplicate brings.** For a duplicate that is still active,
+  its group memberships move to the original. The dry run and the report
+  list the groups the original gains (`groups_brought`) and mark the
+  privileged ones (Admin, Super admin, and groups that grant transcript or
+  audit log access); check them before you merge.
 - **Links to outside identities move to the original, by design**, also
   when the duplicate was deactivated. Its single sign-on identity and its
   Telegram and Teams links move; when both accounts have one, the more
@@ -320,6 +333,13 @@ What to know before you run them:
   to an identity provider takes the email that provider asserts at the next
   sign-in. When another account already holds that address, the account keeps
   its email and the audit log records why; merge the other account into it.
+  The identity provider is trusted: when a linked identity starts asserting
+  an address that no account holds yet (from an allowed domain), the account
+  takes it, and the person who really owns that address is later refused
+  with `sso_identity_conflict` at their first sign-in. If that happens,
+  correct the address at the identity provider and rename the account back
+  (`agnes admin change-email`); do not unlink its identity, or the owner's
+  next sign-in would attach to that account by email.
 
 ## 6. Add metrics and definitions
 
