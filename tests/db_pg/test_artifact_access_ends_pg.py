@@ -626,7 +626,7 @@ def _audits(artifact: dict, action: str) -> list[dict]:
 
     rows, _ = audit_repo().query(action=action, limit=100)
     found = []
-    for row in rows:
+    for row in sorted(rows, key=lambda r: r["timestamp"]):
         if artifact["id"] not in (row.get("resource") or ""):
             continue
         params = row.get("params")
@@ -1106,10 +1106,11 @@ def test_an_end_written_after_ownership_moved_is_refused(world, monkeypatch, ope
 
 
 def test_deleting_a_person_or_a_group_deletes_their_end_dates(world):
-    from src.repositories import user_groups_repo, users_repo
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
     artifact = _make(world)
     doomed = user_groups_repo().create(name="ends-doomed")["id"]
+    user_group_members_repo().add_member(OWNER, doomed, source="test")
     users_repo().create(id="ghost1", email="ghost@test.com", name="Ghost")
     soon = _future(3).isoformat()
     written = _put(
