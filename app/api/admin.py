@@ -10948,8 +10948,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "graph_auto_reconcile", False),
             "hint": (
                 "After each extraction batch, merges existing Knowledge Graph Nodes the same rules now match, up to "
-                "50 a batch, each undoable. Needs graph_write_time_resolution. OFF by default. Requires a "
-                "Postgres-backed instance."
+                "50 a batch, each undoable. Works with or without graph_write_time_resolution. OFF by default. "
+                "Requires a Postgres-backed instance."
             ),
         },
         "session_topic_name_fit_check": {

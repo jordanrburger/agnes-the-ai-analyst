@@ -5686,7 +5686,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Knowledge Graph",
         "tier": "advanced",
-        "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Needs the setting above.",
+        "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Works with or without the setting above.",
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {

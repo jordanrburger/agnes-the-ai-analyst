@@ -279,11 +279,14 @@ def _fact_attrs(conn) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _keep_apart_pairs(conn) -> set[tuple[str, str, str]]:
-    return {
-        (r[0], r[1], r[2])
-        for r in conn.execute(sa.text("SELECT type, natural_key_a, natural_key_b FROM graph_keep_apart")).all()
-    }
+def _keep_apart_groups(conn) -> list[tuple[str, set[str], set[str]]]:
+    groups: dict[str, tuple[str, set[str], set[str]]] = {}
+    for apart_id, side, type_, natural_key in conn.execute(
+        sa.text("SELECT apart_id, side, type, natural_key FROM graph_keep_apart")
+    ).all():
+        entry = groups.setdefault(apart_id, (type_, set(), set()))
+        entry[1 + int(side)].add(natural_key)
+    return list(groups.values())
 
 
 def identifier_suggestions(
@@ -311,7 +314,7 @@ def identifier_suggestions(
 def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[str, Any]:
     rows = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM node_aliases")).mappings().all()
     attrs_by_fact = _fact_attrs(conn)
-    kept_apart = _keep_apart_pairs(conn)
+    kept_apart = _keep_apart_groups(conn)
     aliases_by_fact: dict[str, list[str]] = defaultdict(list)
     type_by_fact: dict[str, str] = {}
     index: dict[tuple[str, str, str], set[str]] = defaultdict(set)
@@ -375,11 +378,11 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
         type_ = type_by_fact[facts[0]]
         names = {f: aliases_by_fact.get(f, []) for f in facts}
         clash = any(
-            tuple(sorted((a, b))) in {(x, y) for t, x, y in kept_apart if t == type_}
+            (set(names[f]) & left and set(names[g]) & right) or (set(names[f]) & right and set(names[g]) & left)
+            for t, left, right in kept_apart
+            if t == type_
             for i, f in enumerate(facts)
             for g in facts[i + 1 :]
-            for a in names[f]
-            for b in names[g]
         )
         if clash:
             excluded["kept_apart"] += 1

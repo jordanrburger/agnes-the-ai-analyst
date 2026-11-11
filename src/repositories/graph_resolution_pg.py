@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
@@ -29,6 +30,10 @@ RESOLVER_ACTOR = "system:graph-resolver"
 MAX_AUTO_MERGES_PER_BATCH = 50
 _IDENTITY_TTL_S = 60.0
 _LOOKUP_KINDS_SKIPPED = frozenset({INITIAL_FORM, INITIAL_INDEX})
+
+_SOURCED = (
+    "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
+)
 
 _identity_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
@@ -89,13 +94,44 @@ def clear_identity_cache() -> None:
     _identity_cache.update(at=0.0, value=None)
 
 
-def write_keys(conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey]) -> list[MatchKey]:
+def add_sources(conn: Connection, type_: str, natural_key: str, file_ids: Iterable[str]) -> None:
+    for file_id in sorted({f for f in file_ids if f}):
+        conn.execute(
+            sa.text(
+                "INSERT INTO node_match_key_sources (type, natural_key, corpus_file_id) "
+                "SELECT :type, :nk, id FROM corpus_files WHERE id = :fid ON CONFLICT DO NOTHING"
+            ),
+            {"type": type_, "nk": natural_key, "fid": file_id},
+        )
+
+
+def copy_alias_sources(conn: Connection, type_: str, natural_keys: Iterable[str]) -> None:
+    keys = sorted(set(natural_keys))
+    if keys:
+        conn.execute(
+            sa.text(
+                "INSERT INTO node_match_key_sources (type, natural_key, corpus_file_id) "
+                "SELECT DISTINCT type, natural_key, corpus_file_id FROM node_alias_file_sources "
+                "WHERE type = :type AND natural_key = ANY(:keys) ON CONFLICT DO NOTHING"
+            ),
+            {"type": type_, "keys": keys},
+        )
+
+
+def write_keys(
+    conn: Connection,
+    type_: str,
+    natural_key: str,
+    keys: Sequence[MatchKey],
+    file_ids: Iterable[str] = (),
+    collections: Sequence[str] | None = None,
+) -> list[MatchKey]:
     added: list[MatchKey] = []
     for key in keys:
         inserted = conn.execute(
             sa.text(
-                "INSERT INTO node_match_keys (type, key_kind, key_value, natural_key, rule, automatic) "
-                "VALUES (:type, :kind, :value, :nk, :rule, :automatic) ON CONFLICT DO NOTHING"
+                "INSERT INTO node_match_keys (type, key_kind, key_value, natural_key, rule, automatic, collections) "
+                "VALUES (:type, :kind, :value, :nk, :rule, :automatic, :collections) ON CONFLICT DO NOTHING"
             ),
             {
                 "type": type_,
@@ -104,29 +140,33 @@ def write_keys(conn: Connection, type_: str, natural_key: str, keys: Sequence[Ma
                 "nk": natural_key,
                 "rule": key.rule,
                 "automatic": key.automatic,
+                "collections": list(collections) if collections is not None else None,
             },
         ).rowcount
         if inserted:
             added.append(key)
+    add_sources(conn, type_, natural_key, file_ids)
     return added
 
 
-def stored_keys(conn: Connection, type_: str, natural_key: str) -> list[MatchKey]:
+def merge_scopes(conn: Connection, type_: str, natural_key: str) -> dict[str, frozenset[str]]:
     rows = conn.execute(
         sa.text(
-            "SELECT key_kind, key_value, rule, automatic FROM node_match_keys WHERE type = :type AND natural_key = :nk"
+            "SELECT key_value, collections FROM node_match_keys k "
+            f"WHERE type = :type AND natural_key = :nk AND key_kind = :kind AND {_SOURCED}"
         ),
-        {"type": type_, "nk": natural_key},
+        {"type": type_, "nk": natural_key, "kind": MERGE},
     ).all()
-    return [MatchKey(r[0], r[1], r[2], bool(r[3])) for r in rows]
+    return {r[0]: frozenset(r[1] or ()) for r in rows}
 
 
 def _siblings(conn: Connection, type_: str, kind: str, value: str, natural_key: str) -> list[str]:
     return list(
         conn.execute(
             sa.text(
-                "SELECT natural_key FROM node_match_keys "
-                "WHERE type = :type AND key_kind = :kind AND key_value = :value AND natural_key <> :nk AND automatic"
+                "SELECT natural_key FROM node_match_keys k "
+                "WHERE type = :type AND key_kind = :kind AND key_value = :value AND natural_key <> :nk AND automatic "
+                f"AND {_SOURCED}"
             ),
             {"type": type_, "kind": kind, "value": value, "nk": natural_key},
         ).scalars()
@@ -167,9 +207,9 @@ def kept_apart(conn: Connection, type_: str, left: Iterable[str], right: Iterabl
     return bool(
         conn.execute(
             sa.text(
-                "SELECT 1 FROM graph_keep_apart WHERE type = :type AND ("
-                "(natural_key_a = ANY(:a) AND natural_key_b = ANY(:b)) OR "
-                "(natural_key_a = ANY(:b) AND natural_key_b = ANY(:a))) LIMIT 1"
+                "SELECT 1 FROM graph_keep_apart x JOIN graph_keep_apart y "
+                "ON y.apart_id = x.apart_id AND y.side <> x.side "
+                "WHERE x.type = :type AND x.natural_key = ANY(:a) AND y.natural_key = ANY(:b) LIMIT 1"
             ),
             {"type": type_, "a": a, "b": b},
         ).first()
@@ -182,21 +222,25 @@ def evidence_corpora(conn: Connection, fact_id: str) -> frozenset[str]:
     return evidence_collections(conn, [fact_id]).get(fact_id, frozenset())
 
 
-def candidate_facts(conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey]) -> dict[str, str]:
-    found: dict[str, str] = {}
-    lookups = [k for k in keys if k.automatic and k.kind not in _LOOKUP_KINDS_SKIPPED]
-    lookups.extend(k for k in stored_keys(conn, type_, natural_key) if k.kind == MERGE)
-    for key in lookups:
-        siblings = _siblings(conn, type_, key.kind, key.value, natural_key)
-        for fid in _live_facts(conn, type_, siblings).values():
-            found.setdefault(fid, key.rule)
+def candidate_facts(
+    conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey]
+) -> dict[str, tuple[str, frozenset[str]]]:
+    found: dict[str, tuple[str, frozenset[str]]] = {}
+    for key in keys:
+        if not key.automatic or key.kind in _LOOKUP_KINDS_SKIPPED:
+            continue
+        for fid in _live_facts(conn, type_, _siblings(conn, type_, key.kind, key.value, natural_key)).values():
+            found.setdefault(fid, (key.rule, frozenset()))
+    for merge_id, scope in merge_scopes(conn, type_, natural_key).items():
+        for fid in _live_facts(conn, type_, _siblings(conn, type_, MERGE, merge_id, natural_key)).values():
+            rule, earlier = found.get(fid, (RULE_MERGE, frozenset()))
+            found[fid] = (rule, earlier | scope)
     for key in keys:
         if key.kind != INITIAL_FORM:
             continue
-        full = _siblings(conn, type_, INITIAL_INDEX, key.value, natural_key)
-        people = set(_live_facts(conn, type_, full).values())
+        people = set(_live_facts(conn, type_, _siblings(conn, type_, INITIAL_INDEX, key.value, natural_key)).values())
         if len(people) == 1:
-            found.setdefault(next(iter(people)), key.rule)
+            found.setdefault(next(iter(people)), (key.rule, frozenset()))
     return found
 
 
@@ -212,13 +256,13 @@ def resolve_new_alias(
     if not found:
         return Resolution()
     if len(found) > 1:
-        return Resolution(candidates=sorted(found.items()), refused="several_candidates")
-    fact_id, rule = next(iter(found.items()))
+        return Resolution(candidates=sorted((f, r) for f, (r, _) in found.items()), refused="several_candidates")
+    fact_id, (rule, scope) = next(iter(found.items()))
     if kept_apart(conn, type_, [natural_key], aliases_of(conn, [fact_id]).get(fact_id, [])):
         return Resolution(refused="kept_apart")
     incoming = frozenset(c for c in incoming_corpora if c)
     held = evidence_corpora(conn, fact_id)
-    if not incoming or not held or not incoming <= held:
+    if not incoming or not held or not incoming <= held | scope:
         return Resolution(candidates=[(fact_id, rule)], refused="different_collection")
     return Resolution(fact_id=fact_id, rule=rule)
 
@@ -287,14 +331,14 @@ def connected_groups(groups: Sequence[tuple[str, list[str]]]) -> list[tuple[str,
     return sorted(("+".join(sorted(rules[root])), tuple(sorted(members[root]))) for root in members)
 
 
-def record_merge_group(conn: Connection, type_: str, merge_id: str, canonical_id: str) -> None:
+def record_merge_group(
+    conn: Connection, type_: str, merge_id: str, canonical_id: str, collections: Iterable[str]
+) -> None:
     natural_keys = aliases_of(conn, [canonical_id]).get(canonical_id, [])
-    write_keys_many(conn, type_, natural_keys, MatchKey(MERGE, merge_id, RULE_MERGE))
-
-
-def write_keys_many(conn: Connection, type_: str, natural_keys: Iterable[str], key: MatchKey) -> None:
+    copy_alias_sources(conn, type_, natural_keys)
+    scope = sorted(set(collections))
     for nk in natural_keys:
-        write_keys(conn, type_, nk, [key])
+        write_keys(conn, type_, nk, [MatchKey(MERGE, merge_id, RULE_MERGE)], collections=scope)
 
 
 def drop_merge_group(conn: Connection, merge_id: str) -> None:
@@ -313,19 +357,19 @@ def record_keep_apart(
     created_by: str,
     merge_log_id: str | None,
 ) -> int:
+    sides = (sorted(set(left)), sorted(set(right) - set(left)))
+    if not sides[0] or not sides[1]:
+        return 0
+    apart_id = "ka_" + secrets.token_hex(8)
     written = 0
-    right_keys = sorted(set(right))
-    for a in sorted(set(left)):
-        for b in right_keys:
-            if a == b:
-                continue
-            lo, hi = sorted((a, b))
+    for side, keys in enumerate(sides):
+        for nk in keys:
             written += conn.execute(
                 sa.text(
-                    "INSERT INTO graph_keep_apart (type, natural_key_a, natural_key_b, created_by, merge_log_id) "
-                    "VALUES (:type, :a, :b, :by, :log) ON CONFLICT DO NOTHING"
+                    "INSERT INTO graph_keep_apart (apart_id, side, type, natural_key, created_by, merge_log_id) "
+                    "VALUES (:id, :side, :type, :nk, :by, :log) ON CONFLICT DO NOTHING"
                 ),
-                {"type": type_, "a": lo, "b": hi, "by": created_by, "log": merge_log_id},
+                {"id": apart_id, "side": side, "type": type_, "nk": nk, "by": created_by, "log": merge_log_id},
             ).rowcount
     return written
 
@@ -333,6 +377,7 @@ def record_keep_apart(
 @dataclass
 class ResolutionBatch:
     identity: dict[str, TypeIdentity]
+    attach: bool = True
     added: dict[str, list[MatchKey]] = field(default_factory=lambda: defaultdict(list))
     touched: dict[str, set[MatchKey]] = field(default_factory=lambda: defaultdict(set))
     proposals: list[dict[str, str]] = field(default_factory=list)
@@ -342,10 +387,17 @@ class ResolutionBatch:
     def keys_for(self, type_: str, natural_key: str, attrs: dict[str, Any] | None) -> list[MatchKey]:
         return match_keys(natural_key, type_, attrs, self.identity.get(type_))
 
-    def record_keys(self, conn: Connection, type_: str, natural_key: str, attrs: dict[str, Any] | None) -> None:
+    def record_keys(
+        self,
+        conn: Connection,
+        type_: str,
+        natural_key: str,
+        attrs: dict[str, Any] | None,
+        incoming: Iterable[tuple[str, str]] = (),
+    ) -> None:
         keys = self.keys_for(type_, natural_key, attrs)
         self.touched[type_].update(keys)
-        self.added[type_].extend(write_keys(conn, type_, natural_key, keys))
+        self.added[type_].extend(write_keys(conn, type_, natural_key, keys, [f for _, f in incoming]))
 
     def resolve(
         self,
@@ -353,14 +405,17 @@ class ResolutionBatch:
         type_: str,
         natural_key: str,
         attrs: dict[str, Any] | None,
-        incoming_corpora: Iterable[str],
+        incoming: Iterable[tuple[str, str]],
     ) -> Resolution:
+        incoming = list(incoming)
         keys = self.keys_for(type_, natural_key, attrs)
-        found = resolve_new_alias(
-            conn, type_=type_, natural_key=natural_key, keys=keys, incoming_corpora=incoming_corpora
-        )
+        found = Resolution()
+        if self.attach:
+            found = resolve_new_alias(
+                conn, type_=type_, natural_key=natural_key, keys=keys, incoming_corpora=[c for c, _ in incoming]
+            )
         self.touched[type_].update(keys)
-        self.added[type_].extend(write_keys(conn, type_, natural_key, keys))
+        self.added[type_].extend(write_keys(conn, type_, natural_key, keys, [f for _, f in incoming]))
         if found.fact_id is not None:
             self.attached[found.rule or "unknown"] += 1
         elif found.refused:
@@ -375,26 +430,33 @@ class ResolutionBatch:
 
 
 def batch_for_ingest() -> ResolutionBatch | None:
-    if not write_time_enabled():
+    attach = write_time_enabled()
+    if not attach and not reconcile_enabled():
         return None
-    return ResolutionBatch(identity=identity_config())
+    return ResolutionBatch(identity=identity_config(), attach=attach)
 
 
 def attach_alias(conn: Connection, found: Resolution, type_: str, natural_key: str) -> dict[str, Any]:
-    conn.execute(
+    owner = conn.execute(
         sa.text(
             "INSERT INTO node_aliases (fact_id, type, natural_key) VALUES (:fid, :type, :nk) "
-            "ON CONFLICT (type, natural_key) DO UPDATE SET fact_id = EXCLUDED.fact_id"
+            "ON CONFLICT (type, natural_key) DO NOTHING RETURNING fact_id"
         ),
         {"fid": found.fact_id, "type": type_, "nk": natural_key},
-    )
+    ).scalar()
+    attached = owner is not None
+    if not attached:
+        owner = conn.execute(
+            sa.text("SELECT fact_id FROM node_aliases WHERE type = :type AND natural_key = :nk"),
+            {"type": type_, "nk": natural_key},
+        ).scalar()
     return {
-        "fact_id": found.fact_id,
+        "fact_id": owner,
         "type": type_,
         "created": False,
         "error": None,
         "reattached": None,
-        "attached_by": found.rule,
+        "attached_by": found.rule if attached else None,
     }
 
 
@@ -407,6 +469,16 @@ def _propose(
     if src == dst or pair in already_proposed:
         return False
     already_proposed.add(pair)
+    with graph._engine.connect() as conn:
+        exists = conn.execute(
+            sa.text(
+                "SELECT 1 FROM edges WHERE type = 'possible_duplicate_of' AND "
+                "((src = :a AND dst = :b) OR (src = :b AND dst = :a)) LIMIT 1"
+            ),
+            {"a": src, "b": dst},
+        ).first()
+    if exists:
+        return False
     try:
         edge_id = graph.create_edge(src=src, type="possible_duplicate_of", dst=dst)
     except EdgeEndpointMissing:
@@ -503,11 +575,13 @@ def finish_batch(
     }
 
 
-def evidence_corpora_of(evidence: Sequence[Any], resolve_doc: Any, file_row: Any, conn: Connection) -> list[str]:
-    out: list[str] = []
+def evidence_corpora_of(
+    evidence: Sequence[Any], resolve_doc: Any, file_row: Any, conn: Connection
+) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
     for ev in evidence:
         file_id = resolve_doc(ev.get("doc_id"), conn) if isinstance(ev, dict) else None
         frow = file_row(file_id) if file_id else None
         if frow and frow.get("corpus_id"):
-            out.append(frow["corpus_id"])
+            out.append((frow["corpus_id"], file_id))
     return out

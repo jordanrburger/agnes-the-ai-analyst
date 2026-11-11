@@ -5293,8 +5293,9 @@ SWITCHES: tuple[Switch, ...] = (
             "After each extraction batch, merges existing Knowledge Graph Nodes that the same rules now show are "
             "one Entity, for example when a product's SKU arrives after both its names were written. At most 50 "
             "merges a batch, each a Node Merge an admin can undo; the rest, and any pair across "
-            "different collections or kept apart, become Graph Review Items. Needs "
-            "graph_write_time_resolution. Off: such Nodes stay separate. Postgres only."
+            "different collections or kept apart, become Graph Review Items. It works without "
+            "graph_write_time_resolution too: names are then recorded but not joined as they arrive. Off: such Nodes "
+            "stay separate. Postgres only."
         ),
     ),
     Switch(

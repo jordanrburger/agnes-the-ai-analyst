@@ -582,7 +582,9 @@ class GraphMergePgRepository:
             counts=counts,
             applied_by=merged_by,
         )
-        graph_resolution.record_merge_group(conn, nodes[canonical_id], snapshot["merge_id"], canonical_id)
+        graph_resolution.record_merge_group(
+            conn, nodes[canonical_id], snapshot["merge_id"], canonical_id, canonical_collections | merged_collections
+        )
         return snapshot
 
     def _write_log(

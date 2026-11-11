@@ -11,8 +11,9 @@ a person reviews it and applies it with `agnes admin graph merge --plan <file> -
 It also lists attributes that look like identifiers (present on many Nodes of a type, and
 almost never repeated) as suggestions to mark with `identity: true`. They are not used.
 
-`--write-keys` stores every name's keys, so turning `graph_write_time_resolution` on later
-finds existing names. It merges nothing.
+`--write-keys` stores every name's keys, with the documents that name each one, so turning
+`graph_write_time_resolution` on later finds existing names. A key lasts only while one of
+those documents does. It merges nothing.
 
 Usage::
 
@@ -59,13 +60,14 @@ def _identity(conn, overrides: list[str]) -> dict[str, TypeIdentity]:
 
 
 def _write_keys(dsn: str, keys: dict) -> int:
-    from src.repositories.graph_resolution_pg import write_keys
+    from src.repositories.graph_resolution_pg import copy_alias_sources, write_keys
 
     written = 0
     engine = sa.create_engine(dsn)
     with engine.begin() as conn:
         for (type_, natural_key), alias_keys in keys.items():
             written += len(write_keys(conn, type_, natural_key, alias_keys))
+            copy_alias_sources(conn, type_, [natural_key])
     return written
 
 

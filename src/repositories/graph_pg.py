@@ -5219,7 +5219,7 @@ class GraphPgRepository:
                     "reattached": None,
                 }
             if resolution is not None:
-                resolution.record_keys(conn, resolved_type, node_id, attrs)
+                resolution.record_keys(conn, resolved_type, node_id, attrs, incoming_corpora)
             return {
                 "fact_id": existing["fact_id"],
                 "type": resolved_type,

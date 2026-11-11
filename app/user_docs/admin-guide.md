@@ -944,7 +944,13 @@ from forming in the first place:
 - **Merge Nodes that turn out to be one entity.** After each extraction batch,
   it merges entities that the same rules now match, for example when a product's
   SKU arrives after both of its names were written. At most 50 merges a batch;
-  each appears in `agnes admin graph merges` and can be undone like yours.
+  each appears in `agnes admin graph merges` and can be undone like yours. It
+  works without the first setting too: names are recorded but not joined as
+  they arrive.
+
+A name is remembered only while a document that names it still exists. Deleting
+a document or a collection removes its names from what these settings match,
+while extracting a document again keeps them.
 
 Mark Identifying Attributes in the ontology with `identity`:
 `identity: true` for an identifier unique to one entity (a SKU, a project code),
