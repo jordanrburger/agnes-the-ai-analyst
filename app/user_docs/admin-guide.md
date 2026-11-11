@@ -265,10 +265,17 @@ What to know before you run them:
   setup tokens). Its phone channel is not carried over: its phone numbers,
   its phone PIN (locked) and pending phone enrolments stay on the
   deactivated account, so a call from its number is not recognised as the
-  original. Its agents (other than its default agent) move to the original
-  but are paused, so their schedules and triggers do not start again by
-  themselves; resume them when you are ready. The report counts these in `deactivated_credentials_revoked`
-  and `agents_paused`.
+  original. A number can belong to only one account, so the person enrols
+  it on the original only after it is gone from the deactivated account.
+  There is no admin action for another account's phone number; removing the
+  deactivated account (`agnes admin remove-user <id>`) removes its numbers,
+  and also the record of the merge. Its agents (other than its default
+  agent) and its workflows move to the original but are paused, so their
+  schedules and triggers do not start again by themselves; resume them when
+  you are ready. Its hosted data apps' scheduled jobs have no pause and run
+  again as the original; stop such an app (`agnes app stop <slug>`) if it
+  should not. The report counts these in `deactivated_credentials_revoked`,
+  `agents_paused` and `workflows_paused`.
 - **Links to outside identities move to the original, by design**, also
   when the duplicate was deactivated. Its single sign-on identity and its
   Telegram and Teams links move; when both accounts have one, the more

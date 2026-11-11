@@ -482,9 +482,15 @@ Where the build deviated from this design:
   move and listed in `kept_by_policy`), so caller ID cannot authenticate as
   the survivor; the report counts these per table
   (`deactivated_credentials_revoked`). Its agents, except its default agent,
-  move but are paused through `agent_pauses` (`agents_paused`). With an
-  active duplicate all of these move as before. Links to outside identities
-  (SSO, Slack, Telegram, Teams) move to the survivor in both cases, by design.
+  move but are paused through `agent_pauses` (`agents_paused`), and its
+  workflows move paused with reason `ownership_transfer`, as a hand-over
+  pauses them (`workflows_paused`). Hosted data-app jobs have no pause, so
+  they are not paused. Its phone numbers can be enrolled on the survivor only
+  after they leave the deactivated account; no admin action removes another
+  account's number, but deleting the deactivated account does (and deletes
+  its merge record). With an active duplicate all of these move as before.
+  Links to outside identities (SSO, Slack, Telegram, Teams) move to the
+  survivor in both cases, by design.
 - A personal access token, an agent token of an agent that moved, and an MCP
   OAuth access token of a merged account, including the chat-session token
   the kai bridge caches, resolve to the survivor under one narrow resolver

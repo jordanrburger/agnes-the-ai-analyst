@@ -9,7 +9,7 @@
   personal access tokens, the tokens of the agents that moved with it and its
   connected MCP clients keep working as the original account, except when
   the duplicate was already deactivated: then its credentials are revoked,
-  its phone channel is not carried over and its agents are paused. An account
-  signed in through single sign-on now follows the email its identity
-  provider asserts, and the audit log records the cases where it keeps its
-  email and why. The admin guide has the runbook.
+  its phone channel is not carried over and its agents and workflows are
+  paused. An account signed in through single sign-on now follows the email
+  its identity provider asserts, and the audit log records the cases where it
+  keeps its email and why. The admin guide has the runbook.
