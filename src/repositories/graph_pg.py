@@ -2241,11 +2241,7 @@ class GraphPgRepository:
         match and the cap count READABLE (or revealed) aliases only — the
         same restriction S9 puts on the match itself — so neither can leak
         how many restricted names match. ``limit_applied`` keeps its own
-        meaning (the caller's OWN visible set exceeds ``limit``). Without
-        ``q`` the candidate set is the type filter alone, unbounded as
-        before: the planner has real statistics for ``facts.type``, and a
-        cap there would silently shorten a restricted caller's id-ordered
-        page.
+        meaning (the caller's OWN visible set exceeds ``limit``).
 
         The statement runs under a bounded Postgres statement timeout, same
         mechanism as ``neighbors()``; when it fires the caller gets
@@ -2354,13 +2350,17 @@ class GraphPgRepository:
                 LIMIT :candidate_cap_plus_one
             )"""
         else:
+            candidate_visibility = scope.node_visible("f.id") if not filters else Sql(withheld_sql)
+            params.update(candidate_visibility.params)
+            page_sql = "" if filters else "ORDER BY f.id LIMIT :limit_plus_one"
             candidates_sql = f"""
             candidates AS MATERIALIZED (
                 SELECT f.id AS subject_id, f.type AS subject_type,
                        CAST(NULL AS INTEGER) AS match_tier, CAST(NULL AS INTEGER) AS alias_len
                 FROM nodes f
                 WHERE {type_sql}
-                  AND {withheld_sql}
+                  AND {candidate_visibility}
+                {page_sql}
             )"""
 
         sql = sa.text(
@@ -5198,14 +5198,14 @@ class GraphPgRepository:
         prefix_type = parts[0]
         resolved_type = declared_type or prefix_type
 
-        existing = (
+        query = sa.text("SELECT fact_id, type FROM node_aliases WHERE natural_key = :nk").bindparams(nk=node_id)
+        existing = conn.execute(query).mappings().first()
+        if existing is None:
             conn.execute(
-                sa.text("SELECT fact_id, type FROM node_aliases WHERE natural_key = :nk"),
-                {"nk": node_id},
+                sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:nk))"),
+                {"class_id": 0x4E414C49, "nk": node_id},
             )
-            .mappings()
-            .first()
-        )
+            existing = conn.execute(query).mappings().first()
         if existing is not None:
             if existing["type"] != resolved_type:
                 return {

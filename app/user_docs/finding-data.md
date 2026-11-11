@@ -157,6 +157,16 @@ The section shows only what you are allowed to see. If a file was shared with yo
 
 Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
 
+### Browsing entities by type
+
+When you ask for a type of Entity without a name or attribute filter, graph search
+returns a bounded page of the Entities you can read. Hidden Entities do not use
+up places on that page. A truncated result means more readable Entities exist;
+it does not reveal how many hidden Entities exist.
+
+When Documents are processed at the same time, repeated writes of the same Node
+identifier reuse one Node. Different spellings may still need a reviewed merge.
+
 ### Exact numbers from the knowledge graph
 
 If an admin has turned on **Exact answers from the graph**, your agent and `agnes graph aggregate` can give an exact count, sum, average, median, minimum or maximum over one type of thing or one type of relationship. For example, how many clients use a tool, or the median price of projects above a size:

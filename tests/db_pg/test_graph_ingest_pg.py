@@ -3173,3 +3173,64 @@ def test_a_candidate_does_not_keep_an_unevidenced_fact_alive(pg_env, repo):
         edges_left = conn.execute(sa.text("SELECT count(*) FROM edges")).scalar_one()
     assert facts_left == 0, "a proposal must not anchor a fact no document evidences"
     assert edges_left == 0, "the proposal dies with its endpoints (ON DELETE CASCADE)"
+
+
+def test_concurrent_alias_resolution_keeps_one_node(pg_env, repo):
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+
+    from tests._wait import wait_until
+
+    second_pid = Queue()
+
+    def resolve_second():
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("SET LOCAL statement_timeout = '5s'"))
+            second_pid.put(conn.execute(sa.text("SELECT pg_backend_pid()")).scalar_one())
+            return repo._resolve_alias(conn, "client:concurrent-company", "client")
+
+    first = pg_env.connect()
+    transaction = first.begin()
+    try:
+        first_result = repo._resolve_alias(first, "client:concurrent-company", "client")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(resolve_second)
+            pid = second_pid.get(timeout=5)
+
+            def waiting_on_first():
+                with pg_env.connect() as conn:
+                    return conn.execute(
+                        sa.text("SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = :pid"),
+                        {"pid": pid},
+                    ).scalar()
+
+            try:
+                wait_until(waiting_on_first)
+            finally:
+                transaction.commit()
+            second_result = future.result(timeout=5)
+    finally:
+        first.close()
+    assert second_result["fact_id"] == first_result["fact_id"]
+    assert first_result["created"] is True
+    assert second_result["created"] is False
+    with pg_env.begin() as conn:
+        assert conn.execute(sa.text("SELECT id FROM nodes")).scalars().all() == [first_result["fact_id"]]
+        assert conn.execute(sa.text("SELECT fact_id FROM node_aliases")).scalars().all() == [first_result["fact_id"]]
+        assert repo._resolve_alias(conn, "client:concurrent-company", "client")["fact_id"] == first_result["fact_id"]
+        assert repo._resolve_alias(conn, "client:concurrent-company", "person")["error"] == "alias_type_conflict"
+
+
+def test_existing_alias_resolution_does_not_wait_on_creation_lock(pg_env, repo):
+    with pg_env.begin() as conn:
+        created = repo._resolve_alias(conn, "client:existing-company", "client")
+    with pg_env.begin() as blocker:
+        blocker.execute(
+            sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(:nk))"),
+            {"class_id": 0x4E414C49, "nk": "client:existing-company"},
+        )
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("SET LOCAL statement_timeout = '200ms'"))
+            existing = repo._resolve_alias(conn, "client:existing-company", "client")
+    assert existing["fact_id"] == created["fact_id"]
+    assert existing["created"] is False
