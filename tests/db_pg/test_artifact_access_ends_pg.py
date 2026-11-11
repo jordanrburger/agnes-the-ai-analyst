@@ -726,10 +726,12 @@ def test_an_end_is_set_replaced_cleared_and_left_alone_when_omitted(world):
         ("2030-01-01", "invalid_access_end"),
         ("2030-01-01T10:00:00", "invalid_access_end"),
         ("next tuesday", "invalid_access_end"),
-        ((datetime.now(UTC) - timedelta(minutes=1)).isoformat(), "access_end_in_past"),
+        ("past", "access_end_in_past"),
     ],
 )
 def test_a_date_without_an_offset_and_a_past_instant_are_refused_and_nothing_is_written(world, value, code):
+    if value == "past":
+        value = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
     artifact = _make(world)
     response = _put(world, artifact, users=[{"email": EMAILS[BOB], "level": "read", "ends_at": value}])
     assert response.status_code == 422, response.text
