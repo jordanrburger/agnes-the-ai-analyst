@@ -5679,7 +5679,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="account_email_change_and_merge",
         purpose="rollout",
-        issue=999999,
+        issue=7221,
         introduced="2026-11-11",
         config_keys=("features", "account_email_change_and_merge"),
         env_var="",
