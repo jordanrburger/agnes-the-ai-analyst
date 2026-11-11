@@ -250,7 +250,8 @@ after the imports: how many people it reported on its last read and when that
 was, or **Not connected** with **Connect**. A missing permission shows on its
 row and at the top of the page as "Grant ‹permission› in ‹provider›, then sync
 again", with **Open settings**. **Sync now** in the header reads up to a
-hundred people per connected provider at once; `agnes admin directory sync
+hundred people per connected provider at once, those not read in the last
+fifteen minutes and those whose last read failed; `agnes admin directory sync
 status` gives the filled, shadowed and stale counts.
 
 A person the provider stops reporting (removed or disabled there) is

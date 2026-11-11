@@ -217,7 +217,7 @@ def run_now(
         tally = _empty_tally(name, skipped=False)
         tallies.append(tally)
         clock = clock_source(name)
-        for row in directory_repo().due_for_sync(clock, limit):
+        for row in directory_repo().due_for_sync(clock, limit, RESYNC_INTERVAL_SECONDS):
             if time.monotonic() >= deadline:
                 timed_out = True
                 break

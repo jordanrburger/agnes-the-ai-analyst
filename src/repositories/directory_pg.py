@@ -90,6 +90,14 @@ def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) ->
     )
 
 
+_DUE_FOR_SYNC = """FROM users u
+    LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
+    WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human' AND u.email IS NOT NULL
+      AND (s.attempted_at IS NULL
+           OR s.attempted_at < now() - make_interval(secs => :older_than)
+           OR s.last_outcome LIKE 'unavailable:%')"""
+
+
 class DirectoryPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -734,19 +742,14 @@ class DirectoryPgRepository:
             }
         return {source: state[source] for source in SYNC_SOURCES if source in state}
 
-    def due_for_sync(self, clock_source: str, limit: int) -> list[dict[str, Any]]:
+    def due_for_sync(self, clock_source: str, limit: int, older_than_seconds: float) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        """SELECT u.id, u.email FROM users u
-                           LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
-                           WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human'
-                             AND u.email IS NOT NULL
-                           ORDER BY s.attempted_at NULLS FIRST, u.id
-                           LIMIT :limit"""
+                        f"SELECT u.id, u.email {_DUE_FOR_SYNC} ORDER BY s.attempted_at NULLS FIRST, u.id LIMIT :limit"
                     ),
-                    {"clock": clock_source, "limit": limit},
+                    {"clock": clock_source, "older_than": float(older_than_seconds), "limit": limit},
                 )
                 .mappings()
                 .all()
@@ -757,14 +760,7 @@ class DirectoryPgRepository:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.text(
-                        """SELECT count(*) FROM users u
-                           LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
-                           WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human'
-                             AND u.email IS NOT NULL
-                             AND (s.attempted_at IS NULL
-                                  OR s.attempted_at < now() - make_interval(secs => :older_than))"""
-                    ),
+                    sa.text(f"SELECT count(*) {_DUE_FOR_SYNC}"),
                     {"clock": clock_source, "older_than": float(older_than_seconds)},
                 ).scalar_one()
             )

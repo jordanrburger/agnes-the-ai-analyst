@@ -4996,7 +4996,8 @@ empty, and a provider that stops reporting a person marks the row stale and keep
 `okta.users.read` or `admin.directory.user.readonly` in the domain-wide delegation entry) and a
 `hint`, `last_run_at`, `last_success_at`, `last_error`, `last_error_at` and `counts` (`people`,
 `stale`, `owned`, `filled`, `shadowed`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
-"limit": 1..500}` reads at most `limit` people per provider within about 45 seconds and answers per
+"limit": 1..500}` reads at most `limit` people per provider who are due (never read, last read more
+than fifteen minutes ago, or last read failed) within about 45 seconds and answers per
 provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `not_eligible`, `remaining` and
 `missing_scope`, plus `timed_out`. Admin only. Audited as `directory.sync_status_read` and
 `directory.sync_run` (counts only). CLI: `agnes admin directory sync status` and `agnes admin directory
