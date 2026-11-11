@@ -48,7 +48,13 @@ def merges(pg_env):
 
 
 def _switches(*on: str):
-    return patch("app.switches.switch_value", side_effect=lambda name: name in on)
+    from app.switches import switch_value
+
+    managed = {"graph_write_time_resolution", "graph_auto_reconcile", "graph_merge_tools"}
+    return patch(
+        "app.switches.switch_value",
+        side_effect=lambda name: name in on if name in managed else switch_value(name),
+    )
 
 
 @pytest.fixture
@@ -294,6 +300,10 @@ def test_a_reader_of_one_collection_learns_nothing_from_another_after_resolution
         )
         _seed_chunk(corpus_id=corpus, file_id=file_id, text=text)
         _seed_source_mapping(corpus_id=corpus, file_id=file_id, source_doc_id=f"doc-{label}")
+        with graph_repo()._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE corpus_files SET processing_status = 'indexed' WHERE id = :id"), {"id": file_id}
+            )
         corpora[label] = corpus
     group = user_groups_repo().ensure(name="resolution-leak-grp", created_by="test")["id"]
     user_group_members_repo().add_member("analyst1", group, source="admin")
@@ -307,6 +317,7 @@ def test_a_reader_of_one_collection_learns_nothing_from_another_after_resolution
         repo.ingest_batch(nodes=[_node("supplier:rowanby-alloys-ltd", "doc-restricted", canary)])
         report = repo.ingest_batch(nodes=[_node("supplier:rowanby-alloys-limited", "doc-open", visible)])
     assert report["resolution"]["not_attached"] == {"different_collection": 1}
+    assert report["claims_written"] == 1, report["claims_rejected"]
     with repo._engine.connect() as conn:
         owners = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases")).all())
     hidden, shown = owners["supplier:rowanby-alloys-ltd"], owners["supplier:rowanby-alloys-limited"]

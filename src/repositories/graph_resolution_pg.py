@@ -15,6 +15,7 @@ from src.facts.match_keys import (
     INITIAL_INDEX,
     MERGE,
     RULE_MERGE,
+    RULE_PERSON_INITIAL,
     RULE_PERSON_INITIAL_AMBIGUOUS,
     MatchKey,
     TypeIdentity,
@@ -244,7 +245,13 @@ def demote_ambiguous_initials(conn: Connection, type_: str, added: Sequence[Matc
 def reconcile_groups(conn: Connection, type_: str, added: Sequence[MatchKey]) -> list[tuple[str, list[str]]]:
     groups: list[tuple[str, list[str]]] = []
     for key in added:
-        if not key.automatic or key.kind in _LOOKUP_KINDS_SKIPPED:
+        if not key.automatic:
+            continue
+        if key.kind in _LOOKUP_KINDS_SKIPPED:
+            people = set(_live_facts(conn, type_, _siblings(conn, type_, INITIAL_INDEX, key.value, "")).values())
+            initials = set(_live_facts(conn, type_, _siblings(conn, type_, INITIAL_FORM, key.value, "")).values())
+            if len(people) == 1 and len(people | initials) > 1:
+                groups.append((RULE_PERSON_INITIAL, sorted(people | initials)))
             continue
         members = _siblings(conn, type_, key.kind, key.value, "")
         facts = sorted(set(_live_facts(conn, type_, members).values()))
@@ -323,6 +330,7 @@ def record_keep_apart(
 class ResolutionBatch:
     identity: dict[str, TypeIdentity]
     added: dict[str, list[MatchKey]] = field(default_factory=lambda: defaultdict(list))
+    touched: dict[str, set[MatchKey]] = field(default_factory=lambda: defaultdict(set))
     proposals: list[dict[str, str]] = field(default_factory=list)
     attached: Counter = field(default_factory=Counter)
     refused: Counter = field(default_factory=Counter)
@@ -331,7 +339,9 @@ class ResolutionBatch:
         return match_keys(natural_key, type_, attrs, self.identity.get(type_))
 
     def record_keys(self, conn: Connection, type_: str, natural_key: str, attrs: dict[str, Any] | None) -> None:
-        self.added[type_].extend(write_keys(conn, type_, natural_key, self.keys_for(type_, natural_key, attrs)))
+        keys = self.keys_for(type_, natural_key, attrs)
+        self.touched[type_].update(keys)
+        self.added[type_].extend(write_keys(conn, type_, natural_key, keys))
 
     def resolve(
         self,
@@ -345,6 +355,7 @@ class ResolutionBatch:
         found = resolve_new_alias(
             conn, type_=type_, natural_key=natural_key, keys=keys, incoming_corpora=incoming_corpora
         )
+        self.touched[type_].update(keys)
         self.added[type_].extend(write_keys(conn, type_, natural_key, keys))
         if found.fact_id is not None:
             self.attached[found.rule or "unknown"] += 1
@@ -411,8 +422,9 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
 
     entries: list[dict[str, Any]] = []
     with engine.connect() as conn:
-        for type_, added in batch.added.items():
-            for rule, group in connected_groups(reconcile_groups(conn, type_, added)):
+        for type_, touched in batch.touched.items():
+            ordered = sorted(touched, key=lambda k: (k.kind, k.value))
+            for rule, group in connected_groups(reconcile_groups(conn, type_, ordered)):
                 aliases = aliases_of(conn, group)
                 collections = evidence_collections(conn, list(group))
                 canonical = max(group, key=lambda f: (len(aliases.get(f, [])), f))
