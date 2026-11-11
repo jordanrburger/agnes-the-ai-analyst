@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { SidePanel } from '../../patterns'
 import { useAsideWidth } from '../../patterns/AsideWidth'
@@ -9,7 +10,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ComputerTab } from '../computers/ComputerTab'
-import { useAgentComputer } from '../computers/api'
+import { COMPUTERS_KEY, useAgentComputer } from '../computers/api'
 import { ComputerDock } from '../computers/ComputerDock'
 import { useDockedComputer } from '../computers/dock'
 import { AboutTab } from './AboutTab'
@@ -93,6 +94,10 @@ export function AgentPanel({
   useEffect(() => {
     if (detailRunId && runsTab) setTab('runs')
   }, [detailRunId, runsTab])
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    if (tab === 'computer') void queryClient.invalidateQueries({ queryKey: COMPUTERS_KEY })
+  }, [tab, queryClient])
   const name = agentDisplayName(agent, brand)
   return (
     <SidePanel
