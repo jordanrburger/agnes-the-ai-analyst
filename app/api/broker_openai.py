@@ -238,6 +238,7 @@ class CompletionStream(LineStream):
         self.content_type = content_type
         self.capture = capture
         self.parts = CompletionParts()
+        self.ended = False
         self.head = bytearray()
         self.tail: collections.deque[bytes] = collections.deque()
         self.tail_bytes = 0
@@ -258,8 +259,12 @@ class CompletionStream(LineStream):
         if oversized:
             self.lost = True
         elif line.startswith(b"data:"):
+            payload = line[len(b"data:") :].strip()
+            if payload == b"[DONE]":
+                self.ended = True
+                return
             try:
-                event = json.loads(line[len(b"data:") :])
+                event = json.loads(payload)
             except ValueError:
                 return
             if isinstance(event, dict):
@@ -271,7 +276,7 @@ class CompletionStream(LineStream):
         usage, summary = read_completion(mirrored, self.content_type)
         if self.capture is not None:
             self._close_line()
-            complete = summary.stream_complete is True and not self.lost
+            complete = self.ended and not self.lost
             summary.response_provenance = self.parts.provenance(self.capture(summary.model), complete)
         return usage, summary, truncated
 
