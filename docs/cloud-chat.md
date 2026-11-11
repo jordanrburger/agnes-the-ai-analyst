@@ -200,7 +200,9 @@ without it, below the 28 KB webhook limit and the 40 KB bot figure Microsoft
 gives; a longer answer is split across several cards by element, and the
 buttons go on the last one. If a card cannot be built or Teams refuses it, the
 rest of the answer goes as text. Any other answer is posted in markdown chunks
-of at most 4000 characters. The sink keeps the typing indicator alive during a turn, and sends one
+of at most 4000 characters. The sink keeps the typing indicator alive during a turn; Teams draws no typing in a
+channel, so in a channel thread the sink posts one "working on it" note instead, updates it in place
+with the first message of the answer, and deletes it when the turn ends without one. It sends one
 nudge with a link to the chat on the web when a tool approval, a question or the
 tool-call budget needs an answer (the sink takes no part in approvals). When the
 webhook lands on a gateway that does not own the session, the message is
