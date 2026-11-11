@@ -1405,8 +1405,9 @@ approved author (no model spend on data that could not be served anyway).
   longer match its pin is not trusted (a test fails first, so a change to
   either file is re-audited and re-pinned in the same PR; a change that
   alters what a pinned file does with rows also bumps `POLICY_VERSION`, so
-  approvals made under the old file are reviewed again). A document is
-  approved by the scan without a model call when its only active-content
+  approvals made under the old file are reviewed again). While the
+  automatic check is on, a document is approved by the scan without a model
+  call when its only active-content
   marker is `<script`, and every `<script` in its raw text is exactly
   `<script src="<trusted path>"></script>` (any quote style, ASCII
   whitespace only, nothing between the tags), with no `<svg`, `<math`,
