@@ -108,7 +108,9 @@ An owner can give an agent a place beyond the default:
 - **A unit** below the owner's own, for an agent that works for one team of
   theirs. An owner places an agent only in their own unit or a unit below it,
   so an agent, and a unit it leads, always sits under the person who answers
-  for it; an admin can place an agent in any unit. Placing it moves neither
+  for it; an admin can place an agent in any unit while their admin rights
+  are not paused, from the agent's own page (a change an agent makes in chat is
+  checked as an owner's). Placing it moves neither
   accountability nor access: the owner still answers for it, and the unit's
   people can use it only if the owner also shares it with their group.
 - **A backup**: one of the agent's contacts, who answers for it when the owner

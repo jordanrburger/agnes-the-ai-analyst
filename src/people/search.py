@@ -96,6 +96,7 @@ def search(
     limit: int,
     offset: int,
     agents_visible: bool = True,
+    admin: bool = False,
 ) -> dict[str, Any]:
     caller_id = str(user.get("id") or "")
     caller_email = normalize_email(user.get("email"))
@@ -180,7 +181,7 @@ def search(
     if agents_visible:
         hidden_ids = set(hidden.values())
         listed = [a for a in agents if a.get("owner_user_id") == caller_id or a.get("owner_user_id") not in hidden_ids]
-        places = accountability_for(listed, caller_id)
+        places = accountability_for(listed, caller_id, admin=admin)
         for a in listed:
             place = places.get(a["id"]) or {}
             owner = place.get("owner") or {}

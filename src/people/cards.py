@@ -28,7 +28,7 @@ def _created(agent: dict[str, Any]) -> tuple[bool, str, str]:
     return (created is None, str(created or ""), agent["id"])
 
 
-def person_agents(owner_id: str, caller_id: str) -> tuple[list[dict[str, Any]], int]:
+def person_agents(owner_id: str, caller_id: str, *, admin: bool) -> tuple[list[dict[str, Any]], int]:
     from app.resource_types import ResourceType
     from app.services.agent_activity import run_states_for_owner
     from app.services.library_sharing import share_group_ids_by_resource
@@ -45,7 +45,7 @@ def person_agents(owner_id: str, caller_id: str) -> tuple[list[dict[str, Any]], 
         private = len(ready) - len(shown)
     if not shown:
         return [], private
-    places = place.accountability_for(shown, caller_id)
+    places = place.accountability_for(shown, caller_id, admin=admin)
     shares = share_group_ids_by_resource(ResourceType.AGENT.value)
     attention = run_states_for_owner(owner_id).attention
     out: list[dict[str, Any]] = []
@@ -97,7 +97,7 @@ def _ask_agent(owner_id: str, caller_id: str) -> dict[str, Any] | None:
     return None
 
 
-def enrich(card: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[str, Any]:
     caller_id = str(user.get("id") or "")
     caller_email = normalize_email(user.get("email"))
     owner_id = card.get("user_id")
@@ -110,7 +110,7 @@ def enrich(card: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     card["job_description"] = description.get("text") or None
     card["job_description_updated_at"] = description.get("updated_at")
     card["responsibilities"] = list(description.get("responsibilities") or [])
-    card["agents"], card["private_agent_count"] = person_agents(owner_id, caller_id)
+    card["agents"], card["private_agent_count"] = person_agents(owner_id, caller_id, admin=admin)
     card["helped_count"] = (
         None
         if description.get("help_counts_hidden") or not help_counts_shown()

@@ -17,6 +17,7 @@ from app.api.people_models import (
     PersonRefOut,
     Responsibility,
 )
+from app.auth.access import is_admin_session
 from app.auth.dependencies import get_current_user
 from src.audit_helpers import log_safe
 from src.directory import resolve
@@ -150,7 +151,7 @@ def get_directory_person(
             found["hidden_from_listing"] = True
         found["reports"] = [r for r in found.get("reports") or [] if not is_hidden(r, hidden)]
         if isinstance(user, dict):
-            found = enrich(found, user)
+            found = enrich(found, user, admin=is_admin_session(user))
     log_safe(
         user_id=(user or {}).get("id") if isinstance(user, dict) else None,
         action="directory.person_read",

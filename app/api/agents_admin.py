@@ -1944,7 +1944,7 @@ def agents_index(
         chat_enabled = chat_is_available(request.app)
         can_chat = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
         _lap("chat_access")
-        places = _accountability(rows, user["id"])
+        places = _accountability(rows, user)
         _lap("accountability")
         body = AgentsIndexResponse(
             agents=[_index_row(d, names=names, runs=runs, health=health, accountability=places) for d in rows],
@@ -1962,13 +1962,14 @@ def agents_index(
     return body
 
 
-def _accountability(rows: list[dict[str, Any]], caller_id: str) -> dict[str, dict[str, Any]] | None:
+def _accountability(rows: list[dict[str, Any]], user: Any) -> dict[str, dict[str, Any]] | None:
+    from app.auth.access import is_admin_session
     from src.people.place import accountability_for
     from src.people.switch import people_enabled
 
     if not rows or not use_pg() or not people_enabled():
         return None
-    return accountability_for(rows, caller_id)
+    return accountability_for(rows, str(user["id"]), admin=is_admin_session(user))
 
 
 def _capabilities(agent_id: str, caller_id: str) -> list[dict[str, Any]] | None:
@@ -2005,7 +2006,7 @@ async def get_agent(
     _attach_sharing(out, user, auth)
     if avatars_enabled():
         out["avatar"] = _avatar_for(row, _avatar_writer(user))
-    places = _accountability([row], user["id"])
+    places = _accountability([row], user)
     if places and row["id"] in places:
         out["accountability"] = places[row["id"]]
     capabilities = _capabilities(row["id"], user["id"])
@@ -2421,7 +2422,7 @@ async def update_agent(
     _attach_sharing(out, user, auth)
     if avatars_enabled() and updated:
         out["avatar"] = _avatar_for(updated, _avatar_writer(user))
-    places = _accountability([updated], user["id"]) if updated else None
+    places = _accountability([updated], user) if updated else None
     if places and agent_id in places:
         out["accountability"] = places[agent_id]
     return out
@@ -2444,9 +2445,10 @@ def _requested_place(supplied: dict[str, Any], before: dict[str, Any], user: dic
 def _validated_place_values(before: dict[str, Any], requested: dict[str, Any], user: dict) -> dict[str, Any]:
     if not requested:
         return {}
+    from app.auth.access import is_admin_session
     from src.people.place import validated_place
 
-    return validated_place(before, requested, user["id"])
+    return validated_place(before, requested, user["id"], admin=is_admin_session(user))
 
 
 class SaveAgentTemplateRequest(BaseModel):

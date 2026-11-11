@@ -119,7 +119,7 @@ def validated_lead(
     if len(cleaned) > NAME_MAX or "/" in cleaned:
         raise _place_error("agent_unit_name_invalid", None, f"A unit name has 1 to {NAME_MAX} characters and no slash.")
     if parent_path is None:
-        parent_path = (accountability_for([agent], owner_id).get(agent["id"]) or {}).get("unit_path") or []
+        parent_path = (accountability_for([agent], owner_id, admin=False).get(agent["id"]) or {}).get("unit_path") or []
     wanted = _folded([*parent_path, cleaned])
     taken = any(_folded(r["unit_path"]) == wanted for r in unit_records() if r["lead"]["id"] != agent["id"]) or any(
         _folded(path[: len(wanted)]) == wanted for path in directory_repo().unit_paths()

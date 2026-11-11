@@ -96,19 +96,11 @@ def visible_agent_ids(user_id: str) -> set[str]:
     return visible
 
 
-def _is_admin(user_id: str) -> bool:
-    from app.auth.access import is_user_admin
-
-    return bool(user_id) and is_user_admin(user_id)
-
-
-def nameable_agent_ids(caller_id: str, agent_ids: list[str], *, admin: bool | None = None) -> set[str]:
+def nameable_agent_ids(caller_id: str, agent_ids: list[str], *, admin: bool) -> set[str]:
     wanted = sorted({a for a in agent_ids if a})
     if not wanted:
         return set()
     live = {aid: r for aid, r in agents_repo().get_by_ids(wanted).items() if r.get("deleted_at") is None}
-    if admin is None:
-        admin = _is_admin(caller_id)
     if admin:
         return set(live)
     shared: set[str] | None = None
@@ -165,7 +157,7 @@ def projected_unit(agent: dict[str, Any], parent_agent_id: str | None, unit_path
     return effective_unit(agent_id, places, dict.fromkeys(places, owner_path), led)[0] or []
 
 
-def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str, dict[str, Any]]:
+def accountability_for(agents: list[dict[str, Any]], caller_id: str, *, admin: bool) -> dict[str, dict[str, Any]]:
     from src.people.agent_units import led_names, unit_records
 
     rows = [a for a in agents if a.get("id")]
@@ -189,7 +181,7 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str) -> dict[str
         **{k: v.get("name") for k, v in parent_rows.items()},
     }
     child_ids = [c["id"] for i in ids for c in children.get(i, [])]
-    named = nameable_agent_ids(caller_id, [*parent_ids, *child_ids])
+    named = nameable_agent_ids(caller_id, [*parent_ids, *child_ids], admin=admin)
     managers: dict[str, dict[str, Any] | None] = {}
     for attrs in owner_attrs.values():
         email = normalize_email(attrs.get("manager_email"))
@@ -317,7 +309,7 @@ def resolved_parent(value: str, owner_id: str) -> str:
     raise _place_error("agent_parent_invalid", "parent_not_found", "There is no agent of yours with that id or name.")
 
 
-def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: str) -> dict[str, Any]:
+def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: str, *, admin: bool) -> dict[str, Any]:
     values: dict[str, Any] = {}
     current_parent = (agent_place_repo().places([agent["id"]]).get(agent["id"]) or {}).get("parent_agent_id")
     parent_after = current_parent
@@ -373,7 +365,7 @@ def validated_place(agent: dict[str, Any], requested: dict[str, Any], owner_id: 
         checked = validated_lead(agent, lead_name, owner_id, parent_path=parent_path)
         if "leads_unit" in requested:
             values.update(checked)
-    if (moved or values.get("leads_unit")) and not _is_admin(owner_id):
+    if (moved or values.get("leads_unit")) and not admin:
         _validated_inside_owner_unit(agent, values, owner_id)
     return values
 

@@ -25,7 +25,7 @@ from app.api.agent_settings_fields import (
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session
-from app.auth.access import require_agent_profiles_enabled
+from app.auth.access import is_admin_session, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
@@ -229,7 +229,9 @@ def _utc_schedules(body: AgentSettingsPatch, owner_id: str) -> list[dict[str, An
     return _validated_schedules(payload, owner_id, datetime.now(UTC))
 
 
-def _planned_place(body: AgentSettingsPatch, agent: dict[str, Any] | None, owner_id: str) -> dict[str, Any]:
+def _planned_place(
+    body: AgentSettingsPatch, agent: dict[str, Any] | None, owner_id: str, admin: bool
+) -> dict[str, Any]:
     from app.api.people_gate import require_people
     from src.people.place import validated_place
 
@@ -239,11 +241,15 @@ def _planned_place(body: AgentSettingsPatch, agent: dict[str, Any] | None, owner
     require_people()
     if agent is None:
         return {}
-    return validated_place(agent, {key: getattr(body, key) for key in asked}, owner_id)
+    return validated_place(agent, {key: getattr(body, key) for key in asked}, owner_id, admin=admin)
 
 
 def plan_patch(
-    body: AgentSettingsPatch, current: dict[str, Any], owner: dict[str, Any], agent: dict[str, Any]
+    body: AgentSettingsPatch,
+    current: dict[str, Any],
+    owner: dict[str, Any],
+    agent: dict[str, Any],
+    admin: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     from app.api.agents_builder_shared import scope_item_refused
     from app.services.agent_ingredients import knowledge_sources_for
@@ -292,7 +298,7 @@ def plan_patch(
         values["instructions"] = with_check_before(
             values.get("instructions", current["instructions"]), body.check_before
         )
-    values.update(_planned_place(body, agent, str(owner["id"])))
+    values.update(_planned_place(body, agent, str(owner["id"]), admin))
     values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
     ignored = sorted({key for key in raw if key not in values and key not in TEMPLATE_KEYS} | set(unavailable))
     return values, ignored
@@ -374,13 +380,13 @@ def _restorable(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in values.items() if not key.startswith("_") and key != "check_before"}
 
 
-def _revalidated_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str) -> dict[str, Any]:
+def _revalidated_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str, admin: bool) -> dict[str, Any]:
     from src.people.place import validated_place
 
     asked = {key: values[key] for key in PLACE_FIELDS if key in values}
     if not asked:
         return values
-    return {**values, **validated_place(agent, asked, owner_id)}
+    return {**values, **validated_place(agent, asked, owner_id, admin=admin)}
 
 
 def apply_or_restore(
@@ -390,7 +396,7 @@ def apply_or_restore(
     ctx: Ctx,
     change_id: str | None = None,
 ) -> None:
-    values = _revalidated_place(agent, values, str(ctx.owner["id"]))
+    values = _revalidated_place(agent, values, str(ctx.owner["id"]), ctx.admin)
     try:
         apply_values(agent, values, ctx, change_id)
     except Exception:
@@ -824,7 +830,7 @@ def change_agent_settings(
     if not human and "unattended_tools" in body.patch.model_fields_set:
         raise _err(403, "human_turn_required")
     current = current_settings(agent, owner_id)
-    values, ignored = plan_patch(body.patch, current, owner, agent)
+    values, ignored = plan_patch(body.patch, current, owner, agent, is_admin_session(authenticated))
     if "instructions" in body.patch.model_fields_set and "instructions" in values:
         values["_instructions_asked"] = True
     if not [key for key in values if not key.startswith("_")]:
@@ -836,7 +842,7 @@ def change_agent_settings(
             raise
         _owner_may_add(owner, conn, values, current)
         values["_beyond_reach"] = True
-    ctx = Ctx(owner=owner, conn=conn, request=request)
+    ctx = Ctx(owner=owner, conn=conn, request=request, admin=is_admin_session(authenticated))
     row = record_change(
         agent=agent,
         owner=owner,
@@ -1065,7 +1071,11 @@ def undo_settings_change(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete."""
-    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request))
+    return _undo(
+        change_id,
+        str(user["id"]),
+        Ctx(owner=_owner(str(user["id"])), conn=conn, request=request, admin=is_admin_session(user)),
+    )
 
 
 @router.post("/{change_id}/undo-in-chat", response_model=AgentSettingsChangeOut)
@@ -1087,7 +1097,9 @@ def undo_settings_change_in_chat(
             raise _err(409, "undo_on_card")
         _validate_reach(owner_id, session_id, authenticated, restore, current)
 
-    done = _undo(change_id, owner_id, Ctx(owner=owner, conn=conn, request=request), reach)
+    done = _undo(
+        change_id, owner_id, Ctx(owner=owner, conn=conn, request=request, admin=is_admin_session(authenticated)), reach
+    )
     return {**done, "revealed": _not_secret(done["revealed"])}
 
 
@@ -1103,7 +1115,7 @@ def confirm_settings_change(
     """Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
-    ctx = Ctx(owner=_owner(user_id), conn=conn, request=request)
+    ctx = Ctx(owner=_owner(user_id), conn=conn, request=request, admin=is_admin_session(user))
     with _agent_lock(str(row["agent_id"])):
         return _confirm_locked(_owned_change(change_id, user_id, reap=False), user_id, ctx)
 
