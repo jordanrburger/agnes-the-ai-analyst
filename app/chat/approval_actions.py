@@ -638,16 +638,18 @@ _DATA_MODE = {
 }
 
 
+_DATA_SETTING_NAMES = (
+    "data_mode",
+    "data_identity_user_id",
+    "refresh_min_interval_s",
+    "remote_allowed",
+    "public_snapshot_allowed",
+)
+
+
 def _data_settings(ctx: _Ctx) -> None:
     _resolve(ctx)
-    names = (
-        "data_mode",
-        "data_identity_user_id",
-        "refresh_min_interval_s",
-        "remote_allowed",
-        "public_snapshot_allowed",
-    )
-    changing = any(ctx.has(n) for n in names)
+    changing = any(ctx.has(n) for n in _DATA_SETTING_NAMES)
     ctx.strong("change the live-data settings" if changing else "read the live-data settings")
     ctx.text(" of ")
     ctx.target()
@@ -1242,6 +1244,8 @@ def _create(ctx: _Ctx) -> None:
             settings = None
     if isinstance(settings, dict) and settings:
         _data_settings_facts(ctx, settings.get, "Live data runs")
+        for key in sorted(set(settings) - set(_DATA_SETTING_NAMES), key=str):
+            ctx.fact(f"Live-data setting {key}", _raw(settings[key]))
     declared = ctx.get("actions")
     if isinstance(declared, list) and declared:
         for position, action in enumerate(declared[:8], start=1):
