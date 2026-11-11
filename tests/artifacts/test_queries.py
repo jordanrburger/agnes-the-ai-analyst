@@ -544,6 +544,17 @@ def test_a_query_name_that_is_not_a_string_is_a_finding_not_a_crash(name):
     assert findings[0]["error"].startswith("name must match")
 
 
+def test_an_explicit_null_fetches_is_a_finding_and_needs_the_gate():
+    findings = _fetch_findings({"schema": 1, "fetches": None, "queries": [_over()]})
+    assert "fetches must be a list" in findings[0]["error"]
+    from src.artifacts.errors import ArtifactError
+
+    with pytest.raises(ArtifactError) as off:
+        _fetch_validate({"schema": 1, "fetches": None, "queries": [_q()]}, _FetchGate(enabled=False))
+    assert off.value.code == "fetches_disabled"
+    assert _validate({"schema": 1, "queries": [_q()]}).names == ["revenue"]
+
+
 def test_fetch_names_are_unique_and_never_shadow_a_query():
     findings = _fetch_findings(_bundle(fetches=[_fetch(), _fetch()]))
     assert findings[0]["error"] == "duplicate fetch name"

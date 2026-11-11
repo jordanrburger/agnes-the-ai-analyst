@@ -107,14 +107,69 @@ def test_a_mutating_tool_is_refused_for_everyone_since_admission_takes_no_caller
     assert _admit(tool={**TOOL, "mutating": True}).code == "fetch_tool_mutating"
 
 
-def test_arguments_are_checked_against_the_tool_inputs_after_dates_resolve_and_paging_is_injected():
-    assert admission.sample_arguments(_fetches()[0]) == {"q": "updated:>=1999-12-25", "perPage": 50, "page": 1}
+def test_arguments_are_checked_against_the_tool_inputs_after_dates_resolve_and_paging_is_injected(monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr(admission, "today", lambda: date(2026, 3, 1))
+    assert admission.first_page_arguments(_fetches()[0]) == {"q": "updated:>=2026-02-22", "perPage": 50, "page": 1}
     wrong_type = _admit(
         tool={**TOOL, "input_schema": {**SCHEMA, "properties": {**PROPERTIES, "q": {"type": "integer"}}}}
     )
     assert wrong_type.code == "fetch_arguments_invalid" and "q" in wrong_type.message
     no_page = {**SCHEMA, "properties": {"q": {"type": "string"}, "perPage": {"type": "integer"}}}
     assert _admit(tool={**TOOL, "input_schema": no_page}).code == "fetch_arguments_invalid"
+
+
+def test_a_cursor_paged_fetch_is_checked_with_the_first_page_arguments_actually_sent():
+    cursor_schema = {
+        "type": "object",
+        "properties": {
+            "q": {"type": "string"},
+            "perPage": {"type": "integer"},
+            "cursor": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        },
+        "additionalProperties": False,
+    }
+    fetches = _fetches(paging={"cursor_arg": "cursor", "next_cursor_path": "next"})
+    assert "cursor" not in admission.first_page_arguments(fetches[0])
+    assert _admit(fetches, tool={**TOOL, "input_schema": cursor_schema}).admitted
+
+
+def test_relative_dates_resolve_against_today_when_the_schema_constrains_dates(monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr(admission, "today", lambda: date(2026, 11, 11))
+    dated = {
+        "type": "object",
+        "properties": {
+            "since": {"type": "string", "format": "date", "pattern": "^202[6-9]-"},
+            "perPage": {"type": "integer"},
+            "page": {"type": "integer"},
+        },
+        "required": ["since"],
+        "additionalProperties": False,
+    }
+    fetches = _fetches(arguments={"since": {"$relative_date": {"days_ago": 30}}, "perPage": 50})
+    result = _admit(fetches, tool={**TOOL, "input_schema": dated})
+    assert result.admitted and result.schema_checked
+
+
+def test_a_remote_ref_in_a_stored_schema_is_refused_without_any_network_call(monkeypatch):
+    import socket
+    import urllib.request
+
+    calls: list[object] = []
+
+    def no_network(*args, **kwargs):
+        calls.append(args)
+        raise OSError("network is not allowed in this test")
+
+    monkeypatch.setattr(socket, "create_connection", no_network)
+    monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    remote = {"type": "object", "properties": {"q": {"$ref": "http://169.254.169.254/x"}}}
+    result = _admit(tool={**TOOL, "input_schema": remote})
+    assert result.code == "fetch_tool_schema_unavailable"
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -139,10 +194,10 @@ def test_the_schema_check_fails_closed_and_honours_boolean_schemas(schema, code)
 
 
 def test_an_unexpected_failure_building_the_sample_arguments_is_a_refusal_not_a_crash(monkeypatch):
-    def broken(fetch, day=admission.SAMPLE_DATE):
+    def broken(fetch, day=None):
         raise TypeError("boom")
 
-    monkeypatch.setattr(admission, "sample_arguments", broken)
+    monkeypatch.setattr(admission, "first_page_arguments", broken)
     result = _admit()
     assert result.code == "fetch_arguments_invalid" and "boom" not in str(result.message)
 

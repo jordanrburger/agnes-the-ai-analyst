@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
@@ -10,8 +10,6 @@ from src.artifacts.queries import Fetch, Manifest, resolve_fetch_arguments
 
 SWITCH = "artifact_mcp_live_data"
 PASSTHROUGH = "passthrough"
-SAMPLE_DATE = date(2000, 1, 1)
-SAMPLE_CURSOR = "cursor"
 MAX_SCHEMA_MESSAGE_CHARS = 300
 
 
@@ -77,14 +75,22 @@ def allowed_tools() -> frozenset[str]:
     return artifacts_mcp_fetch_tools()
 
 
-def sample_arguments(fetch: Fetch, day: date = SAMPLE_DATE) -> dict[str, Any]:
-    arguments = resolve_fetch_arguments(fetch.arguments, day)
+def today() -> date:
+    return datetime.now(UTC).date()
+
+
+def first_page_arguments(fetch: Fetch, day: date | None = None) -> dict[str, Any]:
+    arguments = resolve_fetch_arguments(fetch.arguments, today() if day is None else day)
     paging = fetch.paging or {}
-    if "cursor_arg" in paging:
-        arguments[paging["cursor_arg"]] = SAMPLE_CURSOR
-    elif "page_arg" in paging:
+    if "page_arg" in paging:
         arguments[paging["page_arg"]] = int(paging["start"])
     return arguments
+
+
+def _refuse_retrieval(uri: str) -> Any:
+    from referencing.exceptions import NoSuchResource
+
+    raise NoSuchResource(ref=uri)
 
 
 def admit_all(
@@ -187,12 +193,13 @@ def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
     if not isinstance(schema, (dict, bool)):
         return unavailable, f"{fetch.tool_ref} has no stored input schema, so its arguments cannot be checked"
     try:
-        arguments = sample_arguments(fetch)
+        arguments = first_page_arguments(fetch)
     except ValueError as exc:
         return "fetch_arguments_invalid", str(exc)
     except Exception:  # noqa: BLE001
         return "fetch_arguments_invalid", f"the arguments of fetch {fetch.name} cannot be resolved"
     import jsonschema
+    from referencing import Registry
 
     try:
         validator_class = jsonschema.validators.validator_for(schema, default=None)
@@ -204,7 +211,8 @@ def _schema_refusal(fetch: Fetch, schema: Any) -> tuple[str | None, str | None]:
         if validator_class is None:
             validator_class = jsonschema.validators.validator_for(schema)
         validator_class.check_schema(schema)
-        errors = sorted(validator_class(schema).iter_errors(arguments), key=lambda e: [str(p) for p in e.absolute_path])
+        validator = validator_class(schema, registry=Registry(retrieve=_refuse_retrieval))
+        errors = sorted(validator.iter_errors(arguments), key=lambda e: [str(p) for p in e.absolute_path])
     except Exception:  # noqa: BLE001
         return (
             unavailable,

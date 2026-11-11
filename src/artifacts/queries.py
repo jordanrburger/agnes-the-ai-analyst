@@ -97,6 +97,7 @@ _FETCH_KEYS = frozenset(
 _COLUMN_KEYS = frozenset({"name", "path", "type", "required"})
 _CURSOR_KEYS = frozenset({"cursor_arg", "next_cursor_path", "has_more_path"})
 _PAGE_KEYS = frozenset({"page_arg", "per_page_arg", "start"})
+_ABSENT = object()
 
 #: Refused outright, on top of whatever the query route's own guard catches.
 #: Spec §2.4 names these; keeping our own list means the artifact surface
@@ -474,7 +475,7 @@ def declares_fetches(raw: Any) -> bool:
     if isinstance(raw, Manifest):
         return bool(raw.fetches) or any(q.over is not None for q in raw.queries)
     items = raw.get("queries") if isinstance(raw, dict) else raw
-    if isinstance(raw, dict) and raw.get("fetches") is not None and raw.get("fetches") != []:
+    if isinstance(raw, dict) and "fetches" in raw and raw["fetches"] != []:
         return True
     return isinstance(items, list) and any(isinstance(item, dict) and "over" in item for item in items)
 
@@ -495,7 +496,7 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
         return EMPTY, []
     if isinstance(raw, Manifest):
         return raw, []
-    raw_fetches: Any = None
+    raw_fetches: Any = _ABSENT
     if isinstance(raw, list):
         items: Any = raw
     elif isinstance(raw, dict):
@@ -505,7 +506,7 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
                 [], message=f"queries.json schema {schema!r} is not supported (expected {SCHEMA_VERSION})"
             )
         items = raw.get("queries") or []
-        raw_fetches = raw.get("fetches")
+        raw_fetches = raw["fetches"] if "fetches" in raw else _ABSENT
     else:
         raise InvalidQueries([], message="queries must be a list of queries or a queries.json document")
     if not isinstance(items, list):
@@ -711,7 +712,17 @@ def _shape_fetches(
         if isinstance(item, dict) and isinstance(item.get("name"), str)
     }
     over_queries = [q for q in queries if q.over_fetches]
-    if raw is None or raw == []:
+    if raw is None:
+        findings.append(
+            {
+                "index": 0,
+                "name": None,
+                "kind": "fetch",
+                "error": "fetches must be a list; leave it out when there are none",
+            }
+        )
+        return ()
+    if raw is _ABSENT or raw == []:
         for query in over_queries:
             findings.append(
                 {
