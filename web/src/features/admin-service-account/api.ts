@@ -1,7 +1,13 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { CreatedToken, ServiceAccount } from '../admin-users/types'
-import type { AccountChange, MintRequest, NewServiceAccount, ServiceAccountDetail } from './types'
+import type {
+  AccountChange,
+  InstanceApp,
+  MintRequest,
+  NewServiceAccount,
+  ServiceAccountDetail,
+} from './types'
 
 export function serviceAccountHref(service_account_id: string): string {
   return `/admin/service-accounts/${encodeURIComponent(service_account_id)}`
@@ -40,6 +46,8 @@ export function serviceAccountApi(api: ApiClient) {
           body: mintBody(request),
         }),
       ),
+    instanceApps: (): Promise<InstanceApp[]> =>
+      unwrap(api.GET('/api/data-apps', { params: { query: { view: 'instance' } } })),
     revokeToken: (token_id: string): Promise<unknown> =>
       unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),
   }

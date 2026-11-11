@@ -53,11 +53,7 @@ function AdminUserDetailRoute() {
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const accounts = useMemo(() => serviceAccountApi(api), [api])
   const endsAccount = confirm?.kind === 'deactivate' || confirm?.kind === 'delete'
-  const boundApps = useBoundApps(
-    accounts.get,
-    endsAccount ? user_id : null,
-    bootstrap.flags?.guards.service_accounts_v2 === true,
-  )
+  const boundApps = useBoundApps(accounts.instanceApps, endsAccount ? user_id : null)
   const [renaming, setRenaming] = useState(false)
   const [link, setLink] = useState<LinkResult | null>(null)
   const [sessionsOffset, setSessionsOffset] = useState(0)
@@ -386,7 +382,7 @@ function AdminUserDetailRoute() {
       >
         {endsAccount && (
           <BoundAppsWarning
-            query={boundApps.query}
+            bound={boundApps}
             action={confirm?.kind === 'delete' ? 'Deleting' : 'Deactivating'}
           />
         )}

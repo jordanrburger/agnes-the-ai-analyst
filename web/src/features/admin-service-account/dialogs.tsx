@@ -28,6 +28,7 @@ import { accountName, activeTokens, boundAppHref, scopeWords } from './sections'
 import {
   READ_DATA_SCOPE,
   type AccountChange,
+  type InstanceApp,
   type MintRequest,
   type NewServiceAccount,
   type ServiceAccountDetail,
@@ -504,37 +505,35 @@ function deactivateText(account: ServiceAccountDetail | undefined, now: number):
   return `${stop} Its groups and tokens stay, so you can activate it again.`
 }
 
-function notAServiceAccount(error: unknown): boolean {
+function dataAppsOff(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
-export function useBoundApps(
-  load: (service_account_id: string) => Promise<ServiceAccountDetail>,
-  accountId: string | null,
-  enabled: boolean,
-) {
+export function useBoundApps(loadApps: () => Promise<InstanceApp[]>, accountId: string | null) {
   const query = useQuery({
-    queryKey: ['admin-service-account', accountId ?? ''],
-    queryFn: () => load(accountId ?? ''),
-    enabled: accountId !== null && enabled,
-    retry: (count, error) => !notAServiceAccount(error) && count < 1,
+    queryKey: ['admin-bound-apps'],
+    queryFn: loadApps,
+    enabled: accountId !== null,
+    retry: (count, error) => !dataAppsOff(error) && count < 1,
   })
-  const unknown = query.isPending || (query.isError && !notAServiceAccount(query.error))
-  return { query, blocked: accountId !== null && enabled && unknown }
+  const apps = (query.data ?? []).filter((app) => app.service_account?.id === accountId)
+  const unknown = query.isPending || (query.isError && !dataAppsOff(query.error))
+  return { query, apps, blocked: accountId !== null && unknown }
 }
 
 export function BoundAppsWarning({
-  query,
+  bound,
   action,
 }: {
-  query: ReturnType<typeof useBoundApps>['query']
+  bound: ReturnType<typeof useBoundApps>
   action: 'Deactivating' | 'Deleting'
 }) {
+  const { query, apps } = bound
   if (query.fetchStatus === 'idle' && query.isPending) return null
   if (query.isPending)
     return <StateView state="loading" message="Checking which apps run as this account" />
   if (query.isError)
-    return notAServiceAccount(query.error) ? null : (
+    return dataAppsOff(query.error) ? null : (
       <StateView
         state="failed"
         message="Could not check which apps run as this account."
@@ -545,7 +544,6 @@ export function BoundAppsWarning({
         }
       />
     )
-  const apps = query.data.bound_apps ?? []
   if (apps.length === 0) return null
   return (
     <>
@@ -573,34 +571,34 @@ export function BoundAppsWarning({
 
 export function DeactivateAccountDialog({
   account,
-  load,
-  checkApps,
+  detail,
+  loadApps,
   busy,
   onCancel,
   onConfirm,
 }: {
   account: { id: string; name?: string | null; email: string } | null
-  load: (service_account_id: string) => Promise<ServiceAccountDetail>
-  checkApps: boolean
+  detail?: ServiceAccountDetail
+  loadApps: () => Promise<InstanceApp[]>
   busy: boolean
   onCancel: () => void
   onConfirm: () => void
 }) {
-  const { query, blocked } = useBoundApps(load, account?.id ?? null, checkApps)
+  const bound = useBoundApps(loadApps, account?.id ?? null)
   const now = Date.now()
   return (
     <ConfirmAction
       open={account !== null}
       title={account ? `Deactivate ${accountName(account)}?` : ''}
-      body={deactivateText(query.data, now)}
+      body={deactivateText(detail, now)}
       confirmLabel="Deactivate"
       busyLabel="Working…"
       busy={busy}
-      confirmDisabled={blocked}
+      confirmDisabled={bound.blocked}
       onCancel={onCancel}
       onConfirm={onConfirm}
     >
-      {checkApps && <BoundAppsWarning query={query} action="Deactivating" />}
+      <BoundAppsWarning bound={bound} action="Deactivating" />
     </ConfirmAction>
   )
 }
