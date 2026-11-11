@@ -293,3 +293,30 @@ def test_the_restored_context_names_the_history_file_in_the_boot_dir(wired):
     asyncio.run(run())
     assert "/tmp/agnes-context.md" in staged
     assert "/work/sess/tmp/agnes-history.md" in staged["/tmp/agnes-context.md"]
+
+
+def test_a_starting_computer_keeps_the_socket_told_until_the_attach_ends(monkeypatch):
+    from app.api import chat as chat_api
+
+    sent = []
+
+    async def send(ws, chat_id, frame):
+        sent.append(frame)
+
+    monkeypatch.setattr(chat_api, "_send_answer_frame", send)
+    monkeypatch.setattr(chat_api, "_COMPUTER_START_HEARTBEAT_S", 0.05)
+    state = {"starting": False}
+    mgr = SimpleNamespace(starting_on_computer=lambda chat_id: state["starting"])
+
+    async def run():
+        stop = asyncio.Event()
+        task = asyncio.create_task(chat_api._computer_start_heartbeat(object(), mgr, "chat_1", stop))
+        await asyncio.sleep(0.2)
+        assert sent == []
+        state["starting"] = True
+        await _wait_until(lambda: len(sent) >= 2)
+        stop.set()
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(run())
+    assert set(map(str, sent)) == {str({"type": "ready", "heartbeat": True})}

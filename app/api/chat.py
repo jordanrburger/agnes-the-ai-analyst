@@ -4706,6 +4706,25 @@ async def _submit_with_selection(
 _DELIVER_RETRY_ATTEMPTS = 60
 _DELIVER_RETRY_SLEEP_S = 0.5
 _DELIVER_COMPUTER_WAIT_S = 180.0
+_COMPUTER_START_HEARTBEAT_S = 15.0
+
+
+async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop: asyncio.Event) -> None:
+    starting = getattr(mgr, "starting_on_computer", None)
+    if not callable(starting):
+        return
+    while not stop.is_set():
+        wait = 0.5
+        if starting(chat_id):
+            try:
+                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True})
+            except Exception:
+                return
+            wait = _COMPUTER_START_HEARTBEAT_S
+        try:
+            await asyncio.wait_for(stop.wait(), wait)
+        except TimeoutError:
+            continue
 
 
 async def _deliver_user_msg(
@@ -5415,7 +5434,13 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
             raise
 
     async def attach_and_replay() -> None:
-        await mgr.attach(chat_id_v, gate)
+        stop = asyncio.Event()
+        heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
+        try:
+            await mgr.attach(chat_id_v, gate)
+        finally:
+            stop.set()
+            await heartbeat
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         from app.chat.steering import steering_supported
 
