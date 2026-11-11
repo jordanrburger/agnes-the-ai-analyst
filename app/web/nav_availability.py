@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from app.instance_config import get_company_decisions_enabled, get_onboarding_enabled
 
@@ -138,10 +139,16 @@ def company_decisions_available() -> bool:
     return get_company_decisions_enabled() and pg
 
 
-def workflows_available() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+def workflows_available(user: Any) -> bool:
+    from src.workflows import exposure
 
-    return get_agent_workflows_enabled() and artifacts_enabled() and app_state_is_pg()
+    return exposure.surfaces_on_for(user) and artifacts_enabled() and app_state_is_pg()
+
+
+def workflow_authoring_available() -> bool:
+    from src.workflows import exposure
+
+    return exposure.visible() and artifacts_enabled() and app_state_is_pg()
 
 
 def app_state_is_pg() -> bool:

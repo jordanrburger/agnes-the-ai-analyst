@@ -24,13 +24,17 @@ def _artifacts_env(monkeypatch):
 def switch(monkeypatch):
     from app import switches
 
-    state = {"on": True}
+    state = {"on": True, "engine": False}
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name, *a, **k: state["on"] if name == "agent_workflows" else real(name, *a, **k),
-    )
+
+    def value(name, *a, **k):
+        if name == "agent_workflows":
+            return state["on"]
+        if name == "agent_workflows_engine":
+            return state["engine"]
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(switches, "switch_value", value)
     return state
 
 
@@ -165,11 +169,55 @@ def test_turning_the_switch_off_between_two_calls_stops_the_second(state_backend
 
 
 @pytest.mark.pg_only
-def test_the_route_gate_reads_the_switch_at_call_time(state_backend, seeded_app_both, switch, monkeypatch):
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
-    r = c.get("/api/workflows/dsl", headers=tok)
-    assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled")
+def test_engine_only_shows_admins_only_instance_workflows_and_users_nothing(state_backend, seeded_app_both, switch):
+    import uuid
+
+    import sqlalchemy as sa
+
+    from app.api.mcp.foundation_tools import WORKFLOW_TOOL_NAMES, feature_hidden_tool_names
+    from src.db_pg import get_engine
+    from src.repositories import users_repo
+
+    c = seeded_app_both["client"]
+    user, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    instance = c.post("/api/workflows", json={"yaml": _yaml()}, headers=user).json()["artifact_id"]
+    personal = c.post("/api/workflows", json={"yaml": _yaml()}, headers=user).json()["artifact_id"]
+    agnes_id = str(uuid.uuid4())
+    users_repo().create(agnes_id, "agnes@system.local", "Agnes")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflows SET owner_user_id = :o WHERE artifact_id = :a"), {"o": agnes_id, "a": instance}
+        )
+
+    switch["on"], switch["engine"] = False, True
+
+    assert c.get("/api/workflows", headers=admin).json()["data"] == []
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE users SET kind = 'system' WHERE id = :id"), {"id": agnes_id})
+
+    listed = c.get("/api/workflows", headers=admin)
+    assert listed.status_code == 200, listed.text
+    assert [row["artifact_id"] for row in listed.json()["data"]] == [instance]
+    assert [row["artifact_id"] for row in c.get("/api/workflows?limit=1", headers=admin).json()["data"]] == [instance]
+    refusal = "/api/page-data/refusal?path=/workflows/"
+    assert c.get(f"{refusal}{instance}", headers=admin).json()["error"] is None
+    assert c.get(f"{refusal}{personal}", headers=admin).json()["error"]["code"] == 404
+    assert c.get(f"/api/workflows/{instance}", headers=admin).status_code == 200
+    for method, path, body, tok in (
+        ("get", f"/api/workflows/{personal}", None, admin),
+        ("post", "/api/workflows", {"yaml": _yaml()}, admin),
+        ("get", "/api/workflows/dsl", None, admin),
+        ("post", "/api/workflows/validate", {"yaml": _yaml()}, admin),
+        ("get", "/api/workflow-tasks", None, admin),
+        ("get", "/api/workflow-approvals", None, admin),
+        ("get", "/api/workflows", None, user),
+        ("get", f"/api/workflows/{instance}", None, user),
+        ("get", f"/api/workflows/{personal}", None, user),
+        ("get", f"/api/workflows/{personal}/readiness", None, user),
+    ):
+        r = getattr(c, method)(path, headers=tok, **({"json": body} if body is not None else {}))
+        assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled"), (path, tok is admin)
+    assert WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
 
 
 @pytest.mark.pg_only

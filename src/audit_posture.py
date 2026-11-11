@@ -222,6 +222,7 @@ POSTURE: dict[str, str] = {
     # gets its own cataloged action rather than riding the fallback — who
     # re-ran which conversation, and what it cost, is worth keeping.
     "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
+    "POST /api/admin/session-analysis/facets/chat/{thread_id}/capture": "session_analysis.capture.run",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -664,6 +665,8 @@ POSTURE: dict[str, str] = {
     "POST /api/broker/anthropic": "broker_llm_auth_failure",
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",
     "POST /api/broker/data-apps": "broker_admin_route_rejected",
+    "POST /api/broker/openai/chat/completions": "broker_ticket_scope_mismatch",
+    "POST /api/broker/openai/responses": "broker_ticket_scope_mismatch",
     "POST /api/broker/data-apps.git/{slug}/{path:path}": "broker_data_apps_git_rejected",
     # Git broker for agents (§D). The handler writes its own row
     # (`agent.git.fetch` for upload-pack, `agent.git.push` for receive-pack,
@@ -739,6 +742,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     "POST /api/admin/data-apps/{slug}/transfer-ownership": "data_app.transfer_ownership",
     "POST /api/admin/data-apps/gc": "data_app.gc_run",
+    "POST /api/admin/data-apps/autoscaling/passes": "data_app.autoscaling_run",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
     # that emits whichever of the three container-lifecycle actions the
     # runner reports (up/stop/resume) — see app/api/data_apps.py's
@@ -751,6 +755,12 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/git-credential": "data_app.git_credential",
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
+    "POST /api/data-apps/{slug}/alerts/slack-channels": "data_app.alert_slack_channel_add",
+    "DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}": "data_app.alert_slack_channel_remove",
+    "POST /api/data-apps/{slug}/alerts/webhooks": "data_app.alert_webhook_add",
+    "DELETE /api/data-apps/{slug}/alerts/webhooks/{webhook_id}": "data_app.alert_webhook_remove",
+    "POST /api/data-apps/{slug}/alerts/test": "data_app.alerts_test",
+    "PUT /api/data-apps/{slug}/alerts": "data_app.alerts_update",
     "PUT /api/data-apps/{slug}/collaborators": "data_app.collaborator_add",
     "PUT /api/data-apps/{slug}/labels": "exempt:self",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
@@ -913,6 +923,10 @@ POSTURE: dict[str, str] = {
     "PUT /api/memory/open-questions/{question_id}/split": "memory.open_question_split",
     "DELETE /api/memory/open-questions/{question_id}/split": "memory.open_question_unsplit",
     "PUT /api/memory/open-questions/{question_id}/domain": "memory.open_question_domain_set",
+    "PUT /api/memory/source-gaps/{gap_id}/domain": "memory.source_gap_domain_set",
+    "POST /api/memory/source-gaps/domain-confirmations": "memory.source_gap_domains_confirmed",
+    "POST /api/memory/open-questions/domain-confirmations": "memory.open_question_domains_confirmed",
+    "POST /api/memory/source-gaps/merge": "memory.source_gaps_merged",
     "POST /api/decisions": "decision.record",
     "PATCH /api/decisions/{decision_id}": "decision.update",
     "POST /api/decisions/{decision_id}/supersession": "decision.supersede",
@@ -1120,6 +1134,10 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_update",
     # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
+    "POST /api/sync/groups/remove-members": "user_group.member_removed",
+    "POST /api/sync/groups/add-members": "user_group.member_added",
+    "POST /api/sync/groups/delete": "user_group.deleted",
+    "PUT /api/service-problems": "service_problem.report",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
@@ -1219,6 +1237,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.add",
     "DELETE /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.remove",
     "POST /api/artifacts/{artifact_id}/pages": "artifact.page.create",
+    "POST /api/artifacts/{artifact_id}/pages/reserved-ids": "artifact.page.id.reserve",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/versions": "artifact.page.version.create",
     "PUT /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.page.version.create",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/convert-media": "artifact.page.version.create",
@@ -2087,9 +2106,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/files": "exempt:ui_support",
     "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/alerts": "data_app.alerts_read",
+    "GET /api/data-apps/{slug}/alerts/deliveries": "data_app.alerts_read",
     "GET /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_read",
     "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
     "GET /api/admin/data-apps/usage": "data_app.admin_apps_read",
+    "GET /api/admin/data-apps/autoscaling/decisions": "data_app.admin_apps_read",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
@@ -2271,6 +2293,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
     "GET /api/memory/curated-questions": "memory.signals_browse",
+    "GET /api/memory/source-gaps": "memory.signals_browse",
     "GET /api/decisions/bundle": "decision.bundle_download",
     "GET /api/decisions/people": "decision.people_search",
     "GET /api/decisions": "decision.browse",
@@ -2430,6 +2453,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/service-accounts": "token.list",
     "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
+    "GET /api/sync/groups": "exempt:self",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
     "GET /api/users/summary": "exempt:ui_support",
@@ -2559,7 +2583,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments/mentionable": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
     "GET /api/artifacts/access-requests": "artifact.access_request.list",
-    "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
+    "GET /api/artifacts/access-requests/mine": "artifact.access_request.view",
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",
@@ -2718,6 +2742,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/skill": "exempt:static",
     "GET /_pub/agent": "exempt:static",
     "GET /_pub/_static/{name}": "exempt:static",
+    "GET /_pub/_embed/play": "exempt:static",
     "GET /_pub/static/spa/{asset:path}": "exempt:static",
     "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     "GET /_pub/favicon.ico": "exempt:static",
@@ -2996,6 +3021,7 @@ JOB_POSTURE: dict[str, str] = {
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
     "artifact-webhook-deliver": "job.run",
+    "data-app-alert-deliver": "job.run",
     "artifact-mention-deliver": "job.run",
     "artifact-reply-deliver": "job.run",
     # Readers' watch digests and the relay of a watch agent's answer.
@@ -3050,6 +3076,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "session-failure-signatures-backfill": "job.run",
     "issue-triage": "job.run",
     "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
@@ -3471,6 +3498,14 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_set_settings": "data_app.settings_update",
     "data_app_collaborators": "exempt:ui_support",
     "data_app_label": "exempt:self",
+    "data_app_alerts": "data_app.alerts_read",
+    "data_app_alerts_set": "data_app.alerts_update",
+    "data_app_alert_slack_channel_add": "data_app.alert_slack_channel_add",
+    "data_app_alert_slack_channel_remove": "data_app.alert_slack_channel_remove",
+    "data_app_alert_webhook_add": "data_app.alert_webhook_add",
+    "data_app_alert_webhook_remove": "data_app.alert_webhook_remove",
+    "data_app_alerts_test": "data_app.alerts_test",
+    "data_app_alerts_deliveries": "data_app.alerts_read",
     "data_app_collaborator_add": "data_app.collaborator_add",
     "data_app_collaborator_remove": "data_app.collaborator_remove",
     "data_app_secrets_list": "data_app.secrets_list",
@@ -3537,6 +3572,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
     "admin_data_apps_usage": "data_app.admin_apps_read",
+    "admin_data_app_scaling_decisions": "data_app.admin_apps_read",
     "admin_data_app_transfer": "data_app.transfer_ownership",
     "admin_data_apps_gc": "data_app.gc_run",
     # wave 2: live data, readership, webhooks, audience
@@ -3574,6 +3610,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_page_get": "artifact.read",
     "artifact_page_read": "artifact.read",
     "artifact_page_create": "artifact.page.create",
+    "artifact_page_reserve_ids": "artifact.page.id.reserve",
     "artifact_page_publish": "artifact.page.version.create",
     "artifact_page_trash": "artifact.page.trash",
     "artifact_page_restore": "artifact.page.restore",

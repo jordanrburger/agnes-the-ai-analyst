@@ -1,7 +1,9 @@
 {
   "apply": [
     "0329_pa_undecided_wakes",
-    "0330_pa_notices"
+    "0330_pa_notices",
+    "0513_service_account_owner",
+    "0514_token_scopes_expiry"
   ],
   "stamp": "0331_data_app_files_deployments"
 }

@@ -767,7 +767,7 @@ Docker Compose service.
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
 | `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
 | `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
-| `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot, behind the `teams_bot` switch: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async, 1:1 chats only; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
+| `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot, behind the `teams_bot` switch: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async; 1:1 chats, plus @mentions in a channel or group chat enabled by a `teams_channel` grant, on a `teams_thread` session mapped in the Postgres-only `teams_threads` table; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
 **Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
@@ -970,17 +970,21 @@ as an unnamed endpoint, as a table's does. A citation opens the list table's cat
 list with the same ids repoints the citations and keeps the nodes.
 
 A skill's or memory item's text, and a memory item's `entities`, link to a row only when exactly one row matches
-at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped). Two or more rows link to
+at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped, with a dotted form such as `a.s.`,
+`s.r.o.` or `S.A.` counted as its token). Two or more rows link to
 neither, and the mention is counted in the kind's `ambiguous` and listed by
 `GET /api/admin/graph/organisations/review`, which writes nothing and answers for the caller: it needs the list
 table, and shows only the names and mentioning sources they may read. Prose matches only a whole name: every word as
 the row capitalises it, no capitalised word joined before or after, and a one-word name only with a capitalised
-legal form after it ("Quillfeather, Inc.") or an inner capital ("TessaLoop"). A name whose core is under four
-characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 88 cores
-shared by two or more rows, covering 180 rows) against 26 memory items and 50 marketplace skills, judged by hand:
+or dotted legal form after it ("Quillfeather, Inc.", "Quillfeather a.s.") or an inner capital ("TessaLoop"). A name whose core is under four
+characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 115 cores
+shared by two or more rows, covering 235 rows), judged by hand. Against 26 memory items and 50 marketplace skills,
 matching every core gave 96 links, about two-thirds of them ordinary words that are also account names; this rule
-gave 8, all right, and no ambiguous mention. It misses a one-word name written plainly, such as a customer's
-bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
+gave 8, all right, and no ambiguous mention. Against a larger sample, 30 memory items and 91 skills, it gave 33 links to
+13 accounts: 32 named the right company and 1 was a namesake, reached through a memory item's `entities`, with 4
+ambiguous mentions. Of the 32, 28 named a tool, vendor or competitor the list also holds as an account, and 4 a
+customer, so a list that keeps vendors produces mostly vendor links. It misses a one-word name written plainly, such as
+a customer's bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
 correcting the row couldn't undo it: the review lists one matching exactly one row as an entry for
 `POST /api/admin/graph/merges/apply`, one matching several under `ambiguous`, and one matching none as a name
 seen but not on the list.
@@ -1579,6 +1583,24 @@ and log any error, so a bookkeeping failure never fails or changes a deploy.
 History is pruned to `data_apps.deployments_keep` (default 50, read on each
 insert) in the same transaction as the insert, and removed with the app.
 
+### Owner alerts
+
+Behind the `data_app_owner_alerts` switch, the owner of a hosted app (and only the owner) is told about
+production deploys and app errors. `_finish_deployment` (`app/api/data_apps.py`), the single writer of a deployment
+result, calls `src/data_apps/alerts.py::emit_deploy_result`; every error-state write goes through
+`alerts.mark_error`, which sets the state and emits `app_error` unless a recorded deployment already reports the
+failure (a context variable set by `recorded_deployment` and `run_recorded_deploy`). `emit` never raises, re-reads
+the owner and the active flag at send time, and records one `data_app_alert_events` row per event under a unique
+dedupe key; a repeat of the same error reason, a failed wake or a repeat of the same deploy failure inside
+`data_apps.alerts.cooldown_minutes` is stored as `suppressed`; a suppressed failed deploy still reaches the bell (while the bell is on for the app), every other
+destination records `suppressed`. Destinations are per app: the bell, the owner's linked Telegram chat, Slack channels (posted with
+`services/slack_bot/sender.py::post_channel_message_checked`, which returns Slack's answer) and signed webhooks.
+A webhook is delivered by the `data-app-alert-deliver` job through the pinned-IP transport of
+`app/chat/webhook_delivery.py` (https only, public addresses, re-validated before each send), with three attempts a
+minute apart; its signing key and full address are sealed together with the vault key, and the table keeps only the host (`https://host/…`). Every delivery lands in `data_app_alert_deliveries`
+(last 50 per app). A Slack channel or webhook belongs to the app's owner when it is added (an admin adding one for someone else records that owner; the audit entry names the admin) and is used only while that person is still the owner. On an ownership transfer the webhooks are switched off and the Telegram and Slack destinations are
+cleared. The tables are Postgres-only.
+
 ### Secrets and runtime settings
 
 A hosted app's secrets live in the one Fernet-encrypted `data_apps.secrets_enc`
@@ -1598,7 +1620,7 @@ sets one.
 
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
-read live by the reaper and the wake path; `files_cache_ttl_s` is read live by
+read live by the reaper and the wake path; `criticality` (1 to 3, default 3, Postgres-only, revision `0509`) is read live by the autoscaling pass (`src/data_apps/autoscaling_run.py`, scheduled when the `data_app_autoscaling` switch is on) and decides how readily it grows the app; `files_cache_ttl_s` is read live by
 the app's own `/_files/*` route (`src/data_apps/files.py::serving_headers`)
 to set `Cache-Control` and is Postgres-only (A3, revision `0336`) like `size`
 below, so a DuckDB app-state backend refuses the write typed `501` and a row

@@ -1286,6 +1286,22 @@ def get_data_app_labels_enabled() -> bool:
     return bool(switch_value("data_app_labels"))
 
 
+def get_data_app_alert_cooldown_minutes() -> int:
+    raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
+
+
+def get_data_app_alert_tests_per_hour() -> int:
+    raw = get_value("data_apps", "alerts", "tests_per_hour", default=10)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 1000 else 10
+
+
+def get_data_app_owner_alerts_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_owner_alerts"))
+
+
 def get_data_app_discuss_chat_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1296,6 +1312,12 @@ def get_unsaved_changes_guard_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("unsaved_changes_guard"))
+
+
+def get_learned_check_results_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("learned_check_results"))
 
 
 def get_admin_apps_status_marks_enabled() -> bool:
@@ -1454,10 +1476,10 @@ def get_onboarding_enabled() -> bool:
     return bool(switch_value("onboarding"))
 
 
-def get_agent_workflows_enabled() -> bool:
-    from app.switches import switch_value
+def get_agent_workflows_works() -> bool:
+    from src.workflows import exposure
 
-    return bool(switch_value("agent_workflows"))
+    return exposure.engine_on()
 
 
 def get_workflow_jira_actions_enabled() -> bool:
@@ -4331,11 +4353,7 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
 
 
 def session_analysis_quiet_minutes() -> int:
-    from app.switches import switch_value
-
     default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
-    if not switch_value("session_analysis_quiet_window"):
-        return default
     return clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
 
 
@@ -4408,6 +4426,7 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
+        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
     }
 
 
@@ -4600,10 +4619,6 @@ SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
 
 def get_session_analysis_findings_config() -> FindingThresholds | None:
     if get_session_analysis_config() is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_topic_findings"):
         return None
     defaults = FindingThresholds()
     ints = {

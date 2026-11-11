@@ -103,6 +103,8 @@ def ensure_memory_curator_user(conn: Optional[object] = None) -> dict:
     return user
 
 
+AGNES_INSTANCE_USER_EMAIL = "agnes@system.local"
+
 MEMORY_CHECK_RUNNER_USER_EMAIL = "memory-check-runner@system.local"
 MEMORY_CHECK_RUNNER_USER_NAME = "Memory Check Runner"
 

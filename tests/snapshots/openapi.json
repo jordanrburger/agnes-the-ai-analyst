@@ -1157,6 +1157,49 @@
         "title": "AccessRequestBody",
         "type": "object"
       },
+      "AccessRequestContext": {
+        "properties": {
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's display name; null when it is missing or looks like an email.",
+            "title": "Owner Name"
+          },
+          "recipient": {
+            "description": "Who can answer the request: the owner, or the instance administrators when the owner cannot.",
+            "enum": [
+              "owner",
+              "admins"
+            ],
+            "title": "Recipient",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the artifact was last updated.",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "recipient"
+        ],
+        "title": "AccessRequestContext",
+        "type": "object"
+      },
       "AccessRequestCreate": {
         "properties": {
           "message": {
@@ -1372,6 +1415,17 @@
       },
       "AccessRequestMine": {
         "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner, recipient and last update of the artifact; null while the rollout switch `artifact_access_request_context` is off and when state is `has_access`."
+          },
           "reader_url": {
             "anyOf": [
               {
@@ -13063,6 +13117,727 @@
         "title": "ArtifactCreate",
         "type": "object"
       },
+      "ArtifactCreated": {
+        "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
+          },
+          "comments_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments Open"
+          },
+          "comments_visible": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments Visible"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Agent Id"
+          },
+          "created_by_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Context"
+          },
+          "data_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Generation"
+          },
+          "data_identity_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Identity User Id"
+          },
+          "data_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
+          "design_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System Ref"
+          },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "original_created_at when the import switch is on and it is set, else created_at.",
+            "title": "Effective Created At"
+          },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.",
+            "title": "Effective Updated At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
+          },
+          "form_responses": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Form Responses"
+          },
+          "has_password": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Password"
+          },
+          "head_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Mode"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "imported_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an imported artifact came from; absent for one made here.",
+            "title": "Imported From"
+          },
+          "instance_audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Audience"
+          },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last real publish after an import; absent until one happens.",
+            "title": "Last Edited At"
+          },
+          "meta_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta Url"
+          },
+          "next_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Version"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it came from: person, agent, confluence or notion.",
+            "title": "Origin"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact was first created at its source; absent for one made here.",
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an imported artifact last changed at its source; absent for one made here.",
+            "title": "Original Updated At"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "password_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Active"
+          },
+          "password_epoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Epoch"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
+          },
+          "public_snapshot_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Snapshot Allowed"
+          },
+          "raw_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Url"
+          },
+          "reader_menu": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
+          },
+          "readership_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readership Enabled"
+          },
+          "refresh_min_interval_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Min Interval S"
+          },
+          "remote_allowed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Allowed"
+          },
+          "review_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Url"
+          },
+          "share_generation": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Generation"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set by some publish paths; absent otherwise.",
+            "title": "Source Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "versions_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versions Url"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ArtifactCreated",
+        "type": "object"
+      },
       "ArtifactDataPanel": {
         "properties": {
           "backing_accounts": {
@@ -14650,6 +15425,18 @@
             ],
             "description": "The effective filters and resolved time range, or the resolved parameters (`params`).",
             "title": "Filters"
+          },
+          "max_wait_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a 202 from the POST: how long the run may stay in flight, queue wait included; poll until then.",
+            "title": "Max Wait S"
           },
           "mode": {
             "anyOf": [
@@ -17407,6 +18194,24 @@
           "user_id"
         ],
         "title": "ArtifactMentionablePerson",
+        "type": "object"
+      },
+      "ArtifactNotice": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ArtifactNotice",
         "type": "object"
       },
       "ArtifactOut": {
@@ -20678,6 +21483,13 @@
             ],
             "title": "Note"
           },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
           "number": {
             "title": "Number",
             "type": "integer"
@@ -22931,6 +23743,72 @@
           "content"
         ],
         "title": "AutoNotedMemory",
+        "type": "object"
+      },
+      "AutoscalingRunResponse": {
+        "properties": {
+          "actions": {
+            "default": 0,
+            "title": "Actions",
+            "type": "integer"
+          },
+          "applied": {
+            "default": 0,
+            "title": "Applied",
+            "type": "integer"
+          },
+          "evaluated": {
+            "default": 0,
+            "title": "Evaluated",
+            "type": "integer"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "notified": {
+            "default": 0,
+            "title": "Notified",
+            "type": "integer"
+          },
+          "ran": {
+            "title": "Ran",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "ran"
+        ],
+        "title": "AutoscalingRunResponse",
         "type": "object"
       },
       "AvatarLooksResponse": {
@@ -25501,6 +26379,31 @@
           "waiting_notes"
         ],
         "title": "CaptureProgress",
+        "type": "object"
+      },
+      "CaptureResult": {
+        "properties": {
+          "status": {
+            "enum": [
+              "off",
+              "stored",
+              "unchanged",
+              "pending",
+              "abandoned"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stored_signals": {
+            "title": "Stored Signals",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "stored_signals"
+        ],
+        "title": "CaptureResult",
         "type": "object"
       },
       "CardFilter": {
@@ -41107,6 +42010,270 @@
         "title": "DashboardSignalsResponse",
         "type": "object"
       },
+      "DataAppAlertSettingsOut": {
+        "properties": {
+          "bell": {
+            "title": "Bell",
+            "type": "boolean"
+          },
+          "events": {
+            "items": {
+              "enum": [
+                "deploy_succeeded",
+                "deploy_failed",
+                "app_error"
+              ],
+              "type": "string"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "telegram": {
+            "title": "Telegram",
+            "type": "boolean"
+          },
+          "telegram_status": {
+            "enum": [
+              "ready",
+              "not_linked",
+              "not_configured"
+            ],
+            "title": "Telegram Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "events",
+          "bell",
+          "telegram",
+          "telegram_status"
+        ],
+        "title": "DataAppAlertSettingsOut",
+        "type": "object"
+      },
+      "DataAppAlertsOut": {
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/DataAppAlertSettingsOut"
+          },
+          "slack_channels": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppSlackChannelOut"
+            },
+            "title": "Slack Channels",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "webhook_limit": {
+            "title": "Webhook Limit",
+            "type": "integer"
+          },
+          "webhooks": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppWebhookOut"
+            },
+            "title": "Webhooks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slug",
+          "settings",
+          "slack_channels",
+          "webhooks",
+          "webhook_limit"
+        ],
+        "title": "DataAppAlertsOut",
+        "type": "object"
+      },
+      "DataAppAlertsTestOut": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppTestResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "results"
+        ],
+        "title": "DataAppAlertsTestOut",
+        "type": "object"
+      },
+      "DataAppAlertsUpdate": {
+        "properties": {
+          "bell": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bell"
+          },
+          "events": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "deploy_succeeded",
+                    "deploy_failed",
+                    "app_error"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
+          },
+          "telegram": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telegram"
+          }
+        },
+        "title": "DataAppAlertsUpdate",
+        "type": "object"
+      },
+      "DataAppDeliveriesOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DataAppDeliveryOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "data"
+        ],
+        "title": "DataAppDeliveriesOut",
+        "type": "object"
+      },
+      "DataAppDeliveryOut": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "channel": {
+            "enum": [
+              "bell",
+              "telegram",
+              "slack",
+              "webhook"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "sent",
+              "failed",
+              "skipped",
+              "suppressed",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "id",
+          "event",
+          "channel",
+          "status",
+          "attempts"
+        ],
+        "title": "DataAppDeliveryOut",
+        "type": "object"
+      },
       "DataAppDeployOut": {
         "description": "Body of `POST /api/data-apps/{slug}/deploy`.",
         "properties": {
@@ -41381,6 +42548,17 @@
       "DataAppDetailOut": {
         "description": "Body of `GET /api/data-apps/{slug}` \u2014 adds the owner/Admin-only\ninlined drafts list and the resource's sharing visibility (the Jinja\ndetail page resolved both itself; this is the first JSON caller).",
         "properties": {
+          "alerts_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alerts Available"
+          },
           "can_edit": {
             "title": "Can Edit",
             "type": "boolean"
@@ -41419,10 +42597,23 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -41764,6 +42955,17 @@
             "default": false,
             "title": "Sent To Me",
             "type": "boolean"
+          },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
           },
           "size": {
             "anyOf": [
@@ -42224,6 +43426,41 @@
         "title": "DataAppLabelsUpdateOut",
         "type": "object"
       },
+      "DataAppLastDeliveryOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DataAppLastDeliveryOut",
+        "type": "object"
+      },
       "DataAppLastDeploymentOut": {
         "properties": {
           "finished_at": {
@@ -42319,10 +43556,23 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -42641,6 +43891,17 @@
             "title": "Sent To Me",
             "type": "boolean"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
+          },
           "size": {
             "anyOf": [
               {
@@ -42787,10 +44048,23 @@
             ],
             "title": "Created At"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
+            "description": "Whose grants the app reads data with: its owner's, each viewer's, or those of the service account an admin bound it to (named in `service_account`).",
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -43080,6 +44354,17 @@
             ],
             "title": "Runtime Tag"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account the app runs as; null when it is not bound to one."
+          },
           "size": {
             "anyOf": [
               {
@@ -43223,7 +44508,8 @@
           "data_identity": {
             "enum": [
               "owner",
-              "viewer"
+              "viewer",
+              "service_account"
             ],
             "title": "Data Identity",
             "type": "string"
@@ -43471,6 +44757,103 @@
         "title": "DataAppSecretsListOut",
         "type": "object"
       },
+      "DataAppServiceAccountRef": {
+        "properties": {
+          "active": {
+            "description": "Whether the account is active; while it is not, the app cannot read data.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "active"
+        ],
+        "title": "DataAppServiceAccountRef",
+        "type": "object"
+      },
+      "DataAppSlackChannelAdd": {
+        "properties": {
+          "channel": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Channel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "title": "DataAppSlackChannelAdd",
+        "type": "object"
+      },
+      "DataAppSlackChannelAddedOut": {
+        "properties": {
+          "channel_id": {
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "channel_id",
+          "created"
+        ],
+        "title": "DataAppSlackChannelAddedOut",
+        "type": "object"
+      },
+      "DataAppSlackChannelOut": {
+        "properties": {
+          "channel_id": {
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "last_delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppLastDeliveryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "channel_id"
+        ],
+        "title": "DataAppSlackChannelOut",
+        "type": "object"
+      },
       "DataAppStopOut": {
         "description": "Body of `POST /api/data-apps/{slug}/stop`.",
         "properties": {
@@ -43487,6 +44870,52 @@
           "state"
         ],
         "title": "DataAppStopOut",
+        "type": "object"
+      },
+      "DataAppTestResultOut": {
+        "properties": {
+          "channel": {
+            "enum": [
+              "bell",
+              "telegram",
+              "slack",
+              "webhook"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "channel",
+          "status"
+        ],
+        "title": "DataAppTestResultOut",
         "type": "object"
       },
       "DataAppUsageDay": {
@@ -43525,6 +44954,20 @@
             "title": "Days",
             "type": "integer"
           },
+          "paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DataAppUsagePath"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paths"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -43553,6 +44996,46 @@
           "viewers"
         ],
         "title": "DataAppUsageOut",
+        "type": "object"
+      },
+      "DataAppUsagePath": {
+        "properties": {
+          "last_opened_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Opened At"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          },
+          "unique_viewers": {
+            "title": "Unique Viewers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "opens",
+          "unique_viewers",
+          "share"
+        ],
+        "title": "DataAppUsagePath",
         "type": "object"
       },
       "DataAppUsageSummary": {
@@ -43629,6 +45112,192 @@
           "opens"
         ],
         "title": "DataAppUsageViewer",
+        "type": "object"
+      },
+      "DataAppWebhookAdd": {
+        "properties": {
+          "events": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "deploy_succeeded",
+                    "deploy_failed",
+                    "app_error"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
+          },
+          "url": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "DataAppWebhookAdd",
+        "type": "object"
+      },
+      "DataAppWebhookCreatedOut": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Reason"
+          },
+          "events": {
+            "items": {
+              "enum": [
+                "deploy_succeeded",
+                "deploy_failed",
+                "app_error"
+              ],
+              "type": "string"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppLastDeliveryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "events",
+          "active",
+          "failures",
+          "secret"
+        ],
+        "title": "DataAppWebhookCreatedOut",
+        "type": "object"
+      },
+      "DataAppWebhookOut": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Reason"
+          },
+          "events": {
+            "items": {
+              "enum": [
+                "deploy_succeeded",
+                "deploy_failed",
+                "app_error"
+              ],
+              "type": "string"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppLastDeliveryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "events",
+          "active",
+          "failures"
+        ],
+        "title": "DataAppWebhookOut",
         "type": "object"
       },
       "DataGap": {
@@ -49062,6 +50731,19 @@
         "title": "DocumentationPage",
         "type": "object"
       },
+      "DomainConfirmOut": {
+        "properties": {
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "title": "DomainConfirmOut",
+        "type": "object"
+      },
       "DraftPage": {
         "properties": {
           "id": {
@@ -54207,6 +55889,17 @@
               }
             ],
             "title": "Exclude Paths"
+          },
+          "extract_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extract Since"
           },
           "provider": {
             "anyOf": [
@@ -62967,13 +64660,31 @@
             "title": "Days",
             "type": "integer"
           },
+          "honest_numbers": {
+            "default": false,
+            "description": "The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page shows them.",
+            "title": "Honest Numbers",
+            "type": "boolean"
+          },
           "items_delivered": {
             "title": "Items Delivered",
+            "type": "integer"
+          },
+          "items_reached": {
+            "default": 0,
+            "description": "Distinct organisation items with a usage row (delivered, returned by a search or cited) in the conversations counted in conversations_attributed, so the two agree. A personal or agent note is private and not counted. Set while `honest_numbers` is on.",
+            "title": "Items Reached",
             "type": "integer"
           },
           "proposals_applied": {
             "description": "Decided proposals that were approved.",
             "title": "Proposals Applied",
+            "type": "integer"
+          },
+          "proposals_applied_auto": {
+            "default": 0,
+            "description": "Of proposals_applied, those approved with no reviewer, under the approval policy.",
+            "title": "Proposals Applied Auto",
             "type": "integer"
           },
           "proposals_checked": {
@@ -62992,6 +64703,12 @@
           },
           "proposals_open": {
             "title": "Proposals Open",
+            "type": "integer"
+          },
+          "proposals_rejected_auto": {
+            "default": 0,
+            "description": "Of the decided proposals that were rejected, those closed with no reviewer: already known, or their evidence withdrawn.",
+            "title": "Proposals Rejected Auto",
             "type": "integer"
           },
           "proposals_verified": {
@@ -64924,6 +66641,21 @@
             ],
             "title": "Screenshot Path"
           },
+          "session_analysis_conversations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SessionAnalysisConversation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a report session analysis filed without conversation links, the conversations behind it, newest first, up to `session_analysis.failure_issues.max_sessions_per_update`. Only for a caller with Transcript access; null otherwise.",
+            "title": "Session Analysis Conversations"
+          },
           "source_surface": {
             "title": "Source Surface",
             "type": "string"
@@ -66776,6 +68508,12 @@
             "title": "Approved As Is",
             "type": "integer"
           },
+          "approved_auto": {
+            "default": 0,
+            "description": "Of approved_as_is, the proposals approved with no reviewer: applied automatically under the approval policy. A decision is a reviewer's only when its policy decision is `review`.",
+            "title": "Approved Auto",
+            "type": "integer"
+          },
           "approved_edited": {
             "title": "Approved Edited",
             "type": "integer"
@@ -66786,6 +68524,12 @@
           },
           "rejected": {
             "title": "Rejected",
+            "type": "integer"
+          },
+          "rejected_auto": {
+            "default": 0,
+            "description": "Of rejected, the proposals closed with no reviewer: already known, or their evidence withdrawn.",
+            "title": "Rejected Auto",
             "type": "integer"
           },
           "signal_kind": {
@@ -75318,6 +77062,12 @@
               }
             ]
           },
+          "may_give_away_answer": {
+            "default": false,
+            "description": "Most of what a right answer says already appears in the question, so the check may pass with or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the check or changes its verdict.",
+            "title": "May Give Away Answer",
+            "type": "boolean"
+          },
           "must_not_say": {
             "description": "Phrases only a wrong answer would assert.",
             "items": {
@@ -75468,6 +77218,12 @@
               }
             ],
             "title": "Item Id"
+          },
+          "may_give_away_answer": {
+            "default": false,
+            "description": "Most of what a right answer says already appears in the question, so the check may pass with or without the change. Shown only while the `memory_check_fair_scoring` switch is on; it never drops the check or changes its verdict.",
+            "title": "May Give Away Answer",
+            "type": "boolean"
           },
           "must_not_say": {
             "description": "Phrases only a wrong answer would assert.",
@@ -76152,6 +77908,22 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "worse_from": {
+            "anyOf": [
+              {
+                "enum": [
+                  "own",
+                  "neighbour"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a `regression`: `own` when one of the proposal's own checks got worse, `neighbour` when only a neighbouring item's check did. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+            "title": "Worse From"
           }
         },
         "required": [
@@ -76380,6 +78152,31 @@
         "title": "MemoryEvidenceSummaryOut",
         "type": "object"
       },
+      "MemoryFailingCheckOut": {
+        "properties": {
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last re-check's result, such as `1/3 passes`.",
+            "title": "Result"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "MemoryFailingCheckOut",
+        "type": "object"
+      },
       "MemoryItemDetailOut": {
         "properties": {
           "audience": {
@@ -76413,6 +78210,18 @@
             },
             "title": "Evidence",
             "type": "array"
+          },
+          "failing_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open proposal that asks a person to revise or retire this item because its check stopped passing. Null while the memory_check_recovery switch is off.",
+            "title": "Failing Proposal Id"
           },
           "id": {
             "title": "Id",
@@ -77692,11 +79501,34 @@
               }
             ]
           },
+          "evidence_withdrawn_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+            "title": "Evidence Withdrawn At"
+          },
           "evidence_withheld": {
             "default": false,
             "description": "True when the caller reviews this finding as its metric owner: `evidence` is empty and `evidence_summary` says how much evidence there is, from how many people and when.",
             "title": "Evidence Withheld",
             "type": "boolean"
+          },
+          "failing_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryFailingCheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For recheck_failed: the item's check that stopped passing and its last result."
           },
           "gap_kind": {
             "anyOf": [
@@ -77737,6 +79569,25 @@
             ],
             "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
             "title": "Merged Into"
+          },
+          "needs_person": {
+            "anyOf": [
+              {
+                "enum": [
+                  "budget_too_small",
+                  "checks_never_ran",
+                  "revise_statement",
+                  "recheck_failed",
+                  "checks_out_of_tries"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
+            "title": "Needs Person"
           },
           "original_statement": {
             "anyOf": [
@@ -77812,6 +79663,12 @@
             "title": "Signal Kinds",
             "type": "object"
           },
+          "single_person_org_wide": {
+            "default": false,
+            "description": "An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.",
+            "title": "Single Person Org Wide",
+            "type": "boolean"
+          },
           "skill": {
             "anyOf": [
               {
@@ -77865,6 +79722,25 @@
             ],
             "description": "The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.",
             "title": "Target Scope"
+          },
+          "team_hint_choices": {
+            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.",
+            "items": {
+              "$ref": "#/components/schemas/TeamHintGroupOut"
+            },
+            "title": "Team Hint Choices",
+            "type": "array"
+          },
+          "team_hint_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TeamHintGroupOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -78120,6 +79996,29 @@
             "title": "Evidence People",
             "type": "integer"
           },
+          "evidence_withdrawn_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the proposal's last live evidence was withdrawn, while it has none left; such a proposal is never approved automatically. Null otherwise, and while the `memory_check_fair_scoring` switch is off.",
+            "title": "Evidence Withdrawn At"
+          },
+          "failing_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryFailingCheckOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For recheck_failed: the item's check that stopped passing and its last result."
+          },
           "gap_kind": {
             "anyOf": [
               {
@@ -78159,6 +80058,25 @@
             ],
             "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
             "title": "Merged Into"
+          },
+          "needs_person": {
+            "anyOf": [
+              {
+                "enum": [
+                  "budget_too_small",
+                  "checks_never_ran",
+                  "revise_statement",
+                  "recheck_failed",
+                  "checks_out_of_tries"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
+            "title": "Needs Person"
           },
           "original_statement": {
             "anyOf": [
@@ -78234,6 +80152,12 @@
             "title": "Signal Kinds",
             "type": "object"
           },
+          "single_person_org_wide": {
+            "default": false,
+            "description": "An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.",
+            "title": "Single Person Org Wide",
+            "type": "boolean"
+          },
           "skill": {
             "anyOf": [
               {
@@ -78287,6 +80211,25 @@
             ],
             "description": "The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.",
             "title": "Target Scope"
+          },
+          "team_hint_choices": {
+            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.",
+            "items": {
+              "$ref": "#/components/schemas/TeamHintGroupOut"
+            },
+            "title": "Team Hint Choices",
+            "type": "array"
+          },
+          "team_hint_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TeamHintGroupOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -78605,6 +80548,17 @@
             "title": "Curator",
             "type": "boolean"
           },
+          "curator_routing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curator Routing"
+          },
           "curator_tools": {
             "anyOf": [
               {
@@ -78674,6 +80628,17 @@
               }
             ],
             "title": "Skill Proposals"
+          },
+          "team_hint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Hint"
           },
           "topic_findings": {
             "anyOf": [
@@ -79472,6 +81437,35 @@
             "title": "Margin",
             "type": "number"
           },
+          "neighbour_hold": {
+            "anyOf": [
+              {
+                "enum": [
+                  "recheck_pending",
+                  "unreliable",
+                  "recheck_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a verified result reached by leaving out an unreliable neighbouring check whose item is still active: `recheck_pending` while that check's re-check has not settled, `unreliable` when the re-check did not pass cleanly, `recheck_missing` when no re-check ran within 3 days. Automatic approval waits in every case; after `unreliable` or `recheck_missing` the proposal waits for a person.",
+            "title": "Neighbour Hold"
+          },
+          "neighbour_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How far a neighbouring item's check must drop to fail the proposal (the evaluation's margin); null while the `memory_check_fair_scoring` switch is off, when any drop fails.",
+            "title": "Neighbour Margin"
+          },
           "reason": {
             "anyOf": [
               {
@@ -79507,6 +81501,14 @@
             "description": "The check stopped once the proposal could no longer pass, so the remaining runs were not paid for. A null `baseline_rate` or `candidate_rate` is an arm whose runs did not finish.",
             "title": "Stopped Early",
             "type": "boolean"
+          },
+          "unstable_checks": {
+            "description": "Neighbouring items' checks left out of the verdict because they did not pass cleanly with their own item before this evaluation; each item is re-checked. Empty while the `memory_check_fair_scoring` switch is off.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryWorseCheckOut"
+            },
+            "title": "Unstable Checks",
+            "type": "array"
           },
           "worse_checks": {
             "description": "Checks that got more answers wrong with the proposal than without it.",
@@ -83224,6 +85226,48 @@
         "title": "NextActionRecorded",
         "type": "object"
       },
+      "NodeFindingOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "node_id": {
+            "description": "The node the finding is on: this node, or its parent Category.",
+            "title": "Node Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "node_id",
+          "kind",
+          "metrics"
+        ],
+        "title": "NodeFindingOut",
+        "type": "object"
+      },
       "NodeImpactOut": {
         "properties": {
           "attributed": {
@@ -83244,6 +85288,34 @@
               }
             ],
             "title": "Attributed Success Rate"
+          },
+          "comparable": {
+            "default": true,
+            "description": "Both sides have at least 10 conversations, so the two rates can be set side by side. Set while `honest_numbers` is on.",
+            "title": "Comparable",
+            "type": "boolean"
+          },
+          "findings": {
+            "description": "On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, while session analysis is on.",
+            "items": {
+              "$ref": "#/components/schemas/NodeFindingOut"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "items": {
+            "description": "On a node flagged worse_with_items: up to five organisation items that reached its conversations.",
+            "items": {
+              "$ref": "#/components/schemas/NodeItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "items_total": {
+            "default": 0,
+            "description": "How many organisation items reached its conversations.",
+            "title": "Items Total",
+            "type": "integer"
           },
           "name": {
             "anyOf": [
@@ -83290,6 +85362,12 @@
               }
             ],
             "title": "Unattributed Success Rate"
+          },
+          "worse_with_items": {
+            "default": false,
+            "description": "Comparable, and conversations an item reached succeeded at least 15 points less often than those no item reached. On a Category or Theme the gap must also hold inside its Topics, weighted by the conversations an item reached. Not a measure of effect. Set while `honest_numbers` is on.",
+            "title": "Worse With Items",
+            "type": "boolean"
           }
         },
         "required": [
@@ -83304,6 +85382,24 @@
           "unattributed_success_rate"
         ],
         "title": "NodeImpactOut",
+        "type": "object"
+      },
+      "NodeItemOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "NodeItemOut",
         "type": "object"
       },
       "NotSharedReason": {
@@ -85312,6 +87408,25 @@
         "title": "OpenQuestionDismissIn",
         "type": "object"
       },
+      "OpenQuestionDomainConfirmIn": {
+        "additionalProperties": false,
+        "properties": {
+          "question_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Question Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "question_ids"
+        ],
+        "title": "OpenQuestionDomainConfirmIn",
+        "type": "object"
+      },
       "OpenQuestionDomainIn": {
         "additionalProperties": false,
         "properties": {
@@ -85365,6 +87480,24 @@
           "owners"
         ],
         "title": "OpenQuestionDomainOut",
+        "type": "object"
+      },
+      "OpenQuestionGapOut": {
+        "properties": {
+          "gap_id": {
+            "title": "Gap Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_id",
+          "title"
+        ],
+        "title": "OpenQuestionGapOut",
         "type": "object"
       },
       "OpenQuestionGroupOut": {
@@ -85508,6 +87641,12 @@
               }
             ]
           },
+          "domain_suggested": {
+            "default": false,
+            "description": "True when no admin set `domain` and it was suggested from the source gaps found in the same conversations or from the wording of the domain and its knowledge. Only while curator routing is on.",
+            "title": "Domain Suggested",
+            "type": "boolean"
+          },
           "first_seen_at": {
             "anyOf": [
               {
@@ -85530,6 +87669,12 @@
             ],
             "title": "Group Id"
           },
+          "is_question": {
+            "default": true,
+            "description": "False when every wording states that something is missing rather than asks. Such entries are left out of the curated list and the open count while curator routing is on.",
+            "title": "Is Question",
+            "type": "boolean"
+          },
           "last_seen_at": {
             "anyOf": [
               {
@@ -85540,6 +87685,14 @@
               }
             ],
             "title": "Last Seen At"
+          },
+          "linked_gaps": {
+            "description": "Open source gaps found in the same conversations or worded alike, which would answer it. Only while curator routing is on.",
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionGapOut"
+            },
+            "title": "Linked Gaps",
+            "type": "array"
           },
           "note": {
             "anyOf": [
@@ -88047,6 +90200,18 @@
             ],
             "title": "Markdown Source"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "parent_page_id": {
             "anyOf": [
               {
@@ -88112,6 +90277,19 @@
           "message"
         ],
         "title": "PageError",
+        "type": "object"
+      },
+      "PageIdReserve": {
+        "properties": {
+          "count": {
+            "default": 1,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "title": "PageIdReserve",
         "type": "object"
       },
       "PageInfo": {
@@ -88766,6 +90944,251 @@
         "title": "PagePublishOutcome",
         "type": "object"
       },
+      "PagePublished": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
+          "effective_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Created At"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Updated At"
+          },
+          "head_pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Pinned"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "last_edited_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Edited At"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "notices": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "original_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Created At"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Updated At"
+          },
+          "parent_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Page Id"
+          },
+          "position": {
+            "default": 0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
+          },
+          "published_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Source"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "title"
+        ],
+        "title": "PagePublished",
+        "type": "object"
+      },
       "PageVersion": {
         "properties": {
           "author_agent_id": {
@@ -89217,19 +91640,28 @@
             "title": "Confirm Broad Share",
             "type": "boolean"
           },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
           "data_identity": {
             "anyOf": [
               {
-                "enum": [
-                  "owner",
-                  "viewer"
-                ],
+                "maxLength": 100,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "`owner`, `viewer`, or `service_account:<id or slug>` to run the app as that service account (an admin only).",
             "title": "Data Identity"
           },
           "data_package_ids": {
@@ -90277,6 +92709,12 @@
           "embeddings": {
             "$ref": "#/components/schemas/EmbeddingsOut"
           },
+          "honest_numbers": {
+            "default": false,
+            "description": "The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.",
+            "title": "Honest Numbers",
+            "type": "boolean"
+          },
           "judgement": {
             "items": {
               "$ref": "#/components/schemas/JudgementRowOut"
@@ -90291,6 +92729,17 @@
             "description": "Distinct memory proposals created in the window that are still open, each counted once.",
             "title": "Proposals Open",
             "type": "integer"
+          },
+          "review_work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewWorkOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is open for review and what waits on whom; null while the memory_check_recovery switch is off."
           },
           "signals": {
             "$ref": "#/components/schemas/SignalVolumeOut"
@@ -98613,6 +101062,22 @@
         "title": "RescopeSurfaceResponse",
         "type": "object"
       },
+      "ReservedPageIds": {
+        "properties": {
+          "page_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Page Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "page_ids"
+        ],
+        "title": "ReservedPageIds",
+        "type": "object"
+      },
       "ResetPasswordResponse": {
         "properties": {
           "email": {
@@ -99448,6 +101913,81 @@
           "label"
         ],
         "title": "RevealedItem",
+        "type": "object"
+      },
+      "ReviewBucketOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "oldest_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since when the longest-waiting proposal in this group has waited.",
+            "title": "Oldest At"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "ReviewBucketOut",
+        "type": "object"
+      },
+      "ReviewWorkOut": {
+        "properties": {
+          "open": {
+            "description": "Every proposal still open for review, of any age: the number Review shows as Waiting.",
+            "title": "Open",
+            "type": "integer"
+          },
+          "open_by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "The same open proposals by target kind: memory, semantic_model and, when skill proposals are on, skill.",
+            "title": "Open By Kind",
+            "type": "object"
+          },
+          "stuck_on_budget": {
+            "$ref": "#/components/schemas/ReviewBucketOut",
+            "description": "Memory proposals whose checks stopped because the daily check budget ran out. Age is since that run stopped."
+          },
+          "stuck_on_neighbour_recheck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewBucketOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory proposals that would be applied automatically but wait for a neighbouring item's re-check first, at most 3 days; one that needs a person anyway stays in waiting_on_person. Age is since their checks finished. Null while fair check scoring is off."
+          },
+          "stuck_unchecked": {
+            "$ref": "#/components/schemas/ReviewBucketOut",
+            "description": "Memory proposals with no checks and none queued. Age is since the proposal last changed."
+          },
+          "waiting_on_person": {
+            "$ref": "#/components/schemas/ReviewBucketOut",
+            "description": "Open proposals only a person can move: checks finished or not run for this kind, or sent to a person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is since the proposal was made."
+          }
+        },
+        "required": [
+          "open",
+          "open_by_kind",
+          "waiting_on_person",
+          "stuck_on_budget",
+          "stuck_unchecked"
+        ],
+        "title": "ReviewWorkOut",
         "type": "object"
       },
       "RevisionDetail": {
@@ -102595,6 +105135,102 @@
           "library_url"
         ],
         "title": "SaveArtefactResponse",
+        "type": "object"
+      },
+      "ScalingDecision": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "classification": {
+            "title": "Classification",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "criticality": {
+            "title": "Criticality",
+            "type": "integer"
+          },
+          "from_size": {
+            "title": "From Size",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "signals": {
+            "additionalProperties": true,
+            "title": "Signals",
+            "type": "object"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "to_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Size"
+          }
+        },
+        "required": [
+          "slug",
+          "run_id",
+          "created_at",
+          "mode",
+          "criticality",
+          "classification",
+          "action",
+          "reason",
+          "from_size",
+          "applied"
+        ],
+        "title": "ScalingDecision",
+        "type": "object"
+      },
+      "ScalingDecisionsResponse": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ScalingDecision"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decisions",
+          "total"
+        ],
+        "title": "ScalingDecisionsResponse",
         "type": "object"
       },
       "ScheduleOut": {
@@ -108660,11 +111296,48 @@
         "title": "ServerConfigUpdateResponse",
         "type": "object"
       },
+      "ServiceAccountBoundApp": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_label": {
+            "description": "The app's state in words, as its page shows it, such as `not deployed`.",
+            "title": "State Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "state",
+          "state_label"
+        ],
+        "title": "ServiceAccountBoundApp",
+        "type": "object"
+      },
       "ServiceAccountDetailResponse": {
         "properties": {
           "active": {
             "title": "Active",
             "type": "boolean"
+          },
+          "bound_apps": {
+            "description": "The hosted apps an admin bound to this account, which run as it.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountBoundApp"
+            },
+            "title": "Bound Apps",
+            "type": "array"
           },
           "created_at": {
             "title": "Created At",
@@ -109147,6 +111820,96 @@
         "title": "ServiceAccountToken",
         "type": "object"
       },
+      "ServiceProblem": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Details shown to admins.",
+            "title": "Body"
+          },
+          "key": {
+            "description": "Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.",
+            "maxLength": 100,
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "description": "One line shown to admins.",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title"
+        ],
+        "title": "ServiceProblem",
+        "type": "object"
+      },
+      "ServiceProblemsReport": {
+        "properties": {
+          "complete": {
+            "default": true,
+            "description": "True: this is every current problem, so any other open one is closed. False: the run did not check everything, so nothing is closed.",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceProblem"
+            },
+            "maxItems": 100,
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "problems"
+        ],
+        "title": "ServiceProblemsReport",
+        "type": "object"
+      },
+      "ServiceProblemsResult": {
+        "properties": {
+          "handled": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Handled",
+            "type": "array"
+          },
+          "new": {
+            "items": {
+              "type": "string"
+            },
+            "title": "New",
+            "type": "array"
+          },
+          "open": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open",
+            "type": "array"
+          }
+        },
+        "required": [
+          "open",
+          "new",
+          "handled"
+        ],
+        "title": "ServiceProblemsResult",
+        "type": "object"
+      },
       "ServingProcess": {
         "properties": {
           "all_in_one": {
@@ -109248,6 +112011,34 @@
         "title": "SessionAnalysisAudit",
         "type": "object"
       },
+      "SessionAnalysisConversation": {
+        "properties": {
+          "ended_at": {
+            "title": "Ended At",
+            "type": "string"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "ended_at",
+          "href"
+        ],
+        "title": "SessionAnalysisConversation",
+        "type": "object"
+      },
       "SessionAnalysisStatus": {
         "properties": {
           "analyzed_count": {
@@ -109342,12 +112133,6 @@
             "title": "Model",
             "type": "string"
           },
-          "needs_attention": {
-            "default": false,
-            "description": "The `session_analysis_needs_attention` switch: the page shows Needs attention.",
-            "title": "Needs Attention",
-            "type": "boolean"
-          },
           "oldest_waiting_at": {
             "anyOf": [
               {
@@ -109358,15 +112143,6 @@
               }
             ],
             "title": "Oldest Waiting At"
-          },
-          "started_by": {
-            "default": false,
-            "title": "Started By",
-            "type": "boolean"
-          },
-          "telemetry_sessions": {
-            "title": "Telemetry Sessions",
-            "type": "boolean"
           },
           "waiting_count": {
             "anyOf": [
@@ -109384,7 +112160,6 @@
           "enabled",
           "clustering",
           "corpora",
-          "telemetry_sessions",
           "interval_minutes",
           "interval_label",
           "max_conversations_per_run",
@@ -116406,6 +119181,265 @@
         "title": "SourceFileCell",
         "type": "object"
       },
+      "SourceGapDomainConfirmIn": {
+        "additionalProperties": false,
+        "properties": {
+          "gap_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Gap Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "gap_ids"
+        ],
+        "title": "SourceGapDomainConfirmIn",
+        "type": "object"
+      },
+      "SourceGapDomainConfirmOut": {
+        "properties": {
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "title": "SourceGapDomainConfirmOut",
+        "type": "object"
+      },
+      "SourceGapDomainIn": {
+        "additionalProperties": false,
+        "properties": {
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          }
+        },
+        "required": [
+          "domain_id"
+        ],
+        "title": "SourceGapDomainIn",
+        "type": "object"
+      },
+      "SourceGapDomainOut": {
+        "properties": {
+          "domain_id": {
+            "title": "Domain Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain_id",
+          "name"
+        ],
+        "title": "SourceGapDomainOut",
+        "type": "object"
+      },
+      "SourceGapLinkOut": {
+        "properties": {
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject"
+        ],
+        "title": "SourceGapLinkOut",
+        "type": "object"
+      },
+      "SourceGapListResponse": {
+        "properties": {
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/SourceGapOut"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many gaps are open, resolved and dismissed, keyed by status.",
+            "title": "Status Counts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "gaps"
+        ],
+        "title": "SourceGapListResponse",
+        "type": "object"
+      },
+      "SourceGapMergeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "gap_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 2,
+            "title": "Gap Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "gap_ids"
+        ],
+        "title": "SourceGapMergeIn",
+        "type": "object"
+      },
+      "SourceGapOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceGapDomainOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "domain_suggested": {
+            "title": "Domain Suggested",
+            "type": "boolean"
+          },
+          "gap_id": {
+            "title": "Gap Id",
+            "type": "string"
+          },
+          "gap_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fix",
+                  "knowledge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Kind"
+          },
+          "linked_questions": {
+            "items": {
+              "$ref": "#/components/schemas/SourceGapLinkOut"
+            },
+            "title": "Linked Questions",
+            "type": "array"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "suggested_merges": {
+            "items": {
+              "$ref": "#/components/schemas/SourceGapSuggestionOut"
+            },
+            "title": "Suggested Merges",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_id",
+          "title",
+          "statement",
+          "gap_kind",
+          "status",
+          "people",
+          "conversations",
+          "created_at",
+          "decided_at",
+          "decided_by",
+          "domain",
+          "domain_suggested",
+          "linked_questions",
+          "suggested_merges"
+        ],
+        "title": "SourceGapOut",
+        "type": "object"
+      },
       "SourceGapRouteOut": {
         "properties": {
           "metric_id": {
@@ -116455,6 +119489,24 @@
           "to"
         ],
         "title": "SourceGapRouteOut",
+        "type": "object"
+      },
+      "SourceGapSuggestionOut": {
+        "properties": {
+          "gap_id": {
+            "title": "Gap Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gap_id",
+          "title"
+        ],
+        "title": "SourceGapSuggestionOut",
         "type": "object"
       },
       "SourceLastRun": {
@@ -121336,6 +124388,203 @@
         "title": "SupportSecretsStatus",
         "type": "object"
       },
+      "SyncGroupMembers": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shown to admins; used only when the group is created.",
+            "title": "Description"
+          },
+          "members": {
+            "description": "Entra object IDs of the people who should be in the group.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20000,
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "description": "pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.",
+            "maxLength": 300,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SyncGroupMembers",
+        "type": "object"
+      },
+      "SyncGroupOutcome": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "group_id",
+          "created",
+          "deleted",
+          "added",
+          "removed",
+          "unmatched"
+        ],
+        "title": "SyncGroupOutcome",
+        "type": "object"
+      },
+      "SyncGroupSummary": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "model_id",
+          "member_count"
+        ],
+        "title": "SyncGroupSummary",
+        "type": "object"
+      },
+      "SyncGroupsDelete": {
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2000,
+            "title": "Names",
+            "type": "array"
+          },
+          "read_at": {
+            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "names"
+        ],
+        "title": "SyncGroupsDelete",
+        "type": "object"
+      },
+      "SyncGroupsResult": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupOutcome"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "SyncGroupsResult",
+        "type": "object"
+      },
+      "SyncGroupsWrite": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SyncGroupMembers"
+            },
+            "maxItems": 2000,
+            "title": "Groups",
+            "type": "array"
+          },
+          "identity": {
+            "description": "The linked identity the members are matched by: entra_oidc:<tenant GUID>.",
+            "title": "Identity",
+            "type": "string"
+          },
+          "read_at": {
+            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "read_at",
+          "identity",
+          "groups"
+        ],
+        "title": "SyncGroupsWrite",
+        "type": "object"
+      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -123708,6 +126957,24 @@
           "success_rate"
         ],
         "title": "TaxonomyTrendPoint",
+        "type": "object"
+      },
+      "TeamHintGroupOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TeamHintGroupOut",
         "type": "object"
       },
       "TeamsActivityAck": {
@@ -146109,6 +149376,146 @@
         ]
       }
     },
+    "/api/admin/data-apps/autoscaling/decisions": {
+      "get": {
+        "operationId": "list_autoscaling_decisions_api_admin_data_apps_autoscaling_decisions_get",
+        "parameters": [
+          {
+            "description": "Only this app's slug",
+            "in": "query",
+            "name": "app",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this app's slug",
+              "title": "App"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScalingDecisionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Autoscaling Decisions",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
+    "/api/admin/data-apps/autoscaling/passes": {
+      "post": {
+        "operationId": "run_autoscaling_api_admin_data_apps_autoscaling_passes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoscalingRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Autoscaling",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
     "/api/admin/data-apps/gc": {
       "post": {
         "operationId": "collect_idle_data_apps_api_admin_data_apps_gc_post",
@@ -166378,7 +169785,7 @@
     },
     "/api/admin/session-analysis/correct-refusal-checks": {
       "post": {
-        "description": "Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks and needs the `session_analysis_correct_refusal` switch on (`404 session_analysis_correct_refusal_disabled` otherwise). `409 session_analysis_disabled` while session analysis is off.",
+        "description": "Read failed conversations for a Correct Refusal: the assistant rightly withheld what was asked, such as one person's salary or a credential. Each costs one small AI call on stored text, with no transcript. `dry_run=true` (the default) returns the labels, tokens and cost and writes nothing; `dry_run=false` stores the marks. `409 session_analysis_disabled` while session analysis is off.",
         "operationId": "run_correct_refusals_api_admin_session_analysis_correct_refusal_checks_post",
         "parameters": [
           {
@@ -166608,7 +170015,7 @@
             }
           },
           {
-            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token).",
             "in": "query",
             "name": "started_by",
             "required": false,
@@ -166626,12 +170033,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token).",
               "title": "Started By"
             }
           },
           {
-            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "description": "Only one person's conversations (`users.id`).",
             "in": "query",
             "name": "user_id",
             "required": false,
@@ -166645,7 +170052,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "description": "Only one person's conversations (`users.id`).",
               "title": "User Id"
             }
           },
@@ -166849,6 +170256,71 @@
           }
         },
         "summary": "Facets",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/facets/chat/{thread_id}/capture": {
+      "post": {
+        "description": "Send one chat conversation's stored signals to corporate memory now, synchronously.\n\nRuns the capture the session-facets job runs, on the signals of the stored facet row, for a\nconversation the job does not capture again because it has not changed since its last capture,\nsuch as after a re-extraction. Returns the capture status and how many memory signals the stored row\nheld, never content. `unchanged` means nothing was written: the capture failed or ran out of time\nand the stored set was kept, or a newer capture of the conversation came first. It is not queued\nfor the job; calling again is safe, and a conversation that has continued is refused.\n`409` while session analysis, its chat corpus or corporate memory is off, when the stored row\ncomes from a prompt without memory signals, or when the conversation has continued since the\nrow was written; `404` when there is no stored row or the conversation can no longer be read.",
+        "operationId": "capture_api_admin_session_analysis_facets_chat__thread_id__capture_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capture",
         "tags": [
           "admin-session-analysis"
         ]
@@ -167228,7 +170700,7 @@
             }
           },
           {
-            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+            "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token).",
             "in": "query",
             "name": "started_by",
             "required": false,
@@ -167246,12 +170718,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token). Needs the `session_analysis_started_by` switch.",
+              "description": "Who or what set the conversation going: `person`, `automated` (a schedule, webhook, delegation, workflow or task) or `api` (a call with an access token).",
               "title": "Started By"
             }
           },
           {
-            "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+            "description": "Only one person's conversations (`users.id`).",
             "in": "query",
             "name": "user_id",
             "required": false,
@@ -167265,12 +170737,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Only one person's conversations (`users.id`). Needs the `session_analysis_started_by` switch.",
+              "description": "Only one person's conversations (`users.id`).",
               "title": "User Id"
             }
           },
           {
-            "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+            "description": "Only conversations with this agent (`agents.id`).",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -167284,7 +170756,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only conversations with this agent (`agents.id`). Needs the `session_analysis_started_by` switch.",
+              "description": "Only conversations with this agent (`agents.id`).",
               "title": "Agent Id"
             }
           },
@@ -167580,7 +171052,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings": {
       "get": {
-        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. While the\n`agent_instruction_proposals` switch is on it also evaluates every named\nagent against the rest of the instance on the same Topics, records at\nmost one open agent finding per agent, and keeps its `qualification` for\nan Instruction Proposal current; while that switch is off agent findings\nare left out. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Answers\n`404` while the `session_analysis_topic_findings` switch is off.",
+        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. While the\n`agent_instruction_proposals` switch is on it also evaluates every named\nagent against the rest of the instance on the same Topics, records at\nmost one open agent finding per agent, and keeps its `qualification` for\nan Instruction Proposal current; while that switch is off agent findings\nare left out. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Answers\n`404` while session analysis is off.",
         "operationId": "list_findings_api_admin_session_analysis_taxonomy_findings_get",
         "parameters": [
           {
@@ -172713,7 +176185,7 @@
         ]
       },
       "post": {
-        "description": "Confirm many site/library/folder paths as scopes in one call \u2014 the\nfast path for splitting one large SharePoint site across several\nconnections (each with its own crawl and facts jobs, so they run in\nparallel): resolve each admin-typed ``paths`` entry to a Graph drive\nitem (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and\nwrite a scope row for it, same shape :func:`confirm_scope` writes\n(``access_mode=body.access_mode`` \u2014 ``\"manual\"`` unless the caller\npasses ``\"mirrored\"``, which is retired and answers ``409\nmirrored_mode_retired`` before anything is created \u2014 and\n``include_excluded_subtrees=False``, the same default a single manual\nconfirm gets; #2032 made these round-trip through list/confirm and this\nendpoint honours the same contract) \u2014 minus the wizard's own\ngroup-grant step (``group_ids``), which stays a separate, deliberate\naction on each created scope. ``drive_id`` is always resolved before\nany scope is created (see below), so ``access_mode=\"mirrored\"`` never\nhits the ``400 missing_drive_id`` a single :func:`confirm_scope` call\ncan.\n\n``min_modified`` (TCRD-296 gap #80), when given, is stored as every\nscope THIS call creates' OWN \"modified since\" filter \u2014 a bulk default,\nnot a per-path choice (same one-shape-for-the-whole-batch rule\n``access_mode`` already applies). ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.\n\nNever all-or-nothing: every path is resolved and reported independently\nin the response, ``{\"created\": [...], \"skipped\": [...], \"failed\":\n[{\"path\", \"reason\"}]}`` \u2014\n\n* **created** \u2014 a fresh scope, collection minted (or re-adopted from a\n  matching untick tombstone, same as :func:`confirm_scope`) \u2014 UNLESS\n  ``body.collection_id``/``body.collection`` names a shared target, in\n  which case every scope this call creates routes there instead (no\n  per-path mint, no tombstone re-adoption); each entry is `{\"path\",\n  **scope}` (the same projection ``GET \u2026/scopes`` returns).\n* **skipped** \u2014 the path resolved to a ``source_scope_id`` ALREADY\n  present among this connection's scopes (the idempotency key\n  :func:`confirm_scope` itself uses) \u2014 ``{\"path\", \"source_scope_id\",\n  \"reason\": \"already_present\"}``.\n* **failed** \u2014 Graph could not resolve the path: ``{\"path\", \"reason\"}``\n  with ``reason`` one of ``\"not_found\"`` (404) or ``\"forbidden\"``\n  (403) \u2014 the same routine-permissions-fact classification\n  :func:`connectors.sharepoint.graph_client.search_folders` already\n  uses, never surfaced as a whole-request failure.\n\nAny OTHER Graph failure (401/429/5xx, a network fault) is not a\nper-path fact \u2014 it means the whole call is broken, same rule\n:func:`connectors.sharepoint.graph_client.search_folders` documents \u2014\nand aborts the remaining, unprocessed paths with a typed ``502\nsharepoint_graph_error``; whatever was already resolved and created\nbefore that point is still persisted (already-report paths are not\nrolled back by a later path's outage).\n\n``drive_id`` is required unless this connection already has at least\none scope with one set (reused from the first match) \u2014 a brand-new\nconnection with zero scopes (:func:`clone_connection`'s own starting\npoint) must supply it explicitly (``400 drive_id_required``\notherwise); a malformed one is a typed ``422`` (see\n:func:`_validate_graph_id`), same as ``POST \u2026/scopes``'s own\n``drive_id``.\n\n``collection_id``/``collection`` (mutually exclusive \u2014 ``400\nboth_collection_id_and_collection``) route every scope THIS call\ncreates to ONE shared collection instead of minting one per path \u2014 the\nfix for a large site otherwise forking across as many collections as\nthere are confirmed scopes across the split's several connections.\n``collection_id`` must name an existing, live collection\n(``404 collection_not_found`` otherwise); ``collection`` mints a new\none, by name. A path already ``skipped`` (already present) keeps\nwhatever collection it already owns \u2014 the shared target never moves an\nexisting scope.",
+        "description": "Confirm many site/library/folder paths as scopes in one call \u2014 the\nfast path for splitting one large SharePoint site across several\nconnections (each with its own crawl and facts jobs, so they run in\nparallel): resolve each admin-typed ``paths`` entry to a Graph drive\nitem (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and\nwrite a scope row for it, same shape :func:`confirm_scope` writes\n(``access_mode=body.access_mode`` \u2014 ``\"manual\"`` unless the caller\npasses ``\"mirrored\"``, which is retired and answers ``409\nmirrored_mode_retired`` before anything is created \u2014 and\n``include_excluded_subtrees=False``, the same default a single manual\nconfirm gets; #2032 made these round-trip through list/confirm and this\nendpoint honours the same contract) \u2014 minus the wizard's own\ngroup-grant step (``group_ids``), which stays a separate, deliberate\naction on each created scope. ``drive_id`` is always resolved before\nany scope is created (see below), so ``access_mode=\"mirrored\"`` never\nhits the ``400 missing_drive_id`` a single :func:`confirm_scope` call\ncan.\n\n``min_modified`` (TCRD-296 gap #80), when given, is stored as every\nscope THIS call creates' OWN \"modified since\" filter \u2014 a bulk default,\nnot a per-path choice (same one-shape-for-the-whole-batch rule\n``access_mode`` already applies). ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.\n\nNever all-or-nothing: every path is resolved and reported independently\nin the response, ``{\"created\": [...], \"skipped\": [...], \"failed\":\n[{\"path\", \"reason\"}]}`` \u2014\n\n* **created** \u2014 a fresh scope, collection minted (or re-adopted from a\n  matching untick tombstone, same as :func:`confirm_scope`) \u2014 UNLESS\n  ``body.collection_id``/``body.collection`` names a shared target, in\n  which case every scope this call creates routes there instead (no\n  per-path mint, no tombstone re-adoption); each entry is `{\"path\",\n  **scope}` (the same projection ``GET \u2026/scopes`` returns).\n* **skipped** \u2014 the path resolved to a ``source_scope_id`` ALREADY\n  present among this connection's scopes (the idempotency key\n  :func:`confirm_scope` itself uses) \u2014 ``{\"path\", \"source_scope_id\",\n  \"reason\": \"already_present\"}``.\n* **failed** \u2014 Graph could not resolve the path: ``{\"path\", \"reason\"}``\n  with ``reason`` one of ``\"not_found\"`` (404) or ``\"forbidden\"``\n  (403) \u2014 the same routine-permissions-fact classification\n  :func:`connectors.sharepoint.graph_client.search_folders` already\n  uses, never surfaced as a whole-request failure.\n\nAny OTHER Graph failure (401/429/5xx, a network fault) is not a\nper-path fact \u2014 it means the whole call is broken, same rule\n:func:`connectors.sharepoint.graph_client.search_folders` documents \u2014\nand aborts the remaining, unprocessed paths with a typed ``502\nsharepoint_graph_error``; whatever was already resolved and created\nbefore that point is still persisted (already-report paths are not\nrolled back by a later path's outage).\n\n``drive_id`` is required unless this connection already has a scope\nwith one set (reused from the first match): ``400 drive_id_required``\notherwise, a typed ``422`` when malformed (:func:`_validate_graph_id`).\n\nWith ``sharepoint_parent_scope_proposal`` on, ``parent_scope_proposals``\nlists parents of these paths where most subfolders are now scopes.\n\n``collection_id``/``collection`` (mutually exclusive \u2014 ``400\nboth_collection_id_and_collection``) route every scope THIS call\ncreates to ONE shared collection instead of minting one per path \u2014 the\nfix for a large site otherwise forking across as many collections as\nthere are confirmed scopes across the split's several connections.\n``collection_id`` must name an existing, live collection\n(``404 collection_not_found`` otherwise); ``collection`` mints a new\none, by name. A path already ``skipped`` (already present) keeps\nwhatever collection it already owns \u2014 the shared target never moves an\nexisting scope.",
         "operationId": "bulk_add_scopes_api_admin_sharepoint_connections__connection_id__scopes_bulk_post",
         "parameters": [
           {
@@ -182661,7 +186133,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ArtifactOut"
+                  "$ref": "#/components/schemas/ArtifactCreated"
                 }
               }
             },
@@ -188799,7 +192271,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PageItem"
+                  "$ref": "#/components/schemas/PagePublished"
                 }
               }
             },
@@ -188823,6 +192295,80 @@
           }
         },
         "summary": "Create Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/reserved-ids": {
+      "post": {
+        "operationId": "reserve_page_ids_api_artifacts__artifact_id__pages_reserved_ids_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageIdReserve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservedPageIds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reserve Page Ids",
         "tags": [
           "artifacts"
         ]
@@ -189827,7 +193373,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PageItem"
+                  "$ref": "#/components/schemas/PagePublished"
                 }
               }
             },
@@ -193324,6 +196870,54 @@
           }
         },
         "summary": "Repository Git",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/openai/chat/completions": {
+      "post": {
+        "description": "Forward one Chat Completions call of a Copilot chat session to the named provider that lists its model.",
+        "operationId": "broker_openai_chat_completions",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "The provider's completion, passed through as it arrives"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Chat Completions",
+        "tags": [
+          "broker"
+        ]
+      }
+    },
+    "/api/broker/openai/responses": {
+      "post": {
+        "description": "Forward one Responses call of a Copilot chat session to the OpenAI named provider that lists its model.",
+        "operationId": "broker_openai_responses",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "The provider's completion, passed through as it arrives"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Responses",
         "tags": [
           "broker"
         ]
@@ -200664,6 +204258,550 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/alerts": {
+      "get": {
+        "operationId": "get_alerts_api_data_apps__slug__alerts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppAlertsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Alerts",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "update_alerts_api_data_apps__slug__alerts_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataAppAlertsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppAlertsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Alerts",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/alerts/deliveries": {
+      "get": {
+        "operationId": "list_alert_deliveries_api_data_apps__slug__alerts_deliveries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeliveriesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Alert Deliveries",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/alerts/slack-channels": {
+      "post": {
+        "operationId": "add_slack_channel_api_data_apps__slug__alerts_slack_channels_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataAppSlackChannelAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppSlackChannelAddedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Slack Channel",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/alerts/slack-channels/{channel_id}": {
+      "delete": {
+        "operationId": "remove_slack_channel_api_data_apps__slug__alerts_slack_channels__channel_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "title": "Channel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Slack Channel",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/alerts/test": {
+      "post": {
+        "operationId": "send_test_alert_api_data_apps__slug__alerts_test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppAlertsTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Test Alert",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/alerts/webhooks": {
+      "post": {
+        "operationId": "add_webhook_api_data_apps__slug__alerts_webhooks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataAppWebhookAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppWebhookCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Webhook",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/alerts/webhooks/{webhook_id}": {
+      "delete": {
+        "operationId": "remove_webhook_api_data_apps__slug__alerts_webhooks__webhook_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "webhook_id",
+            "required": true,
+            "schema": {
+              "title": "Webhook Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Webhook",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/collaborators": {
       "get": {
         "description": "The people and groups who can change this app (owner, Admin or a collaborator may read).",
@@ -202845,7 +206983,7 @@
     },
     "/api/data-apps/{slug}/usage": {
       "get": {
-        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Opens are counted for every app while the instance's\n``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``\nlists only opens recorded with ``usage_tracking`` on. An open is one signed-in person\nloading the app's page, counted at most once per person per 15 minutes.",
+        "description": "Opens, unique viewers, last opened, a daily series and the viewers of a hosted data app.\n\nOwner, collaborator or Admin only. Opens are counted for every app while the instance's\n``open_counts`` switch is on, otherwise only while ``usage_tracking`` is on; ``viewers``\nlists only opens recorded with ``usage_tracking`` on. An open is one signed-in person\nloading the app's page, counted at most once per person per 15 minutes. While the\n``open_counts`` switch is on, ``paths`` lists each page (normalized path) with its\nopens, distinct people, share of the app's people and last opened time.",
         "operationId": "get_data_app_usage_api_data_apps__slug__usage_get",
         "parameters": [
           {
@@ -220428,7 +224566,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count), and while curator routing is\non an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -220647,7 +224785,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {
@@ -221097,7 +225235,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. While curator routing is on\n(`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -221168,6 +225306,72 @@
           }
         },
         "summary": "List Memory Open Questions",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/domain-confirmations": {
+      "post": {
+        "description": "Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.\n\nA group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a\ndomain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin\nonly. `404 question_not_found` when none of the ids is known; `404 not_found` while curator routing\n(`memory_curator_routing`) is off.",
+        "operationId": "confirm_memory_open_question_domains_api_memory_open_questions_domain_confirmations_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionDomainConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Memory Open Question Domains",
         "tags": [
           "memory"
         ]
@@ -221764,7 +225968,7 @@
     },
     "/api/memory/pipeline": {
       "get": {
-        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only.",
         "operationId": "memory_pipeline_api_memory_pipeline_get",
         "parameters": [
           {
@@ -222113,7 +226317,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator\nrouting (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {
@@ -223054,6 +227258,284 @@
           }
         },
         "summary": "List Memory Signals",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/source-gaps": {
+      "get": {
+        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while curator routing (`memory_curator_routing`)\nis off.",
+        "operationId": "list_memory_source_gaps_api_memory_source_gaps_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "resolved",
+                "dismissed"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceGapListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Source Gaps",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/source-gaps/domain-confirmations": {
+      "post": {
+        "description": "Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.\n\nA gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.\n`confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is\nan open gap; `404 not_found` while curator routing is off.",
+        "operationId": "confirm_memory_source_gap_domains_api_memory_source_gaps_domain_confirmations_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceGapDomainConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceGapDomainConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Memory Source Gap Domains",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/source-gaps/merge": {
+      "post": {
+        "description": "Merge open source gaps that describe the same gap into one, keeping every count.\n\nThe gap backed by the most people keeps its id and wording and takes the conversations of the others, so its\npeople and conversation counts cover them all; the others close as merged into it. A kept gap with no domain\ntakes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two\ngaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open; `404\nnot_found` while curator routing is off.",
+        "operationId": "merge_memory_source_gaps_api_memory_source_gaps_merge_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceGapMergeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceGapOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge Memory Source Gaps",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/source-gaps/{gap_id}/domain": {
+      "put": {
+        "description": "Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.\n\nAdmin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,\n`409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while curator routing is\noff.",
+        "operationId": "set_memory_source_gap_domain_api_memory_source_gaps__gap_id__domain_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gap_id",
+            "required": true,
+            "schema": {
+              "title": "Gap Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceGapDomainIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceGapOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Memory Source Gap Domain",
         "tags": [
           "memory"
         ]
@@ -226860,6 +231342,72 @@
         "summary": "Get Semantic Model Overview",
         "tags": [
           "semantic-models"
+        ]
+      }
+    },
+    "/api/service-problems": {
+      "put": {
+        "description": "Tell every admin about this account's current problems, once per problem; closes the ones no longer reported.",
+        "operationId": "report_service_problems_api_service_problems_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceProblemsReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceProblemsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Service Problems",
+        "tags": [
+          "service-problems"
         ]
       }
     },
@@ -230786,6 +235334,264 @@
         ]
       }
     },
+    "/api/sync/groups": {
+      "get": {
+        "description": "The groups this service account manages for the Power BI sync, with member counts.",
+        "operationId": "list_sync_groups_api_sync_groups_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncGroupSummary"
+                  },
+                  "title": "Response List Sync Groups Api Sync Groups Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Sync Groups",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/add-members": {
+      "post": {
+        "description": "Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.",
+        "operationId": "add_sync_group_members_api_sync_groups_add_members_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Sync Group Members",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/delete": {
+      "post": {
+        "description": "Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.",
+        "operationId": "delete_sync_groups_api_sync_groups_delete_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsDelete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Sync Groups",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
+    "/api/sync/groups/remove-members": {
+      "post": {
+        "description": "Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.",
+        "operationId": "remove_sync_group_members_api_sync_groups_remove_members_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncGroupsResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Sync Group Members",
+        "tags": [
+          "sync-groups"
+        ]
+      }
+    },
     "/api/sync/manifest": {
       "get": {
         "description": "Return hash-based manifest of all synced data, filtered per user.\n\nSide-effect: stamps ``users.last_pull_at`` so the /home status frame\ncan show when the analyst last pulled. This GET is the canonical\n\"I am about to sync\" signal \u2014 agnes pull hits it first, then\ndownloads parquets whose hash changed. UI bumps (manifest browsed in\na browser session) also count; cheap and accurate enough for a\nhomepage card.",
@@ -232678,6 +237484,18 @@
             "schema": {
               "default": false,
               "title": "Hard",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+            "in": "query",
+            "name": "delete_sync_groups",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+              "title": "Delete Sync Groups",
               "type": "boolean"
             }
           },

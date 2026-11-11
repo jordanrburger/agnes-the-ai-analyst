@@ -260,6 +260,8 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "collection_get",
         "collections_list",
         "collections_search",
+        "data_app_alerts",
+        "data_app_alerts_deliveries",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -356,6 +358,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_page_list",
         "artifact_page_outline",
         "artifact_page_read",
+        "artifact_page_reserve_ids",
         "artifact_page_section_read",
         "artifact_page_versions",
         "artifact_query",
@@ -382,6 +385,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "content_system_check",
         "content_system_get",
         "content_system_list",
+        "data_app_alerts",
+        "data_app_alerts_deliveries",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -4792,12 +4797,39 @@ async def _consume_turn(
     cache_read_tokens = 0
     cache_creation_tokens = 0
     model = ""
-    # Per-turn tool-call budget: count tool_call emissions; on
-    # overflow emit a confirmation_required frame and break the loop
-    # so the agent pauses until the next user_msg (which counts as
-    # confirmation). Safety net against runaway tool chains.
     tool_calls_this_turn = 0
     budget_hit = False
+    stream_abandoned = False
+    answered = False
+    import claude_agent_sdk
+
+    dead_client_errors = tuple(
+        cls
+        for cls in (
+            getattr(claude_agent_sdk, "CLIConnectionError", None),
+            getattr(claude_agent_sdk, "ProcessError", None),
+        )
+        if isinstance(cls, type)
+    )
+
+    def _settle_answer() -> None:
+        usage = {
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_creation_tokens": cache_creation_tokens,
+        }
+        settled = merge.settle_usage(usage) if merge is not None else usage
+        answer = {
+            "type": "assistant_message",
+            "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
+            "model": model,
+        }
+        if settled is not None:
+            _emit({**answer, **settled})
+        elif merge is not None:
+            merge.suppressed = answer
+
     # Text streamed via StreamEvent deltas this turn. Non-empty ⇒ the
     # completed TextBlock repeats text the user has already seen, so its
     # whole-block token frame is suppressed (it still feeds collected_text
@@ -4894,6 +4926,7 @@ async def _consume_turn(
                 merge.answered = True
             if facts is not None:
                 facts.stream_abandoned = True
+            stream_abandoned = True
             _emit(
                 {
                     "type": "error",
@@ -4946,7 +4979,11 @@ async def _consume_turn(
                     pending.cancel()
                     pending = None
             break
-        if budget_hit:
+        except Exception as exc:
+            pending = None
+            if not budget_hit or isinstance(exc, dead_client_errors):
+                raise
+            print(f"turn ended with exception after the tool-call budget interrupt: {exc}", file=sys.stderr, flush=True)
             break
         if StreamEvent is not None and isinstance(msg, StreamEvent):
             # Token-level delta straight off the model stream. Only
@@ -4965,16 +5002,13 @@ async def _consume_turn(
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
                 elif isinstance(block, ToolUseBlock):
-                    if tool_calls_this_turn >= tool_calls_per_turn:
-                        _emit(
-                            {
-                                "type": "confirmation_required",
-                                "reason": "tool_call_budget",
-                                "budget": tool_calls_per_turn,
-                            }
-                        )
+                    if budget_hit:
+                        continue
+                    top_level = getattr(msg, "parent_tool_use_id", None) is None
+                    if top_level and tool_calls_this_turn >= tool_calls_per_turn:
                         budget_hit = True
-                        break
+                        await client.interrupt()
+                        continue
                     # ``tool_use_id`` is the per-call pairing key —
                     # echoed back verbatim by ``ToolResultBlock`` so
                     # the frontend can pair a tool_call with its
@@ -4997,7 +5031,8 @@ async def _consume_turn(
                             "emitted_at": time.monotonic(),
                         }
                     )
-                    tool_calls_this_turn += 1
+                    if top_level:
+                        tool_calls_this_turn += 1
                 elif isinstance(block, ToolResultBlock):
                     _emit_tool_result(block)
             model = msg.model
@@ -5059,22 +5094,19 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
-            usage = {
-                "tokens_in": tokens_in,
-                "tokens_out": tokens_out,
-                "cache_read_tokens": cache_read_tokens,
-                "cache_creation_tokens": cache_creation_tokens,
+            _settle_answer()
+            answered = True
+    if budget_hit and not stream_abandoned:
+        has_text = any(t.strip() for t in collected_text) or bool("".join(streamed_pieces))
+        if not answered and (has_text or (merge is not None and merge.waiting)):
+            _settle_answer()
+        _emit(
+            {
+                "type": "confirmation_required",
+                "reason": "tool_call_budget",
+                "budget": tool_calls_per_turn,
             }
-            settled = merge.settle_usage(usage) if merge is not None else usage
-            answer = {
-                "type": "assistant_message",
-                "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
-                "model": model,
-            }
-            if settled is not None:
-                _emit({**answer, **settled})
-            elif merge is not None:
-                merge.suppressed = answer
+        )
 
 
 async def _start_relay() -> int:

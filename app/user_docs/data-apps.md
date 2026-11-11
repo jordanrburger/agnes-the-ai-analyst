@@ -85,13 +85,39 @@ Decide how the app **reads data** before you share it widely:
 |---|---|
 | **Owner (you)** (default) | The app reads data as you, the owner. Everyone who opens the app sees what you are allowed to see, even people who could not query that data themselves. Choose this when the app shows the same numbers to everybody. |
 | **Viewer (each person)** | The app reads data as each person who opens it. Everyone sees only what they are allowed to see, and row-level rules apply to them personally. Choose this for personal or team reports. People without access to the data see less, or nothing. Available on instances that support it. |
+| **Service account** | The app reads data as a [service account](/documentation/service-accounts) an admin bound it to. Everyone who opens the app sees what the account may see, and the app keeps running when you leave. Only an admin chooses it (see *Running an app as a service account* below). Available where your admin has turned on **Service apps**. |
 
 On the app's page the **Data** block in the **Who sees what** panel has an (i) icon with the same explanation. If you can only view the app, or can edit it but not change its data identity, the panel shows a short sentence instead of the icon and the separate **Data identity** section is not shown. {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
 you to confirm before sharing an owner-mode app widely. Changing the mode
-restarts the app. A draft inherits its parent app's data identity when it is created and follows later changes to it.
+restarts the app. A draft inherits its parent app's data identity when it is created and follows later changes to it,
+except that a draft never runs as a service account: while its app does, the draft reads as the app's owner.
+
+### Running an app as a service account
+
+An app that keeps something in step for everyone, such as a nightly sync,
+should not depend on the person who built it. Ask your admin to run it as a
+[service account](/documentation/service-accounts). The admin picks
+**Service account** and the account in the app's **Data identity** section,
+or runs:
+
+```bash
+agnes app set-identity <slug> service_account:<account slug>
+```
+
+{{ brand }} redeploys a running app with a token that belongs to the account
+and revokes the tokens the app held before. The app's code then reads with
+the account's grants and keeps working when you leave or your account is
+deactivated, and an admin can hand it to a new owner without stopping it.
+The app's page shows which account it runs as. Only an admin
+binds an app to a service account or moves it back to **Owner** or
+**Viewer**; doing that revokes the account's tokens for the app. If an admin
+deactivates the account, the app cannot read data until the account is
+active again and the app is redeployed, or until an admin moves it off the
+account. The app reads its own tables only when the account has a data
+package that holds them.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
@@ -131,6 +157,7 @@ open** only lets people use the app; **Can edit** lets them build it.
 | Change who can open it | yes | yes | yes | no |
 | Add or remove collaborators | yes | yes | yes | no |
 | Change the data identity (whose data the app reads) | yes | yes | no | no |
+| Bind the app to a service account, or move it off one | no | yes | no | no |
 | Change the data packages the app is built on, while it reads the owner's data | yes | yes | no | no |
 
 A collaborator's name does not replace the owner's: the app still belongs to
@@ -140,7 +167,8 @@ its owner, who is shown as the owner. Apps you collaborate on appear under
 If the app runs as its owner (see *Sharing an app* above), a
 collaborator's code can read everything the owner can and show it to the app's
 viewers. {{ brand }} therefore asks the owner to confirm before adding a
-collaborator to such an app. Switch the app to viewer identity first if you
+collaborator to such an app, and to an app that runs as a service account,
+whose collaborators' code acts with that account's access. Switch the app to viewer identity first if you
 do not want that. Removing a collaborator takes effect immediately.
 
 ## Your labels on apps
@@ -158,6 +186,41 @@ for pages. A label on an app and the same label on a page are the same label: th
 
 While your administrator has this switched off, apps cannot be labelled and
 the filter lists only pages.
+
+## Alerts for your app
+
+When your administrator has turned **Alerts** on, the owner of an app is told
+when a production deploy succeeds or fails and when the app errors. Only the
+owner is told; collaborators and readers are not. Open the app's page and find
+**Alerts** (an admin sees it too). Everything is set per app.
+
+- **Alert me when**: Deploy succeeded, Deploy failed, App error. All three are on to
+  begin with. A failed manual deploy or rollback always reaches the Agnes bell. The
+  same app error, a failed wake of the app, or a repeat of the same deploy failure
+  alerts Telegram, Slack channels and webhooks once per cooldown (an hour unless
+  your administrator changed it), so a crashing app or a failing pipeline does not
+  flood them.
+- **Send to**: the Agnes bell (on to begin with) and My Telegram, which is offered
+  once you have linked Telegram on your profile page.
+- **Slack channels**: add as many as you like by channel ID or a link to the channel.
+  To find the ID, open the channel in Slack, choose the channel name at the top and
+  copy the ID at the bottom of the window (it starts with C or G). Invite the {{ brand }}
+  bot to the channel (`/invite` and the bot's name) or alerts will fail with a hint to do
+  so. A channel name cannot be used, and nothing is posted when you add a channel.
+- **Webhook**: an https address that receives a signed message. Its signing secret is
+  shown once; each request carries an `x-agnes-signature` header, `sha256=` and the
+  HMAC-SHA256 of the raw body made with that secret. A webhook gets the event, the app
+  and deployment details and a reason code, with no email address and no error text. It
+  is tried three times, a minute apart, and switched off after several failed deliveries
+  in a row, with a notice on the bell.
+- **Send test** sends one test alert to every place the app's alerts go and shows how
+  each went. The **Delivery log** lists the last 50 deliveries.
+
+When the app changes owner, its webhooks are switched off and its Telegram and Slack
+destinations are cleared; the new owner sets them again. Alerts are not available for
+drafts or linked apps.
+
+From a terminal use `agnes app alerts <slug>`, or `agnes app alerts show <slug>` when the slug is also a subcommand name (`show`, `set`, `log`, `test`, `slack`, `webhook`), and from an agent the `data_app_alerts` tools.
 
 ## Managing an app from its page
 
@@ -370,6 +433,18 @@ everyone who can see an app sees its number of opens and of different people in
 names are kept: **Who opened it** lists only opens counted while tracking was on,
 so nobody is named for opening an app whose tracking was off.
 
+While **Count opens of artifacts and apps** is on, the Usage section and
+`agnes app usage` also list each page of the app (for example `/tab-1` and `/tab-2`) with its opens,
+different people, the share of the app's people who opened it and when it was last opened, so you can
+see which pages are used and retire the rest. Only pages the app's own server serves successfully are
+counted: a view that the app switches in the browser, such as `#/tab-2`, is not seen. Query strings and
+fragments are not kept, and upper case is folded to lower case. Only the first part of the path counts, so `/customers/acme` is
+counted as `/customers`. A number or id shows as `:id`, and a part with anything other than letters, digits and `.-_~`
+(an e-mail address, say) shows as `:other`. {{ brand }} keeps at most 200 different pages per app, replacing the
+least opened when a new one arrives, and drops pages not opened for a year. Each page counts an open once per person
+per 15 minutes on its own, so the pages' opens can add up to more than the app's opens. Opens before the switch was
+turned on are not counted per page.
+
 When your administrator has turned on **Count opens of artifacts and apps**,
 they see opens, different people and last opened for every app on the Apps page
 of the Activity center, for the window chosen at the top of it. They can search
@@ -486,6 +561,7 @@ agnes app readiness <slug>                      # is the container up?
 agnes app share <slug> --group Sales            # replaces the whole audience
 agnes app share <slug> --private
 agnes app set-identity <slug> viewer            # or: owner
+agnes app set-identity <slug> service_account:sync-hr   # admin: run it as a service account
 agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
 agnes app files ls <slug>                       # the files the app stores

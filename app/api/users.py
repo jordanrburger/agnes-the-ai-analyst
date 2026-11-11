@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.api._display_name import normalize_display_name
+from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import (
@@ -28,12 +29,15 @@ from app.auth.super_admin import (
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
+from src.powerbi_sync import groups as sync_groups
 from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
+from src.request_memo import ensure_request_memo, memoized, prime, request_memo_scope
+from src.service_accounts import is_service_account
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 
@@ -154,20 +158,23 @@ def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str
     return "admin" if is_user_admin(u["id"]) else "user"
 
 
-def _user_groups(
-    user_id: str, conn: duckdb.DuckDBPyConnection | None = None, viewer_super: bool = False
-) -> list[GroupBrief]:
-    """Groups the user is a member of, sorted with system groups first.
+def _group_meta(user_id: str) -> list[dict]:
+    return memoized(("group_meta", user_id), lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id))
 
-    ``conn`` is ignored — kept only for backward-compat signature
-    stability. Pulls through the repo factory.
-    """
+
+def _prime_page(rows: list[dict]) -> None:
+    memberships = user_group_members_repo().list_groups_with_meta_for_users([u["id"] for u in rows])
+    for u in rows:
+        meta = memberships[u["id"]]
+        prime(("user_row", u["id"]), u)
+        prime(("group_meta", u["id"]), meta)
+        prime(("group_ids", u["id"]), {r["group_id"] for r in meta})
+
+
+def _user_groups(account: dict, viewer_super: bool = False) -> list[GroupBrief]:
     from app.api.access import _derive_origin, _display_name, _hidden_from_viewer
 
-    account = users_repo().get_by_id(user_id) if super_admin_mode() else None
-    rows = with_listed_super_admin_membership(
-        account, user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    )
+    rows = with_listed_super_admin_membership(account, _group_meta(account["id"]))
     briefs = []
     for r in rows:
         if _hidden_from_viewer(r, viewer_super):
@@ -214,7 +221,7 @@ def _is_sso_user(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) ->
     Env values are read per-request so operators flipping the mapping
     don't have to restart the process.
     """
-    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    rows = _group_meta(user_id)
     if not rows:
         return False
     from app.auth.group_sources import google_config
@@ -269,7 +276,7 @@ def _to_response(
     domain_warning: str | None = None,
     viewer_super: bool = False,
 ) -> UserResponse:
-    groups = _user_groups(u["id"], viewer_super=viewer_super)
+    groups = _user_groups(u, viewer_super=viewer_super)
     # See UserResponse for why this is derived rather than stored, and why an
     # admin gets their explicit count rather than a synthetic total.
     if pkg_grants is None:
@@ -325,7 +332,7 @@ def _super_admin_people(search: str | None, active: bool | None, limit: int) -> 
     return people[:limit]
 
 
-@router.get("", response_model=list[UserResponse])
+@router.get("", response_model=list[UserResponse], dependencies=[Depends(request_memo_scope)])
 def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
@@ -351,9 +358,10 @@ def list_users(
         rows = _super_admin_people(search=search, active=active, limit=limit)
     else:
         rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
-    # One grant read for the whole page — see `_data_package_grants_by_group`.
-    pkg_grants = _data_package_grants_by_group()
-    return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
+    with ensure_request_memo():
+        _prime_page(rows)
+        pkg_grants = _data_package_grants_by_group()
+        return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
@@ -561,6 +569,7 @@ async def update_user(
                 attrs={"by_admin": True},
             )
             _reconcile_requester_notices(user_id)
+            revoke_account_credentials(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
@@ -783,6 +792,10 @@ async def delete_user(
     user_id: str,
     request: Request,
     hard: bool = False,
+    delete_sync_groups: bool = Query(
+        False,
+        description="Also delete the Power BI sync groups this service account owns, with their members and grants.",
+    ),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -792,6 +805,20 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if target["id"] == user["id"]:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
+    sync_group_count = sync_groups.owned_group_count(target["id"]) if is_service_account(target) else 0
+    if sync_group_count and not delete_sync_groups:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "owns_sync_groups",
+                "group_count": sync_group_count,
+                "message": (
+                    f"This service account manages {sync_group_count} Power BI sync "
+                    f"{'group' if sync_group_count == 1 else 'groups'}. Deleting it deletes them too, with their "
+                    "members and the table grants on them. Confirm to delete the account and its groups."
+                ),
+            },
+        )
     guard_protected_account(target["id"], user, conn)
     _reject_if_sso(target["id"], conn)
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
@@ -802,6 +829,8 @@ async def delete_user(
     target_email = target["email"]
     if hard:
         await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
+    if sync_group_count:
+        sync_groups.delete_all_for_owner(target["id"], user["id"])
     try:
         repo.delete(user_id)
     except sa_exc.IntegrityError:

@@ -57,9 +57,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
-from app.instance_config import get_memory_config, get_session_analysis_config
-from app.switches import switch_value
+from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
@@ -87,8 +87,10 @@ from src.session_analysis.record import (
     PROMPT_VERSION,
     ConversationRecord,
     Message,
+    ToolResult,
     already_extracted,
     facets_prompt_version,
+    tool_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -117,10 +119,15 @@ def walk_watermark_name(version: int) -> str:
 
 
 ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
+CORRECT_REFUSAL_SINCE_WATERMARK = "session_facets:correct_refusal_since"
 
 
 def note_ending_kept_rendering() -> None:
     export_watermarks_repo().set_if_absent(ENDING_KEPT_WATERMARK, datetime.now(UTC), "")
+
+
+def note_correct_refusal_cutover() -> None:
+    export_watermarks_repo().set_if_absent(CORRECT_REFUSAL_SINCE_WATERMARK, datetime.now(UTC), "")
 
 
 #: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
@@ -464,12 +471,24 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         user_id=str(conv["user_id"]) if conv.get("user_id") else None,
         agent_id=str(conv["agent_id"]) if conv.get("agent_id") else None,
         last_turn_tool_names=last_turn_tool_names,
+        tool_results=tuple(
+            ToolResult(
+                tool_name=str(t.get("tool_name") or "unknown"),
+                output=tool_text(t.get("output")),
+                input=tool_text(t.get("input")),
+            )
+            for t in tool_calls
+            if isinstance(t, dict)
+        ),
     )
 
 
+def with_public_host(records: list[ConversationRecord]) -> list[ConversationRecord]:
+    host = urlsplit(get_public_url()).hostname
+    return [replace(record, public_host=host) for record in records] if host else records
+
+
 def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
-    if not switch_value("session_analysis_run_end"):
-        return records
     try:
         runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
     except RequiresPostgresBackend:
@@ -552,6 +571,7 @@ def run_session_facets(payload: dict) -> dict:
     except RequiresPostgresBackend:
         # DuckDB app-state instance: this feature does not exist there.
         return _skipped("requires the Postgres app-state backend")
+    note_correct_refusal_cutover()
     if personal_signals:
         note_ending_kept_rendering()
 
@@ -666,7 +686,7 @@ def run_session_facets(payload: dict) -> dict:
     last_key = raw_page[-1][1]
 
     page = [record_from_conversation(conv) for conv, _key in raw_page]
-    page = with_run_ends(with_unattended([r for r in page if r.thread_id and r.has_conversation]))
+    page = with_public_host(with_run_ends(with_unattended([r for r in page if r.thread_id and r.has_conversation])))
 
     # Taken from the SAME export record the verdict is computed from, never
     # re-queried afterwards — a later read could return feedback this record
@@ -876,11 +896,13 @@ def correct_refusal_extractor() -> tuple[Any, str]:
     return extractor, extractor_model(extractor) or model or "unknown"
 
 
-def check_correct_refusals(*, limit: int, dry_run: bool, deadline: float | None = None) -> dict[str, Any]:
+def check_correct_refusals(
+    *, limit: int, dry_run: bool, deadline: float | None = None, extracted_since: datetime | None = None
+) -> dict[str, Any]:
     from src.session_analysis.correct_refusal import classify
 
     facets_repo = session_facets_repo()
-    rows = facets_repo.pending_correct_refusal_checks(limit)
+    rows = facets_repo.pending_correct_refusal_checks(limit, extracted_since=extracted_since)
     if not rows:
         return {"model": None, "checked": 0, "marked": 0, "results": []}
     extractor, model = correct_refusal_extractor()
@@ -902,10 +924,17 @@ def check_correct_refusals(*, limit: int, dry_run: bool, deadline: float | None 
 
 def _sweep_correct_refusals(deadline: float) -> int:
     cfg = get_session_analysis_config()
-    if cfg is None or not switch_value("session_analysis_correct_refusal"):
+    if cfg is None:
         return 0
     try:
-        outcome = check_correct_refusals(limit=cfg["max_conversations_per_run"], dry_run=False, deadline=deadline)
+        note_correct_refusal_cutover()
+        since = export_watermarks_repo().get(CORRECT_REFUSAL_SINCE_WATERMARK)
+        outcome = check_correct_refusals(
+            limit=cfg["max_conversations_per_run"],
+            dry_run=False,
+            deadline=deadline,
+            extracted_since=since[0] if since else datetime.now(UTC),
+        )
     except RequiresPostgresBackend:
         return 0
     return outcome["checked"]
@@ -919,10 +948,7 @@ def _sweep_pending_captures(extractor, *, model: str, deadline: float, max_concu
         return 0
     if not due:
         return 0
-    records = {
-        str(conv.get("thread_id") or ""): record_from_conversation(conv)
-        for conv in _chat_records([row["thread_id"] for row in due])
-    }
+    records = chat_capture_records([row["thread_id"] for row in due])
 
     def _retry(row) -> bool:
         if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
@@ -960,6 +986,10 @@ def _chat_records(thread_ids: list[str]) -> list[dict]:
 
     bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
     return records_for_session_ids(bundle, thread_ids)
+
+
+def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]:
+    return {str(conv.get("thread_id") or ""): record_from_conversation(conv) for conv in _chat_records(thread_ids)}
 
 
 def _model_failure_fields(row: dict) -> tuple[str, str]:

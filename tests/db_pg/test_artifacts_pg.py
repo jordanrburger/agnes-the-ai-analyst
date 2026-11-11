@@ -171,12 +171,14 @@ def test_list_for_user_covers_owner_and_granted_groups(repo):
             ),
             {"rid": shared["id"]},
         )
-    ids = {r["id"] for r in repo.list_for_user("u1", group_ids=["g1"])}
+    ids = {r["id"] for r in repo.list_for_user("u1", group_ids=["g1"], include_everyone=True)}
     assert mine["id"] in ids and shared["id"] in ids and theirs["id"] not in ids
     # No groups at all -> owner rows only.
-    assert {r["id"] for r in repo.list_for_user("u1", group_ids=[])} == {mine["id"]}
+    assert {r["id"] for r in repo.list_for_user("u1", group_ids=[], include_everyone=True)} == {mine["id"]}
     # The title filter is applied on top, case-insensitively.
-    assert [r["id"] for r in repo.list_for_user("u1", group_ids=["g1"], q="shared")] == [shared["id"]]
+    assert [r["id"] for r in repo.list_for_user("u1", group_ids=["g1"], include_everyone=True, q="shared")] == [
+        shared["id"]
+    ]
 
 
 def test_list_all_and_status_filter(repo):
@@ -657,6 +659,32 @@ def page_service(repo, monkeypatch):
     return ArtifactPagesService(service, pages)
 
 
+def test_page_publishes_are_held_to_the_version_cap_and_the_daily_limit(page_service, repo):
+    from src.artifacts.errors import QuotaExceeded, RetentionFull
+
+    actor = {"id": "u1"}
+    limits = page_service.artifacts.limits
+    original = dict(limits)
+    try:
+        limits["max_live_versions"] = 1
+        parent = _mk(repo)
+        page = page_service.create(actor=actor, artifact_id=parent["id"], title="A", markdown="a")
+        with pytest.raises(RetentionFull) as full:
+            page_service.publish(
+                actor=actor, artifact_id=parent["id"], page_id=page["id"], markdown="b", base_version=1
+            )
+        assert full.value.status == 409
+        limits["max_live_versions"] = original["max_live_versions"]
+        limits["max_versions_per_day"] = 1
+        other = _mk(repo)
+        page = page_service.create(actor=actor, artifact_id=other["id"], title="B", markdown="a")
+        with pytest.raises(QuotaExceeded) as quota:
+            page_service.publish(actor=actor, artifact_id=other["id"], page_id=page["id"], markdown="b", base_version=1)
+        assert quota.value.status == 429
+    finally:
+        limits.update(original)
+
+
 def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     from src.artifacts.errors import NotFound, RetentionFull
     from tests.artifacts.fakes import FakeObjectStore
@@ -673,7 +701,8 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     with repo.engine.connect() as conn:
         assert (
             conn.execute(
-                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'"), {"id": parent["id"]}
+                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'"),
+                {"id": parent["id"]},
             ).scalar_one()
             == 0
         )
@@ -693,7 +722,9 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     with repo.engine.connect() as conn:
         pending = dict(
             conn.execute(
-                sa.text("SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' AND head_version IS NULL"),
+                sa.text(
+                    "SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' AND head_version IS NULL"
+                ),
                 {"id": parent["id"]},
             ).all()
         )

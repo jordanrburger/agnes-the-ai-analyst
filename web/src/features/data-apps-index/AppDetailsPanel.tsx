@@ -17,6 +17,7 @@ import { unwrap } from '../../api/errors'
 import { AppLink, OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
 import { copyText } from '../../patterns/useCopy'
 import { dataAppDetailApi } from '../data-app-detail/api'
+import { GRANTS_WORDS, identityKind } from '../data-app-detail/identityCopy'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
 import { stateBadge } from './columns'
@@ -34,7 +35,7 @@ const SECTION_STYLE = {
 } as const
 
 function dataAndFiles(row: DataAppRow, fileCount: number | undefined): string {
-  const parts = [row.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"]
+  const parts = [GRANTS_WORDS[identityKind(row.data_identity)]]
   if (fileCount !== undefined) parts.push(pluralize(fileCount, 'file'))
   return parts.join(' · ')
 }

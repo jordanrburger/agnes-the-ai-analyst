@@ -51,7 +51,7 @@ def _no_grants(monkeypatch):
     from app.artifacts import access
 
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
 

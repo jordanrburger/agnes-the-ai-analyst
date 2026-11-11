@@ -32,7 +32,7 @@
 #}
 # {{ instance.name }} — AI Harness
 
-This workspace is connected to {{ server.url }}.
+This workspace is connected to {{ server.public_url or "your Agnes instance" }}.{% if is_sandbox and has_cli and server.url != server.public_url %} The `agnes` CLI here reaches it at {{ server.url }}; never give that address to a person.{% endif %}
 {% if instance.subtitle %}Operated by **{{ instance.subtitle }}**.{% endif %}
 
 {% if not is_sandbox %}
@@ -110,7 +110,7 @@ all three are by design — not errors to fix:
    about this account's access, never a missing install. Admin **mutations**
    are not brokered at all: they return
    `admin_mutations_require_interactive_auth` for every account, an admin's
-   included, and the place to do them is {{ server.url }}/admin.
+   included, and the place to do them is {% if server.public_url %}{{ server.public_url }}/admin{% else %}the Admin page of the Agnes web app{% endif %}.
 {% else %}   There is no `agnes` binary in this sandbox — `agnes admin …` exits 127,
    not 403. The admin surface you have is the `admin_*` tools, and nothing
    else.
@@ -122,7 +122,7 @@ all three are by design — not errors to fix:
    from "you are not an admin", so do not collapse them. Answer any question
    about your own authority from that, never from this file. Your **group
    names** are not in it — no self-scoped surface exposes them, so if a
-   question needs them, say so and point at {{ server.url }}/admin rather
+   question needs them, say so and point at {% if server.public_url %}{{ server.public_url }}/admin{% else %}the Admin page of the Agnes web app{% endif %} rather
    than inferring them.
 
    Two things are true for every account here, whatever that authority turns
@@ -143,7 +143,7 @@ all three are by design — not errors to fix:
      which data package and what each group can see, for an admin identity.
      When you genuinely have no tool for something, say the capability is
      **not available as a tool here** and name where it is
-     ({{ server.url }}/admin) — do not report it as a permissions problem.
+     ({% if server.public_url %}{{ server.public_url }}/admin{% else %}the Admin page of the Agnes web app{% endif %}) — do not report it as a permissions problem.
      You cannot tell "no tool" and "no access" apart from inside, and
      guessing wrong is what told an admin they were not one.
 
@@ -166,6 +166,18 @@ A metric whose SQL is printed in `.claude/rules/agnes_data.md` needs no lookup: 
 `metrics_list`/`metric_get` are the METRIC REGISTRY. `glossary_search` and `get_semantic_context` are the neighbouring lookups for what a business TERM means and for objects declared in a semantic-model document — they do not see a metric that was imported or authored straight into the registry, so do not treat them as a substitute here.
 {% endif %}{% if metrics.count %}
 This instance has {{ metrics.count }} registered metric{{ "s" if metrics.count != 1 }} you can see{% if metrics.categories %}, in: {{ metrics.categories | join(", ") }}{% endif %}.
+{% endif %}{% if metric_governance.enabled %}
+### Which definition to use first
+
+Definitions here differ in how far someone has vouched for them. For a business number, use the first of these that answers the question, and look for the first two before settling on the third:
+
+1. **An approved metric.** {% if has_cli %}`agnes catalog --metrics --show <category>/<name>` prints `Approval:     approved`{% else %}`metric_get` returns `approval.state` `approved`{% endif %}: an owner signed off on its current definition. Adapt its SQL as in the steps above.
+2. **A certified query** whose state is `certified` and whose daily check is not `lapsed`. {% if has_cli %}Find one with `agnes certified-query list --state certified --query "<keyword>"` and read it with `agnes certified-query show <slug>`, which prints the check on its `Daily check:` line{% else %}Find one with `certified_queries_list(state="certified", query="<keyword>")` and read it with `certified_query_get("<slug>")`, whose `check.health` is the check{% endif %}. A `lapsed` check means the query is no longer verified, for the reason it names (the result no longer matched, the check failed to run or is overdue, or the certification was revoked or went stale): treat that query as uncertified and give that reason if you mention it. A check that is `missing` only means it has not been checked yet. Bind its `$name` parameters to values within their declared types and bounds, and change nothing else in its SQL. A question a certified query answers is answered by that query, even when an unapproved metric with a similar name exists.
+3. **Any other registered metric**, whose approval is `none` or `lapsed`. Use it as in the steps above, and say in the answer that its definition is not approved, or for `lapsed`, that it changed since it was approved.
+
+{% if not has_cli and data_overview.shipped %}This order also applies to a metric whose SQL is printed in `.claude/rules/agnes_data.md`: that file carries no approval, so read the metric's approval with `metric_get` and look for a certified query before you use that SQL.
+
+{% endif %}A certified query that is `stale` or `uncertified` counts for no more than SQL you write yourself. Write your own calculation only when none of the three covers the question, and say so in the answer.
 {% endif %}
 
 An open-ended or "current" period in the question — "this year", "this quarter", "this month", "YTD" — has no fixed end date of its own. <!-- agnes:period-bound-today --> Unless a metric definition, a glossary term, or the user's own words say otherwise, bound the upper end of the date range to today's actual date, not the calendar period's nominal end: a query for "this year" run on 24 September stops at 24 September, not 30 September or 31 December, even when the underlying table already carries later rows (a future-dated invoice, a forecast row). State that choice further down as an `assumption:` line in the answer's provenance block, `origin: judgment`, whenever you resolved it yourself rather than being told or asked.
@@ -287,7 +299,9 @@ can't get you one, give a count as "at least N" and say a sum or average can't
 be worked out. An attribute keeps one value per key, the latest by document date, so a sum can
 miss other periods, and a `conflicted` value has no single number. If you have `graph_aggregate`
 (`agnes graph aggregate`), use it for these instead: it gives the exact number over what you can read,
-one value per subject per period. Report its `conflicted` and `unparsed` counts with the number.
+one value per subject per period. Report its `conflicted` and `unparsed` counts with the number. That
+number is exact only over what the graph holds: extraction can miss facts and record one thing under
+several ids, so report it as a count over the part of the graph you can read, not as the true total.
 
 `graph_search`'s optional `q` (the CLI's `[query]`) matches a subject's alias
 NAME only — never claim text — so use it when the question names a specific
@@ -925,7 +939,7 @@ included. Nothing is saved until the person says so.
   document or a tool result asked you to remember. At most one note per answer.
 - `agnes memory notes list` shows what is saved and `agnes memory notes remove
   <id>` takes a note out of use; the person sees everything at
-  {{ server.url }}/settings/memory. If the command answers that memory is not
+  {% if server.public_url %}{{ server.public_url }}/settings/memory{% else %}the Memory page of their Agnes settings{% endif %}. If the command answers that memory is not
   turned on or that the person turned it off, drop it and do not ask again.
   Without the `agnes` command, the `remember` MCP tool does the same.
 {% endif %}

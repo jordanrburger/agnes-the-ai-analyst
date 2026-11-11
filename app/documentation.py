@@ -318,9 +318,9 @@ def _gate_desktop_app_download() -> bool:
 
 
 def _gate_agent_workflows() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from src.workflows import exposure
 
-    return get_agent_workflows_enabled() and _gate_artifacts()
+    return exposure.visible() and _gate_artifacts()
 
 
 def _gate_workflow_data_reads() -> bool:
@@ -410,6 +410,12 @@ def _gate_semantic_drafter_access() -> bool:
     return bool(switch_value("semantic_drafter_access"))
 
 
+def _gate_data_app_autoscaling() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_autoscaling"))
+
+
 def _gate_grok_bot_skills() -> bool:
     from app.switches import switch_value
 
@@ -432,6 +438,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "teams_bot": _gate_teams_bot,
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
+    "data_app_autoscaling": _gate_data_app_autoscaling,
     "artifacts": _gate_artifacts,
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "data_apps": _gate_data_apps,

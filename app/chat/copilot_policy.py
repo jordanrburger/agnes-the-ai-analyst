@@ -1,19 +1,27 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 from yaml import YAMLError
+
+ANTHROPIC_WIRE = "anthropic"
+OPENAI_COMPLETIONS_WIRE = "openai_completions"
+OPENAI_RESPONSES_WIRE = "openai_responses"
 
 
 @dataclass(frozen=True)
 class CopilotModelPolicy:
     model: str
-    reasoning_effort: str
+    reasoning_effort: str | None
+    wire: str = ANTHROPIC_WIRE
 
-    def as_dict(self) -> dict[str, str]:
-        return asdict(self)
+    def as_dict(self) -> dict[str, str | None]:
+        policy: dict[str, str | None] = {"model": self.model, "reasoning_effort": self.reasoning_effort}
+        if self.wire != ANTHROPIC_WIRE:
+            policy["copilot_wire"] = self.wire
+        return policy
 
 
 DEFAULT_POLICIES = {
@@ -25,6 +33,10 @@ SUPPORTED_EFFORTS = frozenset({"low", "medium", "high", "max"})
 FAST_CONVERSATION_PROTOCOL_VERSION = 4
 FAST_CONVERSATION_SCOPE = "copilot_fast_model"
 FAST_CONVERSATION_MODEL_POLICY = CopilotModelPolicy("claude-haiku-5-5", "low")
+
+
+def purpose_for(surface: Any) -> str:
+    return "work" if getattr(surface, "value", surface) == "api" else "conversation"
 
 
 def selected_copilot(config: Any = None) -> bool:
@@ -64,6 +76,7 @@ def fast_conversation_allowed(
 ) -> bool:
     from app.auth.access import has_resource_access
     from app.auth.run_identity import agent_run_block
+    from app.chat.copilot_providers import default_model
     from app.resource_types import ResourceType
     from src.repositories import agents_repo, use_pg, users_repo
     from src.source_access.session_audience import may_read_repository
@@ -84,6 +97,7 @@ def fast_conversation_allowed(
         or getattr(session, "delegation_depth", None) not in (0, None)
         or getattr(session, "origin", None) not in (None, "session")
         or not session.agent_id
+        or default_model(session.surface) is not None
     ):
         return False
     agent = agent if agent is not None else agents_repo().get_by_id(session.agent_id, include_managed=True)
@@ -125,7 +139,11 @@ def fast_conversation_fresh(session: Any, repo: Any) -> bool:
 
 
 def select_model_policy(
-    settings: Mapping[str, Any], *, purpose: str, pinned_model: str | None = None
+    settings: Mapping[str, Any],
+    *,
+    purpose: str,
+    pinned_model: str | None = None,
+    provider_models: Mapping[str, Any] | None = None,
 ) -> CopilotModelPolicy:
     if purpose not in DEFAULT_POLICIES:
         raise ValueError("Unsupported Copilot model purpose")
@@ -138,14 +156,26 @@ def select_model_policy(
     if pinned_model:
         model = pinned_model.strip()
         effort = "high" if model == "claude-opus-5-5" else "low"
+    served = provider_models.get(model) if provider_models and isinstance(model, str) else None
+    if served is not None:
+        return CopilotModelPolicy(model, served.reasoning_effort, served.wire)
     if not isinstance(model, str) or model not in SUPPORTED_MODELS:
-        raise ValueError("Unsupported Copilot model; configure an enabled Claude 5.5 model")
+        raise ValueError(
+            "Unsupported Copilot model; use an enabled Claude 5.5 model or a model an openai or openai_compat named "
+            "provider lists"
+        )
     if not isinstance(effort, str) or effort not in SUPPORTED_EFFORTS:
         raise ValueError("Unsupported Copilot reasoning effort")
     return CopilotModelPolicy(model, effort)
 
 
-def current_model_policy(*, purpose: str, pinned_model: str | None = None, config: Any = None) -> CopilotModelPolicy:
+def current_model_policy(
+    *,
+    purpose: str,
+    pinned_model: str | None = None,
+    config: Any = None,
+    provider_models: Mapping[str, Any] | None = None,
+) -> CopilotModelPolicy:
     from app.instance_config import get_value
 
     if not copilot_enabled(config):
@@ -153,7 +183,11 @@ def current_model_policy(*, purpose: str, pinned_model: str | None = None, confi
     settings = get_value("chat", "copilot", default={})
     if not isinstance(settings, Mapping):
         raise TypeError("Copilot configuration must be an object")
-    return select_model_policy(settings, purpose=purpose, pinned_model=pinned_model)
+    if provider_models is None:
+        from app.chat.copilot_providers import current_models
+
+        provider_models = current_models()
+    return select_model_policy(settings, purpose=purpose, pinned_model=pinned_model, provider_models=provider_models)
 
 
 @dataclass(frozen=True)

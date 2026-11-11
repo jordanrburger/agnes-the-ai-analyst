@@ -29,6 +29,7 @@ TYPING_INTERVAL_SECONDS = 3.0
 TYPING_MAX_SECONDS = 600.0
 AWAITING_TURN_TYPING_SECONDS = 45.0
 _ERROR_DETAIL_LIMIT = 300
+_CHANNEL_THREAD_MARKER = ";messageid="
 _RUNNER_GONE_KINDS = frozenset({"server_restarting", "subprocess_crashed"})
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
 _BACKTICK_RUN = re.compile(r"`+")
@@ -189,6 +190,8 @@ class TeamsSinkBridge:
         self._closed = asyncio.Event()
         self._typing_task: asyncio.Task[None] | None = None
         self._typing_until = 0.0
+        self._threaded = _CHANNEL_THREAD_MARKER in conversation_id
+        self._working: asyncio.Task[str | None] | None = None
         self._notified_turn_id: str | None = None
         self._ended_turn_id: str | None = None
         self._announced: set[str] = set()
@@ -199,8 +202,43 @@ class TeamsSinkBridge:
     def conversation_id(self) -> str:
         return self._conversation_id
 
+    @property
+    def closed(self) -> bool:
+        return self._closed.is_set()
+
     async def _say(self, text: str) -> None:
-        await sender.send_text(self._service_url, self._conversation_id, text)
+        if not await self._replace_working(sender.text_activity(text)):
+            await sender.send_text(self._service_url, self._conversation_id, text)
+
+    def adopt_working(self, task: asyncio.Task[str | None]) -> bool:
+        if self._closed.is_set() or self._working is not None:
+            return False
+        self._working = task
+        return True
+
+    async def _take_working(self) -> str | None:
+        task, self._working = self._working, None
+        if task is None:
+            return None
+        try:
+            return await task
+        except Exception:
+            logger.warning("Teams working note could not be posted for %s", self._chat_id, exc_info=True)
+            return None
+
+    async def _replace_working(self, activity: dict[str, Any]) -> bool:
+        working_id = await self._take_working()
+        if working_id is None:
+            return False
+        if await sender.update_activity(self._service_url, self._conversation_id, working_id, activity):
+            return True
+        await sender.delete_activity(self._service_url, self._conversation_id, working_id)
+        return False
+
+    async def withdraw_working(self) -> None:
+        working_id = await self._take_working()
+        if working_id is not None:
+            await sender.delete_activity(self._service_url, self._conversation_id, working_id)
 
     async def _say_markdown(self, content: str) -> None:
         for chunk in split_message(content) if content else []:
@@ -221,7 +259,9 @@ class TeamsSinkBridge:
             logger.warning("Teams answer card could not be built for %s; sending text", self._chat_id, exc_info=True)
             return False
         for message in messages:
-            if await sender.send_activity(self._service_url, self._conversation_id, message.activity):
+            if await self._replace_working(message.activity) or await sender.send_activity(
+                self._service_url, self._conversation_id, message.activity
+            ):
                 continue
             logger.warning("Teams refused an answer card for %s; sending the rest as text", self._chat_id)
             await self._say_markdown(render_elements(message.rest))
@@ -231,7 +271,8 @@ class TeamsSinkBridge:
     async def _typing_loop(self) -> None:
         try:
             while not self._closed.is_set() and time.monotonic() < self._typing_until:
-                await sender.send_typing(self._service_url, self._conversation_id)
+                if not self._threaded:
+                    await sender.send_typing(self._service_url, self._conversation_id)
                 await asyncio.sleep(TYPING_INTERVAL_SECONDS)
         except asyncio.CancelledError:
             raise
@@ -267,6 +308,8 @@ class TeamsSinkBridge:
         await self._say(f"{lead}\n\n[Continue on the web]({link}) {tail}")
 
     async def send_json(self, data: dict) -> None:
+        if self._closed.is_set():
+            return
         kind = data.get("type")
         if kind in ("token", "tool_call"):
             self._notified_turn_id = None
@@ -320,6 +363,7 @@ class TeamsSinkBridge:
             self._ended_turn_id = data.get("turn_id") or self._ended_turn_id
             self._turn_text, self._answer_start = "", 0
             await self.stop_typing()
+            await self.withdraw_working()
 
     async def _on_error(self, data: dict) -> None:
         err_kind = str(data.get("kind") or "")
@@ -370,6 +414,7 @@ class TeamsSinkBridge:
     async def close(self) -> None:
         self._closed.set()
         await self.stop_typing()
+        await self.withdraw_working()
 
 
 def sink_for_origin(origin: dict, *, chat_id: str, owner_email: str) -> TeamsSinkBridge | None:

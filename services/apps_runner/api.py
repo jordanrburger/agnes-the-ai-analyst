@@ -398,6 +398,16 @@ _READY_PROBE = [
 ]
 
 
+_SERVING_PROBE = [
+    "python3",
+    "-c",
+    (
+        "import http.client,sys;c=http.client.HTTPConnection('127.0.0.1',8888,timeout=3);"
+        "c.request('HEAD','/');sys.exit(0 if c.getresponse().status<502 else 1)"
+    ),
+]
+
+
 #: Ceiling on one readiness exec, comfortably under the 60s the caller
 #: (`src.data_apps.runner_client`) waits and far under the Docker client's own.
 _READY_PROBE_DEADLINE_S = 10
@@ -501,9 +511,17 @@ def _ready(container) -> bool:
         return False
 
 
+def _serving(container) -> bool:
+    try:
+        rc = _exec_with_deadline(container, _SERVING_PROBE, _READY_PROBE_DEADLINE_S)
+        return int(getattr(rc, "exit_code", rc[0] if isinstance(rc, tuple) else 1)) == 0
+    except Exception:
+        return False
+
+
 @app.get("/apps/{slug}/status")
 @_docker_errors
-def status(slug: str, x_runner_token: str | None = Header(default=None)):
+def status(slug: str, serving: bool = False, x_runner_token: str | None = Header(default=None)):
     """Container status contract — exactly one of:
 
     ``"running" | "paused" | "stopped" | "absent"``
@@ -522,7 +540,10 @@ def status(slug: str, x_runner_token: str | None = Header(default=None)):
         state = "running"
     else:
         state = "stopped"
-    return {"container": state, "ready": _ready(c) if state == "running" else False}
+    result = {"container": state, "ready": _ready(c) if state == "running" else False}
+    if serving and state == "running":
+        result["serving"] = _serving(c)
+    return result
 
 
 @app.get("/apps/{slug}/logs")
@@ -533,6 +554,53 @@ def logs(slug: str, tail: int = 200, x_runner_token: str | None = Header(default
     if c is None:
         raise HTTPException(status_code=404, detail="absent")
     return {"logs": c.logs(tail=tail).decode("utf-8", errors="replace")}
+
+
+def _cpu_percent(raw: dict, cpus: float) -> float | None:
+    try:
+        cpu = raw["cpu_stats"]
+        previous = raw["precpu_stats"]
+        cpu_delta = cpu["cpu_usage"]["total_usage"] - previous["cpu_usage"]["total_usage"]
+        system_delta = cpu["system_cpu_usage"] - previous["system_cpu_usage"]
+        online = cpu.get("online_cpus") or len(cpu["cpu_usage"].get("percpu_usage") or []) or 1
+    except (KeyError, TypeError):
+        return None
+    if system_delta <= 0 or cpus <= 0:
+        return None
+    return round(max(0.0, cpu_delta / system_delta * online / cpus * 100.0), 1)
+
+
+@app.get("/apps/{slug}/stats")
+@_docker_errors
+def stats(slug: str, x_runner_token: str | None = Header(default=None)):
+    _check_token(x_runner_token)
+    c = _container(f"agnes-dataapp-{slug}")
+    if c is None:
+        raise HTTPException(status_code=404, detail="absent")
+    state = (c.attrs or {}).get("State") or {}
+    host_config = (c.attrs or {}).get("HostConfig") or {}
+    out = {
+        "running": c.status == "running",
+        "oom_killed": bool(state.get("OOMKilled")),
+        "restart_count": int((c.attrs or {}).get("RestartCount") or 0),
+        "exit_code": state.get("ExitCode"),
+        "started_at": state.get("StartedAt"),
+        "mem_used_pct": None,
+        "cpu_used_pct": None,
+        "mem_limit_bytes": int(host_config.get("Memory") or 0) or None,
+        "cpus": round((host_config.get("NanoCpus") or 0) / 1e9, 3) or None,
+    }
+    if c.status != "running":
+        return out
+    raw = c.stats(stream=False)
+    usage = (raw.get("memory_stats") or {}).get("usage")
+    limit = (raw.get("memory_stats") or {}).get("limit")
+    if usage and limit:
+        cache = ((raw.get("memory_stats") or {}).get("stats") or {}).get("inactive_file", 0) or 0
+        out["mem_used_pct"] = round(max(0, usage - cache) / limit * 100.0, 1)
+    nano = host_config.get("NanoCpus") or 0
+    out["cpu_used_pct"] = _cpu_percent(raw, nano / 1e9 if nano else 1.0)
+    return out
 
 
 @app.get("/apps")

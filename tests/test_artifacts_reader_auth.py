@@ -22,7 +22,7 @@ def _pub(**kw):
 
 def test_reader_level_uses_direct_grant(monkeypatch):
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: "manage")
     assert reader_auth.reader_level({"id": "x"}, _pub()) == "manage"

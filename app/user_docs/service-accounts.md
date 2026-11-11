@@ -9,33 +9,39 @@ audience: admin
 
 A service account is an account a program uses instead of a person: a
 nightly sync, a CI job, an integration. It never signs in, is never an
-admin, and is not reached by grants to everyone. It reaches only what the
-groups you put it in are granted, and its tokens keep working when the
-person who set it up leaves.
+admin, and is not reached by grants to everyone. It reaches what the
+groups you put it in are granted, what is shared with it directly and the
+artifacts it creates itself, and its tokens keep working when the person who
+set it up leaves.
 
 ## Create one
 
 On [People](/admin/users), choose **+ New service account** and give it a
-name and a slug, or use the CLI (below). Its address becomes
-`<slug>@service.local`.
+name, a slug, a purpose and an owner group, or use the CLI (below). Its
+address becomes `<slug>@service.local`.
 
 {{ brand }} also creates a group named `svc:<slug>` with the account as its
-only member (`--no-group` on the CLI skips it). Grant that group what the
+only member (untick **Create its own group** in the dialog, or `--no-group`
+on the CLI, to skip it). Grant that group what the
 automation needs on [Access](/admin/access), so everything the account can
 reach is on one line. You can still add the account to other groups, for
 example when a sync should read what a team reads.
 
 Each service account names an **owner group**, the team answerable for it,
-and a **purpose**, a sentence on what it is for. Set both with the CLI when
-you create the account, and change them later with
+and a **purpose**, a sentence on what it is for. Set both when you create
+the account, and change them later with **Edit** on its page or with
 `agnes admin service-account update`. The owner group is Admin unless you
 choose another; Everyone cannot be chosen as the owner. If the owner
 group is deleted, the account has no owner until you set a new one.
 
-`agnes admin service-account show <slug>` lists, for one account, its owner
-group and purpose, the groups it is in (its own group marked), everything
-those groups are granted, and its tokens with their token scopes, expiry and
-last use.
+## The service account's page
+
+On [People](/admin/users), select a service account's name to open its page.
+It shows its owner group and purpose, the groups it is in (its own group
+marked), everything those groups are granted, and its tokens with what each
+can do, when it expires and when and from which address it was last used.
+From there you mint and revoke its tokens, edit it, and deactivate or
+activate it. `agnes admin service-account show <slug>` lists the same.
 
 ## What a service account may hold
 
@@ -62,8 +68,8 @@ then and review its groups and grants.
 
 ## Tokens
 
-Mint a token on the account's row on [People](/admin/users), or with
-`agnes admin service-account token`. A token is minted only from your
+Mint a token with **Mint token** on the account's page or its row on
+[People](/admin/users), or with `agnes admin service-account token`. A token is minted only from your
 signed-in session, never with another token. It is shown once, so copy it
 into the automation's secret store right away. Deactivating the account
 stops every token it holds at once.
@@ -72,7 +78,7 @@ A token lasts 90 days unless you set an expiry when you mint it (at most a
 year). Change the 90 days for every new token with **Service account token
 lifetime** in [Instance settings](/admin/server-config). Every admin gets an
 item in Needs you 14 days before a token expires, naming the account, the
-token and when and from which address it was last used, so you can replace
+token and when and from which address it was last used, and opens the account's page, so you can replace
 it in time: mint the new token, put it in the automation's secret store,
 then revoke the old one. Change the 14 days with **Warn before a service
 account token expires**.
@@ -87,10 +93,36 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
+- `write:sync-groups` lets the Power BI sync job keep its own `pbi:` groups.
+  {{ brand }} gives it only to the job's token for one run; you cannot mint
+  it yourself.
+- `write:service-problems` lets a job tell every admin about a problem it
+  cannot fix itself, such as a failed run or a Power BI role it left out.
+  {{ brand }} gives it only to the job's token for one run; you cannot mint
+  it yourself.
 
-A token without token scopes reaches everything its account may. A request
+In the **Mint token** dialog, **Only read data** is ticked, so a new token
+gets `read:data`; untick it only when the automation needs more. A token
+without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this
 request".
+
+## Running an app as a service account
+
+A hosted [app](/documentation/data-apps) that does a job for everyone, such
+as a nightly sync, can run as a service account instead of as the person who
+built it. Where your admin has turned on **Service apps**, an admin opens the
+app's page, picks **Service account** and the account in **Data identity**,
+and saves. {{ brand }} redeploys the app with a token that belongs to the
+account: the app reads with the account's grants and keeps working when its
+owner leaves. Only an admin binds an app or moves it back to its owner or to
+each viewer. `agnes admin service-account show` lists the apps that run as an
+account.
+
+Deactivating the account revokes the tokens of every app that runs as it, so
+those apps stop reading data. Turning the account back on does not restore
+them: an admin redeploys the app, or the app gets a new token at its next
+daily credential renewal.
 
 ## Tips
 
@@ -100,6 +132,9 @@ request".
   when the automation really should read everything that team reads.
 - **Write the purpose.** Whoever finds the account in a year reads there
   what it is for and which team to ask.
+- **Publishing a report on a schedule?** Mint its token without token
+  scopes; [Publishing an artifact on a schedule](/documentation/artifact-scheduled-publishing)
+  walks through the whole job.
 
 ## From the CLI (technical)
 

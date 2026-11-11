@@ -50,6 +50,7 @@ EXPECTED: dict[ResourceType, ResourceFamily] = {
     ResourceType.AUDIT_LOG_ACCESS: ResourceFamily.CAPABILITY,
     ResourceType.CHAT: ResourceFamily.SURFACE,
     ResourceType.SLACK_CHANNEL: ResourceFamily.SURFACE,
+    ResourceType.TEAMS_CHANNEL: ResourceFamily.SURFACE,
     ResourceType.WALLET: ResourceFamily.SURFACE,
 }
 

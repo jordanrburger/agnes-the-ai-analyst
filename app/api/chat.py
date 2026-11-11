@@ -94,6 +94,7 @@ from app.chat.manager import (
     SessionRuntimeUnavailable,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
+    content_refusal,
 )
 from app.chat.message_parts import (
     artifact_read_uses_at_or_before,
@@ -4441,7 +4442,7 @@ async def _compose_user_msg(
     audit rows record the verdict and lengths, or the artifact ids and a
     count — a quote or a title is content and never enters ``params``.
     """
-    if raw_selection is None and raw_artifacts is None:
+    if raw_selection is None and raw_artifacts is None and content_refusal(text) is None:
         # An accepted frame all the same: it clears the socket's run of
         # refusals (Devin on #3021 — without this, eight refused attachments
         # locked the next valid one out for the whole window, however many
@@ -4470,6 +4471,10 @@ async def _compose_user_msg(
     if budget is not None and budget.exhausted():
         await _refuse("rate_limit", _REFUSAL_BUDGET_MESSAGE)
         return None
+    if raw_selection is None and raw_artifacts is None:
+        if budget is not None:
+            budget.note_refused()
+        return text
 
     def _compose() -> tuple[str, Any, list[Any]]:
         from app.chat.artifact_attachments import parse_refs, render_attached, resolve_attachments
@@ -4526,8 +4531,10 @@ async def _compose_user_msg(
                 {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
             )
         return None
-    if budget is not None:
+    if budget is not None and content_refusal(composed) is None:
         budget.note_accepted()
+    elif budget is not None:
+        budget.note_refused()
     if grounded is not None:
         # Verdict, lengths and counts only — a text selection's quote, a
         # pick's keys and rows are content and never enter ``params`` (each

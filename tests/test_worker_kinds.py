@@ -90,6 +90,7 @@ class TestRegisterAllKinds:
         "data-app-tables-rebuild",
         "webhook-deliver",
         "artifact-webhook-deliver",
+        "data-app-alert-deliver",
         "artifact-mention-deliver",
         "artifact-watch-deliver",
         "artifact-watch-relay",

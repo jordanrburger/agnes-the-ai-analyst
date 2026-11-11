@@ -18,10 +18,12 @@ from pathlib import Path
 import pytest
 
 HELPER = Path(__file__).parents[1] / "app/web/static/artifacts/agnes-artifact.js"
+COMPONENTS = Path(__file__).parents[1] / "app/web/static/artifacts/agnes-components.js"
 
 _HARNESS = r"""
 const vm = require('node:vm');
 const SOURCE = __SOURCE__;
+const COMPONENTS = __COMPONENTS__;
 const SCENARIO = __SCENARIO__;
 
 const calls = [];
@@ -77,12 +79,55 @@ async function runNext() {
 const count = key => calls.filter(c => c.key === key).length;
 const MANIFEST = [200, {mode: 'viewer', queries: [{name: 'a'}, {name: 'b'}], refresh_min_interval_s: 60}];
 
-function load() {
-  const context = {window, document, fetch, CustomEvent, Promise, Date: FakeDate, Math, Number, Object, Error, encodeURIComponent};
+function load(extra) {
+  const context = {window, document, fetch, CustomEvent, Promise, Date: FakeDate, Math, Number, Object, Error, encodeURIComponent, ...extra};
   window.window = window;
   window.document = document;
   vm.runInNewContext(SOURCE, context);
-  return window.Agnes;
+  return extra ? context : window.Agnes;
+}
+
+class El {
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.className = ''; this.text = ''; this.style = {}; }
+  get firstChild() { return this.children[0] || null; }
+  appendChild(c) { this.children.push(c); return c; }
+  removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  hasAttribute(k) { return k in this.attrs; }
+  addEventListener() {}
+  set textContent(v) { this.text = String(v); this.children = []; }
+  get textContent() { return [this.text].concat(this.children.map(c => c.textContent)).filter(Boolean).join(' | '); }
+}
+
+function loadComponents() {
+  const defined = {};
+  window.customElements = {define: (name, cls) => { defined[name] = cls; }};
+  window.addEventListener = () => {};
+  Object.assign(document, {head: new El('head'), documentElement: new El('html'), readyState: 'complete',
+    createElement: tag => new El(tag), getElementById: () => null, addEventListener() {}});
+  class HTMLElement extends El { constructor() { super('custom'); } }
+  const context = load({HTMLElement, JSON, Map, Intl, isFinite, isNaN, String, Array, decodeURIComponent, parseInt});
+  document.currentScript = null;
+  vm.runInNewContext(COMPONENTS, context);
+  return defined;
+}
+
+const runAnswer = ready => ({get length() { return 2; }, shift: () => {
+  const elapsed = clock - 1000000;
+  if (elapsed > 240000) { return [200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]], ...ready}]; }
+  if (elapsed > 150000 && elapsed < 160000) { return [503, {error: 'unavailable'}]; }
+  return [202, {run_key: 'k1', status: 'running'}];
+}});
+
+async function followRun(Agnes) {
+  let out = null;
+  Agnes.run('a', {params: {from: {days_ago: 90}}}).then(r => { out = {rows: r.rows}; }, e => { out = {error: e.code}; });
+  await settle();
+  let guard = 0;
+  while (!out && guard++ < 500 && await runNext()) { }
+  return out;
 }
 
 const scenarios = {
@@ -295,6 +340,65 @@ Object.assign(scenarios, {
       return Math.max(...at.slice(1).map((v, i) => v - at[i]));
     })()};
   },
+
+  async long_filtered_run_is_followed() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}]],
+      'GET /a/runs/k1': runAnswer({}),
+    };
+    const Agnes = load();
+    await settle();
+    const out = await followRun(Agnes);
+    const at = calls.filter(c => c.key === 'GET /a/runs/k1').map(c => c.at);
+    return {out, landed_s: (clock - 1000000) / 1000, maxPollGap: Math.max(...at.slice(1).map((v, i) => v - at[i]))};
+  },
+
+  async filtered_run_past_its_ceiling_times_out() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 600}]],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    routes['GET /a/runs/k1'] = {get length() { return 2; }, shift: () =>
+      clock - 1000000 >= 600000 ? [404, {error: 'run_not_found'}] : [202, {run_key: 'k1', status: 'running'}]};
+    const Agnes = load();
+    await settle();
+    const out = await followRun(Agnes);
+    const polls = calls.filter(c => c.key === 'GET /a/runs/k1');
+    return {out, ended_s: (clock - 1000000) / 1000, lastPoll_s: (polls[polls.length - 1].at - 1000000) / 1000};
+  },
+
+  async filtered_kpi_keeps_waiting() {
+    routes = {
+      'GET /': [[200, {mode: 'shared', reader_parameters: true, queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]]}]],
+      'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}]],
+      'GET /a/runs/k1': runAnswer({filters: {params: {from: '2026-08-12', to: '2026-11-10'}}}),
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.connectedCallback();
+    await settle();
+    const seen = [];
+    const look = () => { const text = kpi.textContent; if (seen[seen.length - 1] !== text) { seen.push(text); } };
+    look();
+    kpi.applyRange({last_days: 90});
+    await settle();
+    look();
+    let at150 = null;
+    let guard = 0;
+    while (guard++ < 500 && await runNext()) {
+      look();
+      if (at150 === null && clock - 1000000 >= 150000) { at150 = kpi.textContent; }
+      if (clock - 1000000 > 300000) { break; }
+    }
+    return {seen, at150, final: kpi.textContent};
+  },
 });
 
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -305,8 +409,10 @@ def _run(scenario: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to execute the live-data helper")
-    script = _HARNESS.replace("__SOURCE__", json.dumps(HELPER.read_text())).replace(
-        "__SCENARIO__", json.dumps(scenario)
+    script = (
+        _HARNESS.replace("__SOURCE__", json.dumps(HELPER.read_text()))
+        .replace("__COMPONENTS__", json.dumps(COMPONENTS.read_text()))
+        .replace("__SCENARIO__", json.dumps(scenario))
     )
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
@@ -382,13 +488,28 @@ def test_renewal_failures_past_the_token_expiry_disconnect():
     assert "agnes:data-disconnected" in result["events"]
 
 
-def test_a_pending_refresh_job_is_followed_until_its_snapshot_lands():
+def test_a_pending_refresh_job_or_filtered_run_is_followed_until_it_lands():
     result = _run("pending_job_is_followed")
     assert result["atPending"]["status"] == "pending"
     assert 55 <= result["atPending"]["elapsed_s"] <= 60
     assert result["landed_s"] > 300  # followed well past the 60 s wait
     assert result["seen"][-1] == "new"  # onData fired with the landed snapshot
     assert result["maxPollGap"] <= 30000
+
+    run = _run("long_filtered_run_is_followed")
+    assert run["out"] == {"rows": [[42]]}
+    assert 240 < run["landed_s"] <= 300
+
+    capped = _run("filtered_run_past_its_ceiling_times_out")
+    assert capped["out"] == {"error": "run_timeout"}
+    assert capped["ended_s"] == 600
+    assert capped["lastPoll_s"] == 600
+
+    shown = _run("filtered_kpi_keeps_waiting")
+    assert not any("unavailable" in text for text in shown["seen"]), shown["seen"]
+    assert "Still running" in shown["at150"]
+    assert shown["final"].startswith("42")
+    assert "Filtered by period: 2026-08-12 to 2026-11-10" in shown["final"]
 
 
 # -- the always-present chrome says so ----------------------------------------

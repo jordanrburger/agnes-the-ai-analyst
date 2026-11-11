@@ -17,7 +17,16 @@ import { itemPath, proposalPath } from '../improvement/paths'
 import { taughtIn } from '../received-memory/columns'
 import { decisionKey } from './decisionGroups'
 import { knowledgePath } from './tabs'
-import { APPLIES_TO, CHECKED, appliesDetail, type KnowledgeMemoryRow } from './memoryGroups'
+import {
+  APPLIED_WITHOUT_CHECKS,
+  CHECKED,
+  VERIFIED,
+  appliesDetail,
+  reachesWord,
+  type KnowledgeMemoryRow,
+} from './memoryGroups'
+import { approvableHere } from './learnedChecks'
+import { CheckMark } from '../improvement/CheckMark'
 import { memoryMenu, type MemoryActions } from './memoryActions'
 import type { ApiClient } from '../../api/client'
 import { OpenReports } from './OpenReports'
@@ -56,9 +65,11 @@ export function askAboutMemory(row: KnowledgeMemoryRow) {
 
 export function memoryPanelMark(row: KnowledgeMemoryRow): PanelStatus {
   const mark = row.mark
-  return mark.label === CHECKED
-    ? { ...mark, hint: 'Agnes checked this against its sources and it still holds.' }
-    : mark
+  if (mark.label === CHECKED || mark.label === VERIFIED)
+    return { ...mark, hint: 'Agnes checked this against its sources and it still holds.' }
+  if (mark.label === APPLIED_WITHOUT_CHECKS)
+    return { ...mark, hint: 'Approved before its checks passed. Agents still use it.' }
+  return mark
 }
 
 function SettledBy({ row }: { row: KnowledgeMemoryRow }) {
@@ -116,11 +127,16 @@ export function MemoryPanelBody({
   ctx: MemoryPanelContext
 }) {
   const { item } = row
+  const checks = ctx.review?.checks === true
+  const waitingProposal = checks ? ctx.review?.decidable(item.review_proposal_id) : undefined
   const facts: (Fact | null)[] = [
-    { label: APPLIES_TO, value: appliesDetail(item) },
+    waitingProposal
+      ? { label: 'Check', value: <CheckMark proposal={waitingProposal} withReason /> }
+      : null,
+    { label: reachesWord(checks), value: appliesDetail(item) },
     { label: 'Where it came from', value: taughtIn(item.evidence_count) },
     item.checked_at && item.verification === 'verified'
-      ? { label: 'Checked', value: day(item.checked_at) }
+      ? { label: checks ? VERIFIED : CHECKED, value: day(item.checked_at) }
       : null,
     item.retired_at && item.state === 'retired'
       ? { label: 'Retired', value: day(item.retired_at) }
@@ -160,7 +176,14 @@ function bar(
 ): NonNullable<IndexAside['bar']> {
   const { item } = row
   const proposal = ctx.review?.decidable(item.review_proposal_id)
-  const review: ReactNode = proposal ? (
+  const held = proposal !== undefined && ctx.review!.checks && !approvableHere(proposal)
+  const review: ReactNode = !proposal ? null : held ? (
+    ctx.review!.canOpenReview ? (
+      <Button asChild variant="primary" size="small">
+        <AppLink href={proposalPath(proposal.id)}>Open in Review</AppLink>
+      </Button>
+    ) : null
+  ) : (
     <Button
       type="button"
       variant="primary"
@@ -175,7 +198,7 @@ function bar(
     >
       {ctx.review!.verb(proposal)}
     </Button>
-  ) : null
+  )
   return {
     ...composeBar({
       primary: review,
@@ -183,7 +206,11 @@ function bar(
         ...(proposal
           ? [
               { label: 'Reject…', onSelect: () => ctx.review!.reject(proposal) },
-              { label: 'Open the full review', href: proposalPath(proposal.id) },
+              ...(held
+                ? []
+                : !ctx.review!.checks || ctx.review!.canOpenReview
+                  ? [{ label: 'Open the full review', href: proposalPath(proposal.id) }]
+                  : []),
             ]
           : []),
         ...memoryMenu(row, actions),

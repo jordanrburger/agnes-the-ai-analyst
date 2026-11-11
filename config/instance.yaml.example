@@ -568,6 +568,7 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
+#   check_fair_scoring: false     # flag give-away checks; reliable neighbours fail a proposal only by the margin
 
 # company_decisions:
 #   enabled: false
@@ -2646,7 +2647,7 @@ studio:
 #     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 #     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
-#     max_html_bytes: 31457280
+#     max_html_bytes: 31457280   # editable in Server config, 1048576 to 104857600
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
 #     form_response_max_bytes: 32768

@@ -1,5 +1,6 @@
 import { Badge } from '@keboola/design'
 import { InfoTip, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { AudienceHintNote } from './AudienceHintNote'
 import { DomainCell } from './DomainCell'
 import { checkState, skillChecked } from './check-state'
 import { CheckMark } from './CheckMark'
@@ -97,6 +98,7 @@ export function proposalColumns(
   domains: Domain[],
   linkFor: (row: ProposalSummary) => string,
   showTopic = false,
+  showHint = false,
 ): Column<ProposalSummary>[] {
   const columns: Column<ProposalSummary>[] = [
     {
@@ -123,7 +125,10 @@ export function proposalColumns(
         row.skill ? (
           'Not applied yet'
         ) : (
-          <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
+          <span className="tw:inline-flex tw:flex-col tw:gap-1">
+            <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
+            {showHint && <AudienceHintNote proposal={row} />}
+          </span>
         ),
     },
     {
@@ -186,6 +191,7 @@ export function waitingColumns(
   domains: Domain[],
   linkFor: (row: ProposalSummary) => string,
   showTopic = false,
+  showHint = false,
 ): Column<ProposalSummary>[] {
   const columns: Column<ProposalSummary>[] = [
     titleColumn(showTarget, linkFor),
@@ -214,6 +220,7 @@ export function waitingColumns(
                 />
               </span>
             )}
+            {showHint && <AudienceHintNote proposal={row} />}
           </span>
         ),
     },

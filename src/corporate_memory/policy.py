@@ -18,6 +18,7 @@ ALREADY_KNOWN_BAR = 1.0
 PROMOTION_EVIDENCE = "promotion"
 DEFINED_TERMS_KEY = "defined_terms"
 SCOPE_HELD_KEY = "scope_held"
+TEAM_EVIDENCE_KEY = "team_hinted_evidence"
 OUTSIDE_LISTED_GROUPS_KEY = "outside_listed_groups"
 
 
@@ -83,6 +84,33 @@ def widened_scope(proposal: dict[str, Any], target_scope: str | None) -> str | N
     return target_scope if widens(target_scope, proposed) else None
 
 
+def _supports(evidence: dict[str, Any]) -> bool:
+    from src.repositories.improvement_proposals_pg import NOT_SUPPORT_KINDS, SOURCE_GAP_SIGNAL
+
+    return (
+        bool(evidence.get("user_id"))
+        and evidence.get("confirmed_by_user") is not False
+        and evidence.get("withdrawn_at") is None
+        and evidence.get("evidence_kind") not in NOT_SUPPORT_KINDS
+        and evidence.get("signal_kind") != SOURCE_GAP_SIGNAL
+    )
+
+
+def counted_support(proposal: dict[str, Any]) -> int:
+    from src.corporate_memory.knowledge_scope import team_hint_scope_on
+
+    support = int(proposal.get("support_distinct_users") or 0)
+    team = {tuple(pair) for pair in (proposal.get("payload") or {}).get(TEAM_EVIDENCE_KEY) or []}
+    if not team or not team_hint_scope_on():
+        return support
+    people = {
+        str(e["user_id"])
+        for e in proposal.get("evidence") or []
+        if _supports(e) and (str(e.get("source") or ""), str(e.get("thread_id") or "")) not in team
+    }
+    return min(support, len(people))
+
+
 def policy_decision(
     proposal: dict[str, Any],
     config: dict[str, Any] | None,
@@ -123,7 +151,7 @@ def policy_decision(
         return "review"
     if proposal.get("status") != "verified":
         return "review"
-    if int(proposal.get("support_distinct_users") or 0) < int(config.get("min_distinct_users") or 2):
+    if counted_support(proposal) < int(config.get("min_distinct_users") or 2):
         return "review"
     if proposal.get("directive_findings"):
         return "review"
@@ -138,6 +166,10 @@ def policy_decision(
 
 def settles_unproven(config: dict[str, Any] | None) -> bool:
     return bool(config and config.get("approval_policy") == "auto" and config.get("settle_unproven"))
+
+
+def fair_scoring(config: dict[str, Any] | None) -> bool:
+    return bool(config and config.get("check_fair_scoring"))
 
 
 def redrafts_unproven(proposal: dict[str, Any], config: dict[str, Any] | None) -> bool:

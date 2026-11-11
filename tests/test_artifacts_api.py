@@ -198,7 +198,7 @@ class FakeArtifactsRepo:
         """The owner typeahead's scoped owner set: the owners of what
         :meth:`list_view` would show, ignoring ``q``/``owner``/paging (the
         caller never passes them)."""
-        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters)
+        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters, include_everyone=True)
         seen: dict[str, dict] = {}
         for r in rows:
             seen.setdefault(
@@ -975,6 +975,64 @@ def test_publish_response_reports_a_pinned_head(client: TestClient, auth_headers
     assert pinned["number"] == 3 and pinned["head_pinned"] is True and pinned["head_version"] == 1
 
 
+_SHEET_PAGE = (
+    '<html><body><a href="https://docs.google.com/spreadsheets/d/'
+    + "1" * 44
+    + '/edit" data-agnes-embed>Budget</a></body></html>'
+)
+_VIDEO_PAGE = '<html><body><a href="https://youtu.be/dQw4w9WgXcQ" data-agnes-embed>Demo</a></body></html>'
+
+
+def _embeds_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "artifact_embeds" else real(name))
+
+
+def test_publish_warns_when_a_google_embed_will_only_be_a_link(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, True)
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    static = client.post(url, json={"html": _SHEET_PAGE, "base_version": 1}, headers=auth_headers)
+    assert static.status_code == 201, static.text
+    assert static.json()["notices"] == []
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    live = client.post(url, json={"html": _SHEET_PAGE, "base_version": 2}, headers=auth_headers)
+    assert [notice["code"] for notice in live.json()["notices"]] == ["embeds_google_hidden"]
+    assert "link instead" in live.json()["notices"][0]["message"]
+    fake_repo._pubs[created_pub["id"]].update(data_mode="none", form_responses=True)
+    forms = client.post(url, json={"html": _SHEET_PAGE, "base_version": 3}, headers=auth_headers)
+    assert [notice["code"] for notice in forms.json()["notices"]] == ["embeds_google_hidden"]
+
+
+def test_publish_does_not_warn_for_players_or_pages_without_embeds(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, True)
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    video = client.post(url, json={"html": _VIDEO_PAGE, "base_version": 1}, headers=auth_headers)
+    assert video.json()["notices"] == []
+    plain = client.post(url, json={"html": "<html><body>x</body></html>", "base_version": 2}, headers=auth_headers)
+    assert plain.json()["notices"] == []
+
+
+def test_publish_gives_no_notice_with_the_switch_off_and_create_lists_none(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    _embeds_switch(monkeypatch, False)
+    fake_repo._pubs[created_pub["id"]].update(data_mode="viewer")
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    off = client.post(url, json={"html": _SHEET_PAGE, "base_version": 1}, headers=auth_headers)
+    assert off.json()["notices"] == []
+    _embeds_switch(monkeypatch, True)
+    created = client.post("/api/artifacts", json={"html": _SHEET_PAGE}, headers=auth_headers)
+    assert created.status_code == 201, created.text
+    assert created.json()["notices"] == []
+
+
 def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_them(client: TestClient, auth_headers):
     pub = client.post(
         "/api/artifacts", json={"markdown": "# Tagged", "keywords": ["Alpha", "beta"]}, headers=auth_headers
@@ -1381,6 +1439,25 @@ def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_
         headers={**auth_headers, "Content-Type": "application/json"},
     )
     _assert_too_large(r)
+
+
+def test_the_refusal_hint_names_the_setting_that_binds_each_path(_small_limits, monkeypatch, client: TestClient, auth_headers):
+    import app.instance_config as ic
+    from app.middleware.artifacts_body_limit import _body_cap
+
+    real = ic.artifacts_limits
+    monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real(), "max_working_copy_bytes": 100_000})
+    headers = {**auth_headers, "Content-Type": "application/json"}
+
+    def hint(method: str, path: str) -> str:
+        r = client.request(method, path, content=b"x" * (_body_cap(path) + 1), headers=headers)
+        _assert_too_large(r)
+        return r.json()["detail"]["hint"]
+
+    assert "max_html_bytes" in hint("POST", "/api/artifacts")
+    assert "max_working_copy_bytes" in hint("PUT", "/api/artifacts/working-copies/wc1")
+    cover = hint("POST", "/api/artifacts/working-copies/wc1/publish")
+    assert "cover" in cover and "max_html_bytes" not in cover and "max_working_copy_bytes" not in cover
 
 
 def test_streamed_body_over_cap_is_413(_small_limits, client: TestClient, auth_headers):

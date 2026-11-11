@@ -127,6 +127,53 @@ prefer to start from scratch. A design system's short name for links uses
 lower-case letters, digits and hyphens; `resolve` is reserved and refused,
 whether you create a design system or fork one.
 
+### Embedding a video, a design or a Google file
+
+Where your administrator has turned on embeds, an HTML page can show a video,
+a design or a Google file. Mark an ordinary link with `data-agnes-embed` and
+write the title you want readers to see as its text:
+
+```html
+<a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" data-agnes-embed>How the budget works</a>
+```
+
+What a reader sees depends on the link:
+
+- **YouTube, Vimeo, Loom and Figma** show as a card with the provider's name
+  and your title. Pressing **Play** opens the video in a separate window (a new
+  tab on a phone). Inside {{ brand }}, for example in the preview, a compare or
+  a chat, it opens in a dialog instead; unless the reader has just clicked inside the
+  page itself, the dialog first shows a **Play** button and loads nothing from
+  the provider until the reader presses it. **Open on** the provider's site is always on the
+  card. Unlisted Vimeo links keep their hash, Figma links keep their frame
+  (`node-id`).
+- **Google Sheets and Google Docs** links (`.../spreadsheets/d/ID`,
+  `.../document/d/ID`, with `/edit`, `/view` or `/preview`) show inside the
+  page, with an **Open on Google Sheets** link below. This works only on a page
+  that has no live data and no form responses; on any other page, and in the
+  small previews on the Artifacts page, the reader gets the link and a note.
+  When you publish such a page the response says so (`embeds_google_hidden`).
+- Anything else with the marker, and every link when embeds are off, in a
+  program that does not run the page's scripts, or when an agent reads the
+  page, stays an ordinary link that works.
+
+Limits and what to expect:
+
+- Up to 50 marked links are processed on a page and up to 10 Google files are
+  shown inline; the rest stay links. Links your own script adds after the page
+  loaded are not picked up.
+- Google, YouTube and the others follow their own sharing rules. A file
+  restricted to your organisation asks a reader who is signed in to another
+  Google account to sign in, and some browsers block that inside a page; the
+  link below the frame always works. Embedding a file does not share it, and
+  taking someone's access to the artifact away does not take back a link they
+  copied.
+- YouTube plays from its privacy-enhanced address, which limits what YouTube
+  stores but is not a promise of no tracking. A video its owner has not allowed
+  to be embedded shows YouTube's own message; use **Open on YouTube**.
+- Google Forms, Slides, Drive, published-to-web links and Looker are not
+  supported and stay links.
+
 ## Writing and editing in the browser
 
 Where your administrator has turned on the browser editor, you can write a
@@ -626,6 +673,9 @@ external-access setting, so sharing reports it as a public link instead. An
 artifact in the bin can be opened only by its owner and admins, whatever its
 settings say.
 
+An artifact shared with everyone does not reach service accounts: share it
+with the service account's own group or with the account directly.
+
 People outside {{ brand }} can read a public link but cannot comment.
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
@@ -688,6 +738,12 @@ by their usual channels, and you see on the same page when the request is
 decided. Access is granted as **Reader**. A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
+
+When your administrator has turned on the Request access context, the page also
+shows who owns the artifact, who your request goes to and when the artifact was
+last updated. If the owner cannot take requests, the request goes to the
+instance administrators, who see it in {{ brand }} but are not notified
+automatically. The owner's email is never shown.
 
 ### Answering access requests
 
@@ -1135,7 +1191,10 @@ with. A report starts with live data off, so its numbers appear once its
 queries are published and a mode is chosen. Per-reader numbers are computed
 when a reader first opens the report: nothing runs when you publish. If the
 version's security check is still running, the page shows the data as held and
-loads the numbers by itself when the check passes. For shared data, the first
+loads the numbers by itself when the check passes. A report built only from
+Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
+filters) passes the check at once; a report with scripts of its own waits for
+the check to read them. For shared data, the first
 run is queued as soon as the queries and settings are valid. A new version
 with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
@@ -1228,7 +1287,9 @@ container; a design system can restyle the grid and card sizes.
 
 A report can also offer filters, such as a region or a period. Choosing one
 re-runs the numbers it covers and shows what was applied; while it runs the
-cards say so instead of showing old numbers. A card the filter does not
+cards say so instead of showing old numbers. A long period can take a few
+minutes: the cards then say it is still running and fill in when the numbers
+are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
 offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
@@ -1953,6 +2014,10 @@ succeeds but readers keep seeing the pinned one. `agnes artifact update` and
 `agnes artifact page update` on the home page then print which version readers still see and how to
 show the new one (`agnes artifact head <id> latest`); the API and the `artifact_update`
 and `artifact_page_publish` tools return `head_version` and `head_pinned` for the same purpose.
+
+To publish a report from a nightly job or a CI pipeline, run it as a service
+account rather than with your own token, so it keeps working when you leave; see
+[Publishing an artifact on a schedule](/documentation/artifact-scheduled-publishing).
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,
 the bundled artifact publishing skills let your assistant create, update and
