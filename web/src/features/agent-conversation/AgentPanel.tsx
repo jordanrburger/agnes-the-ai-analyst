@@ -8,6 +8,10 @@ import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
+import { ComputerTab } from '../computers/ComputerTab'
+import { useAgentComputer } from '../computers/api'
+import { ComputerDock } from '../computers/ComputerDock'
+import { useDockedComputer } from '../computers/dock'
 import { AboutTab } from './AboutTab'
 import { FilesTab } from './FilesTab'
 import type { PanelConversation, PanelFileAction, PanelTab } from './model'
@@ -67,6 +71,8 @@ export function AgentPanel({
   const chains = useAgentChains(handoffs, agent.id)
   const handoffsTab = handoffs !== undefined && shownChains(chains).length > 0
   const ownRuns = useRunHistory(client, agent.slug ?? '', recipient)
+  const computer = useAgentComputer(agent.id)
+  const docked = useDockedComputer()
   const [picked, setTab] = useState<PanelTab | null>(!runsTab ? 'about' : recipient ? null : 'runs')
   const asideWidth = useAsideWidth()
   const tab: PanelTab =
@@ -110,12 +116,14 @@ export function AgentPanel({
         items: [
           ...(runsTab ? [{ value: 'runs', label: 'Runs' }] : []),
           { value: 'files', label: 'Files' },
+          ...(computer ? [{ value: 'computer', label: 'Computer' }] : []),
           { value: 'about', label: 'About' },
           ...(handoffsTab ? [{ value: 'handoffs', label: 'Handoffs' }] : []),
         ],
       }}
     >
       <div className="agent-panel">
+        {docked ? <ComputerDock computerId={docked} /> : null}
         {runsTab ? (
           <div hidden={tab !== 'runs'}>
             <RunsTab
@@ -139,6 +147,8 @@ export function AgentPanel({
         ) : null}
         {tab === 'files' ? (
           <FilesTab agent={agent} sessionId={sessionId} conversation={conversation} />
+        ) : tab === 'computer' && computer ? (
+          <ComputerTab computer={computer} changeable={!recipient} />
         ) : tab === 'handoffs' && handoffs ? (
           <HandoffsTab api={handoffs} agentId={agent.id} active />
         ) : tab === 'about' ? (
