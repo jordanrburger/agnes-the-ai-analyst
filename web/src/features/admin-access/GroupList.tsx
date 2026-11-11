@@ -1,10 +1,11 @@
-import { Badge, Button, Tooltip, TooltipProvider } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { Plus } from '@keboola/design/icons'
 import type { MouseEvent, ReactNode } from 'react'
 import { ListRow, StateView, matchesAllTerms } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import type { OverviewGroup } from './api'
-import { OWNED_TERM, listOriginLabel, membersText, orderedGroups, ownedLabel } from './groups'
+import { listOriginLabel, membersText, orderedGroups } from './groups'
+import { OriginBadge } from './OriginBadge'
 import { groupHref, groupName } from './model'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -82,7 +83,6 @@ export function GroupList({
           shown.map((group) => {
             const n = waiting(group.id)
             const origin = listOriginLabel(group)
-            const owner = ownedLabel(group)
             return (
               <ListRow
                 key={group.id}
@@ -96,17 +96,7 @@ export function GroupList({
                 title={groupName(group)}
                 sub={`${membersText(group, accountTotal)} · ${pluralize(grants(group), 'grant')}`}
                 note={n > 0 ? `${n} waiting for approval` : undefined}
-                trailing={
-                  owner && origin === OWNED_TERM ? (
-                    <TooltipProvider>
-                      <Tooltip tooltip={owner} placement="top">
-                        <Badge color="gray-inverse">{origin}</Badge>
-                      </Tooltip>
-                    </TooltipProvider>
-                  ) : origin ? (
-                    <Badge color="gray-inverse">{origin}</Badge>
-                  ) : undefined
-                }
+                trailing={origin ? <OriginBadge group={group} /> : undefined}
               />
             )
           })

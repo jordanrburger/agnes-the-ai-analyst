@@ -248,7 +248,7 @@ export function GroupMembers({
           rowActions={{
             label: (m) => `Actions for ${m.name || m.email}`,
             menu: (m) =>
-              editable && m.source === 'admin'
+              editable && (m.source === 'admin' || (group.owner_id && m.source === 'owner'))
                 ? [{ label: 'Remove from group', danger: true, onSelect: () => setRemoving(m) }]
                 : [],
           }}

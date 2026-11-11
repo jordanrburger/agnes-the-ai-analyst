@@ -18,6 +18,7 @@ import { BuildAppsSwitch, WhoBuildsApps, offersBuildApps } from './BuildApps'
 import { GroupDialog } from './GroupDialog'
 import { GrantPicker, GrantTable } from './GroupGrants'
 import { GroupList } from './GroupList'
+import { OriginBadge } from './OriginBadge'
 import { GroupMembers } from './GroupMembers'
 import { useConfirmOwned } from './ownedGroups'
 import { WaitingList, useWaitingShares } from './GroupWaiting'
@@ -178,9 +179,7 @@ export function useAccessByGroup({
           title: groupName(group),
           subtitle: group.description || undefined,
           back: narrow ? { href: '/admin/access', label: 'Access' } : undefined,
-          badges: originLabel(group) ? (
-            <Badge color="gray-inverse">{originLabel(group)}</Badge>
-          ) : undefined,
+          badges: originLabel(group) ? <OriginBadge group={group} full /> : undefined,
           facts: [
             { label: 'Members', value: membersText(group, accountTotal) },
             { label: 'Grants', value: String(grantCount(overview.data, group)) },
