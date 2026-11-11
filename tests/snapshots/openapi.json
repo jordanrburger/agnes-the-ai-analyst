@@ -13019,9 +13019,14 @@
                 "type": "array"
               },
               {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
                 "type": "null"
               }
             ],
+            "description": "Live-data bundle for this first version: a list of queries, or the object {\"schema\": 1, \"fetches\": [...], \"queries\": [...]} when it declares MCP tool fetches.",
             "title": "Queries"
           },
           "reader_menu": {
@@ -136439,10 +136444,14 @@
                 "type": "array"
               },
               {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
                 "type": "null"
               }
             ],
-            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.",
+            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list, or the object {\"schema\": 1, \"fetches\": [...], \"queries\": [...]}, replaces it.",
             "title": "Queries"
           },
           "require_head": {

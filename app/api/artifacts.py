@@ -220,7 +220,13 @@ class ArtifactCreate(BaseModel):
             "Must be a writing style; a document type goes in content_system."
         ),
     )
-    queries: list[dict] | None = None
+    queries: list[dict] | dict | None = Field(
+        default=None,
+        description=(
+            "Live-data bundle for this first version: a list of queries, or the object "
+            '{"schema": 1, "fetches": [...], "queries": [...]} when it declares MCP tool fetches.'
+        ),
+    )
     actions: list[dict] | None = Field(
         default=None,
         description=(
@@ -291,11 +297,12 @@ class VersionSubmit(BaseModel):
             "null removes it; a value replaces it. Must be a writing style."
         ),
     )
-    queries: list[dict] | None = Field(
+    queries: list[dict] | dict | None = Field(
         default=None,
         description=(
             "Live-data bundle for this version. Omitted or null keeps the base "
-            "version's bundle (carried forward unchanged); [] removes it; a list "
+            "version's bundle (carried forward unchanged); [] removes it; a list, "
+            'or the object {"schema": 1, "fetches": [...], "queries": [...]}, '
             "replaces it."
         ),
     )

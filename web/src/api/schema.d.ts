@@ -43740,10 +43740,15 @@ export interface components {
             properties?: {
                 [key: string]: unknown;
             } | null;
-            /** Queries */
+            /**
+             * Queries
+             * @description Live-data bundle for this first version: a list of queries, or the object {"schema": 1, "fetches": [...], "queries": [...]} when it declares MCP tool fetches.
+             */
             queries?: {
                 [key: string]: unknown;
-            }[] | null;
+            }[] | {
+                [key: string]: unknown;
+            } | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
             /** Reader Menu Hidden */
@@ -85392,11 +85397,13 @@ export interface components {
             } | null;
             /**
              * Queries
-             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.
+             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list, or the object {"schema": 1, "fetches": [...], "queries": [...]}, replaces it.
              */
             queries?: {
                 [key: string]: unknown;
-            }[] | null;
+            }[] | {
+                [key: string]: unknown;
+            } | null;
             /**
              * Require Head
              * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest live version, so a publish that landed meanwhile is never overwritten. On by default; send false to publish on purpose from an older base.

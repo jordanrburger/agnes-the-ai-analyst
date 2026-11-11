@@ -593,10 +593,12 @@ Each query over fetches answers with extra fields beside `rows`:
 was incomplete), `stale` (an earlier result is shown after a passing
 failure, with its original `refreshed_at`), `run_date` (the UTC date the
 `$relative_date` values were resolved for) and `refusal` (`{kind, source,
-connect_url?}`) when the numbers are not shown. `Agnes.freshness()` sums
-them up as `incomplete`, `stale` and `refusals`. The reader menu already
-says "Numbers may be incomplete", "Connect <source>", "No access" and
-"Daily limit reached"; show the same next to the panel:
+source_id?, connect_url?}`) when the numbers are not shown.
+`Agnes.freshness()` sums them up as `incomplete`, `stale` and `refusals`.
+The reader status bar, which Agnes always shows whatever the `reader_menu`
+setting, already says "Connect <source>" (with a Connect link Agnes builds),
+"No access", "Daily limit reached" and "Numbers may be incomplete"; say the
+same next to the panel it concerns:
 
 ```js
 function fetchNote(result) {
@@ -615,7 +617,8 @@ document.addEventListener("DOMContentLoaded", () => {
   Agnes.onData(async () => {
     const result = await Agnes.data("issues_by_status");
     document.querySelector("#issues-note").textContent = fetchNote(result);
-    if (Array.isArray(result.rows) && result.refreshed_at && !result.refusal) {
+    const withheld = result.refusal && result.refusal.kind !== "budget_exhausted";
+    if (Array.isArray(result.rows) && result.refreshed_at && !withheld) {
       drawPanel("#issues", result.columns, result.rows);
     }
   });
@@ -623,10 +626,12 @@ document.addEventListener("DOMContentLoaded", () => {
 ```
 
 - Never draw a refused result as zero: `needs_connection`, `forbidden` and
-  `unavailable` carry no rows. Say in words what to connect; the reader
-  menu carries the Connect link. Do not turn `connect_url` into a link on
-  the page: a link built from live data is what the version's security
-  check flags.
+  `unavailable` carry no rows; `budget_exhausted` keeps the last numbers,
+  marked stale. Say in words what to connect; the status bar carries the
+  Connect link. Do not turn `connect_url` into a link on the page: a link
+  built from live data is what the version's security check flags.
+- Signing in to the source again computes a reader's numbers afresh; an
+  automatic token refresh keeps the cached ones.
 - Do not label incomplete numbers as totals ("at least 250 open issues").
 
 ### 5. Verify

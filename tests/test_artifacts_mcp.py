@@ -316,6 +316,34 @@ class TestArtifactQueriesBundle:
             _run(mod.artifact_update("pub1", 1, markdown="# v2", require_head=False))
             assert mock_post.call_args[1]["json"]["require_head"] is False
 
+    @pytest.mark.parametrize("tool_name", ["artifact_create", "artifact_update"])
+    def test_the_object_form_with_fetches_passes_the_tool_schema_and_is_sent_whole(self, tool_name):
+        mod = _import_mod()
+        bundle = {
+            "schema": 1,
+            "fetches": [{"name": "issues", "source": "linear", "tool": "list_issues", "rows_path": "issues"}],
+            "queries": [{"name": "n", "over": "fetches", "sql": "SELECT count(*) AS n FROM issues"}],
+        }
+        tool = mod.mcp._tool_manager.get_tool(tool_name)
+        base = (
+            {"markdown": "# Issues"} if tool_name == "artifact_create" else {"artifact_id": "pub1", "base_version": 1}
+        )
+        validated = tool.fn_metadata.arg_model.model_validate({**base, "queries": bundle})
+        assert validated.queries == bundle
+        listed = tool.fn_metadata.arg_model.model_validate({**base, "queries": [{"name": "one", "sql": "SELECT 1"}]})
+        assert listed.queries == [{"name": "one", "sql": "SELECT 1"}]
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"id": "pub1", "number": 1}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            if tool_name == "artifact_create":
+                _run(mod.artifact_create(markdown="# Issues", queries=validated.queries))
+            else:
+                _run(mod.artifact_update("pub1", 1, markdown="# Issues", queries=validated.queries))
+
+        assert mock_post.call_args[1]["json"]["queries"] == bundle
+
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
 

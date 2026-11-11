@@ -1313,12 +1313,13 @@ nobody else sees your numbers. This works only in a report that shows each
 reader their own data, and only with tools your admin has approved as
 read-only. Anyone opening the report through a public link sees no numbers.
 
-What the document menu may tell you:
+The report's status bar tells you when something stands in the way, whether
+or not the report shows its document menu:
 
 - **Connect** and the tool's name. You have not connected that tool yet,
-  or your connection expired. The link opens
-  [Connections](/settings/connections); connect, come back and reload the
-  report.
+  or your connection expired. The **Connect** link opens
+  [Connections](/settings/connections) for that tool in a new tab; connect,
+  come back and reload the report.
 - **No access to** and the tool's name. The tool, your access to it, or the
   report's permission to use it was turned off. Connecting again does not
   help; ask the report's author or your admin.
@@ -1328,15 +1329,18 @@ What the document menu may tell you:
 - **Daily limit reached.** The report has used up its calls to the tool for
   today (the day is counted in UTC). It shows the numbers from its last
   refresh, with their date, until tomorrow.
-- **Some numbers are from an earlier refresh.** The last refresh failed for
-  a passing reason, such as the tool being slow or busy, so the report
-  shows the last numbers it had, with their date.
+
+When the last refresh failed for a passing reason, such as the tool being
+slow or busy, the report keeps showing the last numbers it had, with their
+date; the document menu says they are from an earlier refresh.
 
 When your admin changes something on the {{ brand }} side (turns the feature
 or the tool off, removes your access, or you disconnect the tool), the report
-stops showing those numbers the next time it is opened. A change made inside
-the tool itself, such as being removed from a Linear team, shows up only when
-the report next asks the tool, which is at most two refresh periods later.
+stops showing those numbers the next time it is opened. Signing in to the
+tool again also computes your numbers afresh; the automatic renewal of your
+sign-in does not. A change made inside the tool itself, such as being
+removed from a Linear team, shows up only when the report next asks the
+tool, which is at most two refresh periods later.
 
 Asking a tool page by page is not an exact snapshot: an item that changes
 while the report reads can be repeated or missed. Use these reports

@@ -1728,28 +1728,36 @@ fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
   `upstream_incomplete` or a failure kind;
 - `stale: true` when an earlier result is shown after a transient failure,
   with its original `refreshed_at` and `run_date`;
-- `refusal: {kind, source, connect_url?}` when the numbers are not shown:
+- `refusal: {kind, source, source_id?, connect_url?}` when the numbers are
+  not shown:
 
-| `refusal.kind` | Cause | Prior rows | Reader chrome |
+| `refusal.kind` | Cause | Prior rows | Reader status bar |
 |---|---|---|---|
-| `needs_connection` | the reader has no sign-in to the source, or it expired | dropped | "Connect *source*" with a link to the connection page |
+| `needs_connection` | the reader has no sign-in to the source, or it expired | dropped | "Connect *source* to see these numbers." with a **Connect** link |
 | `forbidden` | the reader lacks a grant; the tool left the allowlist, was disabled or lost its read-only flag; the source was disabled; the argument policy or egress refused the call; or access could not be verified | dropped | "No access to *source*" (never a Connect link) |
 | `unavailable` | the feature was switched off, or the tool or source is no longer found | dropped | "No access to *source*" |
-| `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | "Daily limit reached; showing numbers from …" |
+| `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | "Daily limit reached for these numbers." |
 
 A throttled call, an upstream error, the deadline or an SQL failure is
-transient: the last valid result is carried forward and marked stale. The
-reader chrome (the reader host's own menu, not the author's HTML) adds
-"Numbers may be incomplete." and "Some numbers are from an earlier
-refresh."; `Agnes.freshness()` exposes the same as `incomplete`, `stale` and
-`refusals`.
+transient: the last valid result is carried forward and marked stale.
+
+These notices are the reader host's own chrome, not the author's HTML: the
+always-on reader status bar (`status-bar.js`) shows them whatever the
+artifact's `reader_menu` setting, plus "Numbers may be incomplete." for an
+incomplete result. Its **Connect** link is built by Agnes, not taken from the
+page: Agnes's own `/settings/connections?source=<source id>`, opened in a new
+tab. The reader menu, when it is on, also says "Some numbers are from an
+earlier refresh." for a stale result. `Agnes.freshness()` exposes the same
+as `incomplete`, `stale` and `refusals`.
 
 **Revocation contract.** Everything Agnes controls takes effect on the next
 serve, with no upstream call: switching the feature off, removing the tool
 from the allowlist, disabling the tool or the source, changing the source's
 configuration, removing the reader's grant, or deleting or replacing the
 reader's sign-in. The cache key carries the reader's sign-in identity and
-the source and tool revisions, so a reconnect is a cache miss. A permission
+the source and tool revisions, so an interactive reconnect (signing in to the
+source again) is a cache miss. A routine token refresh is not: it keeps the
+same connection, and with it the cached results. A permission
 changed in the upstream system (the reader loses access to a Linear team) is
 seen only on the next fetch, which happens at the latest when the cached
 result expires: at most two refresh intervals.
