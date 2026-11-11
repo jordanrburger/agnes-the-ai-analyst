@@ -420,6 +420,8 @@ def _load_instance_config(*, strict: bool = False) -> dict:
             # that already loaded a good config is not about to do that. So it
             # refuses only when nothing good has ever been loaded, and
             # otherwise keeps serving on the config it has, loudly.
+            if missing_static is not None:
+                _log_missing_static_config(missing_static, overlay_path, overlay_applied=False)
             if not strict and _last_good_config is not None:
                 # `_last_good_config`, NOT `_instance_config` — the latter is
                 # guaranteed None here, because the function returns early
@@ -556,8 +558,7 @@ def _log_missing_static_config(error: Exception, overlay_path: Any, *, overlay_a
         )
         return
     logger.error(
-        "Could not load static instance.yaml and the writable overlay at %s supplies no "
-        "settings — serving BUILT-IN DEFAULTS for every section: %s",
+        "Could not load static instance.yaml and the writable overlay at %s supplied no settings on this read: %s",
         overlay_path,
         error,
     )
