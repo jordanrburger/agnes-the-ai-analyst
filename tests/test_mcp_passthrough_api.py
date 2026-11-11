@@ -1449,3 +1449,22 @@ def test_invoke_429_names_the_wait_in_whole_seconds(seeded_app):
     assert 1 <= int(r.headers["Retry-After"]) <= 61
     assert "rate limit exceeded" in r.json()["detail"]
     reset_rate_buckets_for_tests()
+
+
+def test_invoke_tool_error_on_a_pii_tool_masks_personal_fields(seeded_app):
+    from connectors.mcp.client import ToolCallResult
+
+    _seed_pii_tool()
+    document = '{"error": "denied", "email": "a@x.example"}'
+    result = ToolCallResult(text=document, data=None, is_error=True, error_text=document, error_document=document)
+    with patch("app.api.mcp_passthrough.call_tool_async", new=AsyncMock(return_value=result)) as upstream:
+        r = seeded_app["client"].post(
+            "/api/mcp/passthrough/tools/pii-up.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["is_error"] is True
+    assert "a@x.example" not in r.text
+    assert "denied" in r.json()["text"]
+    assert "max_text_bytes" not in upstream.await_args.kwargs

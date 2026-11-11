@@ -112,6 +112,15 @@ class ToolCallResult:
     block_types: tuple[str, ...] = ()
     error_text: Optional[str] = None
     error_document: Optional[str] = None
+    response_bytes: Optional[int] = None
+    too_large: bool = False
+
+
+def _response_size(text: str, structured: Optional[Any]) -> int:
+    size = len(text.encode("utf-8"))
+    if structured is not None:
+        size = max(size, len(json.dumps(structured, default=str).encode("utf-8")))
+    return size
 
 
 def _parse_json(text: str) -> Optional[Any]:
@@ -126,6 +135,7 @@ def _to_call_result(
     *,
     structured: Optional[Any] = None,
     is_error: bool = False,
+    max_text_bytes: Optional[int] = None,
 ) -> ToolCallResult:
     """Reduce an MCP tool result to text + parsed JSON (best-effort).
 
@@ -152,6 +162,18 @@ def _to_call_result(
             text_parts.append(t)
     text = "\n".join(text_parts)
 
+    size = _response_size(text, structured) if max_text_bytes is not None else None
+    if size is not None and max_text_bytes is not None and size > max_text_bytes:
+        return ToolCallResult(
+            text="",
+            data=None,
+            is_error=is_error,
+            structured_present=structured is not None,
+            block_types=tuple(block_types),
+            response_bytes=size,
+            too_large=True,
+        )
+
     data: Optional[Any] = None
     if structured is not None:
         data = structured
@@ -168,6 +190,7 @@ def _to_call_result(
         is_error=is_error,
         structured_present=structured is not None,
         block_types=tuple(block_types),
+        response_bytes=size,
     )
 
 
@@ -1267,6 +1290,7 @@ async def call_tool_async(
     inner: Optional[httpx2.AsyncBaseTransport] = None,
     before_call: Optional[Callable[[], Awaitable[None]]] = None,
     reader_credential_only: bool = False,
+    max_text_bytes: Optional[int] = None,
 ) -> ToolCallResult:
     """Forward a single ``tool_name`` call to the upstream MCP described
     by ``source``.
@@ -1311,8 +1335,9 @@ async def call_tool_async(
                 result.content,
                 structured=result.structured_content,
                 is_error=bool(result.is_error),
+                max_text_bytes=max_text_bytes,
             )
-            if outcome.is_error:
+            if outcome.is_error and not outcome.too_large:
                 outcome.error_text = _scrubbed_error_text(outcome.text, probe.secrets)
                 outcome.error_document = _scrubbed_error_document(outcome, probe.secrets)
     except BaseException as exc:

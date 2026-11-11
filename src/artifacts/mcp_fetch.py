@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import re
 import time
@@ -10,13 +11,17 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Awaitable, Callable, Iterable
 
-OK = "ok"
-NEEDS_CONNECTION = "needs_connection"
-FORBIDDEN = "forbidden"
-THROTTLED = "throttled"
-UNAVAILABLE = "unavailable"
-UPSTREAM_ERROR = "upstream_error"
-TOO_LARGE = "too_large"
+from app.services.passthrough_call import (
+    FORBIDDEN,
+    OK,
+    TOO_LARGE,
+    UNAVAILABLE,
+    UPSTREAM_ERROR,
+    PassthroughOutcome,
+)
+
+logger = logging.getLogger(__name__)
+
 BUDGET_EXHAUSTED = "budget_exhausted"
 DEADLINE = "deadline"
 INVALID = "invalid"
@@ -40,6 +45,18 @@ _LIMIT_DEFAULTS = {
     "max_fetch_calls_per_day": 20000,
     "viewer_query_concurrency_per_reader": 4,
 }
+
+
+class AdmissionRequired(RuntimeError):
+    pass
+
+
+class AdmissionRefused(Exception):
+    def __init__(self, kind: str, reason: str, message: str = "") -> None:
+        super().__init__(message or reason)
+        self.kind = kind if kind in (FORBIDDEN, UNAVAILABLE) else FORBIDDEN
+        self.reason = reason
+        self.message = message or reason
 
 
 class FetchSpecError(ValueError):
@@ -174,7 +191,18 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
-def fetch_digest(fetch: dict[str, Any], run_date: date) -> str:
+def effective_max_pages(fetch: dict[str, Any], limits: FetchLimits) -> Any:
+    declared = fetch.get("max_pages")
+    if fetch.get("paging") is None:
+        return 1
+    if declared is None:
+        return limits.max_pages
+    if isinstance(declared, bool) or not isinstance(declared, int):
+        return declared
+    return min(declared, limits.max_pages)
+
+
+def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | None = None) -> str:
     resolved = resolve_arguments(fetch.get("arguments") or {}, run_date)
     material = [
         fetch.get("name"),
@@ -185,7 +213,7 @@ def fetch_digest(fetch: dict[str, Any], run_date: date) -> str:
         fetch.get("columns"),
         fetch.get("paging"),
         fetch.get("incomplete_path"),
-        fetch.get("max_pages"),
+        effective_max_pages(fetch, limits or FetchLimits()),
         fetch.get("dedupe_on"),
     ]
     return hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
@@ -195,8 +223,11 @@ def _set_digest(pairs: Iterable[tuple[str, str | None]]) -> str:
     return hashlib.sha256(_canonical(sorted(pairs, key=lambda p: str(p[0]))).encode("utf-8")).hexdigest()
 
 
-def resolved_args_digest(fetches: list[dict[str, Any]], run_date: date) -> str:
-    return _set_digest((str(f.get("name")), fetch_digest(f, run_date)) for f in fetches)
+def resolved_args_digest(
+    fetches: list[dict[str, Any]], run_date: date, limits: dict[str, Any] | FetchLimits | None = None
+) -> str:
+    bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
+    return _set_digest((str(f.get("name")), fetch_digest(f, run_date, bounds)) for f in fetches)
 
 
 def _at(value: Any, path: str) -> Any:
@@ -235,7 +266,7 @@ def _convert(value: Any, column_type: str) -> Any:
     if _has_binary(value):
         raise ValueError("binary values cannot be stored")
     if column_type == "JSON":
-        return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     if column_type == "VARCHAR":
         if isinstance(value, str):
             return value
@@ -354,6 +385,8 @@ def _spec(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> _Spec:
                 raise FetchSpecError(
                     "fetch_spec_invalid", "page paging needs per_page_arg naming a positive int argument"
                 )
+            if paging.get("page_arg") == per_page_arg:
+                raise FetchSpecError("fetch_spec_invalid", "page_arg and per_page_arg must name different arguments")
         else:
             raise FetchSpecError("fetch_spec_invalid", "paging needs cursor_arg or page_arg")
     max_pages = fetch.get("max_pages", 1 if paging is None else limits.max_pages)
@@ -456,8 +489,9 @@ def reserve_fetch_call(artifact_id: str, cap: int, *, repo: Any = None) -> bool:
     return True
 
 
-CallFn = Callable[[str, dict[str, Any], Any], Awaitable[Any]]
+CallFn = Callable[..., Awaitable[Any]]
 BudgetFn = Callable[[str, int], bool]
+AdmitFn = Callable[[dict[str, Any]], Any]
 
 
 @dataclass
@@ -467,10 +501,16 @@ class _RunState:
     run_bytes: int = 0
 
 
-async def _default_call(tool_id: str, arguments: dict[str, Any], ctx: Any) -> Any:
+async def _default_call(
+    tool_id: str,
+    arguments: dict[str, Any],
+    ctx: Any,
+    *,
+    before_dispatch: Callable[[], PassthroughOutcome | None] | None = None,
+) -> Any:
     from app.services.passthrough_call import call_passthrough
 
-    return await call_passthrough(tool_id, arguments, ctx)
+    return await call_passthrough(tool_id, arguments, ctx, before_dispatch=before_dispatch)
 
 
 def _default_context(principal: Any, attribution: Any) -> Any:
@@ -479,8 +519,33 @@ def _default_context(principal: Any, attribution: Any) -> Any:
     return reader_context(principal, attribution)
 
 
+def _check_deadline(state: _RunState) -> None:
+    if time.monotonic() >= state.deadline:
+        raise _Failure(DEADLINE, "deadline", "the run reached its time limit")
+
+
+def _admission_failure(exc: BaseException) -> _Failure:
+    if isinstance(exc, AdmissionRefused):
+        return _Failure(exc.kind, exc.reason, exc.message)
+    code = str(getattr(exc, "code", "") or "")
+    kind = getattr(exc, "kind", None)
+    if kind not in (FORBIDDEN, UNAVAILABLE):
+        kind = UNAVAILABLE if any(word in code for word in ("unavailable", "not_found", "disabled")) else FORBIDDEN
+    return _Failure(kind, code or "not_admitted", str(exc) or code or "this fetch is not admitted")
+
+
+async def _admit(admit: AdmitFn, fetch: dict[str, Any]) -> None:
+    try:
+        await asyncio.to_thread(admit, fetch)
+    except Exception as exc:
+        if isinstance(exc, AdmissionRefused) or getattr(exc, "code", None) or getattr(exc, "kind", None):
+            raise _admission_failure(exc) from None
+        raise
+
+
 async def _page(
     spec: _Spec,
+    fetch: dict[str, Any],
     tool_id: str,
     arguments: dict[str, Any],
     ctx: Any,
@@ -490,21 +555,27 @@ async def _page(
     artifact_id: str,
     call: CallFn,
     budget: BudgetFn,
+    admit: AdmitFn,
 ) -> tuple[Any, int]:
-    if time.monotonic() >= state.deadline:
-        raise _Failure(DEADLINE, "deadline", "the run reached its time limit")
-    if not await asyncio.to_thread(budget, artifact_id, state.limits.max_calls_per_day):
-        raise _Failure(
-            BUDGET_EXHAUSTED,
-            "budget_exhausted",
-            f"this artifact reached its daily limit of {state.limits.max_calls_per_day} tool calls",
+    _check_deadline(state)
+    await _admit(admit, fetch)
+    _check_deadline(state)
+    cap = state.limits.max_calls_per_day
+
+    def reserve() -> PassthroughOutcome | None:
+        if budget(artifact_id, cap):
+            return None
+        return PassthroughOutcome(
+            BUDGET_EXHAUSTED, "budget_exhausted", f"this artifact reached its daily limit of {cap} tool calls"
         )
+
     page_cap = min(
         state.limits.max_fetch_bytes,
         max(0, state.limits.max_fetch_bytes - fetch_bytes),
         max(0, state.limits.max_run_bytes - state.run_bytes),
     )
-    outcome = await call(tool_id, arguments, replace(ctx, max_response_bytes=page_cap))
+    outcome = await call(tool_id, arguments, replace(ctx, max_response_bytes=page_cap), before_dispatch=reserve)
+    _check_deadline(state)
     if outcome.kind != OK:
         raise _Failure(
             outcome.kind,
@@ -530,6 +601,15 @@ def _cursor_value(value: Any) -> str | int | None:
     return value
 
 
+def _flag(spec: _Spec, data: Any, path: str) -> bool:
+    value = _at(data, path)
+    if not isinstance(value, bool):
+        raise FetchSpecError(
+            "fetch_shape_changed", f"fetch {spec.name}: {path!r} is not a true/false value in the answer"
+        )
+    return value
+
+
 async def _fetch_one(
     fetch: dict[str, Any],
     principal: Any,
@@ -540,13 +620,14 @@ async def _fetch_one(
     attribution: Any,
     call: CallFn,
     budget: BudgetFn,
+    admit: AdmitFn,
     resolve_tool: Callable[[str, str], str | None],
     context_factory: Callable[[Any, Any], Any],
 ) -> FetchResult:
     name = str(fetch.get("name") or "")
     declared = _declared_columns(fetch)
     try:
-        digest = fetch_digest(fetch, run_date)
+        digest = fetch_digest(fetch, run_date, state.limits)
         spec = _spec(fetch, run_date, state.limits)
     except (FetchSpecError, TypeError, ValueError) as exc:
         return FetchResult(name, INVALID, declared, reason=getattr(exc, "code", "fetch_spec_invalid"), message=str(exc))
@@ -577,6 +658,7 @@ async def _fetch_one(
             while True:
                 data, size = await _page(
                     spec,
+                    fetch,
                     tool_id,
                     arguments,
                     ctx,
@@ -585,6 +667,7 @@ async def _fetch_one(
                     artifact_id=_artifact_id(attribution),
                     call=call,
                     budget=budget,
+                    admit=admit,
                 )
                 pages += 1
                 fetch_bytes += size
@@ -593,7 +676,9 @@ async def _fetch_one(
                     raise FetchSpecError(
                         "fetch_not_tabular", f"fetch {spec.name}: {spec.rows_path!r} is not a list in the answer"
                     )
-                for row in _extract(spec, page_rows, raw_count):
+                extracted = await asyncio.to_thread(_extract, spec, page_rows, raw_count)
+                _check_deadline(state)
+                for row in extracted:
                     if spec.dedupe_index is not None:
                         key = row[spec.dedupe_index]
                         if key is not None:
@@ -608,7 +693,7 @@ async def _fetch_one(
                         "fetch_too_large",
                         f"fetch {spec.name} returned more than {state.limits.max_rows} rows",
                     )
-                if spec.incomplete_path and _at(data, spec.incomplete_path) is True:
+                if spec.incomplete_path and _flag(spec, data, spec.incomplete_path):
                     complete, reason = False, "upstream_incomplete"
                 more, arguments = _next_page(spec, paging, data, page_rows, arguments, seen_cursors)
                 if not more:
@@ -616,6 +701,7 @@ async def _fetch_one(
                 if pages >= spec.max_pages:
                     complete, reason = False, "page_cap"
                     break
+            _check_deadline(state)
     except FetchSpecError as exc:
         return FetchResult(name, INVALID, columns, reason=exc.code, message=str(exc), pages=pages, digest=digest)
     except _Failure as exc:
@@ -630,6 +716,18 @@ async def _fetch_one(
             digest=digest,
             source_id=exc.source_id,
             retry_after=exc.retry_after,
+        )
+    except Exception:
+        logger.exception("mcp fetch %s failed inside Agnes", name)
+        return FetchResult(
+            name,
+            UPSTREAM_ERROR,
+            columns,
+            reason="internal_error",
+            message="Agnes could not run this fetch right now. Try again shortly.",
+            pages=pages,
+            bytes=fetch_bytes,
+            digest=digest,
         )
     return FetchResult(
         name,
@@ -656,7 +754,7 @@ def _next_page(
         cursor = _cursor_value(_at(data, paging["next_cursor_path"]))
         has_more_path = paging.get("has_more_path")
         if isinstance(has_more_path, str) and has_more_path:
-            if _at(data, has_more_path) is not True:
+            if not _flag(spec, data, has_more_path):
                 return False, arguments
             if cursor is None:
                 raise FetchSpecError("fetch_paging_loop", f"fetch {spec.name}: more pages announced without a cursor")
@@ -692,12 +790,15 @@ async def run_fetches(
     run_date: date,
     deadline: float,
     attribution: Any,
+    admit: AdmitFn | None,
     limits: dict[str, Any] | FetchLimits | None = None,
     call: CallFn | None = None,
     budget: BudgetFn | None = None,
     resolve_tool: Callable[[str, str], str | None] | None = None,
     context_factory: Callable[[Any, Any], Any] | None = None,
 ) -> FetchRun:
+    if admit is None:
+        raise AdmissionRequired("run_fetches needs an admission check; it never runs fetches unchecked")
     bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
     state = _RunState(limits=bounds, deadline=deadline)
     semaphore = asyncio.Semaphore(bounds.concurrency)
@@ -713,6 +814,7 @@ async def run_fetches(
                 attribution=attribution,
                 call=call or _default_call,
                 budget=budget or reserve_fetch_call,
+                admit=admit,
                 resolve_tool=resolve_tool or resolve_tool_id,
                 context_factory=context_factory or _default_context,
             )
@@ -720,13 +822,16 @@ async def run_fetches(
         for fetch in fetches
     ]
     deadline_hit = False
-    if tasks:
-        _, pending = await asyncio.wait(tasks, timeout=max(0.0, deadline - time.monotonic()))
-        if pending:
-            deadline_hit = True
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
+    try:
+        if tasks:
+            _, pending = await asyncio.wait(tasks, timeout=max(0.0, deadline - time.monotonic()))
+            deadline_hit = bool(pending)
+    finally:
+        unfinished = [task for task in tasks if not task.done()]
+        for task in unfinished:
+            task.cancel()
+        if unfinished:
+            await asyncio.gather(*unfinished, return_exceptions=True)
     results: dict[str, FetchResult] = {}
     for fetch, name, task in zip(fetches, names, tasks):
         if task.cancelled():
@@ -735,5 +840,6 @@ async def run_fetches(
             )
         else:
             results[name] = task.result()
+    deadline_hit = deadline_hit or any(result.kind == DEADLINE for result in results.values())
     digest = _set_digest((name, result.digest) for name, result in results.items())
     return FetchRun(run_date=run_date, resolved_args_digest=digest, fetches=results, deadline_hit=deadline_hit)

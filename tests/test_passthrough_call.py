@@ -287,9 +287,172 @@ def test_a_grant_revoked_between_pages_fails_the_whole_fetch(seeded_app, monkeyp
                 deadline=time.monotonic() + 30,
                 attribution=Attribution("art1", 1, "run1"),
                 budget=lambda artifact_id, cap: True,
+                admit=lambda fetch: None,
             )
         )
     result = run.fetches["issues"]
     assert (result.kind, result.reason) == ("forbidden", "grant_denied")
     assert result.rows == ()
     assert result.pages == 1
+
+
+def _error_result(document: str):
+    from connectors.mcp.client import ToolCallResult
+
+    return ToolCallResult(
+        text=document,
+        data=None,
+        is_error=True,
+        error_text=document[:300],
+        error_document=document,
+    )
+
+
+def test_a_tool_error_on_a_pii_tool_masks_personal_fields_in_its_message(seeded_app, monkeypatch):
+    seed = _seed(pii_fields=["email"], source_id="src_reader_pe", name="reader-pe")
+    _connect(monkeypatch, seed["source_id"])
+    document = '{"error": "no access", "email": "a@x.example"}'
+    with _upstream(return_value=_error_result(document)):
+        outcome = _call(seed["tool_id"])
+    assert (outcome.kind, outcome.reason) == ("upstream_error", "tool_error")
+    assert "a@x.example" not in outcome.message
+    assert "a@x.example" not in outcome.text
+    assert "no access" in outcome.message
+
+
+def test_a_non_json_tool_error_on_a_pii_tool_is_withheld(seeded_app, monkeypatch):
+    from app.services.passthrough_call import PII_ERROR_WITHHELD
+
+    seed = _seed(pii_fields=["email"], source_id="src_reader_pe2", name="reader-pe2")
+    _connect(monkeypatch, seed["source_id"])
+    with _upstream(return_value=_error_result("user a@x.example has no access")):
+        outcome = _call(seed["tool_id"])
+    assert "a@x.example" not in outcome.message and "a@x.example" not in outcome.text
+    assert PII_ERROR_WITHHELD in outcome.message
+
+
+def test_the_fetch_executor_never_surfaces_pii_from_a_tool_error(seeded_app, monkeypatch):
+    from app.services.passthrough_call import Attribution
+    from src.artifacts.mcp_fetch import run_fetches
+
+    seed = _seed(pii_fields=["email"], source_id="src_reader_pe3", name="reader-pe3")
+    _connect(monkeypatch, seed["source_id"])
+    fetch = {
+        "name": "people",
+        "source": "reader-pe3",
+        "tool": "search",
+        "arguments": {},
+        "rows_path": "items",
+        "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+    }
+    with _upstream(return_value=_error_result('{"email": "a@x.example"}')):
+        run = asyncio.run(
+            run_fetches(
+                [fetch],
+                ANALYST,
+                run_date=date(2026, 11, 11),
+                deadline=time.monotonic() + 30,
+                attribution=Attribution("art1", 1, "run1"),
+                budget=lambda artifact_id, cap: True,
+                admit=lambda fetch: None,
+            )
+        )
+    result = run.fetches["people"]
+    assert result.kind == "upstream_error"
+    assert "a@x.example" not in result.message
+
+
+@pytest.mark.parametrize("flag", [None, True, 1])
+def test_a_reader_call_refuses_any_tool_not_recorded_as_read_only(seeded_app, monkeypatch, flag):
+    import app.services.passthrough_call as service
+
+    seed = _seed(source_id=f"src_reader_m{flag}", name=f"reader-m{flag}")
+    real = service.tool_registry_repo()
+    row = dict(real.get(seed["tool_id"]), mutating=flag)
+
+    class Repo:
+        def get(self, tool_id):
+            return row
+
+    monkeypatch.setattr(service, "tool_registry_repo", lambda: Repo())
+    with _upstream(return_value=_result()) as upstream:
+        outcome = _call(seed["tool_id"], ctx=_ctx(principal=ADMIN))
+    assert (outcome.kind, outcome.reason) == ("forbidden", "mutating_tool")
+    upstream.assert_not_called()
+
+
+def test_a_reader_call_hands_the_byte_cap_to_the_client(seeded_app, monkeypatch):
+    from connectors.mcp.client import ToolCallResult
+
+    seed = _seed(source_id="src_reader_cap", name="reader-cap")
+    _connect(monkeypatch, seed["source_id"])
+    flagged = ToolCallResult(text="", data=None, is_error=False, response_bytes=5000, too_large=True)
+    with _upstream(return_value=flagged) as upstream:
+        outcome = _call(seed["tool_id"], ctx=_ctx(max_response_bytes=1000))
+    assert upstream.await_args.kwargs["max_text_bytes"] == 1000
+    assert (outcome.kind, outcome.reason, outcome.response_bytes) == ("too_large", "response_too_large", 5000)
+
+
+def test_the_client_refuses_oversized_text_before_parsing_it(monkeypatch):
+    import connectors.mcp.client as client
+
+    def no_parse(text):
+        raise AssertionError("parsed an oversized answer")
+
+    monkeypatch.setattr(client, "_parse_json", no_parse)
+
+    class Block:
+        type = "text"
+
+        def __init__(self, text):
+            self.text = text
+
+    result = client._to_call_result([Block('{"rows": "' + "x" * 500 + '"}')], max_text_bytes=100)
+    assert result.too_large and result.data is None and result.text == ""
+    assert (result.response_bytes or 0) > 100
+
+
+def test_the_client_measures_the_larger_channel_not_the_sum():
+    import connectors.mcp.client as client
+
+    class Block:
+        type = "text"
+        text = "ok"
+
+    structured = {"a": "xxxxxx"}
+    result = client._to_call_result([Block()], structured=structured, max_text_bytes=16)
+    assert not result.too_large
+    assert result.response_bytes == 15
+    assert result.data == structured
+
+
+def test_a_refused_call_spends_no_budget(seeded_app, monkeypatch):
+    from app.services.passthrough_call import Attribution
+    from src.artifacts.mcp_fetch import run_fetches
+
+    seed = _seed(source_id="src_reader_nb", name="reader-nb")
+    reserved = []
+    fetch = {
+        "name": "issues",
+        "source": "reader-nb",
+        "tool": "search",
+        "arguments": {},
+        "rows_path": "items",
+        "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+    }
+    with _upstream(return_value=_result()) as upstream:
+        run = asyncio.run(
+            run_fetches(
+                [fetch],
+                ANALYST,
+                run_date=date(2026, 11, 11),
+                deadline=time.monotonic() + 30,
+                attribution=Attribution("art1", 1, "run1"),
+                budget=lambda artifact_id, cap: reserved.append(artifact_id) or True,
+                admit=lambda fetch: None,
+            )
+        )
+    assert run.fetches["issues"].kind == "needs_connection"
+    assert reserved == []
+    upstream.assert_not_called()
+    assert seed["source_id"]

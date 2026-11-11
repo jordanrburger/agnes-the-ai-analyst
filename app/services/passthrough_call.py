@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 
 from app.api.mcp_policy import (
@@ -25,6 +25,7 @@ from app.api.mcp_policy import (
     enforce_source_url_runtime_policy,
     forward_agent_id,
     note_denial,
+    redact_pii,
     redact_response,
     source_unavailable_text,
     tool_error_text,
@@ -55,6 +56,7 @@ TOO_LARGE = "too_large"
 OUTCOME_KINDS = frozenset({OK, NEEDS_CONNECTION, FORBIDDEN, THROTTLED, UNAVAILABLE, UPSTREAM_ERROR, TOO_LARGE})
 
 CallTool = Callable[..., Awaitable[ToolCallResult]]
+BeforeDispatch = Callable[[], "PassthroughOutcome | None"]
 
 
 @dataclass(frozen=True)
@@ -178,7 +180,7 @@ def _gate(
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
         note_denial(authority, {"tool_id": tool_id}, "tool_unavailable")
         return PassthroughOutcome(UNAVAILABLE, "tool_not_found", "passthrough tool not found")
-    if ctx.reader_only and tool.get("mutating"):
+    if ctx.reader_only and tool.get("mutating") is not False:
         _deny(authority, tool_id, "mutating_tool")
         return PassthroughOutcome(
             FORBIDDEN, "mutating_tool", "this tool can change data, so an artifact cannot call it", tool=tool
@@ -268,9 +270,12 @@ def check_passthrough(tool_id: str, arguments: dict[str, Any], ctx: PassthroughC
 
 
 def _response_bytes(result: ToolCallResult) -> int:
+    measured = getattr(result, "response_bytes", None)
+    if isinstance(measured, int):
+        return measured
     size = len((result.text or "").encode("utf-8"))
     if getattr(result, "structured_present", False) and result.data is not None:
-        size += len(json.dumps(result.data, default=str).encode("utf-8"))
+        size = max(size, len(json.dumps(result.data, default=str).encode("utf-8")))
     return size
 
 
@@ -289,9 +294,13 @@ async def call_passthrough(
     ctx: PassthroughContext,
     *,
     call: CallTool | None = None,
+    before_dispatch: BeforeDispatch | None = None,
 ) -> PassthroughOutcome:
     forward = call or call_tool_async
-    plan = _gate(tool_id, arguments, ctx, consume_rate_limit=True)
+    if ctx.reader_only:
+        plan = await asyncio.to_thread(_gate, tool_id, arguments, ctx, consume_rate_limit=True)
+    else:
+        plan = _gate(tool_id, arguments, ctx, consume_rate_limit=True)
     if isinstance(plan, PassthroughOutcome):
         return plan
     authority = ctx.authority
@@ -304,6 +313,10 @@ async def call_passthrough(
         _deny(authority, tool_id, exc.code)
         return PassthroughOutcome(FORBIDDEN, "dispatch_refused", exc.message, source_id=source_id, tool=tool)
     forwarded_arguments = guard.arguments if guard is not None else arguments
+    if before_dispatch is not None:
+        held = before_dispatch()
+        if held is not None:
+            return replace(held, source_id=held.source_id or source_id, tool=tool)
 
     try:
         result = await forward_guarded(
@@ -316,6 +329,7 @@ async def call_passthrough(
                 caller_agent_id=plan.forwarded_agent_id,
                 **({"before_call": before_call} if before_call is not None else {}),
                 **({"reader_credential_only": True} if ctx.reader_credential_only or ctx.reader_only else {}),
+                **({"max_text_bytes": ctx.max_response_bytes} if ctx.max_response_bytes is not None else {}),
             ),
         )
     except DispatchRefused as exc:
@@ -348,9 +362,10 @@ async def call_passthrough(
             tool=tool,
         )
 
-    size = _response_bytes(result)
-    _audit_call(ctx, tool_id, tool, source, plan, result)
-    if ctx.max_response_bytes is not None and size > ctx.max_response_bytes:
+    pii_fields = tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None
+    size = _response_bytes(result) if ctx.max_response_bytes is not None else 0
+    if ctx.max_response_bytes is not None and (getattr(result, "too_large", False) or size > ctx.max_response_bytes):
+        _audit_call(ctx, tool_id, tool, source, plan, result)
         return PassthroughOutcome(
             TOO_LARGE,
             "response_too_large",
@@ -360,8 +375,12 @@ async def call_passthrough(
             tool=tool,
         )
 
-    pii_fields = tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None
-    redacted_text, redacted_data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    if ctx.reader_only:
+        shaped = await asyncio.to_thread(_shape, result, pii_fields, source, tool, authority.is_admin)
+    else:
+        shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
+    _audit_call(ctx, tool_id, tool, source, plan, result)
+    text, data, error_detail = shaped
     if ctx.reader_only and pii_fields and result.data is None:
         return PassthroughOutcome(
             UPSTREAM_ERROR,
@@ -376,23 +395,51 @@ async def call_passthrough(
         return PassthroughOutcome(
             UPSTREAM_ERROR,
             "tool_error",
-            tool_error_text(
-                source,
-                tool["original_name"],
-                redacted_text,
-                is_admin=authority.is_admin,
-                scrubbed=getattr(result, "error_text", None),
-            ),
+            error_detail,
             source_id=source_id,
-            text=redacted_text,
-            data=redacted_data,
+            text=text,
+            data=data,
             is_error=True,
             response_bytes=size,
             tool=tool,
         )
-    return PassthroughOutcome(
-        OK, "ok", source_id=source_id, text=redacted_text, data=redacted_data, response_bytes=size, tool=tool
+    return PassthroughOutcome(OK, "ok", source_id=source_id, text=text, data=data, response_bytes=size, tool=tool)
+
+
+PII_ERROR_WITHHELD = "the tool's error message is withheld because it may contain personal data"
+
+
+def _pii_safe_error_text(result: ToolCallResult, pii_fields: list[str]) -> str:
+    document = getattr(result, "error_document", None)
+    if document is None:
+        document = getattr(result, "error_text", None)
+    try:
+        parsed = json.loads(document) if isinstance(document, str) else None
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        return PII_ERROR_WITHHELD
+    return json.dumps(redact_pii(parsed, pii_fields))
+
+
+def _shape(
+    result: ToolCallResult,
+    pii_fields: list[str] | None,
+    source: dict[str, Any],
+    tool: dict[str, Any],
+    is_admin: bool,
+) -> tuple[str, Any, str | None]:
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
+    if not result.is_error:
+        return text, data, None
+    if pii_fields:
+        safe = _pii_safe_error_text(result, pii_fields)
+        detail = tool_error_text(source, tool["original_name"], safe, is_admin=is_admin, scrubbed=safe)
+        return safe, data, detail
+    detail = tool_error_text(
+        source, tool["original_name"], text, is_admin=is_admin, scrubbed=getattr(result, "error_text", None)
     )
+    return text, data, detail
 
 
 def _audit_call(
