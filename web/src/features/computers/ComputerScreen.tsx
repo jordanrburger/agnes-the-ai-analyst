@@ -4,7 +4,7 @@ import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { sessionFetch } from '../../api/sessionExpiry'
 import { Segmented, StateView } from '../../patterns'
-import { computerKey, useStartComputer } from './api'
+import { computerKey, screenProbeKey, useStartComputer } from './api'
 import { useEffect, useState } from 'react'
 import {
   COMPUTER_WORDS,
@@ -22,7 +22,7 @@ const OWNER_SCREEN = 'owner'
 
 function useScreenServing(computer: Computer, src: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['computers', computer.id, 'screen-probe', src],
+    queryKey: [...screenProbeKey(computer.id), src],
     enabled,
     retry: PROBE_TRIES,
     retryDelay: PROBE_MS,
@@ -74,6 +74,9 @@ export function ComputerScreen({
     ? screenSrc({ id: computer.id, view_path: shown.view_path }, false)
     : screenSrc(computer, Boolean(computer.held))
   const serving = useScreenServing(computer, src, reachable)
+  useEffect(() => {
+    if (!reachable) client.removeQueries({ queryKey: screenProbeKey(computer.id) })
+  }, [reachable, client, computer.id])
   const startButton = (label: string) => (
     <Button variant="primary" disabled={start.isPending} onClick={() => start.mutate(computer)}>
       {start.isPending ? 'Starting…' : label}

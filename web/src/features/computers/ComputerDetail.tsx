@@ -28,6 +28,7 @@ import {
   useHand,
   useHibernateComputer,
   useStartComputer,
+  screenProbeKey,
   useTeach,
 } from './api'
 import { ComputerScreen } from './ComputerScreen'
@@ -94,6 +95,7 @@ export function ComputerDetail({
     meta: { success: 'Computer reset. Your files and logins are kept.', errorShownInline: true },
     onSuccess: (computer) => {
       setConfirming(null)
+      client.removeQueries({ queryKey: screenProbeKey(computer.id) })
       refresh(computer)
     },
   })

@@ -38,6 +38,7 @@ export const filesKey = (id: string, path: string) => ['computers', id, 'files',
 export const servicesKey = (id: string) => ['computers', id, 'services'] as const
 export const snapshotsKey = (id: string) => ['computers', id, 'snapshots'] as const
 export const loginsKey = (id: string) => ['computers', id, 'logins'] as const
+export const screenProbeKey = (id: string) => ['computers', id, 'screen-probe'] as const
 
 const base = (id: string) => `/api/v1/computers/${encodeURIComponent(id)}`
 

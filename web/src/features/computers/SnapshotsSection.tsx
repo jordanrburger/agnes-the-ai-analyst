@@ -8,6 +8,7 @@ import {
   COMPUTERS_KEY,
   computerKey,
   computersApi,
+  screenProbeKey,
   snapshotsKey,
   type ComputerSnapshot,
 } from './api'
@@ -48,6 +49,7 @@ export function SnapshotsSection({ computer }: { computer: Computer }) {
     meta: { success: 'Snapshot restored', errorShownInline: true },
     onSuccess: (fresh) => {
       setRestoring(null)
+      client.removeQueries({ queryKey: screenProbeKey(computer.id) })
       client.setQueryData(computerKey(computer.id), fresh)
       void client.invalidateQueries({ queryKey: COMPUTERS_KEY })
     },
