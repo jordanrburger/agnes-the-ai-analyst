@@ -32343,11 +32343,15 @@ export interface paths {
          * @description Make your own copy of an agent you can use.
          *
          *     The copy is named "<name> (copy)" and keeps the role, instructions, tone,
-         *     greeting and model. Attached data, memory domains, plugins and connections
+         *     greeting and model, and the plugins, connections, tables and memory scope
+         *     modes: an `all` mode on the copy reaches what you can reach yourself.
+         *     Attached data, memory domains, plugins and connections
          *     are copied only where you have access yourself; the rest are left out,
          *     counted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the
          *     action policy are never copied. Any user who can use the agent may copy it;
-         *     the default agent cannot be copied (`default_agent_not_duplicable`).
+         *     the default agent cannot be copied (`default_agent_not_duplicable`). A
+         *     stack-surface or connector credential cannot copy an agent with an `all`
+         *     mode (`full_surface_credential_required`).
          */
         post: operations["duplicate_agent_api_v1_agents__agent_id__duplicate_post"];
         delete?: never;
