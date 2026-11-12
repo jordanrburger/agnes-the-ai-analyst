@@ -155,6 +155,10 @@ def _remind(repo: Any, hours: int) -> dict:
             failed = ["delivery"]
         if failed is None:
             counts["skipped"] += 1
+            try:
+                repo.release_reminder(*key)
+            except Exception:
+                logger.warning("artifacts-access-ends: could not release a skipped reminder", exc_info=True)
         elif failed:
             counts["failed"] += 1
             try:

@@ -298,3 +298,28 @@ def test_a_reminder_whose_end_passed_after_the_claim_is_not_sent(world, sent, mo
     monkeypatch.setattr(type(repo), "claim_reminder", _claim)
     assert _tick()["reminded"] == 0
     assert sent["email"] == [] and sent["telegram"] == [] and sent["inbox"] == []
+
+
+def test_an_artifact_trashed_after_the_claim_gets_its_reminder_back_on_restore(world, sent, monkeypatch):
+    from src.repositories import artifact_access_ends_repo
+
+    _artifact(world, "a1")
+    _end("a1", "everyone", minutes=60)
+    repo = artifact_access_ends_repo()
+    real = type(repo).claim_reminder
+
+    def _claim(self, *args):
+        claimed = real(self, *args)
+        with world.begin() as conn:
+            conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = 'a1'"))
+        return claimed
+
+    monkeypatch.setattr(type(repo), "claim_reminder", _claim)
+    assert _tick()["reminded"] == 0
+    assert sent["email"] == []
+    assert _row(world, "a1", "everyone")["reminded_at"] is None
+    monkeypatch.setattr(type(repo), "claim_reminder", real)
+    with world.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'draft' WHERE id = 'a1'"))
+    assert _tick()["reminded"] == 1
+    assert len(sent["email"]) == 1

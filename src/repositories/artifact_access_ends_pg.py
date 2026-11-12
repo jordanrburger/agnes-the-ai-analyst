@@ -237,6 +237,17 @@ class ArtifactAccessEndsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
+    def release_reminder(self, artifact_id: str, kind: str, target_id: str, schedule_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_access_ends SET reminded_at = NULL "
+                    "WHERE artifact_id = :a AND target_kind = :k AND target_id = :t "
+                    "AND schedule_id = CAST(:s AS uuid)"
+                ),
+                {"a": artifact_id, "k": kind, "t": target_id, "s": schedule_id},
+            )
+
     def claim_reminder(self, artifact_id: str, kind: str, target_id: str, schedule_id: str, hours: int) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
