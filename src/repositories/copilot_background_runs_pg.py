@@ -15,6 +15,10 @@ BUDGET_RETRY_QUESTION = (
     "The background task ran out of its spending limit for one run, so it did not finish. "
     "Do you want me to run it again here, in this conversation, as a normal run instead of in the background?"
 )
+BUDGET_EXHAUSTED_NOTE = (
+    "The background task ran out of its spending limit for one run, so it did not finish. "
+    "The run budget for this conversation is used up, so raise it in the agent's settings before trying again."
+)
 
 
 class BackgroundRunRefused(RuntimeError):
@@ -799,7 +803,7 @@ class CopilotBackgroundRunsPgRepository:
                 raise BackgroundRunRefused("background_binding_changed")
             _parent_on(conn, current, admission=False)
 
-    def append_bound_result(self, job_id: str) -> dict[str, Any] | None:
+    def append_bound_result(self, job_id: str, retry_here: bool = True) -> dict[str, Any] | None:
         from src.repositories import agent_conversation_repo
         from src.repositories.chat_messages_pg import insert_message_on
 
@@ -828,7 +832,7 @@ class CopilotBackgroundRunsPgRepository:
                 if isinstance(answer, str) and answer.strip()
                 else "The background task was stopped."
                 if row["run_status"] == "cancelled"
-                else BUDGET_RETRY_QUESTION
+                else (BUDGET_RETRY_QUESTION if retry_here else BUDGET_EXHAUSTED_NOTE)
                 if row["error_code"] == "run_budget_exhausted"
                 else "The background task ended without a verified result. Open the run details for its status."
             )
