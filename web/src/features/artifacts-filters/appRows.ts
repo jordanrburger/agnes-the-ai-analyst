@@ -64,8 +64,8 @@ export function visibleAsAdmin(
 }
 
 export function appStatus(app: AppLike): { label: string; tone: StatusTone } | null {
-  if (app.kind === 'linked') return null
   if (app.trashed_at) return { label: 'In trash', tone: 'stopped' }
+  if (app.kind === 'linked') return null
   if (app.state === 'error' || app.state === 'failed') return { label: 'Failed', tone: 'failed' }
   if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
   if (app.state === 'deploying') return { label: 'Publishing', tone: 'running' }
