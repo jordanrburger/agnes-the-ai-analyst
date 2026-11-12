@@ -40,16 +40,8 @@ def _audit(action: str, table_id: str, **params: Any) -> None:
 
 
 def _stamp(repo, rows: list[dict[str, Any]], stamp: datetime) -> None:
-    for row in rows:
-        if "wait_state" not in row or disk_guard.alerted_at(row) == stamp:
-            continue
-        repo.set_skipped(
-            row["table_id"],
-            row["error"],
-            key_kind=row.get("key_kind"),
-            wait_until=row.get("wait_until"),
-            wait_state=disk_guard.with_alert(row, stamp),
-        )
+    stale = [row["table_id"] for row in rows if "wait_state" in row and disk_guard.alerted_at(row) != stamp]
+    repo.merge_wait_state(stale, {disk_guard.ALERTED_AT_KEY: stamp.isoformat()})
 
 
 def _alert(repo, rows: list[dict[str, Any]], now: datetime) -> None:
@@ -79,6 +71,8 @@ def _after_pass(before: dict[str, dict[str, Any]]) -> None:
         if table_id not in waiting_ids and (by_id.get(table_id) or {}).get("status") == "ok":
             _audit(ACTION_CLEARED, table_id)
     if not waiting:
+        if any(by_id.get(table_id) and by_id[table_id].get("status") != "ok" for table_id in before):
+            return
         _last_alert_at = None
         if before:
             from app.notifications import resolve_notifications
