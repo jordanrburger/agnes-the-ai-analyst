@@ -1195,8 +1195,10 @@ def materialize_query(
             # Don't unlink lock_path — its mtime is the TTL signal for
             # the next reclaim. Leaving it in place is intentional.
     finally:
-        discard_publish_temp(tmp_path)
-        proc_lock.release()
+        try:
+            discard_publish_temp(tmp_path)
+        finally:
+            proc_lock.release()
 
 
 def _resolve_bq_extract_projects() -> tuple[str, str]:
