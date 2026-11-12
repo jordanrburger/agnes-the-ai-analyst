@@ -8,7 +8,6 @@ from src.repositories.workflow_engine_pg import digest_of as payload_digest
 from src.workflows import contracts as contract_registry
 from src.workflows.actions.common import (
     build_plan,
-    contract_for,
     remaining_seconds,
     rendered_input,
     require_switch,
@@ -78,7 +77,8 @@ def _check_start(ctx: StepContext, app: dict[str, Any], job_name: str) -> None:
 
 
 def _plan_for(ctx: StepContext, content: Mapping[str, Any]) -> EffectPlan:
-    return build_plan(ctx, contract_for(ctx), content=content, destination={})
+    contract = contract_registry.REGISTRY[contract_registry.APP_JOB_CONTRACT]
+    return build_plan(ctx, contract, content=content, destination={})
 
 
 def fresh_plan(ctx: StepContext) -> EffectPlan:
@@ -165,7 +165,10 @@ class AppRunJob:
         from app.services import data_app_jobs as jobs_service
         from src.data_apps.runner_client import RunnerUnavailable
         from src.repositories.workflow_job_links_pg import LinkExists, insert_link_in
+        import sqlalchemy as sa
+
         from src.workflows.fence import assert_fence
+        from src.workflows.locks import lock_workflow
 
         if not jobs_service.starts_allowed():
             raise ActionRefused("app jobs are switched off", code=FEATURE_DISABLED)
@@ -173,6 +176,15 @@ class AppRunJob:
 
         def link_first(conn: Any) -> None:
             assert_fence(conn, ctx.fence)
+            lock_workflow(conn, ctx.artifact_id)
+            if not conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_job_grants WHERE workflow_artifact_id = :a AND app_id = :app "
+                    "AND job_name = :job"
+                ),
+                {"a": ctx.artifact_id, "app": str(app["id"]), "job": str(job["name"])},
+            ).first():
+                raise ActionRefused("the job grant was revoked while the job was starting", code="job_not_granted")
             insert_link_in(
                 conn,
                 root_run_id=ctx.root_run_id,
@@ -200,6 +212,8 @@ class AppRunJob:
             if linked is None:
                 raise
             return self._accepted(str(linked["job_run_id"]))
+        except ActionRefused:
+            raise
         except jobs_service.JobRunning:
             raise ActionRefused("the job is already running", code=JOB_ALREADY_RUNNING) from None
         except RunnerUnavailable:
@@ -244,7 +258,9 @@ class AppRunJob:
         if run["status"] == "succeeded":
             return AsyncObservation("done", output=job_result(run))
         code = _FINISHED_CODES.get(str(run["status"]), "job_failed")
-        return AsyncObservation("failed", error=str(run.get("summary") or run["status"]), error_code=code)
+        detail = f"job run {run['id']} ended {run['status']} (exit code {run.get('exit_code')})"
+        summary = str(run.get("summary") or "")
+        return AsyncObservation("failed", error=f"{detail}: {summary}" if summary else detail, error_code=code)
 
     def cancel(self, ctx: StepContext) -> bool:
         from app.services.data_app_jobs import stop_run
