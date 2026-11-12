@@ -103,9 +103,9 @@ def test_null_removes_the_overlay_leaf_and_empty_parents(seeded_app):
 
 
 def test_null_keeps_the_siblings_of_the_removed_leaf(seeded_app):
-    assert _post(seeded_app, {"features": {"news_enabled": True, "studio_enabled": True}}).status_code == 200
+    assert _post(seeded_app, {"features": {"news_enabled": True, "agnes_features": True}}).status_code == 200
     assert _post(seeded_app, {"features": {"news_enabled": None}}).status_code == 200
-    assert _overlay()["features"] == {"studio_enabled": True}
+    assert _overlay()["features"] == {"agnes_features": True}
 
 
 def test_null_on_a_key_that_was_never_set_is_a_no_op(seeded_app):

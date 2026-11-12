@@ -1575,14 +1575,13 @@ look through everything; the other filters look at the loaded artifacts, and a
 count with a + means more may match further down.
 
 **Display** first chooses the **Layout**: **Grid**, the default, where each
-artifact is a card that opens with a small preview of how it looks now, or
-**List** (a table). The layout you pick applies on every tab and is remembered
-in this browser. A preview loads once its card comes on screen and is let go
-when it scrolls away, so a long grid stays quick. When the
-`artifact_static_previews` switch is on, a card shows its cover image, or a
-placeholder when it has none, and loads no live preview. A preview is read
-only: live data and the reader menu load only when you open the artifact
-itself. Select a card or a row, anywhere outside its checkbox and buttons,
+artifact is a card that shows its cover image, or a sheet with its title and
+summary when it has none, or **List** (a table). The layout you pick applies on
+every tab and is remembered in this browser. An admin can turn off the
+`artifact_static_previews` switch to show a live, read-only preview of each
+artifact instead; a live preview loads once its card comes on screen and is let
+go when it scrolls away, and live data and the reader menu load only when you
+open the artifact itself. Select a card or a row, anywhere outside its checkbox and buttons,
 to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
 A trashed artifact cannot be opened, so its card or row opens its details
 page instead. Each card has a checkbox

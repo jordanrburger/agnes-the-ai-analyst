@@ -243,3 +243,108 @@ def test_a_waiting_table_past_its_deadline_is_due_whatever_its_schedule_says(mon
 
     rows["orders"]["status"] = "ok"
     assert filter_due_tables([table], State(), now=NOW) == []
+
+
+def _waiting(table_id, alerted_hours_ago=None):
+    wait_state = {"step": 0, "since": FIRST_WAIT}
+    if alerted_hours_ago is not None:
+        wait_state["alerted_at"] = (NOW - timedelta(hours=alerted_hours_ago)).isoformat()
+    return {
+        "table_id": table_id,
+        "status": "skipped",
+        "error": "waiting_for_disk: 1.4 GiB free, floor 2.0 GiB",
+        "wait_state": wait_state,
+    }
+
+
+@pytest.mark.parametrize(
+    ("rows", "process_last", "due"),
+    [
+        ([], None, False),
+        ([_waiting("a")], None, True),
+        ([_waiting("a", 1)], None, False),
+        ([_waiting("a", 25)], None, True),
+        ([_waiting("a", 1), _waiting("b")], None, False),
+        ([_waiting("a"), _waiting("b")], NOW - timedelta(hours=1), False),
+        ([_waiting("a"), _waiting("b")], NOW - timedelta(hours=24), True),
+    ],
+)
+def test_alert_is_sent_for_the_first_wait_and_then_once_per_reminder_interval(rows, process_last, due):
+    assert disk_guard.alert_due(rows, NOW, 24, process_last) is due
+
+
+def test_alert_text_counts_the_waiting_tables_and_gives_the_reason():
+    title, body = disk_guard.alert_text([_waiting(name) for name in "cab"], reminder=False)
+    assert "3" in title and "1.4 GiB" in title
+    assert body.index("a") < body.index("b") < body.index("c")
+    assert (
+        disk_guard.alert_text([_waiting("a")], reminder=True)[0]
+        != disk_guard.alert_text([_waiting("a")], reminder=False)[0]
+    )
+
+
+def test_one_alert_per_instance_a_reminder_after_the_interval_and_audit_on_wait_and_release(
+    monkeypatch, keboola_extract
+):
+    from app.services import disk_guard_alert, sync_notifier
+    from src.repositories import audit_repo
+
+    webhooks: list[str] = []
+    inbox: list[tuple[str, dict]] = []
+    reopens: list[bool] = []
+    resolved: list[str] = []
+    monkeypatch.setattr(disk_guard_alert, "_last_alert_at", None)
+    monkeypatch.setattr("app.notifications.resolve_notifications", lambda key, note: resolved.append(key))
+    monkeypatch.setattr(sync_notifier, "_alert_webhook_url", lambda: "https://hooks.example.com/x")
+    monkeypatch.setattr(
+        "services.telegram_bot.sender.post_webhook", lambda url, payload: webhooks.append(payload["text"])
+    )
+    monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": "admin-1"}, {"id": "admin-2"}])
+    monkeypatch.setattr(
+        sync_notifier,
+        "publish_notification",
+        lambda user, payload, **kw: (inbox.append((user, payload)), reopens.append(kw.get("reopen")))[0],
+    )
+
+    _free_space(monkeypatch, 50)
+    assert sync_api._run_sync() is True
+    assert webhooks == []
+
+    _free_space(monkeypatch, 1)
+    for _ in range(3):
+        assert sync_api._run_sync() is True
+    assert len(webhooks) == 1
+    assert "orders" in webhooks[0]
+    assert [user for user, _ in inbox] == ["admin-1", "admin-2"]
+    assert {payload["event_key"] for _, payload in inbox} == {"disk_guard:waiting"}
+    assert set(reopens) == {True}
+    assert resolved == []
+
+    monkeypatch.setattr(disk_guard_alert, "_last_alert_at", datetime.now(UTC) - timedelta(hours=25))
+    assert sync_api._run_sync() is True
+    assert len(webhooks) == 2 and webhooks[1] != webhooks[0]
+
+    _free_space(monkeypatch, 50)
+    assert sync_api._run_sync() is True
+    audit = audit_repo()
+    waiting = audit.query(action="job.waiting_for_disk")[0]
+    cleared = audit.query(action="job.disk_wait_cleared")[0]
+    assert [row["resource"] for row in waiting] == ["table:orders"]
+    assert [row["resource"] for row in cleared] == ["table:orders"]
+    assert len(webhooks) == 2
+    assert resolved == ["disk_guard:waiting"]
+
+    _free_space(monkeypatch, 1)
+    assert sync_api._run_sync() is True
+    assert len(webhooks) == 3 and webhooks[2] != webhooks[1]
+
+
+def test_nothing_is_sent_or_audited_while_the_switch_is_off(monkeypatch):
+    from app.services import disk_guard_alert, sync_notifier
+
+    sent: list[str] = []
+    monkeypatch.setattr(disk_guard, "enabled", lambda: False)
+    monkeypatch.setattr(sync_notifier, "notify_disk_waiting", lambda title, body: sent.append(title))
+    assert disk_guard_alert.waiting_before_pass() is None
+    disk_guard_alert.after_pass(None)
+    assert sent == []

@@ -27,6 +27,7 @@ from src.workflows.engine.executors import (
     SendResult,
     StepContext,
 )
+from src.workflows.engine.status import deadline_after
 
 PHONE_CONTRACT = "phone.call"
 MAX_QUESTIONS = 5
@@ -253,8 +254,9 @@ def remaining_seconds(ctx: StepContext) -> int | None:
     minutes = (definition.get("budget") or {}).get("minutes")
     root = workflow_engine_repo().get_run(ctx.root_run_id)
     started = (root or {}).get("started_at")
-    if minutes and started:
-        limits.append((started + timedelta(minutes=int(minutes)) - now).total_seconds())
+    run_deadline = deadline_after(started, minutes)
+    if run_deadline is not None:
+        limits.append((run_deadline - now).total_seconds())
     return int(min(limits)) if limits else None
 
 

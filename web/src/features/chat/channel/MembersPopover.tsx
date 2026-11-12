@@ -1,4 +1,5 @@
-import { Avatar, Button, Popover, TextInput } from '@keboola/design'
+import { Button, Popover, TextInput } from '@keboola/design'
+import { PersonAvatar } from '../../../patterns/PersonAvatar'
 import { useState } from 'react'
 import { AppLink } from '../../../patterns'
 import type { ChannelMember } from '../../channels/api'
@@ -42,7 +43,7 @@ export const MembersPopover = ({
           <span className="tw:flex tw:items-center">
             {rows.slice(0, AVATARS_SHOWN).map((row, index) => (
               <span key={row.member.user_id} style={{ marginInlineStart: index === 0 ? 0 : -4 }}>
-                <Avatar
+                <PersonAvatar
                   aria-hidden
                   size={20}
                   user={{ name: row.name, email: row.member.email ?? undefined }}
@@ -67,7 +68,7 @@ export const MembersPopover = ({
           <ul className="tw:m-0 tw:flex tw:max-h-64 tw:list-none tw:flex-col tw:gap-2 tw:overflow-y-auto tw:p-0">
             {shown.map((row) => (
               <li key={row.member.user_id} className="tw:flex tw:items-center tw:gap-2">
-                <Avatar
+                <PersonAvatar
                   aria-hidden
                   size={28}
                   user={{ name: row.name, email: row.member.email ?? undefined }}
