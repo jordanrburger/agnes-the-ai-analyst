@@ -22,8 +22,9 @@ HOLDERS = {"product": ("list price usd List price in USD",), "material": ("name"
 
 
 class FakeClient:
-    def __init__(self, reply: str) -> None:
+    def __init__(self, reply: str, stop_reason: str = "end_turn") -> None:
         self.reply = reply
+        self.stop_reason = stop_reason
         self.requests: list[dict[str, Any]] = []
         self.messages = self
 
@@ -32,7 +33,7 @@ class FakeClient:
         return SimpleNamespace(
             content=[SimpleNamespace(type="text", text=self.reply)],
             usage=SimpleNamespace(input_tokens=1200, output_tokens=200),
-            stop_reason="end_turn",
+            stop_reason=self.stop_reason,
             model=request["model"],
         )
 
@@ -154,11 +155,21 @@ def test_a_long_table_is_split_into_calls_and_rows_left_unsent_are_recorded(llm_
         work=work, nodes=[], edges=[], dropped=0, retried=False, repaired=0, parse_errors=0, seconds=0.0
     )
     prepared = _second().prepare(result)
-    assert [len(call.units) for call in prepared.calls] == [40, 5]
+    assert [len(call.units) for call in prepared.calls] == [31, 14]
     assert all("| Product | Material |" in call.message for call in prepared.calls)
     extractor, client = _extractor("NODES\nEDGES\n")
     ceiling = call_usd("claude-haiku-5-5", prepared.calls[0].input_tokens, extractor.max_output_tokens)
     state = _second(cap=ceiling).run(extractor, result)
     assert len(client.requests) == 1
     assert state["status"] == "done" and state["calls"] == 2 and state["calls_done"] == 1
-    assert [u["reason"] for u in state["unsent"]] == ["skipped_cap"] * 5
+    assert [u["reason"] for u in state["unsent"]] == ["skipped_cap"] * 14
+    cut = (
+        "NODES\n"
+        '{"id": "product:pack-0", "type": "product", "attrs": {}, "evidence": [{"quote": "| Pack 0 | Fabric 0 |"}]}\n'
+        '{"id": "product:pack-1", "type": "pro'
+    )
+    client = FakeClient(cut, stop_reason="max_tokens")
+    truncated = _second().run(_Extractor(system_prompt="rules", model="claude-haiku-5-5", client=client), result)
+    reasons = [u["reason"] for u in truncated["unsent"]]
+    assert truncated["truncated"] and truncated["units_sent"] == 1
+    assert reasons == ["truncated"] * 44

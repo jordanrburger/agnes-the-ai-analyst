@@ -29,6 +29,7 @@ OUTPUT_TOKENS_PER_UNIT = 90
 MAX_LISTED_CLAIMS = 60
 MAX_UNITS = 40
 MAX_CALLS = 10
+OUTPUT_BUDGET_SHARE = 0.75
 CHARS_PER_TOKEN = 4
 
 _CURRENCY = re.compile(r"usd|eur|gbp|chf|price|cost|budget|amount|revenue|sales|spend|fee|value|salary|pay", re.I)
@@ -56,10 +57,23 @@ NONE_KEPT = "No claims are kept for these lines yet, so every fact they state is
 class Plan:
     units: tuple[int, ...]
     gaps: tuple[dict[str, Any], ...]
-    over_limit: tuple[int, ...] = ()
 
-    def calls(self) -> list[tuple[int, ...]]:
-        return [self.units[i : i + MAX_UNITS] for i in range(0, len(self.units), MAX_UNITS)]
+
+def chunk_units(chosen: Sequence[int], kinds: Sequence[str], max_output_tokens: int) -> list[tuple[int, ...]]:
+    budget = int(max_output_tokens * OUTPUT_BUDGET_SHARE)
+    calls: list[tuple[int, ...]] = []
+    current: list[int] = []
+    spent = OUTPUT_TOKENS_PER_CALL
+    for index in chosen:
+        cost = OUTPUT_TOKENS_PER_ROW if kinds[index] == "row" else OUTPUT_TOKENS_PER_UNIT
+        if current and (len(current) >= MAX_UNITS or spent + cost > budget):
+            calls.append(tuple(current))
+            current, spent = [], OUTPUT_TOKENS_PER_CALL
+        current.append(index)
+        spent += cost
+    if current:
+        calls.append(tuple(current))
+    return calls
 
 
 @dataclass
@@ -147,9 +161,7 @@ def plan_units(
             gaps.append({"kind": "amount", "start": int(flag["start"]), "end": int(flag["end"]), "types": types})
             continue
         send.add(int(flag["unit"]))
-    ordered = sorted(send)
-    limit = MAX_UNITS * MAX_CALLS
-    return Plan(units=tuple(ordered[:limit]), gaps=tuple(gaps), over_limit=tuple(ordered[limit:]))
+    return Plan(units=tuple(sorted(send)), gaps=tuple(gaps))
 
 
 def _named_in(node: Mapping[str, Any], line: str) -> bool:
@@ -387,15 +399,17 @@ class SecondPass:
         plan = plan_units(text, manifest, result.nodes, self.holders)
         units = coverage.segment(text)
         offsets = [[units[i].start, units[i].end] for i in range(len(units))]
+        chunks = chunk_units(plan.units, [unit.kind for unit in units], _max_output_tokens(None))
+        over_limit = [i for chunk in chunks[MAX_CALLS:] for i in chunk]
         state: dict[str, Any] = {
             "status": "not_needed",
             "prompt_fingerprint": prompt_fingerprint(self.system_prompt),
-            "units": len(plan.units),
+            "units": len(plan.units) - len(over_limit),
             "units_sent": 0,
             "calls": 0,
             "calls_done": 0,
             "unit_offsets": [],
-            "unsent": [{"start": offsets[i][0], "end": offsets[i][1], "reason": "call_limit"} for i in plan.over_limit],
+            "unsent": [{"start": offsets[i][0], "end": offsets[i][1], "reason": "call_limit"} for i in over_limit],
             "gap_candidates": list(plan.gaps),
             "cost_usd": 0.0,
             "nodes_added": 0,
@@ -407,7 +421,7 @@ class SecondPass:
             "usage": {},
         }
         calls: list[Call] = []
-        for chosen in plan.calls():
+        for chosen in chunks[:MAX_CALLS]:
             message = request_message(work, text, chosen, result.nodes, result.edges)
             rows = sum(1 for i in chosen if units[i].kind == "row")
             input_tokens = input_tokens_estimate(self.system_prompt, message)
@@ -472,8 +486,19 @@ class SecondPass:
         nodes, edges, dropped, repaired, parse_errors = gate_reply(work, reply)
         result.nodes, nodes_added, nodes_enriched = merge(result.nodes, nodes)
         result.edges, edges_added, edges_enriched = merge(result.edges, edges)
-        state["unit_offsets"].extend(prepared.offsets[i] for i in call.units)
-        state["units_sent"] += len(call.units)
+        reached = call.units
+        if truncated:
+            text = coverage.document_text(work)
+            spans = [span for fact in [*nodes, *edges] for span in _spans(text, fact)]
+            boxes = {i: (prepared.offsets[i][0], prepared.offsets[i][1]) for i in call.units}
+            reached = tuple(i for i in call.units if any(coverage._overlaps(boxes[i], span) for span in spans))
+            state["unsent"].extend(
+                {"start": prepared.offsets[i][0], "end": prepared.offsets[i][1], "reason": "truncated"}
+                for i in call.units
+                if i not in reached
+            )
+        state["unit_offsets"].extend(prepared.offsets[i] for i in reached)
+        state["units_sent"] += len(reached)
         state["calls_done"] += 1
         state["cost_usd"] = round(state["cost_usd"] + cost, 6)
         state["usage"] = {k: int(state["usage"].get(k, 0)) + int(v) for k, v in usage.items()}

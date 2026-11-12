@@ -1231,8 +1231,10 @@ ontology. The call carries:
   nodes their cells name), without their evidence, so the model reuses their
   ids and adds rather than repeats.
 
-A document's units go in calls of at most 40, in document order, and a
-document gets at most 10 calls. Each call carries the same system prompt and
+A document's units go in calls, in document order, and a document gets at
+most 10 calls. A call takes units until their estimated output would pass
+three quarters of the reply allowance (12,000 of 16,000 tokens, so about 31
+table rows), and never more than 40. Each call carries the same system prompt and
 opening, the header of each table its rows come from, and the claims kept for
 its own units. Id and person-name flags are not sent.
 
@@ -1279,8 +1281,9 @@ when the coverage manifest is on, in the manifest row's `second_pass`
 column: status (`not_needed`, `done` when at least one call returned,
 otherwise the first call's `skipped_cap`, `skipped_deadline` or `failed`),
 calls planned and done, units sent as offsets, every unit not sent as offsets
-with its reason (`call_limit`, `skipped_cap`, `skipped_deadline` or
-`failed`), cost, nodes and edges added, facts given new attributes, quotes
+with its reason (`call_limit`, `skipped_cap`, `skipped_deadline`, `failed`,
+or `truncated` for a unit no fact quotes in a reply cut off at the output
+allowance, whose complete lines are still gated and kept), cost, nodes and edges added, facts given new attributes, quotes
 dropped, and the ontology-gap candidates as offsets plus the quoting node
 types. No document text is stored. A failed call keeps
 the first pass's facts and never fails the document. The run report gains a
@@ -1289,7 +1292,8 @@ the same totals, including the units not sent; it is `null` when the switch
 is off.
 
 On Test B (5,000 synthetic documents) the 828 flagged documents become 671
-calls over 1,345 units, two long price lists taking two calls each, and 387
+calls over 1,345 units, two long price lists taking two calls each (the
+largest call is estimated at 11,960 output tokens), and 387
 amount flags become ontology-gap candidates, 385 of them store sales and
 ratings the `store` type cannot hold. The free estimate is about $0.44 a run
 synchronously on Haiku 5.5; two paid runs cost $0.21 each.
