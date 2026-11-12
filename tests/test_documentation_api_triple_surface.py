@@ -649,6 +649,14 @@ _COHORT: dict[str, tuple[str, str]] = {
         "artifact access-requests approve",
         "artifact_access_request_decide",
     ),
+    "/api/artifacts/{artifact_id}/ownership-transfer": ("artifact transfer offer", "artifact_transfer_offer"),
+    "/api/artifact-ownership-transfers/{transfer_id}/accept": ("artifact transfer accept", "artifact_transfer_accept"),
+    "/api/artifact-ownership-transfers/{transfer_id}/decline": (
+        "artifact transfer decline",
+        "artifact_transfer_decline",
+    ),
+    "/api/artifact-ownership-transfers/{transfer_id}/cancel": ("artifact transfer cancel", "artifact_transfer_cancel"),
+    "/api/me/artifact-ownership-transfers": ("artifact transfer list", "artifact_transfers"),
     "/api/artifacts/{artifact_id}/actions": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
@@ -1536,6 +1544,11 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/artifact-ownership-transfers/{transfer_id}": (
+        "the single-offer read behind the inbox panel and the artifact page banner; `agnes artifact transfer list` "
+        "and `artifact_transfers` return the same fields for every pending offer, so one offer needs no separate "
+        "CLI or MCP path"
+    ),
     "/api/admin/data-apps/autoscaling/passes": (
         "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
         "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
