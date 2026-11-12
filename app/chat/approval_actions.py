@@ -916,10 +916,22 @@ def _access_request(ctx: _Ctx, request_id: Any) -> tuple[dict | None, dict | Non
         return None, None, None
 
 
+_REQUEST_ROLES = {
+    "reader": ("Reader", "They can open and read it; nobody else's access changes."),
+    "commenter": ("Commenter", "They can read and comment on it; nobody else's access changes."),
+    "editor": (
+        "Editor",
+        "They can publish new versions and change its settings; nobody else's access changes.",
+    ),
+}
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
     from app.chat import approval_preview as ap
 
     decision = ctx.get("decision")
+    role_arg = ctx.get("role")
+    role, role_note = _REQUEST_ROLES.get(role_arg if isinstance(role_arg, str) else "", _REQUEST_ROLES["reader"])
     row, artifact, requester = _access_request(ctx, ctx.get("request_id"))
     if artifact:
         ctx.artifact, ctx.readable = artifact, True
@@ -930,7 +942,7 @@ def _access_request_decide(ctx: _Ctx) -> None:
         name, email = requester.get("name"), requester.get("email")
         who = f"{name} ({email})" if name and email else (name or email)
     if decision == "approve":
-        ctx.strong("give " + (str(who) if who else "the person who asked") + " Reader access")
+        ctx.strong("give " + (str(who) if who else "the person who asked") + f" {role} access")
         ctx.text(" to ")
     elif decision == "decline":
         ctx.strong("decline " + (f"the request from {who}" if who else "a request"))
@@ -941,8 +953,10 @@ def _access_request_decide(ctx: _Ctx) -> None:
     ctx.target()
     if row:
         ctx.fact("Their message", _str(row.get("message")))
+    if decision != "approve" and isinstance(role_arg, str) and role_arg:
+        ctx.fact("Role", f"{role}, not given: only an approval gives a role")
     if decision == "approve":
-        ctx.note("They can open and read it; nobody else's access changes.")
+        ctx.note(role_note)
     elif decision == "decline":
         ctx.note("They are told the request was declined, without your name.")
 
