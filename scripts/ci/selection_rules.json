@@ -274,7 +274,6 @@
       "op\\.execute\\((?!\\s*(?:sa\\.text\\(\\s*)?[rbuf]*[\"'])",
       "op\\.bulk_insert\\("
     ],
-    "wide_table_files": 40,
     "ignore": ["alembic_version"],
     "skip_sources": ["src/repositories/__init__.py"]
   },

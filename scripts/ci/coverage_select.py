@@ -475,14 +475,6 @@ class Selector:
                 for test in self.repo.grep_tree(table, ["tests", "connectors"])
                 if is_test_path(test) and in_test_tree(test)
             }
-            if len(hits) > load_rules()["migration_tables"]["wide_table_files"]:
-                self.sel.files.update(
-                    test
-                    for test in self.repo.test_files_under(load_rules()["pg_tier"]["tests"])
-                    if table in PurePosixPath(test).name
-                )
-                self.sel.note(path, f"migration on {table}, named by {len(hits)} test files: its repository tests")
-                continue
             self.sel.files.update(hits)
         self.add_python_references(
             path,
