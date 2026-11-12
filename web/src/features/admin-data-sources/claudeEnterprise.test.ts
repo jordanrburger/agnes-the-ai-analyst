@@ -9,7 +9,7 @@ import {
 } from './claudeEnterprise'
 import type { AdminDataSourcesClient } from './api'
 
-function fakeClient(options: { policiesOff?: boolean } = {}) {
+function fakeClient(options: { policiesOff?: boolean; refuse?: string } = {}) {
   let off = options.policiesOff ?? false
   const calls: string[] = []
   const client = {
@@ -19,6 +19,7 @@ function fakeClient(options: { policiesOff?: boolean } = {}) {
       return { id: `id-${body.name}` }
     }),
     setAccessPolicy: vi.fn(async (id: string) => {
+      if (id === options.refuse) throw new ApiError('refused', 422, [], { error: 'refused' })
       if (off)
         throw new ApiError('off', 422, [], { error: 'access_policies_disabled: not enabled' })
       calls.push(`policy ${id}`)
@@ -89,5 +90,12 @@ describe('provisionClaudeEnterprise', () => {
     expect(setup.packageId).toBeNull()
     expect(calls.some((c) => c.startsWith('policy'))).toBe(false)
     expect(calls.at(-1)).toBe('sync')
+  })
+
+  it('lists only the tables that got a row rule', async () => {
+    const { client } = fakeClient({ refuse: `id-${CE_TABLES[0].name}` })
+    const setup = await provisionClaudeEnterprise(client, 'conn', true)
+    expect(setup.secured).toEqual([CE_TABLES[1].name])
+    expect(setup.problems).toHaveLength(1)
   })
 })

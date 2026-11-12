@@ -104,6 +104,7 @@ export async function connectClaudeEnterprise(client: Client, form: CeForm): Pro
 
 export interface CeSetup {
   tables: string[]
+  secured: string[]
   packageId: string | null
   packageName: string | null
   policiesEnabledNow: boolean
@@ -118,6 +119,7 @@ export async function provisionClaudeEnterprise(
 ): Promise<CeSetup> {
   const setup: CeSetup = {
     tables: [],
+    secured: [],
     packageId: null,
     packageName: null,
     policiesEnabledNow: false,
@@ -153,6 +155,7 @@ export async function provisionClaudeEnterprise(
       try {
         await setPolicy(id, name)
         secured.push(id)
+        setup.secured.push(name)
       } catch (error) {
         setup.problems.push(`Row rule on ${name}: ${messageOf(error)}`)
       }

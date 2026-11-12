@@ -168,18 +168,26 @@ export function ClaudeEnterprisePanel({ open, onOpenChange, client }: ClaudeEnte
     submitLabel: withPackage ? 'Create package & finish' : 'Register & finish',
   }
 
+  const allSecured =
+    setup !== null && setup.packageId !== null && setup.secured.length === CE_TABLES.length
+
   const done = setup ? (
     <>
-      {setup.packageId ? (
+      {allSecured ? (
         <Note tone="neutral" heading="The data package is ready">
           {`“${setup.packageName}” holds both tables and every person reads only their own rows. Nobody has it yet: share it with the people or groups who should see their usage.`}
         </Note>
+      ) : setup.secured.length > 0 ? (
+        <Note tone="warn" heading="The data package is only partly ready">
+          {`The row rule is set on ${setup.secured.join(', ')} only. The other table is registered without a rule, is not in the package, and only admins can read it. Fix the problem below and run this again.`}
+        </Note>
       ) : (
         <Note tone="warn">
-          The tables are registered without a row rule, so only admins can read them.
+          The tables are registered without a row rule, so only admins can read them. Fix the
+          problem below and run this again.
         </Note>
       )}
-      {setup.packageId && (
+      {setup.packageId && setup.secured.length > 0 && (
         <p>
           <AppLink href="/admin/data-packages">Share the package in Data packages</AppLink>
         </p>
@@ -207,13 +215,14 @@ export function ClaudeEnterprisePanel({ open, onOpenChange, client }: ClaudeEnte
           { label: 'Sync', value: 'Daily at 05:00 UTC' },
           {
             label: 'Data package',
-            value: setup.packageName ?? 'None, the tables have no row rule',
+            value: setup.packageId && setup.secured.length > 0 ? CE_PACKAGE.name : 'None',
           },
           {
             label: 'Row rule',
-            value: setup.packageId
-              ? 'Each person reads only the rows with their own email. Admins read every row.'
-              : 'None',
+            value:
+              setup.secured.length > 0
+                ? `On ${setup.secured.join(', ')}: each person reads only the rows with their own email, admins read every row.`
+                : 'None',
           },
         ]}
       />
