@@ -53,6 +53,7 @@ wkProductJobs -> gwAgentRuns "Agent job turns, the agent-job sweep and bounded h
 wkProductJobs -> slack "Direct message with a conversation title and link for an unattended agent post" "HTTPS"
 
 wkPersonalAgent -> anthropic "Wake tool loop on Claude with SDK retries off" "HTTPS"
+wkPersonalAgent -> googleChat "Important agent messages as direct messages, idempotent per outbox row" "HTTPS"
 wkPersonalAgent -> llmGateway "Wake tool loop when chat runs on a gateway" "HTTPS"
 wkPersonalAgent -> vertex "Wake tool loop on Claude on Vertex with application default credentials" "HTTPS"
 wkPersonalAgent -> apiLlmObservability "One trace per wake model call" "in-process"
@@ -74,6 +75,7 @@ wkWorkflowWatcher -> appState "Watch items, the failure streak reset, workflow p
 wkDeliveries -> webhookReceivers "HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check" "HTTPS"
 wkDeliveries -> slack "Artifact watch digests" "HTTPS"
 wkDeliveries -> telegram "Artifact watch digests" "HTTPS"
+wkDeliveries -> googleChat "Expiry reminders and notices as direct messages when Telegram and Slack do not reach the person" "HTTPS"
 wkDeliveries -> smtpRelay "Mention and expiry emails" "SMTP"
 wkDeliveries -> apiNotify "In-app notifications for mentions, expiry and agent results" "in-process"
 wkDeliveries -> appState "Delivery outbox, watch channels and agent webhooks" "SQL"

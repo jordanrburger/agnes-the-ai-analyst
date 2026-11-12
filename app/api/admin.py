@@ -5076,6 +5076,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "wallet": "live",
     "voice": "live",
     "teams": "live",
+    "google_chat": "live",
     "push": "live",
     "data_apps": "live",
     "agents": "live",
@@ -8946,6 +8947,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": "Most device registrations one person can make per hour.",
+        },
+    },
+    "google_chat": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Google Chat notifications: Agnes sends people direct messages as the Agnes Chat app. Needs the Chat app installed for the organization and the service account key stored in the vault.",
         },
     },
     "teams": {

@@ -63,6 +63,27 @@ class UserPreferencesPgRepository:
             )
         return value
 
+    def get_google_chat_notifications(self, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT google_chat_notifications FROM user_preferences WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return value is not False
+
+    def set_google_chat_notifications(self, user_id: str, enabled: bool) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_preferences (user_id, google_chat_notifications, updated_at)
+                       VALUES (:u, :v, :now)
+                       ON CONFLICT (user_id) DO UPDATE SET
+                         google_chat_notifications = EXCLUDED.google_chat_notifications,
+                         updated_at = EXCLUDED.updated_at"""
+                ),
+                {"u": user_id, "v": bool(enabled), "now": datetime.now(UTC)},
+            )
+        return bool(enabled)
+
     def get_artifact_live_cursors(self, user_id: str) -> str:
         with self._engine.connect() as conn:
             value = conn.execute(
