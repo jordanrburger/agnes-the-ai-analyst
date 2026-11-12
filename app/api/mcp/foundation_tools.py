@@ -19386,9 +19386,9 @@ def register_foundation_tools(
         error|null), "data_released", "findings": [{severity, where, trace,
         why, source}], "reviewer", "note", "automatic", "author": {user_id,
         approved, group}, "reader_version", "readers_message", ...}``.
-        ``reader_version`` is the version readers see and whose queries live
-        data runs; ``readers_message`` says why readers see another version
-        than this one. Mirrors ``GET /api/artifacts/{id}/code-review``,
+        ``reader_version`` is set when readers see another version than the
+        current one (its queries are the ones live data runs);
+        ``readers_message`` says which version and why. Mirrors ``GET /api/artifacts/{id}/code-review``,
         ``POST .../code-review/rerun`` and ``agnes artifact code-review
         [--rerun]``.
         """

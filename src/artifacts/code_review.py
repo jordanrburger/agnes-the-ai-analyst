@@ -257,21 +257,42 @@ def reader_version(artifact: dict, repo: Any = None) -> int | None:
 
 
 def _newest_approved(artifact: dict, head: int, repo: Any) -> int:
-    found = repo.newest_approved_live_version(str(artifact["id"]), head)
+    found = repo.newest_approved_live_version(str(artifact["id"]), head, POLICY_VERSION)
     if found is None or found == head:
         return head
     from src.artifacts.owner_only_data import owner_only_chat_live_data
 
     if owner_only_chat_live_data(artifact, repo.get_version(str(artifact["id"]), head)):
         return head
-    return int(found)
+    return found
 
 
 def reader_view(artifact: dict, repo: Any = None) -> dict:
     number = reader_version(artifact, repo)
-    if number == artifact.get("head_version"):
+    if number is None or number == artifact.get("head_version"):
         return artifact
+    from src.request_memo import prime
+
+    prime(("artifact_reader_version", str(artifact["id"]), int(number)), number)
     return {**artifact, "head_version": number}
+
+
+def reader_version_if_behind(artifact: dict, repo: Any = None) -> int | None:
+    readers = reader_version(artifact, repo)
+    return None if readers == artifact.get("head_version") else readers
+
+
+def request_current_review(artifact: dict, current: int | None, repo: Any = None) -> None:
+    if current is None or current == artifact.get("head_version"):
+        return
+    _version_hold({**artifact, "head_version": current}, int(current), repo or _repo(), schedule=True)
+
+
+def _reader_data_held(artifact: dict, readers: int, repo: Any) -> bool:
+    from src.artifacts.viewer_authors import version_author_approved
+
+    version = (repo or _repo()).get_version(str(artifact["id"]), readers) or {}
+    return version.get("code_review_state") != "approved" or not version_author_approved(version)
 
 
 def as_seen_at(artifact: dict, level: str | None) -> dict:
@@ -289,9 +310,9 @@ READERS_MESSAGES: dict[str, str] = {
 }
 
 
-READERS_HELD = (
-    "Readers see version {n}, and its live data is held: its author is not approved for per-reader data."
-)
+READERS_HELD = "Readers see version {n}, and its live data is held."
+READERS_NOW = "Readers now see version {n}."
+READERS_NOW_HELD = "Readers now see version {n}, and its live data is held."
 
 
 def readers_message(artifact: dict, number: int | None, state: str | None, repo: Any = None) -> str | None:
@@ -300,9 +321,7 @@ def readers_message(artifact: dict, number: int | None, state: str | None, repo:
     readers = reader_version(artifact, repo)
     if readers is None or readers == number:
         return None
-    from src.artifacts.viewer_authors import version_author_approved
-
-    if not version_author_approved((repo or _repo()).get_version(str(artifact["id"]), readers) or {}):
+    if _reader_data_held(artifact, readers, repo):
         return READERS_HELD.format(n=readers)
     template = READERS_MESSAGES.get(state or "pending", READERS_MESSAGES["pending"])
     return template.format(n=readers)
@@ -432,7 +451,7 @@ def status(artifact: dict, number: int | None = None, repo: Any = None) -> dict:
         "reviewed_at": _iso((version or {}).get("code_review_reviewed_at")),
         "automatic": automatic,
         "message": HOLDS[state][1] if state in HOLDS else None,
-        "reader_version": reader_version(artifact, repo) if reader_version_enabled() else None,
+        "reader_version": reader_version_if_behind(artifact, repo) if num == artifact.get("head_version") else None,
         "readers_message": readers_message(
             artifact, int(num) if num is not None else None, state if author_ok else "author_not_approved", repo
         ),
@@ -593,9 +612,10 @@ def admin_decide(
         _resolve_holds(str(artifact["id"]), int(version["number"]), "Reviewed again", keep=state)
         _announce_hold(artifact, int(version["number"]), state)
     result = {"previous_state": before.get("code_review_state"), **status(artifact, int(version["number"]), repo=repo)}
-    readers = result.get("reader_version")
+    readers = reader_version(artifact, repo)
     if state != "approved" and readers is not None and readers != int(version["number"]):
-        result["readers_message"] = f"Readers now see version {readers}."
+        held = _reader_data_held(artifact, readers, repo)
+        result["readers_message"] = READERS_NOW_HELD.format(n=readers) if held else READERS_NOW.format(n=readers)
     return result
 
 
@@ -1270,12 +1290,13 @@ def _record(artifact: dict, number: int, *, state: str, findings: list[dict], re
 def _readers_on(artifact: dict, number: int) -> str | None:
     try:
         readers = reader_version(artifact)
+        if readers is None or readers == number or number != artifact.get("head_version"):
+            return None
+        held = _reader_data_held(artifact, readers, None)
     except Exception:
         log.debug("artifacts: could not resolve the reader version of %s", artifact.get("id"), exc_info=True)
         return None
-    if readers is None or readers == number:
-        return None
-    return f"Readers still see version {readers}"
+    return f"Readers see version {readers}, its live data held" if held else f"Readers see version {readers}"
 
 
 def _announce_hold(artifact: dict, number: int, state: str) -> None:
@@ -1319,7 +1340,9 @@ __all__ = [
     "ensure_head_reviewed",
     "hold_error",
     "reader_version",
+    "reader_version_if_behind",
     "reader_view",
+    "request_current_review",
     "request_review",
     "rerun",
     "run_code_review_job",

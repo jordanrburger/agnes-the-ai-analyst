@@ -459,7 +459,7 @@ The standard `utm_*` parameters on a public Artifact link, naming the channel it
 _Avoid_: Tracking link, personal link, recipient
 
 **Current version**:
-The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version. With per-reader data and the `artifact_reader_version` switch on, readers see the Reader version until the current version passes its security check.
+The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version. With per-reader data, readers may see the Reader version until the current version passes its security check.
 _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI keep `head_version`)
 
 **Reader version**:

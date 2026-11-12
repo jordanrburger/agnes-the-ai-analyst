@@ -294,13 +294,14 @@ def create_pin(
     pub = artifacts_repo().get(body.artifact_id)
     if pub is not None and pub.get("status") == "trashed":
         pub = _restore_chat_pin(svc, user, pub)
-    if pub is None or pub.get("status") == "trashed" or pub_access.effective_level(user, pub) is None:
+    level = pub_access.effective_level(user, pub) if pub is not None and pub.get("status") != "trashed" else None
+    if pub is None or level is None:
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     if (pub.get("data_mode") or "none") not in ("shared", "viewer"):
         raise HTTPException(status_code=400, detail={"error": "no_live_data"})
     from src.artifacts.code_review import as_seen_at
 
-    if body.query_name not in _head_queries(as_seen_at(pub, pub_access.effective_level(user, pub))):
+    if body.query_name not in _head_queries(as_seen_at(pub, level)):
         raise HTTPException(status_code=400, detail={"error": "unknown_query"})
     uid = human_id(user)
     try:

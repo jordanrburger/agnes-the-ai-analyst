@@ -1722,8 +1722,8 @@ account's, identical for every reader, and never a reader's own.
 **Readers stay on the reader version** (switch `artifact_reader_version`,
 off by default). With it on, a new version no longer blanks readers' data
 while its check runs. The **reader version** is the newest live version at or
-below the current version whose `code_review_state` is `approved`, or the
-current version when there is none (`src/artifacts/code_review.py::reader_version`,
+below the current version whose `code_review_state` is `approved` under the
+current review policy, or the current version when there is none (`src/artifacts/code_review.py::reader_version`,
 derived on every read, nothing stored). Readers, Commenters and public-link
 visitors (below `manage`) are served the reader version's page on the reader
 host, and agent, MCP and CLI reads by them (`read_content`, `read_query`, home
@@ -1745,7 +1745,22 @@ data call, whoever makes it, runs the reader version's queries: the data token's
   refused and the page reloads; with the same queries (a text change), the
   page and each reader's cached rows carry over;
 - a pinned current version still decides: the reader version is never newer
-  than the pin.
+  than the pin;
+- the reader version can itself be held when its author lost approval (as
+  above); readers then see that version without data rather than falling back
+  further, and the Editor's line says so;
+- a reader's data call still asks for the current version's check when it has
+  none yet (for example, its author was approved after publishing), so readers
+  move on once it passes;
+- the reader version can be older than versions published while the
+  artifact was in another data mode: those were never checked, so switching
+  back to `viewer` serves the last approved version until the current one
+  passes.
+
+Not moved to the reader version: artifact actions (`action_runs`,
+`action_inputs`), the knowledge export and the chat selection's query list.
+They keep the current version, so a reader's action or the listed query
+names follow the current version and, in `viewer` mode, are held while it is.
 
 Editors are told why readers are on another version: the *Security check*
 panel and `GET /api/artifacts/{id}/code-review` carry `reader_version` and
@@ -1753,7 +1768,7 @@ panel and `GET /api/artifacts/{id}/code-review` carry `reader_version` and
 security check", "...was flagged", "...until an admin approves this version",
 "...could not finish", "...author is not approved"); the reader status bar
 appends the same sentence for an Editor; the owner's hold notification adds
-"Readers still see version N"; both version lists (`GET
+"Readers see version N"; both version lists (`GET
 /api/artifacts/{id}/versions`, `GET /p/{s}/versions`) carry `reader_version`
 when it differs, and the detail page marks it "readers see this version".
 Followers, watches and webhooks are still told at publish time. `shared`

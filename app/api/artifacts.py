@@ -1419,14 +1419,13 @@ def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service
     from app.artifacts.access import at_least
 
     _user, pub, level = ctx
-    from src.artifacts.code_review import reader_version
+    from src.artifacts.code_review import reader_version_if_behind
 
     versions = [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])]
-    readers = reader_version(pub)
     return {
         "data": versions,
         "head_version": pub.get("head_version"),
-        "reader_version": readers if readers != pub.get("head_version") else None,
+        "reader_version": reader_version_if_behind(pub),
         "may_publish": at_least(level, "manage"),
     }
 

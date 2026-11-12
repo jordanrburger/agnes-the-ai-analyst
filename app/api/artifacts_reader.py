@@ -112,7 +112,13 @@ from app.artifacts.reader_auth import (
 )
 from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import covers, engagement, original_dates, recent_opens, usage_telemetry, verified_metrics
-from src.artifacts.code_review import as_seen_at
+from src.artifacts.code_review import (
+    as_seen_at,
+    reader_version,
+    reader_version_if_behind,
+    reader_view,
+    readers_message,
+)
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.pages import resolve_page
@@ -2281,8 +2287,6 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
             return ("\n" + tag).encode("utf-8")
         return _bare()
     version = _version_for_token(ctx, number)
-    from src.artifacts.code_review import reader_version
-
     data_number = reader_version(pub)
     head = version if (version or {}).get("number") == data_number else _version_for_token(ctx, data_number)
     if not ctx.binding:
@@ -2395,7 +2399,7 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     if (pub.get("data_mode") or "none") == "viewer" and ctx.actor is not None and ctx.actor.get("id"):
         version_number = number if number is not None else pub.get("head_version")
         if version_number is not None:
-            from src.artifacts.code_review import reader_view, readers_message, viewer_hold
+            from src.artifacts.code_review import viewer_hold
 
             # Read-only: this runs on a document GET, which must never
             # queue a review; the live-data routes schedule it instead.
@@ -3698,14 +3702,11 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
             )
         )
     else:
-        from src.artifacts.code_review import reader_version
-
-        readers = reader_version(ctx.artifact)
         response = JSONResponse(
             {
                 "share_id": ctx.share_id,
                 "head_version": head,
-                "reader_version": readers if readers != head else None,
+                "reader_version": reader_version_if_behind(ctx.artifact),
                 "head_mode": ctx.artifact["head_mode"],
                 "status": ctx.artifact["status"],
                 # Only an Editor publishes; everyone else comments.
@@ -4354,8 +4355,9 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
     every reader, and never the reader's own)."""
     if (ctx.artifact.get("data_mode") or "none") != "viewer":
         return None
-    from src.artifacts.code_review import viewer_hold
+    from src.artifacts.code_review import request_current_review, viewer_hold
 
+    request_current_review(ctx.artifact, ctx.current_version)
     return viewer_hold(ctx.artifact, (ctx.claims or {}).get("ver"))
 
 

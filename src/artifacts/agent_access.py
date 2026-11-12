@@ -299,11 +299,9 @@ def read_content(
         raise ArtifactError("not_found", 404, "no such artifact")
 
     artifact_id = artifact["id"]
-    if version is None:
-        from src.artifacts.code_review import as_seen_at
+    from src.artifacts.code_review import as_seen_at
 
-        version = as_seen_at(artifact, level).get("head_version")
-    number = version
+    number = version if version is not None else as_seen_at(artifact, level).get("head_version")
     if number is None:
         raise ArtifactError("not_found", 404, "this artifact has no published version")
 

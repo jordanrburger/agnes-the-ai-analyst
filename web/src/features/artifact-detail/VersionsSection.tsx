@@ -45,7 +45,7 @@ export function VersionsSection({
               current version
             </Badge>
           )}
-          {readers != null && v.number === readers && v.number !== head && (
+          {v.number === readers && (
             <Badge variant="pill" color="blue-inverse">
               readers see this version
             </Badge>

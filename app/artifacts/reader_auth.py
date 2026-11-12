@@ -1204,6 +1204,7 @@ class DataContext:
     user: dict
     level: str
     claims: dict
+    current_version: int | None = None
 
     @property
     def artifact_id(self) -> str:
@@ -1335,6 +1336,7 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
         raise NotFound("no such artifact")
     from src.artifacts.code_review import reader_view
 
+    current_version = artifact.get("head_version")
     artifact = reader_view(artifact)
     if str(claims.get("art") or "") != str(artifact["id"]):
         raise ArtifactError("invalid_data_token", 403, "this data token is for another artifact")
@@ -1387,7 +1389,9 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
         from src.source_access.principal import with_read_actor
 
         reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
-    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims)
+    return DataContext(
+        artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version
+    )
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:

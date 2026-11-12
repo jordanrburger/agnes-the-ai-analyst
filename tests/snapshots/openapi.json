@@ -12185,7 +12185,7 @@
                 "type": "null"
               }
             ],
-            "description": "The version readers see and whose queries live data runs; null when off.",
+            "description": "The version readers see and whose queries live data runs, when it is not the current version.",
             "title": "Reader Version"
           },
           "readers_message": {

@@ -428,7 +428,6 @@ NEW_QUERIES = [{"name": "revenue", "sql": "SELECT 2 AS n FROM orders", "descript
 
 
 def _viewer_with_approved_v1(stack, monkeypatch, *, reader_version_on: bool = True) -> None:
-
     stack["repo"].set_data_settings(stack["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
     monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid in (OWNER, EDITOR))
     monkeypatch.setattr("src.artifacts.code_review.reader_version_enabled", lambda: reader_version_on)
@@ -562,3 +561,32 @@ def test_with_the_switch_off_readers_get_the_current_version_and_its_hold(client
     held = client.post(f"/p/{share}/data/refresh", headers=_page_token(stack, 1))
     assert held.status_code == 409 and held.json()["error"] == "code_review_pending"
     assert stack["runner"].calls == []
+
+
+def test_reader_calls_request_the_current_check_and_ignore_approvals_under_an_old_policy(client, stack, monkeypatch):
+    from src.artifacts.code_review import reader_version
+
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    _publish(stack, NEW_QUERIES, author="artdata-late")
+    with stack["data_repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET code_review_state = NULL, code_review_run = NULL "
+                "WHERE artifact_id = :id AND number = 2"
+            ),
+            {"id": stack["artifact"]["id"]},
+        )
+    assert client.post(f"/p/{share}/data/refresh", headers=_page_token(stack, 1)).status_code == 200
+    assert stack["repo"].get_version(stack["artifact"]["id"], 2)["code_review_state"] is None
+
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    assert client.get(f"/p/{share}/data", headers=_page_token(stack, 1)).status_code == 200
+    assert stack["repo"].get_version(stack["artifact"]["id"], 2)["code_review_state"] == "pending"
+
+    with stack["data_repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET code_review_policy = 'old' WHERE artifact_id = :id AND number = 1"),
+            {"id": stack["artifact"]["id"]},
+        )
+    assert reader_version(stack["repo"].get(stack["artifact"]["id"])) == 2

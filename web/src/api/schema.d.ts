@@ -44196,7 +44196,7 @@ export interface components {
             previous_state?: string | null;
             /**
              * Reader Version
-             * @description The version readers see and whose queries live data runs; null when off.
+             * @description The version readers see and whose queries live data runs, when it is not the current version.
              */
             reader_version?: number | null;
             /**

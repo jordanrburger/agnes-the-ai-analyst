@@ -2610,14 +2610,14 @@ class ArtifactsPgRepository:
         )
         return dict(row) if row else None
 
-    def newest_approved_live_version(self, artifact_id: str, at_most: int) -> int | None:
+    def newest_approved_live_version(self, artifact_id: str, at_most: int, policy: str) -> int | None:
         with self._engine.connect() as conn:
             number = conn.execute(
                 sa.text(
                     "SELECT max(number) FROM artifact_versions WHERE artifact_id = :pid AND number <= :n "
-                    "AND state = 'live' AND code_review_state = 'approved'"
+                    "AND state = 'live' AND code_review_state = 'approved' AND code_review_policy = :policy"
                 ),
-                {"pid": artifact_id, "n": at_most},
+                {"pid": artifact_id, "n": at_most, "policy": policy},
             ).scalar()
         return int(number) if number is not None else None
 

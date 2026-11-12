@@ -829,7 +829,8 @@ class ArtifactCodeReview(_Out):
     automatic: bool
     message: str | None = None
     reader_version: int | None = Field(
-        default=None, description="The version readers see and whose queries live data runs; null when off."
+        default=None,
+        description="The version readers see and whose queries live data runs, when it is not the current version.",
     )
     readers_message: str | None = Field(
         default=None, description="Why readers see another version than this one, for the people who edit it."

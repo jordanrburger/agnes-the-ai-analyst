@@ -1184,6 +1184,8 @@ def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
         typer.echo(
             f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<36} {v.get('note') or ''}"
         )
+    if body.get("reader_version") is not None:
+        typer.echo(f"Readers see version {body['reader_version']} until the current version passes its security check.")
 
 
 @artifact_app.command("diff", rich_help_panel=_SECTION_VERSIONS)
