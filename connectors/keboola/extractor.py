@@ -1291,6 +1291,9 @@ def _detach_aliases(conn: duckdb.DuckDBPyConnection, aliases: list[str]) -> None
             aliases.remove(alias)
 
 
+_EXTRACT_WRITE_LOCK_NAME = ".extract_write.lock"
+
+
 @contextlib.contextmanager
 def _extract_write_lock(output_path: Path):
     """Blocking, cross-process advisory lock serializing every writer to
@@ -1315,7 +1318,7 @@ def _extract_write_lock(output_path: Path):
     rebuild should simply wait their turn rather than abort one of them.
     """
     output_path.mkdir(parents=True, exist_ok=True)
-    lock_path = output_path / ".extract_write.lock"
+    lock_path = output_path / _EXTRACT_WRITE_LOCK_NAME
     f = open(lock_path, "w")
     try:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
@@ -1337,12 +1340,20 @@ def _remove_unpublished_build(output_path: Path) -> None:
     Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
 
 
-def discard_unpublished_build(output_dir: str) -> None:
+def discard_unpublished_build(output_dir: str) -> bool:
     output_path = Path(output_dir)
     if not output_path.is_dir():
-        return
-    with _extract_write_lock(output_path):
-        _remove_unpublished_build(output_path)
+        return False
+    with open(output_path / _EXTRACT_WRITE_LOCK_NAME, "w") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        try:
+            _remove_unpublished_build(output_path)
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    return True
 
 
 def run(
