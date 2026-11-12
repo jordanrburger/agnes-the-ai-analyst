@@ -1870,11 +1870,14 @@ def _attach_sensitivity(rows: list[dict], user: dict) -> None:
     if not held:
         return
     hidden = hidden_from(user, "analyst", list(held))
+    from src.repositories import session_classification_repo
+
+    decisions = session_classification_repo().effective_decisions("analyst", list(held))
     for row in rows:
         key = keys.get(str(row.get("session_file") or ""))
         if not key or key[0] != "analyst" or key[1] not in held:
             continue
-        row["sensitivity"] = "held_back"
+        row["sensitivity"] = decisions.get(key[1], "pending")
         if key[1] in hidden:
             row["content_hidden"] = True
             row["outcome"] = None

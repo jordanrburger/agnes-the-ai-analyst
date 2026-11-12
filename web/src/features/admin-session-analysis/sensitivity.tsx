@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useState } from 'react'
 import { errorDetail } from '../../api/errors'
 import {
+  ChoiceList,
   ConfirmAction,
   IndexBody,
   KpiTiles,
@@ -25,12 +26,36 @@ const DECISION_LABELS: Record<string, string> = {
   not_saved: 'Not saved',
 }
 
-const OVERRIDE_CHOICES: { decision: SensitivityDecision | null; label: string }[] = [
-  { decision: 'normal', label: 'Release' },
-  { decision: 'restricted', label: 'Restrict' },
-  { decision: 'not_saved', label: 'Do not save' },
-  { decision: null, label: 'Use score' },
+type ChoiceValue = SensitivityDecision | 'score'
+
+const OVERRIDE_CHOICES: { value: ChoiceValue; title: string; description: string }[] = [
+  {
+    value: 'normal',
+    title: 'Release',
+    description: 'Everyone who can open sessions sees it again.',
+  },
+  {
+    value: 'restricted',
+    title: 'Restrict',
+    description: 'Only the owner and a super admin can read it.',
+  },
+  {
+    value: 'not_saved',
+    title: 'Do not save',
+    description: 'It is erased after the hold period. This cannot be undone once it runs.',
+  },
+  {
+    value: 'score',
+    title: 'Use the score',
+    description: 'Remove the override so the model’s decision applies again.',
+  },
 ]
+
+function availableChoices(row: HeldSession) {
+  return OVERRIDE_CHOICES.filter(({ value }) =>
+    value === 'score' ? row.override_decision != null : value !== effectiveDecision(row),
+  )
+}
 
 export function sensitivityTiles(report: SensitivityReport): KpiTile[] {
   return [
@@ -75,11 +100,11 @@ function reasonSummary(row: HeldSession): string {
 
 interface Pending {
   row: HeldSession
-  decision: SensitivityDecision | null
+  choice: ChoiceValue
 }
 
 function heldColumns(
-  onPick: (pending: Pending) => void,
+  onPick: (row: HeldSession) => void,
   canOverride: boolean,
 ): Column<HeldSession>[] {
   const columns: Column<HeldSession>[] = [
@@ -124,46 +149,23 @@ function heldColumns(
     ...columns,
     {
       id: 'override',
-      header: 'Override',
-      cell: (row) => (
-        <span className="tw:flex tw:flex-wrap tw:gap-1">
-          {OVERRIDE_CHOICES.filter(({ decision }) =>
-            decision === null
-              ? row.override_decision != null
-              : decision !== effectiveDecision(row) && !row.purged_at,
-          ).map(({ decision, label }) => (
-            <Button
-              key={label}
-              type="button"
-              variant="invisible"
-              size="small"
-              onClick={() => onPick({ row, decision })}
-            >
-              {label}
-            </Button>
-          ))}
-        </span>
-      ),
+      header: '',
+      cell: (row) =>
+        row.purged_at ? null : (
+          <Button type="button" variant="secondary" size="small" onClick={() => onPick(row)}>
+            Change decision
+          </Button>
+        ),
     },
   ]
-}
-
-function describe(pending: Pending): string {
-  if (pending.decision === null)
-    return 'The stored override is removed and the score decides again.'
-  if (pending.decision === 'normal')
-    return 'Everyone who can open sessions will see this one again.'
-  if (pending.decision === 'restricted')
-    return 'Only the owner and a super admin will see this session.'
-  return 'The session is erased after the hold period. This cannot be undone once it runs.'
 }
 
 function HeldTable({ client, report }: { client: SessionAnalysisApi; report: SensitivityReport }) {
   const queryClient = useQueryClient()
   const [pending, setPending] = useState<Pending | null>(null)
   const override = useMutation({
-    mutationFn: ({ row, decision }: Pending) =>
-      client.overrideSensitivity(row.source, row.thread_id, decision),
+    mutationFn: ({ row, choice }: Pending) =>
+      client.overrideSensitivity(row.source, row.thread_id, choice === 'score' ? null : choice),
     onSuccess: () => {
       toast.success('Decision saved.')
       setPending(null)
@@ -174,7 +176,10 @@ function HeldTable({ client, report }: { client: SessionAnalysisApi; report: Sen
   return (
     <>
       <IndexBody<HeldSession>
-        columns={heldColumns(setPending, report.can_override)}
+        columns={heldColumns(
+          (row) => setPending({ row, choice: availableChoices(row)[0].value }),
+          report.can_override,
+        )}
         rows={report.held}
         rowKey={(row) => `${row.source}/${row.thread_id}`}
         state={report.held.length === 0 ? 'empty' : 'ready'}
@@ -187,15 +192,25 @@ function HeldTable({ client, report }: { client: SessionAnalysisApi; report: Sen
       />
       <ConfirmAction
         open={pending !== null}
-        title="Change the decision?"
-        body={pending ? `${pending.row.thread_id}: ${describe(pending)}` : undefined}
+        title="Change the decision"
+        body={pending ? `Session ${pending.row.thread_id}` : undefined}
         confirmLabel="Save decision"
         busyLabel="Saving…"
         busy={override.isPending}
-        tone={pending?.decision === 'not_saved' ? 'danger' : 'primary'}
+        tone={pending?.choice === 'not_saved' ? 'danger' : 'primary'}
         onCancel={() => setPending(null)}
         onConfirm={() => pending && override.mutate(pending)}
-      />
+      >
+        {pending && (
+          <ChoiceList<ChoiceValue>
+            label="New decision"
+            items={availableChoices(pending.row)}
+            value={pending.choice}
+            onChange={(choice) => setPending({ row: pending.row, choice })}
+            describe="always"
+          />
+        )}
+      </ConfirmAction>
     </>
   )
 }
@@ -226,8 +241,9 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
         <StateView state="failed" message="Failed to load session sensitivity." />
       ) : !report?.enabled ? (
         <Note tone="neutral">
-          Session sensitivity scoring is off. Turn on the session_sensitivity switch and the
-          session_analysis.sensitivity block to classify sessions.
+          Sensitive sessions are not being checked. When this is on, each analysed session is
+          scored for confidential, work-unrelated and personal data, and risky ones are held back
+          from other people. Ask the person who runs your Agnes instance to turn it on.
         </Note>
       ) : (
         <KpiTiles label="Session sensitivity" tiles={sensitivityTiles(report)} columns={4} />

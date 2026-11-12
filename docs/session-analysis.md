@@ -1418,7 +1418,7 @@ before it was turned on are analysed once more, at the normal run cadence.
 Restricted enforcement covers the admin session viewer and download
 (`/api/admin/sessions/...`), the per-user session downloads, session search, and the
 extraction view and re-extraction of session analysis. The sessions list keeps the
-row, adds `sensitivity: "held_back"` and, for a viewer who cannot read it,
+row, adds `sensitivity` (`restricted`, `not_saved`, or `pending` while it has no decision yet; the list shows it as a badge beside the source) and, for a viewer who cannot read it,
 `content_hidden: true`. Facets stay PII-free summaries, so counts and topics still
 include the session. Chat conversations are not scored.
 
@@ -1443,7 +1443,7 @@ admin mode off) opens or downloads the transcript of a held-back session that is
 their own, that read is audited as `session_analysis.restricted_read`.
 
 A person can hold one of their own sessions back with
-`PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`; `false`
+`agnes hold-session` (`--session <id>`, default the running Claude Code or Codex session; `--release` undoes it), which calls `PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`; `false`
 releases it). The hold only adds to the decision: it never lowers the model's or a
 super admin's. The route needs only a signed-in caller because it acts on the
 caller's own sessions: the repository refuses a session attributed to someone else

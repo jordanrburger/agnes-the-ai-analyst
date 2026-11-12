@@ -77040,6 +77040,11 @@ export interface components {
             cache_read_tokens?: number | null;
             /** Client */
             client?: string | null;
+            /**
+             * Content Hidden
+             * @default false
+             */
+            content_hidden: boolean;
             /** Cost Basis */
             cost_basis?: string | null;
             /** Cost Models */
@@ -77071,6 +77076,8 @@ export interface components {
             priced_as?: string | null;
             /** Primary Model */
             primary_model?: string | null;
+            /** Sensitivity */
+            sensitivity?: string | null;
             /**
              * Session Dir
              * @default

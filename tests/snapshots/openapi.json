@@ -111951,6 +111951,11 @@
             ],
             "title": "Client"
           },
+          "content_hidden": {
+            "default": false,
+            "title": "Content Hidden",
+            "type": "boolean"
+          },
           "cost_basis": {
             "anyOf": [
               {
@@ -112128,6 +112133,17 @@
               }
             ],
             "title": "Primary Model"
+          },
+          "sensitivity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity"
           },
           "session_dir": {
             "default": "",

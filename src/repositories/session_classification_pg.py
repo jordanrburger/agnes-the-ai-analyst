@@ -79,6 +79,18 @@ class SessionClassificationPgRepository:
             rows = conn.execute(sa.select(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id.in_(ids)))
             return {row["thread_id"]: dict(row) for row in rows.mappings()}
 
+    def effective_decisions(self, source: str, thread_ids: Sequence[str]) -> dict[str, str]:
+        ids = list(dict.fromkeys(thread_ids))
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(_TABLE.c.thread_id, _effective().label("effective")).where(
+                    _TABLE.c.source == source, _TABLE.c.thread_id.in_(ids)
+                )
+            )
+            return {row.thread_id: row.effective for row in rows}
+
     def held_back(self, source: str, thread_ids: Sequence[str], fail_safe: bool = False) -> dict[str, str | None]:
         ids = list(dict.fromkeys(thread_ids))
         if not ids:

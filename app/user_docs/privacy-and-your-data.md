@@ -220,6 +220,22 @@ the same for the session id you give it. As in Claude Code, a copy that was
 already uploaded is removed, and its content is erased from the live session
 telemetry of it.
 
+### Keep a session stored but readable only by you
+
+When your administrator has turned on session sensitivity, Agnes scores each
+analysed session and holds back the ones that look confidential or personal.
+To hold one of your own sessions back yourself, run:
+
+```
+agnes hold-session --session <id>
+```
+
+Without `--session` it holds the session it runs in. The session stays stored,
+but only you and a super admin can read it, and it is left out of shared
+statistics and organization memory. `agnes hold-session --release` takes your
+hold off; it never lowers a hold the model or a super admin made. To erase a
+session instead, use `agnes mark-private`.
+
 ## Who can see your conversations
 
 - **You.** Your chats are listed in [Chats](/chats), and your uploaded
