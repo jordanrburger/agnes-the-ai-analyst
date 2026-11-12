@@ -141,6 +141,7 @@ from connectors.sharepoint.facts_counts import count_pending_documents, facts_do
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
+from connectors.sharepoint import facts_coverage as coverage
 from connectors.sharepoint import facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
 from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
@@ -2959,7 +2960,8 @@ class _Report:
     facts is counted under exactly one reason — the same "nothing goes
     un-indexed invisibly" rule the crawl report follows."""
 
-    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None) -> None:
+    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None, *, connection_id: str = "") -> None:
+        self.connection_id = connection_id
         self.started = time.monotonic()
         self.started_at = _now_iso()
         self.docs_seen = 0
@@ -2973,9 +2975,7 @@ class _Report:
         #: entry from before this change is treated as stale and
         #: re-extracted, never counted here again.
         self.docs_skipped_tabular = 0
-        self.docs_skipped_no_text = 0
-        self.docs_skipped_not_indexed = 0
-        self.docs_skipped_excluded = 0
+        self.docs_skipped_no_text = self.docs_skipped_not_indexed = self.docs_skipped_excluded = 0
         self.docs_skipped_before_since = 0
         self.facts_dropped_off_ontology = 0
         self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
@@ -3002,9 +3002,7 @@ class _Report:
         #: `FactsDocumentError` branch, :func:`_requeue_or_fail`'s
         #: `permanent=True` branch).
         self.facts_failed_reasons: Dict[str, int] = {}
-        self.facts_quotes_dropped = 0
-        self.facts_quotes_repaired = 0
-        self.facts_retries = 0
+        self.facts_quotes_dropped = self.facts_quotes_repaired = self.facts_retries = 0
         #: Documents (or retries) served from the content-hash LLM
         #: response cache instead of a model call — cost-levers spec
         #: 2026-09-02, lever B. A first-pass hit and a retry hit on the
@@ -3046,8 +3044,7 @@ class _Report:
         #: corrected before shipping, never that anything was lost.
         self.facts_evidence_doc_id_rewritten = 0
         self.parse_errors = 0
-        self.nodes_emitted = 0
-        self.edges_emitted = 0
+        self.nodes_emitted = self.edges_emitted = 0
         self.claims_written = 0
         self.claims_rejected = 0
         #: Edges the ingest chokepoint skipped because their src/dst fact
@@ -3190,6 +3187,7 @@ class _Report:
             "docs_in_parts": self.docs_in_parts,
             "document_parts": self.document_parts,
             "table_parts_empty": self.table_parts_empty,
+            **coverage.render(self),
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
@@ -3453,6 +3451,7 @@ class _BatchShipper:
         give up with a terminal ``"failed"`` entry rather than retry
         forever.
         """
+        coverage.discard(self._report, file_id, entry)
         retries = int(entry.get("retry_count") or 0) + 1
         if retries >= MAX_LEDGER_RETRY_ATTEMPTS:
             self._docs_state[file_id] = {
@@ -3603,7 +3602,7 @@ def _fold_accepted_result(
         "seconds": result.seconds,
         "at": _now_iso(),
     }
-    table_parts.note_done(report, work, docs_state[work.file_id])
+    coverage.note_done(report, work, result, docs_state[work.file_id])
 
 
 class _Work:
@@ -4906,7 +4905,7 @@ def run_facts_extraction(
 
     llm_cache = _resolve_llm_cache()
 
-    report = _Report(ontology_models)
+    report = _Report(ontology_models, connection_id=connection_id)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
     gate = PassGate(resolve_document_limit(max_documents))
     report.document_limit = gate.document_limit
@@ -5253,7 +5252,7 @@ def _run_batch_pass(
     """
     from src.repositories import corpus_file_sources_repo, corpus_files_repo
 
-    report = _Report(ontology_models)
+    report = _Report(ontology_models, connection_id=connection_id)
     state = load_state(connection_id)
     gate = PassGate(resolve_document_limit(max_documents))
     report.document_limit = gate.document_limit
