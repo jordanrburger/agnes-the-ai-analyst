@@ -299,6 +299,10 @@ class ArtifactListItem(ArtifactDetail):
         description="With a search term and semantic search on: the section of the current document that matched best.",
     )
     webhook_count: int | None = None
+    head_source_type: str | None = Field(
+        default=None,
+        description="How the head version was written: 'markdown' for a document, 'html' for a page; null without one.",
+    )
     shared_directly: bool | None = None
     new_for_me: bool | None = None
     head_topics: list[str] | None = Field(

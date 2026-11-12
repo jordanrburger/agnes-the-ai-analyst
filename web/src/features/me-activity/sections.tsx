@@ -1,4 +1,5 @@
-import { Avatar, Badge, Button, Select } from '@keboola/design'
+import { Badge, Button, Select } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -451,7 +452,7 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
     header: 'Person',
     cell: (row) => (
       <div className="tw:flex tw:items-center tw:gap-3">
-        <Avatar aria-hidden user={{ name: row.display_name, email: undefined }} size={32} />
+        <PersonAvatar aria-hidden user={{ name: row.display_name, email: undefined }} size={32} />
         <div>
           <div className="tw:flex tw:items-center tw:gap-2">
             <strong>{row.display_name}</strong>

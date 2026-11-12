@@ -136,6 +136,13 @@ all three are by design — not errors to fix:
      work around. If it is declined or refused, say so and stop — do not
      retry it and do not look for another route to the same effect.
 
+   - **A table your own data app declares is not a registration.** The owner
+     of a data app creates its app-owned tables themselves, by declaring them
+     in the app's `agnes-config/tables.json` and deploying the draft, with no
+     admin involved; do not send that to an admin or refuse it as an admin
+     action. Registering a table from an upstream source is the admin action
+     above.
+
    - **There is no tool here for managing users, group membership or
      grants** — creating a user, adding somebody to a group, issuing a
      grant. Inspecting them is a different question: where `admin_*` tools

@@ -1,5 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Avatar, ButtonInline, TextInput } from '@keboola/design'
+import { ButtonInline, TextInput } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { Search } from '@keboola/design/icons'
 import { useState } from 'react'
 import { adminAgentsApi } from '../admin-agents/api'
@@ -12,7 +13,7 @@ function MemberRow({ member, owner }: { member: Member; owner: boolean }) {
   const off = member.active === false
   return (
     <li className="rv-mem__p" data-off={off ? '' : undefined}>
-      <Avatar
+      <PersonAvatar
         aria-hidden
         user={{ name: member.name ?? undefined, email: member.email }}
         size={22}
