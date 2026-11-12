@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -26,6 +27,7 @@ from scripts.ci.selection_rules import (
     inert_file,
     is_full_trigger,
     load_rules,
+    matches_any,
     route_patterns,
     rule_tests,
     section_triggers_full,
@@ -273,7 +275,33 @@ class Selector:
             self.select_change(change)
         if self._hot and not self.sel.full:
             self.select_hot_scopes()
+        if not self.sel.full:
+            self.hold_back_migration_only_tests(changes)
         return self.sel
+
+    def hold_back_migration_only_tests(self, changes: list[Change]) -> None:
+        rules = load_rules()["migration_only_tests"]
+        touched = [p for c in changes for p in (c.path, c.old_path) if p]
+        if any(matches_any(path, rules["triggers"]) for path in touched):
+            return
+        for node in rules["tests"]:
+            path = node.split("::", 1)[0]
+            self.sel.tests.discard(node)
+            if path not in self.sel.files:
+                continue
+            source = self.repo.show(self.repo.head, path)
+            if source is None:
+                continue
+            others = {
+                f"{path}::{item.name}"
+                for item in ast.parse(source).body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and item.name.startswith(("test", "Test"))
+                and f"{path}::{item.name}" not in rules["tests"]
+            }
+            self.sel.files.discard(path)
+            self.sel.tests.update(others)
+            self.sel.note(path, f"{node.split('::', 1)[1]} held back: no migration changed")
 
     def select_rules(self, change: Change) -> None:
         paths = [p for p in {change.path, change.old_path} if p]

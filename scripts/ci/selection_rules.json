@@ -246,6 +246,10 @@
       "src/db_pg.py"
     ]
   },
+  "migration_only_tests": {
+    "tests": ["tests/db_pg/test_alembic_roundtrip.py::test_pairwise_roundtrip"],
+    "triggers": ["migrations/**", "tests/db_pg/test_alembic_roundtrip.py"]
+  },
   "pure_calls": [
     "all", "any", "bool", "bytes", "cast", "defaultdict", "dict", "enumerate", "field", "filter", "float",
     "frozenset", "getattr", "int", "isinstance", "len", "list", "map", "max", "min", "namedtuple", "object",

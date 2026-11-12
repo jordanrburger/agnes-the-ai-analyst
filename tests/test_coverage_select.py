@@ -577,3 +577,25 @@ def test_a_python_change_selects_the_named_whole_tree_guards_and_no_other_source
     selection = _select(repo_dir, base, head, None)
     assert "tests/test_backend_split_guard.py" in selection.files
     assert "tests/test_other_scanner.py" not in selection.files
+
+
+def test_the_pairwise_roundtrip_runs_only_when_a_migration_changes(tmp_path):
+    repo_dir = tmp_path / "roundtrip"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    roundtrip = "tests/db_pg/test_alembic_roundtrip.py"
+    base = _commit(
+        repo_dir,
+        {
+            "src/db_pg.py": "X = 1\n",
+            "migrations/versions/0001_a.py": "def upgrade():\n    pass\n",
+            roundtrip: "def test_full_chain_roundtrip(): pass\n\n\ndef test_pairwise_roundtrip(): pass\n",
+        },
+    )
+    model = _commit(repo_dir, {"src/db_pg.py": "X = 2\n"})
+    held = _select(repo_dir, base, model, None)
+    assert held.pytest_args() == [f"{roundtrip}::test_full_chain_roundtrip"]
+    migration = _commit(repo_dir, {"migrations/versions/0002_b.py": "def upgrade():\n    pass\n"})
+    assert roundtrip in _select(repo_dir, model, migration, None).files
