@@ -2226,7 +2226,15 @@ if __name__ == "__main__":
 
     logger.info("Extracting %d tables from %s", len(tables), url)
     data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-    result = run(str(data_dir / "extracts" / "keboola"), tables, url, token)
+    from app.switches import switch_value
+
+    result = run(
+        str(data_dir / "extracts" / "keboola"),
+        tables,
+        url,
+        token,
+        export_full_refresh=bool(switch_value("keboola_export_full_refresh")),
+    )
     logger.info("Extraction complete: %s", result)
 
     code = compute_exit_code(result, len(tables))
