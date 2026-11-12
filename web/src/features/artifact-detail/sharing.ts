@@ -166,6 +166,19 @@ export function grantChanges(
       return [`${g.name}: ${ROLE_WORD[g.level]}${end}`]
     })
 }
+export function audienceEndChanges(
+  saved: SharingDraft | null | undefined,
+  draft: SharingDraft,
+): string[] {
+  const [label, was, ends] =
+    draft.audience === 'public'
+      ? ['Public link', saved?.publicEndsAt, draft.publicEndsAt]
+      : draft.audience === 'everyone' && !hasEveryoneGrant(draft)
+        ? ['Everyone', saved?.everyoneEndsAt, draft.everyoneEndsAt]
+        : [null, null, null]
+  if (!label || sameEnd(was, ends)) return []
+  return [`${label}: ${ends ? endSummary(ends) : 'No end date'}`]
+}
 export function sharingSummary(draft: SharingDraft, brand = 'this instance'): string {
   const broad = draft.grants.some((g) => !g.removed && g.isEveryone)
   const audience =

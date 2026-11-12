@@ -4,11 +4,13 @@ import { artifactDetailApi, type PageContext } from './api'
 import {
   FOREIGN_END_REASON,
   SharingSaveFailure,
+  audienceEndChanges,
   foreignEndLimit,
   grantChanges,
   readSharing,
   reconcileSharing,
   saveSharing,
+  endSummary,
   sharingDraft,
   sharingSummary,
 } from './sharing'
@@ -451,4 +453,22 @@ it('says in the preview that a cleared end leaves the access without an end date
   }
   expect(grantChanges(saved, draft)).toEqual(['U One: Reader · No end date'])
   expect(grantChanges(saved, saved)).toEqual([])
+})
+
+it('says in the preview when the public link or Everyone end is cleared or changed', async () => {
+  const { client, artifact, state } = server('public')
+  Object.assign(artifact, { public_link_ends_at: FUTURE, everyone_ends_at: FUTURE })
+  Object.assign(state, { group_ids: ['finance'] })
+  const saved = sharingDraft(await readSharing(client, 'a'))
+  expect(audienceEndChanges(saved, saved)).toEqual([])
+  expect(audienceEndChanges(saved, { ...saved, publicEndsAt: null })).toEqual([
+    'Public link: No end date',
+  ])
+  const later = '2099-02-01T00:00:00+01:00'
+  expect(audienceEndChanges(saved, { ...saved, publicEndsAt: later })).toEqual([
+    `Public link: ${endSummary(later)}`,
+  ])
+  expect(
+    audienceEndChanges(saved, { ...saved, audience: 'everyone', everyoneEndsAt: null }),
+  ).toEqual(['Everyone: No end date'])
 })

@@ -20,6 +20,7 @@ import {
   sharingDirty,
   sharingDraft,
   sharingSummary,
+  audienceEndChanges,
   foreignEndLimit,
   grantChanges,
   type PasswordMode,
@@ -313,6 +314,7 @@ export function useArtifactSharing({
       ? [
           audienceSummary(draft),
           ...(saved?.audience === draft.audience ? ['Audience unchanged'] : []),
+          ...audienceEndChanges(saved, draft),
           ...grantChanges(saved, draft),
           ...(draft.audience === 'public' && draft.passwordMode !== 'keep'
             ? [
