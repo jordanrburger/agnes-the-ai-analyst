@@ -386,10 +386,6 @@ class SyncStatePgRepository:
             )
 
     def merge_wait_state(self, table_ids: List[str], patch: Dict[str, Any]) -> None:
-        """Merge ``patch`` into ``wait_state`` of the rows that are STILL
-        waiting, in one statement that touches no other column, so a
-        concurrent successful sync of a table is never undone.
-        """
         if not table_ids:
             return
         with self._engine.begin() as conn:

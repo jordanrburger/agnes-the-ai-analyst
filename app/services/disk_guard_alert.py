@@ -14,11 +14,15 @@ ACTION_CLEARED = "job.disk_wait_cleared"
 RESOLUTION = "The tables synced again"
 
 _last_alert_at: datetime | None = None
+_waits_recorded = 0
+_waits_at_start = 0
 
 
 def waiting_before_pass() -> dict[str, dict[str, Any]] | None:
+    global _waits_at_start
     if not disk_guard.enabled():
         return None
+    _waits_at_start = _waits_recorded
     try:
         from src.repositories import sync_state_repo
 
@@ -71,8 +75,6 @@ def _after_pass(before: dict[str, dict[str, Any]]) -> None:
         if table_id not in waiting_ids and (by_id.get(table_id) or {}).get("status") == "ok":
             _audit(ACTION_CLEARED, table_id)
     if not waiting:
-        if any(by_id.get(table_id) and by_id[table_id].get("status") != "ok" for table_id in before):
-            return
         _last_alert_at = None
         if before:
             from app.notifications import resolve_notifications
@@ -89,8 +91,13 @@ def _after_pass(before: dict[str, dict[str, Any]]) -> None:
         _stamp(repo, waiting, last)
 
 
-def after_pass(before: dict[str, dict[str, Any]] | None, held: bool = True) -> None:
-    if before is None or (not before and not held):
+def note_wait() -> None:
+    global _waits_recorded
+    _waits_recorded += 1
+
+
+def after_pass(before: dict[str, dict[str, Any]] | None) -> None:
+    if before is None or (not before and _waits_recorded == _waits_at_start):
         return
     try:
         _after_pass(before)

@@ -333,6 +333,7 @@ def _begin_disk_guard_pass() -> disk_guard.LowDisk | None:
 
 def _record_disk_wait(state, sync_key: str, sync_kind: str, state_row: dict | None, low: disk_guard.LowDisk) -> None:
     reason, wait_until, wait_state = disk_guard.wait_record(state_row, low, datetime.now(UTC))
+    disk_guard_alert.note_wait()
     state.set_skipped(sync_key, reason, key_kind=sync_kind, wait_until=wait_until, wait_state=wait_state)
 
 
@@ -2599,9 +2600,7 @@ def _run_sync(
             if waiting:
                 result_sink["waiting_for_disk"] = waiting
         _sync_lock.release()
-        disk_guard_alert.after_pass(
-            disk_waiting_before, held=bool(waiting_for_disk or (mat_summary_result or {}).get("waiting_for_disk"))
-        )
+        disk_guard_alert.after_pass(disk_waiting_before)
 
 
 # ---- Manifest ----
