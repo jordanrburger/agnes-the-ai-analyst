@@ -29,6 +29,7 @@ import {
   mapNodes,
   nodeCaption,
 } from '../artifact-detail/knowledge'
+import { validUntilDate } from '../artifact-detail/settings'
 import { joinValues } from '../artifacts-filters/state'
 import type { ArtifactView, ViewerContext } from './api'
 import { AiOff } from './DecisionsPanel'
@@ -72,6 +73,7 @@ export interface DetailsContext {
   viewer: ViewerContext | null | undefined
   manage: boolean
   head: number | null
+  onShowDecisions?: () => void
 }
 
 export function Summary({ ctx }: { ctx: DetailsContext }) {
@@ -345,7 +347,13 @@ export function Related({ ctx }: { ctx: DetailsContext }) {
         ) : undefined
       }
     >
-      {mapping && graph.data && <MapDialog graph={graph.data} onClose={() => setMapping(false)} />}
+      {mapping && graph.data && (
+        <MapDialog
+          graph={graph.data}
+          onClose={() => setMapping(false)}
+          onShowDecisions={ctx.onShowDecisions}
+        />
+      )}
       {links.isPending ? (
         <StateView state="loading" message="Loading links…" />
       ) : links.isError ? (
@@ -424,7 +432,15 @@ export function Related({ ctx }: { ctx: DetailsContext }) {
 
 type Graph = Awaited<ReturnType<ReturnType<typeof artifactDetailApi>['graph']>>
 
-function MapDialog({ graph, onClose }: { graph: Graph; onClose: () => void }) {
+function MapDialog({
+  graph,
+  onClose,
+  onShowDecisions,
+}: {
+  graph: Graph
+  onClose: () => void
+  onShowDecisions?: () => void
+}) {
   const [selected, setSelected] = useState<string | null>(null)
   const node = graph.nodes.find((n) => n.id === selected)
   return (
@@ -453,8 +469,21 @@ function MapDialog({ graph, onClose }: { graph: Graph; onClose: () => void }) {
           <div className="tw:flex tw:items-center tw:gap-2">
             <span className="tw:text-muted-foreground">{nodeCaption(graph, node.id)}</span>
             <span className="tw:font-semibold">{node.title}</span>
-            {node.type !== 'decision' && (
+            {node.type !== 'decision' ? (
               <AppLink href={`/artifacts/${encodeURIComponent(node.id)}`}>Open artifact →</AppLink>
+            ) : (
+              onShowDecisions && (
+                <Button
+                  variant="invisible"
+                  size="small"
+                  onClick={() => {
+                    onClose()
+                    onShowDecisions()
+                  }}
+                >
+                  Show in Decisions
+                </Button>
+              )
             )}
           </div>
         )}
@@ -486,6 +515,11 @@ export function About({ ctx }: { ctx: DetailsContext }) {
           { label: 'Owner', value: ctx.viewer?.owner_name ?? '—' },
           { label: 'Current version', value: ctx.head ? `v${ctx.head}` : '—' },
           { label: 'Your role', value: ROLE[ctx.viewer?.level ?? ''] ?? '—' },
+          {
+            label: 'Created',
+            value: <Timestamp value={a.created_at ? String(a.created_at) : null} />,
+          },
+          ...(a.expires_at ? [{ label: 'Valid until', value: validUntilDate(a.expires_at) }] : []),
           ...systemFact('Content system', ctx.viewer?.content_system),
           ...systemFact('Design system', ctx.viewer?.design_system),
           {

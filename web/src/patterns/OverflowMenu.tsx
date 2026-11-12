@@ -122,8 +122,7 @@ export function OverflowMenu({
         align={align}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
-          if (keepFocus.current || document.querySelector('[role="dialog"], [role="alertdialog"]'))
-            event.preventDefault()
+          if (keepFocus.current || openDialogShown()) event.preventDefault()
           keepFocus.current = false
         }}
       >
@@ -152,5 +151,11 @@ export function OverflowMenu({
         ))}
       </DropdownMenu.Content>
     </DropdownMenu>
+  )
+}
+
+function openDialogShown(): boolean {
+  return [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(
+    (dialog) => dialog.getClientRects().length > 0,
   )
 }

@@ -1,11 +1,12 @@
 import { validUntilDate } from '../../artifact-detail/settings'
 import { Button } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { AppLink, Note, SidePanelSection } from '../../../patterns'
 import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
-import type { SharedGroup } from '../../artifact-detail/api'
+import { artifactDetailApi, type SharedGroup } from '../../artifact-detail/api'
 import { ROLE_LEGEND, groupAudience, roleLabel } from '../../artifact-detail/access'
 import { SelectRow, SwitchRow, TextRow, useArtifactSave } from './autosave'
 import {
@@ -167,6 +168,8 @@ export function CommentRulesSection({ api, id, a, editable }: SaveProps & { edit
   )
 }
 
+const NO_AGENT = 'none'
+
 export function LifecycleSection({
   api,
   id,
@@ -174,8 +177,30 @@ export function LifecycleSection({
   ctx,
   owner,
   lastValidDay = false,
-}: SaveProps & { ctx: SettingsContext; owner: boolean; lastValidDay?: boolean }) {
+  agentProfiles = true,
+}: SaveProps & {
+  ctx: SettingsContext
+  owner: boolean
+  lastValidDay?: boolean
+  agentProfiles?: boolean
+}) {
   const save = useArtifactSave(api, id)
+  const agents = useQuery({
+    queryKey: ['artifact-detail', id, 'reminder-agents'],
+    queryFn: () => artifactDetailApi(api).reminderAgents(),
+    enabled: owner && agentProfiles,
+  })
+  const assigned = a.expiry_reminder_agent_id ?? null
+  const agentItems = [
+    { value: NO_AGENT, label: 'Do not send to an agent' },
+    ...(agents.data ?? []).map((agent) => ({
+      value: agent.id,
+      label: agent.name || agent.slug || 'Unnamed agent',
+    })),
+    ...(assigned && !(agents.data ?? []).some((agent) => agent.id === assigned)
+      ? [{ value: assigned, label: ctx.remind_agent_ref || 'Currently selected agent' }]
+      : []),
+  ]
   const enforced = a.expiry_reminder_enforced === true
   const status = a.status === 'final' ? 'final' : 'draft'
   const withStatus = (body: Record<string, unknown>) => save({ status, ...body })
@@ -227,18 +252,34 @@ export function LifecycleSection({
             validate={(next) => remindDaysBody(next).problem}
             save={(next) => withStatus(remindDaysBody(next).body ?? {})}
           />
-          <TextRow
-            label="Also tell an agent"
-            description={
-              owner
-                ? 'One of your agents gets the reminder too. Agent name, for example weekly-reporter.'
-                : 'Only the owner can choose the agent; it runs as the owner.'
-            }
-            placeholder="weekly-reporter"
-            disabled={!owner}
-            value={ctx.remind_agent_ref ?? ''}
-            save={(next) => withStatus({ expiry_reminder_agent_id: next.trim() || null })}
-          />
+          {owner && agentProfiles ? (
+            <SelectRow
+              label="Also tell an agent"
+              description={
+                agents.isError
+                  ? 'Your agents could not be loaded. Your current choice is kept; reload to try again.'
+                  : 'One of your agents gets the reminder too. It runs with the owner’s access.'
+              }
+              value={assigned ?? NO_AGENT}
+              items={agentItems}
+              save={(next) =>
+                withStatus({ expiry_reminder_agent_id: next === NO_AGENT ? null : next })
+              }
+            />
+          ) : (
+            <TextRow
+              label="Also tell an agent"
+              description={
+                owner
+                  ? 'One of your agents gets the reminder too. Agent name, for example weekly-reporter.'
+                  : 'Only the owner can choose the agent; it runs as the owner.'
+              }
+              placeholder="weekly-reporter"
+              disabled={!owner}
+              value={ctx.remind_agent_ref ?? ''}
+              save={(next) => withStatus({ expiry_reminder_agent_id: next.trim() || null })}
+            />
+          )}
           <SwitchRow
             label="Also remind editors"
             checked={a.expiry_remind_editors === true}

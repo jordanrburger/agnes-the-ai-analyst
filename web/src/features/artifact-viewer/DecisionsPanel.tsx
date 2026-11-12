@@ -558,7 +558,11 @@ function DecisionForm({
         statement: v.statement,
         rationale: v.rationale,
         decided_by_name: v.decided_by_name.trim() || null,
-        decided_at: v.decided_at ? new Date(`${v.decided_at}T12:00:00Z`).toISOString() : null,
+        ...(v.decided_at !== editing.values.decided_at
+          ? {
+              decided_at: v.decided_at ? new Date(`${v.decided_at}T12:00:00Z`).toISOString() : null,
+            }
+          : {}),
         version_number: v.version_number ? Number(v.version_number) : null,
         supersedes_id: v.supersedes_id || null,
         source_thread_ids: v.source_thread_ids,

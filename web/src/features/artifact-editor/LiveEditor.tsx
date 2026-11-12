@@ -667,7 +667,8 @@ export function LiveEditor({
     (pagesQuery.data ? liveSubpages(pagesQuery.data.rows).length > 0 : false)
   const spaceSearch = spaceFromUrl()
   const place = useEditorPlace(artifactId, spaceSearch)
-  const contentsAvailable = artifactId !== null && errorCode(pagesQuery.error) !== PAGES_OFF
+  const contentsAvailable =
+    artifactId !== null && errorCode(pagesQuery.error) !== PAGES_OFF && !place.failed
   const [contentsChoice, setContentsChoice] = useState<boolean | null>(() =>
     narrow ? false : readContentsChoice(),
   )
@@ -1495,6 +1496,7 @@ export function LiveEditor({
   return (
     <div
       ref={rootRef}
+      className="artifact-editor"
       style={{
         position: 'relative',
         display: 'flex',

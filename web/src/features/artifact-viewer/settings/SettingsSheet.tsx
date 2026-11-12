@@ -14,6 +14,7 @@ import {
 } from './EngagementSections'
 import { useRouteContext } from '@tanstack/react-router'
 import { NotificationsSection, TransferSection } from './OtherSections'
+import { OwnerTransferControl } from '../../ownership-transfer/OwnerTransferControl'
 import { DataSection } from './DataSection'
 import { About, Related, Summary, Tags, type DetailsContext } from '../DetailsPanel'
 import { VersionsBody, type VersionsContext } from '../VersionsPanel'
@@ -49,6 +50,7 @@ export const SHEET_TARGETS = [
   'pd-versions',
   'pd-space',
   'pd-pages',
+  'pd-links',
 ] as const
 
 type SectionId =
@@ -66,6 +68,7 @@ type SectionId =
 
 const TARGET_SECTION: Record<string, SectionId> = {
   'pd-sheet': 'general',
+  'pd-links': 'general',
   'pd-reach': 'general',
   'pd-settings': 'general',
   lifecycle: 'general',
@@ -262,6 +265,7 @@ export function SettingsSheet({
                 ctx={ctx}
                 owner={owner}
                 lastValidDay={pageContext.data?.settings_redesign_enabled === true}
+                agentProfiles={agentProfiles}
               />
             </div>
           )}
@@ -468,7 +472,24 @@ export function SettingsSheet({
               trashed={trashed}
               owner={owner}
               hasLink={Boolean(a.url)}
-              transfer={isAdmin ? <TransferSection api={api} id={id} /> : undefined}
+              transfer={
+                owner || isAdmin ? (
+                  <>
+                    {owner && (
+                      <OwnerTransferControl
+                        api={api}
+                        artifactId={id}
+                        ownerId={a.owner_user_id}
+                        offer={a.ownership_transfer ?? null}
+                        canOffer={!trashed}
+                      />
+                    )}
+                    {isAdmin && (
+                      <TransferSection api={api} id={id} dataMode={a?.data_mode ?? null} />
+                    )}
+                  </>
+                ) : undefined
+              }
             />
           </div>
         ),
@@ -479,7 +500,7 @@ export function SettingsSheet({
         label: 'Ownership',
         body: (
           <div id="sheet-pd-transfer">
-            <TransferSection api={api} id={id} />
+            <TransferSection api={api} id={id} dataMode={a?.data_mode ?? null} />
           </div>
         ),
       })

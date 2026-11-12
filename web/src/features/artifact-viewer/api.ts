@@ -65,12 +65,12 @@ export function viewerApi(api: ApiClient, id: string) {
       ).data ?? [],
     requests: async () =>
       (
-        await unwrap<{ data?: AccessRequest[] }>(
+        await unwrap<{ items?: AccessRequest[]; data?: AccessRequest[] }>(
           api.GET('/api/artifacts/access-requests', {
             params: { query: { artifact_id: id } },
           } as never),
-        )
-      ).data ?? [],
+        ).then((page) => ({ list: page.items ?? page.data }))
+      ).list ?? [],
     decide: (requestId: string, decision: 'approve' | 'decline') =>
       unwrap(
         api.POST('/api/artifacts/access-requests/{request_id}/decision', {

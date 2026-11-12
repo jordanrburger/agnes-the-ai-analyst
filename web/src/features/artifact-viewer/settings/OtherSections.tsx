@@ -7,6 +7,7 @@ import {
   AppLink,
   ConfirmAction,
   ListRow,
+  Note,
   OverflowMenu,
   SidePanelSection,
   StateView,
@@ -194,7 +195,15 @@ export function NotificationsSection({
   )
 }
 
-export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
+export function TransferSection({
+  api,
+  id,
+  dataMode = null,
+}: {
+  api: ApiClient
+  id: string
+  dataMode?: string | null
+}) {
   const [owner, setOwner] = useState<OwnerChoice | null>(null)
   const [confirming, setConfirming] = useState(false)
   const transfer = useMutation({
@@ -251,7 +260,19 @@ export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
           error={transfer.error instanceof Error ? humanError(transfer.error) : undefined}
           onCancel={() => setConfirming(false)}
           onConfirm={() => transfer.mutate()}
-        />
+        >
+          {dataMode !== 'none' && (
+            <Note tone="warn">
+              {dataMode === null
+                ? 'This artifact may have live data. '
+                : 'This artifact has live data. '}
+              Moving it does not change whose data it reads or which version it runs. If that data
+              runs under an inactive account, or its author is no longer an approved live-data
+              author, it stays held until someone picks an active account or an approved author
+              publishes a new version.
+            </Note>
+          )}
+        </ConfirmAction>
       )}
     </SidePanelSection>
   )

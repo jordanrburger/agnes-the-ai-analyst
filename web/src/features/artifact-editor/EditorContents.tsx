@@ -78,6 +78,7 @@ export function useEditorPlace(artifactId: string | null, search: SpaceSearch) {
           (appearsIn.data?.data.length ?? 0) > 0)))
   return {
     api,
+    failed: artifact.isError,
     spacesOn,
     artifact: artifact.data ?? null,
     isSpace: spacesOn && !!context.data?.is_space,

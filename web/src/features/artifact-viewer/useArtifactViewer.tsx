@@ -20,6 +20,7 @@ import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifa
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
+import { OfferBanner } from '../ownership-transfer/OfferBanner'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
@@ -63,7 +64,17 @@ function backHref(): string {
 }
 
 function editParam(): boolean {
-  return new URLSearchParams(window.location.search).get('edit') === '1'
+  const value = new URLSearchParams(window.location.search).get('edit')
+  return value === '1' || value === 'true'
+}
+
+const VIEW_TARGETS: Record<string, string> = {
+  settings: 'pd-sheet',
+  connections: 'pd-related',
+}
+
+function viewTarget(): string | null {
+  return VIEW_TARGETS[new URLSearchParams(window.location.search).get('view') ?? ''] ?? null
 }
 
 function withoutEdit(): string {
@@ -217,7 +228,7 @@ export function useArtifactViewer(
   const [sharing, setSharing] = useState(false)
   const [shareExtraDirty, setShareExtraDirty] = useState(false)
   const detailClient = useMemo(() => artifactDetailApi(api), [api])
-  const [watching, setWatching] = useState(false)
+  const [watching, setWatching] = useState(() => hashKey(window.location.hash) === 'pd-watch')
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const closeCompare = useCallback(() => setComparing(null), [])
   const closeSheet = () => {
@@ -225,7 +236,9 @@ export function useArtifactViewer(
     if (sheetTarget(window.location.hash))
       window.history.replaceState(null, '', window.location.pathname + window.location.search)
   }
-  const [settings, setSettings] = useState<string | null>(() => sheetTarget(window.location.hash))
+  const [settings, setSettings] = useState<string | null>(
+    () => sheetTarget(window.location.hash) ?? viewTarget(),
+  )
   const askedPage = search.page
   useEffect(() => {
     anchored.current = new Set()
@@ -328,7 +341,8 @@ export function useArtifactViewer(
     const entry = data.viewer?.edit
     if (entry?.state === 'edit' && entry.route === 'agnes' && entry.agnes_url)
       window.location.assign(entry.agnes_url)
-    else if (entry?.state === 'edit') mutateEditor()
+    else if (entry?.state === 'edit')
+      mutateEditor(search.page && search.page !== 'home' ? search.page : undefined)
     else if (entry?.state === 'final') {
       setSettings('lifecycle')
       toast.info('This page is Final. Reopen it as a draft to edit.')
@@ -336,7 +350,7 @@ export function useArtifactViewer(
       toast.error(
         'This page can’t be edited from here right now. It may be final, or editing may not be available to you.',
       )
-  }, [editAsked, data, mutateEditor, router])
+  }, [editAsked, data, mutateEditor, router, search.page])
 
   const act = useMutation({
     mutationFn: async (run: { kind: string; call: () => Promise<unknown>; done: string }) => {
@@ -772,39 +786,44 @@ export function useArtifactViewer(
     }),
     banners: (a) =>
       comparing ? null : (
-        <Banners
-          trashed={trashed}
-          showing={onPage ? head : showing}
-          head={head}
-          showingNote={onPage ? undefined : showingRow?.note}
-          onBackToCurrent={() => setPicked(null)}
-          onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
-          changes={changesShut || onPage ? null : changes}
-          highlight={highlight}
-          onHighlight={setHighlight}
-          onDismissChanges={() => setChangesShut(true)}
-          onOpenComments={() => setPanel('comments')}
-          onCompare={(from, to) => setComparing({ from, to })}
-          requests={requests.data ?? []}
-          onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
-          draftSavedAt={
-            !trashed && !onPage && a.viewer?.edit?.state === 'edit'
-              ? a.viewer.edit.draft_saved_at
-              : null
-          }
-          pageDraft={
-            !trashed && viewedPage && isChanged(viewedPage.id)
-              ? { title: viewedPage.title || 'this page', onContinue: startEdit }
-              : null
-          }
-          onDiscardDraft={() => setDialog({ kind: 'confirm', action: 'discard' })}
-          checks={redesigned ? (spaceContext.data?.reach?.checks ?? []) : []}
-          validUntil={redesigned ? validityNote(a) : null}
-          onReviewData={at(a.viewer?.level, 'manage') ? () => setSettings('pd-data') : undefined}
-          onReviewValidity={
-            at(a.viewer?.level, 'manage') ? () => setSettings('lifecycle') : undefined
-          }
-        />
+        <>
+          {!at(a.viewer?.level, 'owner') && a.ownership_transfer?.status === 'pending' && (
+            <OfferBanner api={api} artifactId={a.id} offer={a.ownership_transfer} />
+          )}
+          <Banners
+            trashed={trashed}
+            showing={onPage ? head : showing}
+            head={head}
+            showingNote={onPage ? undefined : showingRow?.note}
+            onBackToCurrent={() => setPicked(null)}
+            onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
+            changes={changesShut || onPage ? null : changes}
+            highlight={highlight}
+            onHighlight={setHighlight}
+            onDismissChanges={() => setChangesShut(true)}
+            onOpenComments={() => setPanel('comments')}
+            onCompare={(from, to) => setComparing({ from, to })}
+            requests={requests.data ?? []}
+            onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
+            draftSavedAt={
+              !trashed && !onPage && a.viewer?.edit?.state === 'edit'
+                ? a.viewer.edit.draft_saved_at
+                : null
+            }
+            pageDraft={
+              !trashed && viewedPage && isChanged(viewedPage.id)
+                ? { title: viewedPage.title || 'this page', onContinue: startEdit }
+                : null
+            }
+            onDiscardDraft={() => setDialog({ kind: 'confirm', action: 'discard' })}
+            checks={redesigned ? (spaceContext.data?.reach?.checks ?? []) : []}
+            validUntil={redesigned ? validityNote(a) : null}
+            onReviewData={at(a.viewer?.level, 'manage') ? () => setSettings('pd-data') : undefined}
+            onReviewValidity={
+              at(a.viewer?.level, 'manage') ? () => setSettings('lifecycle') : undefined
+            }
+          />
+        </>
       ),
     canvas: (a) =>
       onPage && !trashed ? (
@@ -983,7 +1002,7 @@ export function useArtifactViewer(
             <AccessExtras
               client={detailClient}
               artifact={data}
-              brand={bootstrap.instance.brand_short || 'Agnes'}
+              brand={bootstrap.instance.name}
               publicLinks={bootstrap.artifacts?.public_links !== false}
               people={people}
               onDirtyChange={setShareExtraDirty}
@@ -1011,7 +1030,21 @@ export function useArtifactViewer(
             restore: () => setDialog({ kind: 'confirm', action: 'restore' }),
             purge: () => setDialog({ kind: 'confirm', action: 'purge' }),
           }}
-          details={data ? { api, artifact: data, viewer, manage, head } : undefined}
+          details={
+            data
+              ? {
+                  api,
+                  artifact: data,
+                  viewer,
+                  manage,
+                  head,
+                  onShowDecisions: () => {
+                    closeSheet()
+                    setPanel('decisions')
+                  },
+                }
+              : undefined
+          }
           versions={{
             ctx: {
               ...versionsCtx,
