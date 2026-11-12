@@ -28,6 +28,10 @@ def _instrumented(monkeypatch):
     async def artifact_follow_remove(artifact_id: str) -> str:
         return "ok"
 
+    @mcp.tool()
+    async def artifact_recent(cursor: str = "") -> str:
+        return "ok"
+
     tools_generator.install_tool_call_audit(mcp, caller_id_fn=lambda: "person-1")
     return mcp, rows, events
 
@@ -39,6 +43,13 @@ def test_history_tool_calls_leave_no_trace_of_their_arguments(monkeypatch):
     assert row["action"] == "mcp.tool_call"
     assert "args_hash" not in row["params"]
     assert "known-artifact-id" not in repr(row)
+    assert events == []
+
+
+def test_history_reads_leave_no_mcp_audit_row(monkeypatch):
+    mcp, rows, events = _instrumented(monkeypatch)
+    asyncio.run(mcp.call_tool("artifact_recent", {"cursor": "secret-cursor-value"}))
+    assert rows == []
     assert events == []
 
 

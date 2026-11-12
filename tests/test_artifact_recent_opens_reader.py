@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from app.artifacts.reader_auth import ReaderContext
@@ -15,7 +17,9 @@ SHARE = "sharE1"
 SESSION_COOKIE = {"sb": "cookie", "org": {"k": "session", "iat": 1, "exp": 0}}
 
 
-def _ctx(binding=SESSION_COOKIE, *, user=None, read_only=False, speculative=False) -> ReaderContext:
+def _ctx(
+    binding=SESSION_COOKIE, *, user=None, read_only=False, speculative=False, opened_at=datetime.now(UTC)
+) -> ReaderContext:
     person = user if user is not None else {"id": "u1", "email": "u1@test.com", "active": True}
     return ReaderContext(
         artifact={"id": "a1", "share_id": "s1", "title": "Plan"},
@@ -25,6 +29,7 @@ def _ctx(binding=SESSION_COOKIE, *, user=None, read_only=False, speculative=Fals
         binding=binding,
         user=person,
         speculative=speculative,
+        opened_at=opened_at,
     )
 
 
@@ -138,7 +143,7 @@ def test_a_failed_insert_never_logs_what_was_opened(monkeypatch, caplog):
             artifact_id="a1",
             title="Confidential acquisition",
             share_id="share-secret",
-            opened_at=None,
+            opened_at=datetime.now(UTC),
         )
     assert stored is False
     assert "IntegrityError" in caplog.text
@@ -176,3 +181,20 @@ def test_a_raw_page_read_is_not_an_open(reader_state, monkeypatch):
     artifacts_reader._page_response(request, ctx, "P1", None, raw=True)
     assert sources == ["raw"]
     assert recent_opens.reader_open_qualifies(_ctx(), sources[0]) is False
+
+
+def test_an_open_without_request_timing_is_never_recorded(monkeypatch):
+    calls: list[dict] = []
+
+    class _Repo:
+        def record(self, **kwargs):
+            calls.append(kwargs)
+            return True
+
+    monkeypatch.setattr(recent_opens, "enabled", lambda: True)
+    monkeypatch.setattr("src.repositories.artifact_recent_opens_repo", lambda: _Repo())
+    assert recent_opens.record(user_id="u1", artifact_id="a1", title="Plan", share_id=None, opened_at=None) is False
+    assert recent_opens.record_reader_open(_ctx(opened_at=None), "page") is False
+    assert calls == []
+    assert recent_opens.record_reader_open(_ctx(), "page") is True
+    assert len(calls) == 1

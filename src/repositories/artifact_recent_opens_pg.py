@@ -181,6 +181,51 @@ class ArtifactRecentOpensPgRepository:
         with self._engine.connect() as conn:
             return [dict(row) for row in conn.execute(sa.text(sql), params).mappings().all()]
 
+    def page_visible(
+        self,
+        user_id: str,
+        *,
+        days: int,
+        limit: int,
+        after: tuple[datetime, str] | None = None,
+        group_ids: list[str],
+        include_everyone: bool,
+        principal_ids: list[str],
+        principal_agent_id: str | None,
+    ) -> list[dict[str, Any]]:
+        from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+        visible, params, _personal = ArtifactsPgRepository._list_view_where(
+            user_id,
+            group_ids=group_ids,
+            include_everyone=include_everyone,
+            view="all",
+            is_admin=False,
+            tag=None,
+            keyword=None,
+            status=None,
+            include_trashed=False,
+            has_live_data=None,
+            watching=False,
+            principal_ids=principal_ids,
+            principal_agent_id=principal_agent_id,
+        )
+        params.update({"uid": user_id, "days": days, "limit": limit})
+        where = "r.user_id = :uid AND r.last_opened_at > now() - make_interval(days => CAST(:days AS INTEGER))"
+        if after is not None:
+            where += " AND (r.last_opened_at, r.artifact_id) < (CAST(:after_at AS TIMESTAMPTZ), :after_id)"
+            params["after_at"], params["after_id"] = after
+        sql = f"""
+            SELECT r.artifact_id, r.last_opened_at, r.title_seen, r.opened_share_id
+              FROM artifact_recent_opens r
+              JOIN artifacts p ON p.id = r.artifact_id
+             WHERE {where} AND {visible}
+             ORDER BY r.last_opened_at DESC, r.artifact_id DESC
+             LIMIT :limit
+        """
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(sa.text(sql), params).mappings().all()]
+
     def prune_older_than(self, server_days: int, *, batch: int = 5000) -> int:
         effective = _EFFECTIVE_DAYS.format(user_days="p.recent_opens_retention_days")
         recheck = _EFFECTIVE_DAYS.format(

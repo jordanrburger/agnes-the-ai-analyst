@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -11,6 +11,7 @@ SWITCH = "artifact_recently_opened"
 PRIVATE_HISTORY_TOOL_NAMES = frozenset(
     {"artifact_recent", "artifact_recent_remove", "artifact_recent_clear", "artifact_recent_settings"}
 )
+PRIVATE_HISTORY_READ_TOOL_NAMES = frozenset({"artifact_recent"})
 TITLE_MAX = 300
 RECORDED_READER_SOURCES = frozenset({"page", "review"})
 INTERACTIVE_ORIGINS = frozenset({"session", "dev"})
@@ -24,6 +25,10 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def is_private_history_tool(name: Any) -> bool:
+    return isinstance(name, str) and name.rsplit("__", 1)[-1] in PRIVATE_HISTORY_TOOL_NAMES
 
 
 def valid_artifact_id(value: Any) -> bool:
@@ -54,6 +59,8 @@ def effective_days(user_days: int | None, server_days: int) -> int:
 
 
 def record(*, user_id: str, artifact_id: str, title: Any, share_id: str | None, opened_at: datetime | None) -> bool:
+    if opened_at is None:
+        return False
     try:
         if not enabled():
             return False
@@ -65,7 +72,7 @@ def record(*, user_id: str, artifact_id: str, title: Any, share_id: str | None, 
                 artifact_id=str(artifact_id),
                 title=clean_title(title),
                 share_id=share_id,
-                opened_at=opened_at or datetime.now(UTC),
+                opened_at=opened_at,
             )
         )
     except Exception as exc:
@@ -102,7 +109,7 @@ def reader_open_qualifies(ctx: Any, source: str) -> bool:
 
 def record_reader_open(ctx: Any, source: str) -> bool:
     try:
-        if not reader_open_qualifies(ctx, source):
+        if getattr(ctx, "opened_at", None) is None or not reader_open_qualifies(ctx, source):
             return False
         return record(
             user_id=str(ctx.actor["id"]),

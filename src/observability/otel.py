@@ -906,12 +906,23 @@ def _text_of(value: Any) -> str:
     return "" if value is None else str(value)
 
 
-def _parts_from_content(content: Any) -> list[dict[str, Any]]:
+def _private_tool_ids(blocks: Any) -> set[str]:
+    from src.artifacts.recent_opens import is_private_history_tool
+
+    found: set[str] = set()
+    for block in blocks if isinstance(blocks, list) else []:
+        if isinstance(block, dict) and block.get("type") == "tool_use" and is_private_history_tool(block.get("name")):
+            found.add(str(block.get("id")))
+    return found
+
+
+def _parts_from_content(content: Any, private_ids: set[str] | None = None) -> list[dict[str, Any]]:
     """Anthropic content (a string or a list of typed blocks) → GenAI parts.
     Binary blocks (image/document) keep only their type; a part never
     carries bytes."""
     if isinstance(content, str):
         return [{"type": "text", "content": content}]
+    private = set(private_ids or ()) | _private_tool_ids(content)
     parts: list[dict[str, Any]] = []
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict):
@@ -920,23 +931,19 @@ def _parts_from_content(content: Any) -> list[dict[str, Any]]:
         if kind == "text":
             parts.append({"type": "text", "content": str(block.get("text", ""))})
         elif kind == "tool_use":
-            parts.append(
-                {
-                    "type": "tool_call",
-                    "id": block.get("id"),
-                    "name": block.get("name"),
-                    "arguments": block.get("input"),
-                }
-            )
+            call = {"type": "tool_call", "id": block.get("id"), "name": block.get("name")}
+            if str(block.get("id")) not in private:
+                call["arguments"] = block.get("input")
+            parts.append(call)
         elif kind == "tool_result":
-            parts.append(
-                {
-                    "type": "tool_call_response",
-                    "id": block.get("tool_use_id"),
-                    "is_error": bool(block.get("is_error", False)),
-                    "result": _text_of(block.get("content")),
-                }
-            )
+            response = {
+                "type": "tool_call_response",
+                "id": block.get("tool_use_id"),
+                "is_error": bool(block.get("is_error", False)),
+            }
+            if str(block.get("tool_use_id")) not in private:
+                response["result"] = _text_of(block.get("content"))
+            parts.append(response)
         elif kind == "thinking":
             parts.append({"type": "reasoning", "content": str(block.get("thinking", ""))})
         else:
@@ -956,11 +963,14 @@ def input_messages_from_request(raw: bytes) -> list[dict[str, Any]]:
     system = body.get("system")
     if system:
         messages.append({"role": "system", "parts": _parts_from_content(system)})
-    for message in body.get("messages") or []:
-        if isinstance(message, dict):
-            messages.append(
-                {"role": str(message.get("role", "")), "parts": _parts_from_content(message.get("content"))}
-            )
+    history = [m for m in body.get("messages") or [] if isinstance(m, dict)]
+    private: set[str] = set()
+    for message in history:
+        private |= _private_tool_ids(message.get("content"))
+    for message in history:
+        messages.append(
+            {"role": str(message.get("role", "")), "parts": _parts_from_content(message.get("content"), private)}
+        )
     return messages
 
 

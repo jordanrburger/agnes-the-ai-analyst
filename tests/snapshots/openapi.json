@@ -196232,6 +196232,7 @@
     },
     "/api/artifacts/{artifact_id}/opened": {
       "post": {
+        "description": "Record that you opened this artifact's page in the browser, for your own Recently opened history.\n\nAnswers 204 in every case; it records nothing for a token, an agent,\nview-as, or while the feature is off.",
         "operationId": "artifact_opened_api_artifacts__artifact_id__opened_post",
         "parameters": [
           {

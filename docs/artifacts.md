@@ -3287,12 +3287,21 @@ the title seen at the open. Being listed is not a permission: every open is
 authorised again. The person reads and changes it with their own session, PAT
 or MCP connector. Their own personal artifact agent only reads it, through
 `artifact_recent`, in its own conversation (recognised server-side from the
-conversation's agent and the person's live binding) or on its agent session,
-limited to what it can reach and with the page cursor taken only from entries it
-may see. Every other agent, an ordinary chat conversation, view-as, restricted
-principals, service and Storage API credentials are refused. MCP calls of the
-four history tools are audited without an argument hash and send no product
-event, and recording failures are logged by error class only.
+conversation's live, not deleted and not paused agent and the person's live
+binding) or on its agent session, limited to the agent's current authority; the
+page is selected in one query that already applies the Artifacts list rule, so
+the cursor only ever points at an entry it may see. Every other agent, an
+ordinary chat conversation, an ordinary PAT with the stack surface, view-as,
+restricted principals, service and Storage API credentials are refused.
+
+Privacy of the history beyond the table: recording failures are logged by error
+class only; the `artifact_recent` read writes no MCP audit row, and remove,
+clear and settings keep their REST audit (count or value only) with an MCP row
+that carries no argument hash; chat tool audit rows and tool spans of the four
+tools carry no argument hash; exported model content omits their arguments and
+results even when content export is on; access logs drop the query string of
+`/api/me/recent-artifacts`. An open is recorded only with the request's start
+time; a request without it records nothing.
 
 Surfaces: `GET|DELETE /api/me/recent-artifacts`, `POST
 /api/me/recent-artifacts/remove`, `GET|PUT /api/me/recent-artifacts/settings`,

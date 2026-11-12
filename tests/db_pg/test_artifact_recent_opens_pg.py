@@ -521,18 +521,34 @@ def _chat_headers(session_id: str) -> dict:
     )
 
 
-def test_the_personal_agent_reads_in_its_own_conversation_and_plain_chat_is_refused(env, pg_engine):
-    from app.auth.access import mint_agent_session_jwt
+def _agent_authority(monkeypatch, artifact_ids: set[str]) -> None:
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_caller_authority",
+        lambda agent_id, caller_user_id, conn=None: {"artifact": frozenset(artifact_ids)},
+    )
+
+
+def _personal_conversation():
     from app.chat.types import Surface
     from src.personal_agent.provisioning import ensure_personal_agent
     from src.repositories import chat_session_repo
 
-    pub = _create(env)
-    _record(OWNER_ID, pub["id"], datetime.now(UTC))
     binding = ensure_personal_agent(OWNER_ID)
-    own = chat_session_repo().create_session(
+    session = chat_session_repo().create_session(
         user_email="analyst@test.com", surface=Surface.WEB, agent_id=str(binding["agent_id"])
     )
+    return str(binding["agent_id"]), session
+
+
+def test_the_personal_agent_reads_in_its_own_conversation_and_plain_chat_is_refused(env, pg_engine, monkeypatch):
+    from app.auth.access import mint_agent_session_jwt
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    pub = _create(env)
+    _record(OWNER_ID, pub["id"], datetime.now(UTC))
+    _agent_authority(monkeypatch, {pub["id"]})
+    _agent_id, own = _personal_conversation()
     plain = chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB)
     c = env["c"]
     r = c.get(LIST, headers=_chat_headers(own.id))
@@ -569,4 +585,98 @@ def test_a_person_on_their_own_mcp_connector_is_the_person(env, pg_engine, monke
     assert c.post(REMOVE, json={"artifact_id": pub["id"]}, headers=connector).status_code == 204
     assert c.delete(LIST, headers=connector).status_code == 204
     assert c.post(f"/api/artifacts/{pub['id']}/opened", headers=connector).status_code == 204
+    assert _rows(pg_engine, READER_ID) == []
+
+
+def test_a_deleted_personal_agent_with_a_live_chat_credential_is_refused(env, pg_engine, monkeypatch):
+    pub = _create(env)
+    _record(OWNER_ID, pub["id"], datetime.now(UTC))
+    _agent_authority(monkeypatch, {pub["id"]})
+    agent_id, own = _personal_conversation()
+    headers = _chat_headers(own.id)
+    assert env["c"].get(LIST, headers=headers).status_code == 200
+    _sql(pg_engine, "UPDATE agents SET deleted_at = now() WHERE id = :id", id=agent_id)
+    assert env["c"].get(LIST, headers=headers).status_code == 403
+
+
+def test_a_narrowed_personal_agent_sees_only_its_current_scope(env, pg_engine, monkeypatch):
+    kept, dropped = _create(env), _create(env)
+    now = datetime.now(UTC)
+    _record(OWNER_ID, kept["id"], now)
+    _record(OWNER_ID, dropped["id"], now - timedelta(minutes=1))
+    _agent_authority(monkeypatch, {kept["id"], dropped["id"]})
+    _agent_id, own = _personal_conversation()
+    headers = _chat_headers(own.id)
+    wide = env["c"].get(LIST, headers=headers).json()["items"]
+    assert {i["artifact_id"] for i in wide} == {kept["id"], dropped["id"]}
+    _agent_authority(monkeypatch, {kept["id"]})
+    narrow = env["c"].get(LIST, headers=headers).json()["items"]
+    assert [i["artifact_id"] for i in narrow] == [kept["id"]]
+
+
+def test_an_ordinary_stack_pat_is_refused(env, pg_engine):
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id=READER_ID, email="other@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=READER_ID,
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    stack = _auth(token)
+    for method, path, body in (
+        ("GET", LIST, None),
+        ("DELETE", LIST, None),
+        ("POST", REMOVE, {"artifact_id": "abc"}),
+        ("GET", SETTINGS, None),
+    ):
+        assert env["c"].request(method, path, json=body, headers=stack).status_code == 403, path
+
+
+def test_the_agent_page_is_one_query_whatever_it_hides(env, pg_engine, as_principal, monkeypatch):
+    from app.api import artifact_recent_opens as api
+    from src.personal_agent.provisioning import ensure_personal_agent
+    from src.repositories import artifact_recent_opens_repo
+
+    hidden = [_create(env) for _ in range(3)]
+    visible = _create(env)
+    now = datetime.now(UTC)
+    _record(OWNER_ID, visible["id"], now - timedelta(minutes=10))
+    for offset, pub in enumerate(hidden):
+        _record(OWNER_ID, pub["id"], now - timedelta(minutes=offset))
+        _sql(pg_engine, "UPDATE artifacts SET status = 'trashed', trashed_at = now() WHERE id = :id", id=pub["id"])
+    real = artifact_recent_opens_repo()
+    calls: list[str] = []
+
+    class _Counting:
+        def __getattr__(self, name):
+            attr = getattr(real, name)
+            if name in ("page", "page_visible"):
+
+                def counted(*args, **kwargs):
+                    calls.append(name)
+                    return attr(*args, **kwargs)
+
+                return counted
+            return attr
+
+    monkeypatch.setattr("src.repositories.artifact_recent_opens_repo", lambda: _Counting())
+    monkeypatch.setattr(api, "_AGENT_SCAN", 1, raising=False)
+    binding = ensure_personal_agent(OWNER_ID)
+    as_principal(_agent_principal(str(binding["agent_id"]), OWNER_ID, {p["id"] for p in [*hidden, visible]}))
+    body = _list(env, "owner", limit=1)
+    assert [i["artifact_id"] for i in body["items"]] == [visible["id"]]
+    assert "next_cursor" not in body
+    assert len(calls) == 1
+
+
+def test_an_open_without_request_timing_is_not_recorded(env, pg_engine, monkeypatch):
+    pub = _create(env)
+    monkeypatch.setattr("src.audit_context.request_started_at", lambda: None)
+    assert env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"]).status_code == 204
     assert _rows(pg_engine, READER_ID) == []

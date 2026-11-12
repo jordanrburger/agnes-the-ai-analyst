@@ -65,7 +65,7 @@ import re
 import secrets as _secrets
 import zlib
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -973,7 +973,7 @@ def resolve_reader_context(
     from src.audit_context import request_started_at
     from src.repositories import artifacts_repo
 
-    opened_at = request_started_at() or datetime.now(UTC)
+    opened_at = request_started_at()
     if request.method in _MUTATING:
         require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 

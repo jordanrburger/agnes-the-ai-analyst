@@ -22,7 +22,6 @@ router = APIRouter(tags=["artifacts"])
 
 _CURSOR_MAX = 400
 _ARTIFACT_ID_MAX = 200
-_AGENT_SCAN = 200
 _SERVICE_CREDENTIALS = frozenset({"a service token", "a Storage API token"})
 
 
@@ -101,21 +100,31 @@ def _personal_agent_caller(principal: Any) -> _Caller:
 
 
 def _personal_agent_conversation(session_id: str, user: dict) -> _Caller | None:
+    from app.auth.run_identity import agent_is_paused, session_run_is_yielded
+    from src.agent_scope_intersection import resolve_caller_authority
     from src.personal_agent.settings import feature_enabled
-    from src.repositories import chat_session_repo, personal_agents_repo
+    from src.repositories import agents_repo, chat_session_repo, personal_agents_repo
 
     if not feature_enabled():
         return None
+    person_id = str(user["id"])
     session = chat_session_repo().get_session(session_id)
-    agent_id = getattr(session, "agent_id", None) if session is not None else None
+    agent_id = str(getattr(session, "agent_id", "") or "") if session is not None else ""
     if not agent_id:
-        return None
-    binding = personal_agents_repo().get_by_agent(str(agent_id))
-    if binding is None or str(binding.get("user_id")) != str(user["id"]):
         return None
     if str(getattr(session, "user_email", "") or "").lower() != str(user.get("email") or "").lower():
         return None
-    return _Caller(user_id=str(user["id"]), user=user, agent=True)
+    binding = personal_agents_repo().get_by_agent(agent_id)
+    if binding is None or str(binding.get("user_id")) != person_id:
+        return None
+    agent = agents_repo().get_by_id(agent_id)
+    if not agent or agent.get("deleted_at") is not None or str(agent.get("owner_user_id")) != person_id:
+        return None
+    if user.get("active") is False or agent_is_paused(agent_id) or session_run_is_yielded(session_id):
+        return None
+    authority = resolve_caller_authority(agent_id, person_id)
+    scope = sorted(authority.get("artifact", frozenset()))
+    return _Caller(user_id=person_id, user=user, agent=True, scope_ids=scope, scope_agent_id=agent_id)
 
 
 def _caller(request: Request, user: Any, *, agent_allowed: bool) -> _Caller:
@@ -123,7 +132,7 @@ def _caller(request: Request, user: Any, *, agent_allowed: bool) -> _Caller:
     from app.auth.dependencies import non_interactive_credential_kind
     from app.auth.session_binding import request_chat_session_id
     from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
-    from app.auth_context import CREDENTIAL_SESSION, CREDENTIAL_STACK_PAT, CREDENTIAL_USER_PAT, classify_credential
+    from app.auth_context import CREDENTIAL_SESSION, CREDENTIAL_USER_PAT, classify_credential
     from src.artifacts.identity import is_agent_credential
 
     refused = _refuse("recent_artifacts_person_only", "Recently opened belongs to a person, not to this credential")
@@ -144,7 +153,11 @@ def _caller(request: Request, user: Any, *, agent_allowed: bool) -> _Caller:
         return personal
     if kind in _SERVICE_CREDENTIALS:
         raise refused
-    if classify_credential(user) not in (CREDENTIAL_SESSION, CREDENTIAL_USER_PAT, CREDENTIAL_STACK_PAT):
+    if kind == "an MCP connector token":
+        if user.get("token_type") != "mcp_oauth":
+            raise refused
+        return _Caller(user_id=str(user["id"]), user=user)
+    if classify_credential(user) not in (CREDENTIAL_SESSION, CREDENTIAL_USER_PAT):
         raise refused
     return _Caller(user_id=str(user["id"]), user=user)
 
@@ -342,33 +355,23 @@ def _person_page(
 def _agent_page(
     caller: _Caller, repo: Any, *, days: int, limit: int, after: tuple[datetime, str] | None
 ) -> tuple[list[dict], dict | None]:
-    kept: list[tuple[dict, dict]] = []
-    position = after
-    while len(kept) <= limit:
-        batch = repo.page(
-            caller.user_id,
-            days=days,
-            limit=_AGENT_SCAN,
-            after=position,
-            scope_ids=caller.scope_ids,
-            scope_agent_id=caller.scope_agent_id,
-        )
-        if not batch:
-            break
-        readable = _readable_rows(caller, [str(e["artifact_id"]) for e in batch])
-        for entry in batch:
-            row = readable.get(str(entry["artifact_id"]))
-            if row is not None:
-                kept.append((entry, row))
-                if len(kept) > limit:
-                    break
-        position = (batch[-1]["last_opened_at"], str(batch[-1]["artifact_id"]))
-        if len(batch) < _AGENT_SCAN:
-            break
-    more = len(kept) > limit
-    kept = kept[:limit]
-    items = [_item(entry, row, None) for entry, row in kept]
-    return items, (kept[-1][0] if more and kept else None)
+    from app.artifacts import access as pub_access
+
+    entries = repo.page_visible(
+        caller.user_id,
+        days=days,
+        limit=limit + 1,
+        after=after,
+        group_ids=pub_access._group_ids(caller.user_id),
+        include_everyone=pub_access._reaches_everyone(caller.user_id),
+        principal_ids=caller.scope_ids or [],
+        principal_agent_id=caller.scope_agent_id,
+    )
+    more = len(entries) > limit
+    entries = entries[:limit]
+    readable = _readable_rows(caller, [str(e["artifact_id"]) for e in entries])
+    items = [_item(e, readable[str(e["artifact_id"])], None) for e in entries if str(e["artifact_id"]) in readable]
+    return items, (entries[-1] if more and entries else None)
 
 
 @router.delete("/api/me/recent-artifacts", status_code=204)
@@ -471,22 +474,23 @@ def artifact_opened(
     request: Request,
     access: tuple = Depends(require_artifact_level("read")),
 ) -> Response:
-    from src.audit_context import request_started_at
-
     """Record that you opened this artifact's page in the browser, for your own Recently opened history.
 
     Answers 204 in every case; it records nothing for a token, an agent,
     view-as, or while the feature is off.
     """
+    from src.audit_context import request_started_at
+
     user, artifact, _level = access
+    started = request_started_at()
     try:
-        if recent_opens.enabled() and recent_opens.web_open_qualifies(request, user):
+        if started is not None and recent_opens.enabled() and recent_opens.web_open_qualifies(request, user):
             recent_opens.record(
                 user_id=str(user["id"]),
                 artifact_id=str(artifact["id"]),
                 title=artifact.get("title"),
                 share_id=None,
-                opened_at=request_started_at() or datetime.now(UTC),
+                opened_at=started,
             )
     except Exception as exc:
         log.warning("recently opened: a web open could not be recorded (%s)", type(exc).__name__)

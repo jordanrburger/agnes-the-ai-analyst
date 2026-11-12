@@ -16031,7 +16031,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Artifact Opened */
+        /**
+         * Artifact Opened
+         * @description Record that you opened this artifact's page in the browser, for your own Recently opened history.
+         *
+         *     Answers 204 in every case; it records nothing for a token, an agent,
+         *     view-as, or while the feature is off.
+         */
         post: operations["artifact_opened_api_artifacts__artifact_id__opened_post"];
         delete?: never;
         options?: never;

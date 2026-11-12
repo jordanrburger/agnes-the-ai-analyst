@@ -89,7 +89,9 @@ class _OAuthCallbackQueryRedactFilter(logging.Filter):
     version, a non-access logger) is left untouched.
     """
 
-    CALLBACK_PATHS = frozenset({"/api/mcp/oauth-client/callback", "/api/source-credentials/callback"})
+    CALLBACK_PATHS = frozenset(
+        {"/api/mcp/oauth-client/callback", "/api/source-credentials/callback", "/api/me/recent-artifacts"}
+    )
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
