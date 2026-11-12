@@ -2877,11 +2877,13 @@ _VERSION_CASES = {
 
 
 def _card(monkeypatch, svc, pub, tool, args):
+    from app.api import artifact_comments
     from app.artifacts import access
     from app.chat import approval_preview as ap
 
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: svc.repo.get(pub["id"]))
-    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "manage")
+    for module in (access, artifact_comments):
+        monkeypatch.setattr(module, "effective_level", lambda user, artifact: "manage")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: _config())
     monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
