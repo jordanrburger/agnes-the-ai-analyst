@@ -56,7 +56,10 @@ export function EditableText({
     }
     setSaving(true)
     void onSave(next)
-      .then(() => close(), () => undefined)
+      .then(
+        () => close(),
+        () => undefined,
+      )
       .finally(() => setSaving(false))
   }
   const text = value.trim()
