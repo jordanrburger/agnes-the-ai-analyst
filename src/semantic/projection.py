@@ -189,15 +189,18 @@ def dataset_links_enabled() -> bool:
     return bool(switch_value("semantic_dataset_links"))
 
 
-def load_dataset_links() -> dict[tuple[str, str], str]:
-    if not dataset_links_enabled():
-        return {}
-    from src.repositories import RequiresPostgresBackend, semantic_dataset_links_repo
+def dataset_links_active() -> bool:
+    from src.repositories import use_pg
 
-    try:
-        return semantic_dataset_links_repo().lookup()
-    except RequiresPostgresBackend:
+    return dataset_links_enabled() and use_pg()
+
+
+def load_dataset_links() -> dict[tuple[str, str], str]:
+    if not dataset_links_active():
         return {}
+    from src.repositories import semantic_dataset_links_repo
+
+    return semantic_dataset_links_repo().lookup()
 
 
 def _link_key(model_id: str, dataset: dict) -> tuple[str, str]:
@@ -263,12 +266,6 @@ def resolve_dataset_table(
     ``app.auth.scheduler_token.ensure_scheduler_user``) — actual repo access
     goes through the ``*_repo()`` factory, never a raw connection, so a
     Postgres-backed instance resolves correctly too.
-
-    ``model_id`` is the stored ``semantic_models.id`` of the model the dataset
-    belongs to. With the ``semantic_dataset_links`` switch on, an admin-set
-    link for ``(model_id, dataset name)`` to a still-registered table wins
-    over every automatic match; ``links`` is a pre-loaded
-    :func:`load_dataset_links` result for callers walking many datasets.
     """
     del conn
     linked = _linked_table_id(dataset, model_id, links)
@@ -335,9 +332,6 @@ def dataset_table_status(
     model_id: str | None = None,
     links: dict | None = None,
 ) -> dict:
-    """Where one dataset stands against the table registry: ``linked`` with the
-    table id and how it got there (``manual`` link or ``automatic`` match), or
-    ``unmapped`` with one of :data:`UNMAPPED_REASONS`."""
     from src.repositories import table_registry_repo
 
     name = str(dataset.get("name") or "")
@@ -396,6 +390,30 @@ def _column_table_id(dataset: dict, source: str, model_id: str | None = None, li
     if source == _MANUAL_DOCUMENT_SOURCE:
         return _linked_table_id(dataset, model_id, links) or raw_table_id
     return resolve_dataset_table(dataset, source, model_id=model_id, links=links) or raw_table_id
+
+
+def column_table_key(dataset: dict, source: str, model_id: str | None) -> str:
+    return _column_table_id(dataset, source, model_id, load_dataset_links())
+
+
+def prune_relinked_columns(
+    document_json: dict, *, source: str, source_ref: str | None, model_id: str, table_ids: set[str]
+) -> None:
+    models = [m for m in document_json.get("semantic_model") or [] if isinstance(m, dict)]
+    links = load_dataset_links()
+    claims = _sibling_column_claims(source, source_ref, {_model_key(m) for m in models}, links)
+    if claims is None:
+        return
+    for model in models:
+        for dataset in model.get("datasets") or []:
+            if not isinstance(dataset, dict):
+                continue
+            key = _column_table_id(dataset, source, model_id, links)
+            if key in table_ids:
+                claims.setdefault(key, set()).update(
+                    column["name"] for column in dataset.get("fields") or [] if column.get("name")
+                )
+    _prune_columns(_column_source(source), {t: set() for t in table_ids}, keep_by_table=claims, source_ref=source_ref)
 
 
 def _table_binder():

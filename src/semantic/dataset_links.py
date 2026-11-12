@@ -4,6 +4,7 @@ import copy
 from typing import Any
 
 from src.semantic.projection import (
+    dataset_links_active,
     dataset_links_enabled,
     dataset_table_status,
     load_dataset_links,
@@ -22,6 +23,7 @@ class DatasetLinkError(Exception):
 def require_enabled() -> None:
     if not dataset_links_enabled():
         raise DatasetLinkError("feature_disabled", 409)
+    _links_repo()
 
 
 def _links_repo():
@@ -57,11 +59,50 @@ def _dataset(row: dict, name: str) -> dict:
     raise DatasetLinkError("dataset_not_found", 404, dataset=name)
 
 
-def _reproject(row: dict) -> None:
+def _reproject(row: dict) -> dict:
     from src.semantic.scope_projection import effective_scope_documents
 
     document = effective_scope_documents([(row["id"], row["document_json"])], reconcile=False)[0]
     project_document(document, source=row["source"], source_ref=row.get("source_ref"), partial=True)
+    return document
+
+
+def _existing(model_id: str, dataset_name: str) -> dict | None:
+    wanted = dataset_name.casefold()
+    return next(
+        (link for link in _links_repo().list_for_model(model_id) if link["dataset_name"].casefold() == wanted), None
+    )
+
+
+def _restore(model_id: str, dataset_name: str, previous: dict | None) -> None:
+    if previous is None:
+        _links_repo().delete(model_id=model_id, dataset_name=dataset_name)
+    else:
+        _links_repo().upsert(
+            model_id=model_id,
+            dataset_name=previous["dataset_name"],
+            table_id=previous["table_id"],
+            created_by=previous.get("created_by"),
+        )
+
+
+def _apply(row: dict, dataset: dict, change, previous: dict | None) -> None:
+    from src.semantic.projection import column_table_key, prune_relinked_columns
+
+    model_id = row["id"]
+    name = str(dataset["name"])
+    old_key = column_table_key(dataset, row["source"], model_id)
+    change()
+    try:
+        document = _reproject(row)
+        new_key = column_table_key(dataset, row["source"], model_id)
+        if new_key != old_key:
+            prune_relinked_columns(
+                document, source=row["source"], source_ref=row.get("source_ref"), model_id=model_id, table_ids={old_key}
+            )
+    except Exception:
+        _restore(model_id, name, previous)
+        raise
 
 
 def set_link(model_id: str, dataset_name: str, table_id: str, actor: str | None) -> dict:
@@ -72,19 +113,41 @@ def set_link(model_id: str, dataset_name: str, table_id: str, actor: str | None)
 
     if table_registry_repo().get(table_id) is None:
         raise DatasetLinkError("table_not_registered", 422, table_id=table_id)
-    _links_repo().upsert(model_id=model_id, dataset_name=str(dataset["name"]), table_id=table_id, created_by=actor)
-    _reproject(row)
+    name = str(dataset["name"])
+    _apply(
+        row,
+        dataset,
+        lambda: _links_repo().upsert(model_id=model_id, dataset_name=name, table_id=table_id, created_by=actor),
+        _existing(model_id, name),
+    )
     return dataset_table_status(dataset, row["source"], model_id=model_id)
 
 
-def clear_link(model_id: str, dataset_name: str) -> dict:
+def clear_link(model_id: str, dataset_name: str) -> None:
     require_enabled()
-    row = _model_row(model_id)
-    dataset = _dataset(row, dataset_name)
-    if not _links_repo().delete(model_id=model_id, dataset_name=str(dataset["name"])):
+    from src.repositories import semantic_model_repo
+
+    row = semantic_model_repo().get(model_id)
+    usable = row is not None and row.get("status") == "valid" and bool(row.get("document_json"))
+    dataset = None
+    if usable:
+        try:
+            dataset = _dataset(row, dataset_name)
+        except DatasetLinkError:
+            dataset = None
+    name = str(dataset["name"]) if dataset else dataset_name
+    previous = _existing(model_id, name)
+    if previous is None:
         raise DatasetLinkError("link_not_found", 404, dataset=dataset_name)
-    _reproject(row)
-    return dataset_table_status(dataset, row["source"], model_id=model_id)
+    stored_name = previous["dataset_name"]
+
+    def remove() -> None:
+        _links_repo().delete(model_id=model_id, dataset_name=stored_name)
+
+    if dataset is None:
+        remove()
+        return
+    _apply(row, dataset, remove, previous)
 
 
 def model_dataset_statuses(model_id: str) -> list[dict]:
@@ -112,7 +175,7 @@ def unmapped_datasets() -> list[dict]:
 def with_resolved_tables(rows: list[dict]) -> list[dict]:
     from src.semantic.effective import effective_hash
 
-    if not dataset_links_enabled():
+    if not dataset_links_active():
         return rows
     links = load_dataset_links()
     out: list[dict] = []

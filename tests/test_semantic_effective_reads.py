@@ -12,6 +12,7 @@ RAW_READERS: dict[tuple[str, str], str] = {
         "app/api/authoring_suggestions.py",
         "_replay_semantic_model",
     ): "pending-suggestion bookkeeping for the document just applied",
+    ("src/semantic/dataset_links.py", "clear_link"): "validity check of the stored document; no content is served",
     ("src/semantic/dataset_links.py", "_datasets"): "dataset names only; annotations never change names",
     ("src/semantic/dataset_links.py", "_model_row"): "validity check of the stored document; no content is served",
     ("src/semantic/dataset_links.py", "unmapped_datasets"): "dataset sources only; annotations never change them",

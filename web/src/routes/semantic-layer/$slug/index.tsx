@@ -233,6 +233,7 @@ function SemanticModelOverviewRoute() {
       <DatasetTablePicker
         dataset={linking}
         tables={registry.data ?? []}
+        loadFailed={registry.isError}
         onLink={async (tableId) => {
           if (!linking) return
           await client.linkDataset(modelRef, linking, tableId)

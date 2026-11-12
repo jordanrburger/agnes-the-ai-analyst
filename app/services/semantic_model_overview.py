@@ -18,7 +18,7 @@ from app.web.semantic_layer_view import (
     warehouse_only_metric_count,
 )
 from src.semantic.dialect import is_unknown_dialect_metric, model_metrics
-from src.semantic.projection import dataset_links_enabled, dataset_table_status, load_dataset_links
+from src.semantic.projection import dataset_links_active, dataset_table_status, load_dataset_links
 
 SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
 
@@ -264,7 +264,7 @@ def build_semantic_model_overview(
 ) -> SemanticModelOverview:
     view = compute_overview_view(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
     header = overview_header_context(view, slug)
-    links_enabled = dataset_links_enabled()
+    links_enabled = dataset_links_active()
     links = load_dataset_links() if links_enabled else {}
 
     def dataset_table(dataset: dict) -> SemanticOverviewDatasetTable | None:

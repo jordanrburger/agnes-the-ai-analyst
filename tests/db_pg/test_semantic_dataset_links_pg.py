@@ -77,3 +77,27 @@ def test_unregistered_tables_and_a_switched_off_feature_are_refused(tmp_path, mo
         URL, params={"model_id": MODEL_ID, "dataset": "nothing"}, json={"table_id": "nope"}, headers=_auth(token)
     )
     assert missing.status_code == 404
+
+
+def test_changing_a_link_moves_the_columns_and_an_orphaned_link_can_be_cleared(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import column_metadata_repo
+
+    client, token = _seed(tmp_path, monkeypatch, pg_engine)
+    _switch(monkeypatch, True)
+    first, second = _register("orders_a"), _register("orders_b")
+    params = {"model_id": MODEL_ID, "dataset": "orders"}
+
+    assert client.put(URL, params=params, json={"table_id": first}, headers=_auth(token)).status_code == 200
+    assert {c["column_name"] for c in column_metadata_repo().list_for_table(first)} >= {"status"}
+
+    assert client.put(URL, params=params, json={"table_id": second}, headers=_auth(token)).status_code == 200
+    assert {c["column_name"] for c in column_metadata_repo().list_for_table(second)} >= {"status"}
+    assert column_metadata_repo().list_for_table(first) == []
+
+    from tests.db_pg.test_semantic_annotation_review_pg import _rewrite_upstream
+
+    _rewrite_upstream(lambda doc: doc["semantic_model"][0].update(datasets=[]))
+    orphans = client.get(f"{URL}/unmapped", headers=_auth(token)).json()["orphaned_links"]
+    assert [o["dataset"] for o in orphans] == ["orders"]
+    assert client.delete(URL, params=params, headers=_auth(token)).status_code == 204
+    assert client.get(f"{URL}/unmapped", headers=_auth(token)).json()["orphaned_links"] == []

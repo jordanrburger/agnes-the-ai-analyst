@@ -685,9 +685,9 @@ def _orphaned_table_bindings() -> list[dict[str, Any]]:
 
 def _unmapped_datasets() -> list[dict[str, Any]]:
     from src.semantic.dataset_links import orphaned_links, unmapped_datasets
-    from src.semantic.projection import dataset_links_enabled
+    from src.semantic.projection import dataset_links_active
 
-    if not dataset_links_enabled():
+    if not dataset_links_active():
         return []
     findings = [
         {"model_id": f["model_id"], "slug": f.get("model_slug"), "dataset": f["dataset"], "reason": f["reason"]}

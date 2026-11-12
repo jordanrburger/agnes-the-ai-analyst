@@ -7,6 +7,7 @@ const NOUN = { one: 'table', other: 'tables' }
 export interface DatasetTablePickerProps {
   dataset: string | null
   tables: RegistryTable[]
+  loadFailed?: boolean
   onLink: (tableId: string) => Promise<void>
   onDismiss: () => void
 }
@@ -14,6 +15,7 @@ export interface DatasetTablePickerProps {
 export function DatasetTablePicker({
   dataset,
   tables,
+  loadFailed = false,
   onLink,
   onDismiss,
 }: DatasetTablePickerProps) {
@@ -39,7 +41,11 @@ export function DatasetTablePicker({
         },
       ]}
       single
-      empty="No registered tables yet. Register the table in Admin → Tables first."
+      empty={
+        loadFailed
+          ? 'The tables could not be loaded. Close this window and open it again to retry.'
+          : 'No registered tables yet. Register the table in Admin → Tables first.'
+      }
       submitLabel={() => 'Link table'}
       onSubmit={async (picked) => {
         const [only] = picked

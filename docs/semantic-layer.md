@@ -693,6 +693,8 @@ are listed in the health report (`unmapped_datasets`), on the model's Datasets
 tab and, as `resolved_table`, in `get_semantic_context` and the `agnes pull`
 copy, where an unmapped dataset reads "unknown, do not guess".
 
+Changing a link moves the model's column descriptions to the new table and removes them from the old one. A link whose dataset the model no longer has can still be cleared by the dataset name the health report shows. Turning the switch off stops serving link information at once; the metric and column projections made through links follow at the model's next projection.
+
 Off by default (`semantic_dataset_links`, `semantic_layer.dataset_links_enabled`,
 see [`feature-flags.md`](feature-flags.md)) and Postgres-only. Reference:
 [`api-reference.md`](api-reference.md), *Semantic dataset links*. Automatic
