@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import io
+import re
 import threading
+import zipfile
 
 import pytest
 import sqlalchemy as sa
@@ -123,6 +126,38 @@ def _after_engine(monkeypatch, name: str, hook) -> None:
 
 def _service_apply(aid: str, mid: str, *, actor=OWNER, cells=A1, revision: int = 1, generation: int = 1):
     return _drafts().apply(actor, aid, base_revision=revision, generation=generation, mutation_id=mid, cells=cells)
+
+
+_SHEET1 = "xl/worksheets/sheet1.xml"
+
+
+def _part(xlsx: bytes, path: str) -> str:
+    return zipfile.ZipFile(io.BytesIO(xlsx)).read(path).decode()
+
+
+def _with_part(xlsx: bytes, path: str, text: str) -> bytes:
+    source = zipfile.ZipFile(io.BytesIO(xlsx))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for info in source.infolist():
+            target.writestr(info.filename, text if info.filename == path else source.read(info))
+    return out.getvalue()
+
+
+def _cell_pattern(ref: str) -> re.Pattern:
+    return re.compile(rf'(<c r="{ref}"[^>]*>(?:<f>[^<]*</f>)?<v>)([^<]*)(</v>)')
+
+
+def _cached_value(xlsx: bytes, ref: str) -> str:
+    match = _cell_pattern(ref).search(_part(xlsx, _SHEET1))
+    assert match, _part(xlsx, _SHEET1)[:500]
+    return match.group(2)
+
+
+def _with_cached_value(xlsx: bytes, ref: str, value: str) -> bytes:
+    replaced, count = _cell_pattern(ref).subn(rf"\g<1>{value}\g<3>", _part(xlsx, _SHEET1))
+    assert count == 1, replaced[:500]
+    return _with_part(xlsx, _SHEET1, replaced)
 
 
 def _as(env, principal):
@@ -462,6 +497,62 @@ def test_a_server_older_than_the_draft_engine_refuses_writes_and_still_serves_re
         before["engine_version"],
     )
     assert _changes(aid) == 0 and _live(aid) == 1
+
+
+def test_a_draft_saved_by_the_unpatched_engine_recomputes_its_formulas_when_it_moves_forward(env, store, monkeypatch):
+    """A bug that was found: a migration kept the formula values the older engine had cached in the stored workbook."""
+    aid = _create(env)
+    cells = [{"sheet": 0, "cell": "A1", "input": "2"}, {"sheet": 0, "cell": "B1", "input": "=A1*4321"}]
+    assert _apply(env, aid, cells, "formula").status_code == 200
+    stale = _with_cached_value(bytes(_row(aid)["workbook_xlsx"]), "B1", "1357913")
+    _sql(
+        "UPDATE artifact_sheet_drafts SET workbook_xlsx = :x, engine_version = '0.9.1' WHERE artifact_id = :a",
+        x=stale,
+        a=aid,
+    )
+    monkeypatch.setattr(engine, "ENGINE_VERSION", "0.9.1-agnes.1")
+    xlsx = env["c"].get(f"/api/artifacts/{aid}/sheet/workbook", params={"format": "xlsx"}, headers=env["owner"])
+    assert xlsx.status_code == 200 and xlsx.headers["x-sheet-engine-version"] == "0.9.1-agnes.1"
+    assert _cached_value(xlsx.content, "B1") == "8642"
+    read = env["c"].get(f"/api/artifacts/{aid}/sheet/range", params={"range": "B1"}, headers=env["owner"])
+    assert read.status_code == 200, read.text
+    assert read.json()["rows"][0][0]["formatted"] == "8642"
+    loaded = env["c"].get(f"/api/artifacts/{aid}/sheet/workbook", params={"format": "native"}, headers=env["owner"])
+    assert loaded.status_code == 200 and loaded.headers["x-sheet-engine-version"] == "0.9.1-agnes.1"
+    published = _publish(env, aid)
+    assert published.status_code == 200, published.text
+    html = store.objects[_one("SELECT html_key FROM artifact_versions WHERE artifact_id = :a AND number = 2", a=aid)]
+    assert b"8642" in html and b"1357913" not in html
+
+
+def test_a_restore_recomputes_the_published_workbook_and_a_same_engine_read_keeps_its_values(env, store):
+    """Non-obvious logic (R14): restore recomputes a published workbook; reads of a same-engine draft never do."""
+    aid = _create(env)
+    cells = [
+        {"sheet": 0, "cell": "A1", "input": "2"},
+        {"sheet": 0, "cell": "B1", "input": "=A1*4321"},
+        {"sheet": 0, "cell": "C1", "input": "=RAND()"},
+    ]
+    assert _apply(env, aid, cells, "formula").status_code == 200
+
+    def row() -> list[str]:
+        read = env["c"].get(f"/api/artifacts/{aid}/sheet/range", params={"range": "B1:C1"}, headers=env["owner"])
+        assert read.status_code == 200, read.text
+        return [cell["formatted"] for cell in read.json()["rows"][0]]
+
+    first = row()
+    assert row() == first and first[0] == "8642"
+    assert _publish(env, aid).status_code == 200
+    key = _one("SELECT workbook_key FROM artifact_versions WHERE artifact_id = :a AND number = 2", a=aid)
+    store.objects[key] = _with_cached_value(store.objects[key], "B1", "1357913")
+    draft = _draft(env, aid).json()
+    restored = env["c"].post(
+        f"/api/artifacts/{aid}/sheet/reset",
+        json={"to_version": 2, "expected_revision": draft["revision"], "generation": draft["generation"]},
+        headers=env["owner"],
+    )
+    assert restored.status_code == 200, restored.text
+    assert row()[0] == "8642"
 
 
 def test_a_migration_that_loses_its_compare_and_set_never_dispatches_across_engines(env, monkeypatch):

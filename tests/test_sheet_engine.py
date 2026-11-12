@@ -15,12 +15,15 @@ import tempfile
 import threading
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
+import yaml
 
 from app.instance_config import _ARTIFACTS_LIMIT_DEFAULTS
-from src.artifacts.sheets import engine, runner, validation
+from src.artifacts.sheets import drafts, engine, runner, validation
 from src.artifacts.sheets.errors import (
+    SheetEngineBehind,
     SheetEngineBusy,
     SheetEngineKilled,
     SheetEngineUnavailable,
@@ -29,6 +32,9 @@ from src.artifacts.sheets.errors import (
 
 needs_engine = pytest.mark.skipif(importlib.util.find_spec("ironcalc") is None, reason="needs the ironcalc wheel")
 linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="resource limits apply on Linux only")
+
+ROOT = Path(__file__).resolve().parents[1]
+GOLDEN = ROOT / "tests" / "fixtures" / "sheet_engine_parity_workbook.json"
 
 _SHEET_DATA = re.compile(rb"<sheetData\s*/>|<sheetData>.*?</sheetData>", re.S)
 
@@ -511,3 +517,57 @@ def test_limits_that_cannot_be_installed_fail_closed():
     with pytest.raises(SheetEngineUnavailable) as refused:
         runner.run_worker("new", {}, {}, outputs, limits, rlimits=rlimits)
     assert "RLIMIT_NOFILE" in refused.value.message
+
+
+def _typed(text: str) -> object:
+    try:
+        number = float(text)
+    except ValueError:
+        return text
+    return int(number) if number.is_integer() else number
+
+
+@needs_engine
+def test_the_server_engine_computes_the_shared_golden_workbook():
+    """Engine parity: web/src/features/artifact-sheet/engineParity.test.ts asserts the same values in the browser."""
+    import openpyxl
+
+    golden = json.loads(GOLDEN.read_text())
+    workbook = openpyxl.Workbook()
+    workbook.active.title = golden["sheets"][0]
+    for name in golden["sheets"][1:]:
+        workbook.create_sheet(name)
+    for sheet, ref, value in golden["cells"]:
+        workbook[sheet][ref] = value if value.startswith("=") else _typed(value)
+    out = io.BytesIO()
+    workbook.save(out)
+    snapshot, report = engine.import_xlsx(out.getvalue(), _limits())
+    assert report.error_cell_count == 0, report.error_cells
+    got = {}
+    for key in golden["expected"]:
+        sheet, ref = key.split("!")
+        got[key] = engine.read_range(snapshot.native, sheet, ref, _limits()).rows[0][0]["formatted"]
+    assert got == golden["expected"]
+
+
+@needs_engine
+def test_the_server_and_browser_engines_carry_the_same_version():
+    lock = yaml.safe_load((ROOT / "web" / "pnpm-lock.yaml").read_text())
+    resolved = str(lock["importers"]["."]["dependencies"]["@ironcalc/wasm"]["version"])
+    package = lock["packages"].get(f"@ironcalc/wasm@{resolved}") or {}
+    assert engine.ENGINE_VERSION == str(package.get("version", resolved))
+
+
+def test_engine_versions_order_patch_releases_between_upstream_releases(monkeypatch):
+    monkeypatch.setattr(engine.importlib.metadata, "version", lambda _name: "0.9.1+agnes.1")
+    assert engine._engine_version() == "0.9.1-agnes.1"
+    monkeypatch.setattr(engine.importlib.metadata, "version", lambda _name: "0.9.1")
+    assert engine._engine_version() == "0.9.1"
+    ladder = ["0.9.1", "0.9.1-agnes.1", "0.9.1-agnes.2", "0.10.0"]
+    assert sorted(reversed(ladder), key=drafts._version_key) == ladder
+    for older, newer in zip(ladder, ladder[1:]):
+        monkeypatch.setattr(engine, "ENGINE_VERSION", newer)
+        drafts._refuse_if_behind({"engine_version": older})
+        monkeypatch.setattr(engine, "ENGINE_VERSION", older)
+        with pytest.raises(SheetEngineBehind):
+            drafts._refuse_if_behind({"engine_version": newer})

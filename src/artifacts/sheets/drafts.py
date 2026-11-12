@@ -23,7 +23,7 @@ from src.artifacts.errors import (
     SheetStaleRevision,
 )
 from src.artifacts.sheets import engine
-from src.artifacts.sheets.errors import SheetEngineBehind
+from src.artifacts.sheets.errors import SheetEngineBehind, SheetEngineBusy, SheetEngineUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -267,8 +267,19 @@ class SheetDrafts:
             snapshot = self.repo.read_workbook(artifact_id, fmt)
         if snapshot is None:
             raise NoDraft("this Sheet has no draft")
-        if fmt == "xlsx" or _same_engine(snapshot["engine_version"]):
+        if _same_engine(snapshot["engine_version"]):
             return snapshot
+        if fmt == "xlsx" and _version_key(snapshot["engine_version"]) > _version_key(engine.ENGINE_VERSION):
+            return snapshot
+        try:
+            return self._forward_workbook(actor, artifact, snapshot, fmt)
+        except (SheetEngineBusy, SheetEngineUnavailable):
+            if fmt == "xlsx":
+                return snapshot
+            raise
+
+    def _forward_workbook(self, actor: Any, artifact: dict, snapshot: dict, fmt: str) -> dict:
+        artifact_id = str(artifact["id"])
         if self._move_forward(actor, artifact, snapshot):
             snapshot = self.repo.read_workbook(artifact_id, fmt) or snapshot
             if _same_engine(snapshot["engine_version"]):
@@ -280,8 +291,13 @@ class SheetDrafts:
             "revision": draft["revision"],
             "generation": draft["generation"],
             "engine_version": engine.ENGINE_VERSION,
-            "workbook": self._native(draft),
+            "workbook": self._native(draft) if fmt == "native" else self._xlsx(draft),
         }
+
+    def _xlsx(self, draft: dict) -> bytes:
+        if _same_engine(draft["engine_version"]):
+            return draft["workbook_xlsx"]
+        return engine.rebuild_native(draft["workbook_xlsx"], _limits()).xlsx
 
     def _move_forward(self, actor: Any, artifact: dict, snapshot: dict) -> bool:
         if not switch_on() or not self._writable(artifact):

@@ -256,6 +256,7 @@ def op_import(ic: Any, request: dict) -> dict:
 def op_rebuild(ic: Any, request: dict) -> dict:
     model = _load_xlsx(ic, "in.xlsx")
     _check_shape(model, request["limits"])
+    model.evaluate()
     done = _finish(ic, model.to_bytes(), request["limits"])
     return {"tabs": done["tabs"], "cell_count": done["cell_count"]}
 

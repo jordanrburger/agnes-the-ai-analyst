@@ -24,7 +24,7 @@ _T = TypeVar("_T")
 
 def _engine_version() -> str:
     try:
-        return importlib.metadata.version("ironcalc")
+        return importlib.metadata.version("ironcalc").replace("+", "-")
     except importlib.metadata.PackageNotFoundError:
         return ""
 
