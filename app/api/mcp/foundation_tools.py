@@ -11099,7 +11099,10 @@ def register_foundation_tools(
         """Make your own copy of an agent you can use, including one shared with you.
 
         The copy is named "<name> (copy)" and keeps the role, instructions, tone,
-        greeting and model. Attached data, memory domains, plugins and connections
+        greeting and model, and the ``plugins_mode``, ``connections_mode``,
+        ``tables_mode`` and ``memory_mode`` of the source: an ``all`` mode on the
+        copy reaches what you can reach yourself. Attached data, memory domains,
+        plugins and connections
         are copied only where you have access yourself; the rest are left out and
         counted in ``dropped_items`` and by kind in ``dropped`` (never by name).
         Schedules, sharing, tokens, memories and sign-in modes are never copied. The default agent cannot be duplicated

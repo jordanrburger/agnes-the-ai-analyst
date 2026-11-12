@@ -528,7 +528,8 @@ def duplicate_agent(
 ):
     """Make your own copy of an agent you can use, including one shared with you.
 
-    Keeps the role, instructions, tone, greeting and the data you have access to.
+    Keeps the role, instructions, tone, greeting, the data you have access to and
+    the plugins, connections, tables and memory scope modes (`all` reaches what you can).
     Schedules and sharing are never copied. Works with your own personal token
     when the instance has chat agent setup on; otherwise it needs an
     interactive (web) sign-in.

@@ -89,8 +89,9 @@ to **More actions**, which holds **Edit agent**, **Save as template…**,
 it works with and who it is shared with.
 
 **Duplicate** in an agent's **More actions** menu makes your own copy with the same
-role, instructions, tone and greeting, plus the data you can access. Schedules and
-sharing aren't copied. People an agent is shared with can duplicate it too.
+role, instructions, tone and greeting, plus the data you can access. An agent set to
+reach all your data, skills, connections or memory stays that way on the copy, where
+"all" means everything you can access yourself. Schedules and sharing aren't copied. People an agent is shared with can duplicate it too.
 
 To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and

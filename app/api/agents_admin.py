@@ -1178,6 +1178,7 @@ def create_agent_profile(
     validate_scope: Callable[[list[str], list[str], list[str]], None] | None = None,
     apply_template_presets: bool = True,
     operation_agent_id: str | None = None,
+    modes_all: list[str] | None = None,
 ):
     with _agent_write_transaction():
         return _create_agent_profile(
@@ -1187,6 +1188,7 @@ def create_agent_profile(
             validate_scope=validate_scope,
             apply_template_presets=apply_template_presets,
             operation_agent_id=operation_agent_id,
+            modes_all=modes_all,
         )
 
 
@@ -1198,7 +1200,9 @@ def _create_agent_profile(
     validate_scope: Callable[[list[str], list[str], list[str]], None] | None,
     apply_template_presets: bool,
     operation_agent_id: str | None,
+    modes_all: list[str] | None,
 ):
+    modes = {field: "all" if field in (modes_all or []) else "selected" for field in _SELECTED_MODE_FIELDS}
     prefill: dict[str, Any] = {}
     presets: dict[str, Any] = {}
     if payload.template_entity_id:
@@ -1308,10 +1312,7 @@ def _create_agent_profile(
                 system_prompt=system_prompt,
                 model=payload.model,
                 token_budget_monthly=payload.token_budget_monthly,
-                plugins_mode="selected",
-                connections_mode="selected",
-                tables_mode="selected",
-                memory_mode="selected",
+                **modes,
                 graph_mode=graph_mode,
                 runtime=runtime,
                 run_review=run_review,
@@ -2535,7 +2536,9 @@ async def duplicate_agent(
     """Make your own copy of an agent you can use.
 
     The copy is named "<name> (copy)" and keeps the role, instructions, tone,
-    greeting and model. Attached data, memory domains, plugins and connections
+    greeting and model, and the plugins, connections, tables and memory scope
+    modes: an `all` mode on the copy reaches what you can reach yourself.
+    Attached data, memory domains, plugins and connections
     are copied only where you have access yourself; the rest are left out,
     counted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the
     action policy are never copied. Any user who can use the agent may copy it;
@@ -2597,6 +2600,7 @@ async def duplicate_agent(
         kept_plugins = [p for p in (str(x) for x in plugins) if admin or _plugin_visible(p, user, conn)]
         _leave_out("skill", len(plugins) - len(kept_plugins))
     dropped = sum(left_out.values())
+    modes_all = [field for field in _SELECTED_MODE_FIELDS if row.get(field) == "all"]
     request = CreateAgentRequest(
         name=f"{_plain_agent_name(row['name'] or '', AGENT_NAME_MAX - len(' (copy)'))} (copy)",
         description=(row.get("description") or "")[:DESCRIPTION_MAX] or None,
@@ -2616,7 +2620,7 @@ async def duplicate_agent(
 
     def _write_copy() -> dict[str, Any]:
         with _agent_write_transaction():
-            created = create_agent_profile(request, user, conn)
+            created = create_agent_profile(request, user, conn, modes_all=modes_all)
             if stored_run_review(row) != created.get("run_review"):
                 agents_repo().update(created["id"], run_review=stored_run_review(row))
             if kept_tables:
@@ -2624,7 +2628,12 @@ async def duplicate_agent(
                 agents_repo().set_scope(
                     created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"]
                 )
-            _audit(user["id"], "agent.duplicate", created["id"], {"source_agent_id": agent_id, "dropped": dropped})
+            _audit(
+                user["id"],
+                "agent.duplicate",
+                created["id"],
+                {"source_agent_id": agent_id, "dropped": dropped, "modes_all": modes_all},
+            )
         return created
 
     created = await run_in_threadpool(_write_copy)
