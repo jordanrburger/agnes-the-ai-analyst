@@ -443,9 +443,9 @@ workflows (owned by `agnes@system.local`) 30 days and people's workflows forever
 - it holds no budget reservation that is still `reserved` or `unknown`;
 - no step of it keeps `stop_unconfirmed`;
 - the watcher has handled its watch item and no run event to the owner's webhook is still queued;
-- its `workflow.run.finish` audit record exists. The sweep first writes the record again for an eligible run that
-  has none (its write failed, or the audit log's own retention removed it), at most 1,000 per sweep, so a run is
-  never pruned without one and a shorter audit retention does not stop pruning.
+- its `workflow.run.finish` audit record exists, or the run finished before the audit log's own window
+  (`audit.retention_days`, unless `0`), so the record has legitimately expired. A run whose record write failed
+  stays until the audit window has passed for it.
 
 The 50 newest are counted per mode, so test runs never push live runs out. Nothing is pruned while workflows are
 switched off.

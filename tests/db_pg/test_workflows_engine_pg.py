@@ -708,19 +708,17 @@ def test_pruning_keeps_open_newest_and_unresolved_runs_and_every_run_keeps_its_a
             {"id": old},
         )
     monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: 30)
-    swept = prune_workflow_runs()
-    assert (swept["recorded"], swept["pruned"]) == (1, 1)
+    monkeypatch.setattr(instance_config, "get_audit_retention_days", lambda: 365)
+    assert prune_workflow_runs()["pruned"] == 0
+    monkeypatch.setattr(instance_config, "get_audit_retention_days", lambda: 7)
+    assert prune_workflow_runs()["pruned"] == 1
     runs = workflow_runs_repo()
     assert runs.get(old) is None
     assert all(runs.get(r) is not None for r in (unresolved, newest, open_run))
     rows, _ = audit_repo().query(action="workflow.run.finish", limit=20)
     assert {
         json.loads(r["params"])["run_id"] if isinstance(r["params"], str) else r["params"]["run_id"] for r in rows
-    } >= {
-        old,
-        unresolved,
-        newest,
-    }
+    } >= {unresolved, newest}
 
 
 def test_the_job_handler_hands_the_wake_time_back_to_the_queue(svc):

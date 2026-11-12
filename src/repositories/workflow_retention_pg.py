@@ -56,10 +56,10 @@ eligible AS (
 )
 """
 _RECORDED = (
-    "EXISTS (SELECT 1 FROM audit_log a WHERE a.resource = g.artifact_id AND a.action = 'workflow.run.finish' "
-    "AND a.params ->> 'run_id' = g.id)"
+    "(EXISTS (SELECT 1 FROM audit_log a WHERE a.resource = g.artifact_id AND a.action = 'workflow.run.finish' "
+    "AND a.params ->> 'run_id' = g.id) OR (CAST(:audit_before AS TIMESTAMPTZ) IS NOT NULL "
+    "AND g.finished_at < CAST(:audit_before AS TIMESTAMPTZ)))"
 )
-_UNRECORDED = f"{_ELIGIBLE} SELECT g.id FROM eligible g WHERE NOT {_RECORDED} ORDER BY g.finished_at LIMIT :batch"
 _DELETE = (
     f"{_ELIGIBLE}, victims AS (SELECT g.id FROM eligible g WHERE {_RECORDED} ORDER BY g.finished_at LIMIT :batch) "
     "DELETE FROM workflow_runs WHERE id IN (SELECT id FROM victims)"
@@ -70,31 +70,13 @@ class WorkflowRetentionPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    @staticmethod
-    def _params(all_before: datetime | None, instance_before: datetime | None, instance_owner_id: str | None) -> dict:
-        return {
-            "keep": KEEP_NEWEST_PER_WORKFLOW,
-            "all_before": all_before,
-            "instance_before": instance_before,
-            "instance_owner": instance_owner_id,
-            "batch": BATCH,
-        }
-
-    def unrecorded_runs(
-        self, *, all_before: datetime | None, instance_before: datetime | None, instance_owner_id: str | None
-    ) -> list[str]:
-        if all_before is None and (instance_before is None or instance_owner_id is None):
-            return []
-        with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(_UNRECORDED), self._params(all_before, instance_before, instance_owner_id))
-            return [str(row[0]) for row in rows]
-
     def prune_finished_runs(
         self,
         *,
         all_before: datetime | None,
         instance_before: datetime | None,
         instance_owner_id: str | None,
+        audit_before: datetime | None,
     ) -> int:
         if all_before is None and (instance_before is None or instance_owner_id is None):
             return 0
@@ -102,7 +84,15 @@ class WorkflowRetentionPgRepository:
         for _ in range(MAX_BATCHES):
             with self._engine.begin() as conn:
                 deleted = conn.execute(
-                    sa.text(_DELETE), self._params(all_before, instance_before, instance_owner_id)
+                    sa.text(_DELETE),
+                    {
+                        "keep": KEEP_NEWEST_PER_WORKFLOW,
+                        "all_before": all_before,
+                        "instance_before": instance_before,
+                        "instance_owner": instance_owner_id,
+                        "audit_before": audit_before,
+                        "batch": BATCH,
+                    },
                 ).rowcount
             pruned += int(deleted or 0)
             if not deleted or deleted < BATCH:
