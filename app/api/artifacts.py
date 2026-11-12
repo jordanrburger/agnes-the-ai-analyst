@@ -88,11 +88,13 @@ from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.artifacts.export_response import TempFileResponse
+from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app import instance_config
 from src.artifacts import covers, page_tree, semantic_search
+from src.artifacts.access_ends import UNSET
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
 from src.artifacts.errors import ArtifactError
@@ -377,6 +379,14 @@ class SettingsUpdate(BaseModel):
     # it back to the full menu; an omitted key leaves it untouched.
     reader_menu_hidden: list[str] | None = None
     instance_audience: Literal["everyone", "shared"] | None = None
+    everyone_ends_at: str | None = Field(
+        default=None,
+        description=(
+            "When the Everyone audience's access ends (owner or Admin only): an ISO 8601 instant with an offset, "
+            "in the future. Omitted leaves the stored end untouched, null removes it. 422 invalid_access_end, "
+            "access_end_in_past or access_end_without_access."
+        ),
+    )
     comments_open: bool | None = None
     comments_visible: bool | None = None
     form_responses: bool | None = None
@@ -429,6 +439,8 @@ class SettingsUpdate(BaseModel):
             result["chat_agent_id"] = None
         if "chat_suggested_questions" in self.model_fields_set and self.chat_suggested_questions is None:
             result["chat_suggested_questions"] = None
+        if "everyone_ends_at" in self.model_fields_set and self.everyone_ends_at is None:
+            result["everyone_ends_at"] = None
         return result
 
 
@@ -453,6 +465,14 @@ class VisibilityUpdate(BaseModel):
     password: str | None = Field(
         default=None,
         description="Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.",
+    )
+    ends_at: str | None = Field(
+        default=None,
+        description=(
+            "When the public link's access ends: an ISO 8601 instant with an offset, in the future. Omitted leaves "
+            "the stored end untouched, null removes it; it is removed too when the artifact stops being public. "
+            "422 invalid_access_end, access_end_in_past or access_end_without_access."
+        ),
     )
 
 
@@ -870,18 +890,28 @@ class TagsUpdate(BaseModel):
 
 def _guard_widening(
     request: Request, user: Any, *, visibility: str | None, audience: str | None, current: dict
-) -> None:
+) -> bool:
     from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 
     resource = f"artifact:{current.get('id') or 'new'}"
     if visibility == "public" and current.get("visibility") != "public":
         require_person_ok(request, user, what=MAKE_PUBLIC, resource=resource)
-    elif (
+        return True
+    if (
         audience == "everyone"
         and current.get("instance_audience") != "everyone"
         and current.get("visibility") != "public"
     ):
         require_person_ok(request, user, what=SHARE_WITH_EVERYONE, resource=resource)
+        return True
+    return False
+
+
+def _require_end_step_up(request: Request, user: Any, wants_end: bool, current: dict, what: str) -> bool:
+    if not wants_end:
+        return False
+    require_person_ok(request, user, what=what, resource=f"artifact:{current.get('id') or 'new'}")
+    return True
 
 
 @router.post("", status_code=201, response_model=ArtifactCreated, response_model_exclude_unset=True)
@@ -965,7 +995,24 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
     out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
+    _add_ownership_transfer(out, pub, _user)
     return out
+
+
+def _add_ownership_transfer(out: dict, pub: dict, user: Any) -> None:
+    import logging
+
+    from src.artifacts import ownership_offers
+
+    try:
+        transfer = ownership_offers.detail_for(pub, user)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logging.getLogger(__name__).warning("artifacts: could not read the ownership offer of %s", pub.get("id"), exc_info=True)
+        return
+    if transfer is not None:
+        out["ownership_transfer"] = transfer
 
 
 @router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
@@ -1054,13 +1101,26 @@ def update_artifact_settings(
     body: SettingsUpdate, request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
-    _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
+    approved = _guard_widening(request, user, visibility=None, audience=body.instance_audience, current=pub)
     fields = body.fields()
+    cleared = approved or _require_end_step_up(request, user, "everyone_ends_at" in fields, pub, SHARE_WITH_EVERYONE)
+    end_changes: list[dict] = []
     try:
-        updated = svc.update_settings(actor=_actor(user, level=level), artifact_id=pub["id"], **fields)
+        updated = svc.update_settings(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            end_changes=end_changes,
+            widening_cleared=cleared,
+            **fields,
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=human_id(user), action="artifact.settings.update", resource=pub["id"], params=fields)
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.settings.update",
+        resource=pub["id"],
+        params={**fields, **({"end_changes": end_changes} if end_changes else {})},
+    )
     return updated
 
 
@@ -1069,10 +1129,19 @@ def set_visibility(
     body: VisibilityUpdate, request: Request, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)
 ) -> dict:
     user, pub, level = ctx
-    _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
+    approved = _guard_widening(request, user, visibility=body.visibility, audience=None, current=pub)
+    wants_end = "ends_at" in body.model_fields_set
+    cleared = approved or _require_end_step_up(request, user, wants_end, pub, MAKE_PUBLIC)
+    end_changes: list[dict] = []
     try:
         updated = svc.set_visibility(
-            actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility, password=body.password
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            visibility=body.visibility,
+            password=body.password,
+            ends_at=body.ends_at if wants_end else UNSET,
+            end_changes=end_changes,
+            widening_cleared=cleared,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1080,7 +1149,11 @@ def set_visibility(
         user_id=human_id(user),
         action="artifact.visibility.update",
         resource=pub["id"],
-        params={"visibility": body.visibility, "password_set": body.password is not None},
+        params={
+            "visibility": body.visibility,
+            "password_set": body.password is not None,
+            **({"end_changes": end_changes} if end_changes else {}),
+        },
     )
     return updated
 
