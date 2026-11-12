@@ -11067,7 +11067,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Signed-in readers of the same artifact document see each other's cursor and name, and the reader "
                 "menu shows who is reading now. Each reader chooses whether they are shown. OFF by default. "
-                "Takes effect on the next page load; open cursors close within 30 seconds."
+                "Takes effect on the next page load; open cursors close within 75 seconds."
             ),
         },
         "artifact_embeds": {
