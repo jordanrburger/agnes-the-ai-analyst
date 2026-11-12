@@ -15,13 +15,23 @@ over and over, and you are told once.
 
 Before a Keboola table sync or a materialized sync starts, {{ brand }} compares
 the free space on the data disk with the floor (and does the same for the
-scratch disk when it is a separate one). When there is less free space than the
-floor, the tables of that run wait: they keep the data they have, other sources
-still sync, and the table shows as skipped with the reason waiting for disk. Each further try that still finds too little space waits longer, following
-the waits below, and never longer than the longest wait. Starting a sync of a
-table by hand skips the waiting time but not the check. If the disk cannot be
-read, the sync runs as it did before. The check compares free space with the
-floor only; it does not yet look at how large the table is.
+scratch disk when it is a separate one). It also estimates the disk each table
+needs: from the table size {{ brand }} reads from Keboola when it can, otherwise
+from the size of its last sync, multiplied by a safety factor for the way the
+table is fetched. A table whose estimate does not fit in the free space above the
+floor, together with the tables of the same run that were let through before it,
+waits; the others go on. When there is less free space than the floor, every
+table of that run waits. A waiting table keeps the data it has, other sources
+still sync, and the table shows as skipped with the reason waiting for disk,
+which names the estimate when that was the cause. Each further try that still
+finds too little space waits longer, following the waits below, and never longer
+than the longest wait. Starting a sync of a table by hand skips the waiting time
+but not the check. When the size of a table cannot be found out (a table never
+synced, a sync that adds only new rows, an upstream size that could not be read,
+or a source whose result size is not known beforehand), the check compares free
+space with the floor only. If the disk cannot be read, the sync runs as it did
+before. The estimate is an approximation, not a reservation: syncs running at the
+same moment in other runs are not counted.
 
 ## Who is told
 
