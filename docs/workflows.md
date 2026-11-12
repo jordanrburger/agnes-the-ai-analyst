@@ -74,7 +74,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
-| `watch` | `max_failures` (1 to 20, default 3): the number of live runs failed in a row after which the workflow pauses itself |
+| `watch` | `max_failures` (1 to 20, default 3): the number of live runs failed in a row after which the workflow pauses itself; an Instance Workflow ignores it (see [Instance workflows](#instance-workflows-errors-by-code-alerts-to-admins)) |
 | `do` | An ordered list of `{name: body}` steps; names are unique and become references |
 | step `agent` | A named agent works on a `task` with read-only `tools`, a typed `output_schema`, an optional `profile` and `sandbox` |
 | step `call` | One outside action from the action contract registry, with `input` and an `approval` policy; `action` is accepted as an alias |
@@ -450,6 +450,20 @@ One watcher per person, built on the personal artifact agent (its binding, model
 | Notice | One inbox item per person and batch (owner and deputies still active at that moment), keyed by the batch contents so a repeat does not toast twice. |
 | Draft | The reply may carry a full corrected definition for one failed workflow. Code saves it as a new version through the normal update path only if it validates, differs from the head and is identical to it once the agent steps' `task` and `input` and every `description` are set aside, so bindings, consents, trigger, budget, watch, control flow and every call step stay as they are. The watcher never activates, approves, resumes, reruns, resolves an unknown outcome, changes a consent or calls a tool. |
 | Switch off | Nothing is counted, queued or sent; open items are dropped once they are three days old. |
+
+### Instance workflows: errors by code, alerts to admins
+
+An Instance Workflow (owned by the Agnes system identity) has no person to notify and must not stop for an
+upstream outage, so `src/workflows/instance_watch.py` replaces the counter, the watch items and the owner notice
+for it. Regular workflows keep the rules above.
+
+| Part | Rule |
+|---|---|
+| Error code | An action reports a code with the error: `SendResult.error_code`, `AsyncObservation.error_code`, `StepFailed`/`StepBlocked.error_code`, `AuthorityVerdict.code`, or the `code` of an `ActionRefused`/`ActionBlocked` it raises. The engine keeps it on the step and writes it to `workflow_runs.error_code` with `error_at` whenever the root run becomes `failed` or `blocked`. An authority refusal blocks the run whatever its class. |
+| Class | `classify()` in `instance_watch.py` holds the table. Transient (the upstream or the runner is down, the job failed or timed out, an action switch is off): no pause. Lasting (the grant, the service account, the job or its parameters changed): pause. A code not in the table, or no code, is unknown and handled as lasting. `workflow_paused` (the engine's own block while the workflow is paused) is ignored. |
+| Pause | The first lasting or unknown failure pauses the workflow with reason `failure_threshold` and writes `workflow.pause` with `class` and `code`. The read of the latest run and the pause share the workflow lock; a run counts only if its `error_at` is after the last pause, so resuming does not re-pause on the old error but the same refusal after the resume does. |
+| Alerts | Through `report_problems` (inbox of every admin, the instance alert webhook once per outage): source `workflow:<id>`, one key `outage` whose title says failing, paused or result not known, so moving from failing to paused updates the same item. When the outage is open and the last success (or the activation, if it never succeeded) is older than `workflows.instance_freshness_minutes` (default 60), source `workflow-stale:<id>` raises the escalation and the webhook fires again. Only a successful run, a trashed or deactivated workflow, or one that is no longer an Instance Workflow closes both; a resume alone does not. |
+| When | After a root run of an Instance Workflow becomes `failed`, `outcome_unknown`, or `blocked` with a new code, and on every `workflow-sweep` for the ones whose latest run is failing or that have an open alert, so a lost inline check is repaired by the sweep. |
 
 ## Call actions and approvals
 

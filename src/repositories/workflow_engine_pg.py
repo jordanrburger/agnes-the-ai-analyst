@@ -69,6 +69,16 @@ def finish_step_in(
     return bool(result.rowcount)
 
 
+def merge_step_decision_in(conn: Connection, step_run_id: str, patch: dict[str, Any]) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE workflow_step_runs SET decision = COALESCE(decision, '{}'::jsonb) || CAST(:patch AS jsonb) "
+            "WHERE id = :id AND finished_at IS NULL"
+        ),
+        {"id": step_run_id, "patch": json.dumps(patch)},
+    )
+
+
 class CancelPending(WorkflowError):
     code = "cancel_pending"
 
@@ -808,6 +818,7 @@ class WorkflowEnginePgRepository:
         to_state: str,
         *,
         error: str | None = None,
+        error_code: str | None = None,
         clear_error: bool = False,
         fence: Fence | None = None,
     ) -> bool:
@@ -827,6 +838,10 @@ class WorkflowEnginePgRepository:
                     "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), "
                     "error = CASE WHEN CAST(:clear AS BOOLEAN) THEN CAST(:error AS TEXT) "
                     "ELSE COALESCE(CAST(:error AS TEXT), error) END, "
+                    "error_code = CASE WHEN CAST(:to AS VARCHAR) IN ('failed', 'blocked') THEN CAST(:code AS VARCHAR) "
+                    "WHEN CAST(:clear AS BOOLEAN) THEN NULL ELSE error_code END, "
+                    "error_at = CASE WHEN CAST(:to AS VARCHAR) IN ('failed', 'blocked', 'outcome_unknown') "
+                    "THEN CURRENT_TIMESTAMP WHEN CAST(:clear AS BOOLEAN) THEN NULL ELSE error_at END, "
                     "started_at = CASE WHEN CAST(:to AS VARCHAR) = 'running' THEN COALESCE(started_at, CURRENT_TIMESTAMP) "
                     "ELSE started_at END, "
                     "finished_at = CASE WHEN CAST(:to AS VARCHAR) = ANY(CAST(:terminal AS VARCHAR[])) "
@@ -839,6 +854,7 @@ class WorkflowEnginePgRepository:
                     "id": run_id,
                     "to": to_state,
                     "error": error,
+                    "code": error_code,
                     "clear": clear_error,
                     "from": list(from_states),
                     "terminal": list(TERMINAL),
@@ -850,12 +866,18 @@ class WorkflowEnginePgRepository:
                 and to_state in WATCHED_STATES
                 and not (to_state == "blocked" and error == SWITCH_OFF_ERROR)
             ):
+                from app.auth.system_users import AGNES_INSTANCE_USER_EMAIL
+                from src.service_accounts import SYSTEM_IDENTITY_KIND
+
                 conn.execute(
                     sa.text(
                         (
                             "INSERT INTO workflow_watch_items (run_id, artifact_id, outcome, last_seen_at, seen_error) "
                             "SELECT id, artifact_id, CAST(:outcome AS VARCHAR), CURRENT_TIMESTAMP, "
                             "md5(COALESCE(error, '')) FROM workflow_runs WHERE id = :id AND mode = 'live' "
+                            "AND NOT EXISTS (SELECT 1 FROM workflows w JOIN users u ON u.id = w.owner_user_id "
+                            "WHERE w.artifact_id = workflow_runs.artifact_id AND u.email = :instance_email "
+                            "AND u.kind = :system_kind) "
                             "ON CONFLICT (run_id) DO UPDATE SET outcome = EXCLUDED.outcome, "
                             "handled_at = CASE WHEN {reopen} THEN NULL ELSE workflow_watch_items.handled_at END, "
                             "batch_key = CASE WHEN {reopen} THEN NULL ELSE workflow_watch_items.batch_key END, "
@@ -867,7 +889,12 @@ class WorkflowEnginePgRepository:
                         .replace("{reopen}", REOPEN_WATCH_ITEM)
                         .replace("{changed}", CHANGED_WATCH_ITEM)
                     ),
-                    {"id": run_id, "outcome": to_state},
+                    {
+                        "id": run_id,
+                        "outcome": to_state,
+                        "instance_email": AGNES_INSTANCE_USER_EMAIL,
+                        "system_kind": SYSTEM_IDENTITY_KIND,
+                    },
                 )
             if result.rowcount and run_id == root_run_id:
                 if first_start:
