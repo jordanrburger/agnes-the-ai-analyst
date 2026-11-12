@@ -4486,6 +4486,15 @@ FIELDS: dict[str, _Field] = {
         "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
+    "features.person_initials_avatars": {
+        "label": "Initials avatars for people",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A person without a profile photo shows their initials on a soft colour of their own, the same on every "
+        "page. Off, they show the generated face.",
+        "control": "toggle",
+    },
     "features.agent_first_prompts": {
         "label": "First prompts for a new agent chat",
         "area": "chat",

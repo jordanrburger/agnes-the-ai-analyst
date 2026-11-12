@@ -9848,6 +9848,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "instead, so subfolders created later are crawled too. OFF shows no suggestion."
             ),
         },
+        "person_initials_avatars": {
+            "kind": "bool",
+            "default": _flag_default("features", "person_initials_avatars", False),
+            "hint": (
+                "A person without a profile photo shows their initials on a soft colour of their own, the same on "
+                "every page. OFF keeps the generated face."
+            ),
+        },
         "quick_search": {
             "kind": "bool",
             "default": _flag_default("features", "quick_search", False),
@@ -11111,10 +11119,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "artifact_static_previews": {
             "kind": "bool",
-            "default": _flag_default("features", "artifact_static_previews", False),
+            "default": _flag_default("features", "artifact_static_previews", True),
             "hint": (
                 "Show artifact cards in the list as the cover image or a placeholder, without a live preview. "
-                "OFF by default. Takes effect on the next request."
+                "ON by default. Takes effect on the next request."
             ),
         },
         "artifact_mcp_live_data": {
