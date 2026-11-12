@@ -24,6 +24,7 @@ from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import binding as real_binding
 from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from src.source_access import session_origin
+from tests._wait import wait_until
 from tests.artifacts.test_live_data import (  # noqa: F401
     VIEWER,
     _artifact,
@@ -792,15 +793,6 @@ def _progress(live, pub, viewer=VIEWER):
     return fetch_live.progress_for(live, pub, live.manifest(pub), viewer)
 
 
-def _eventually(probe, timeout_s: float = 10.0):
-    end = time.monotonic() + timeout_s
-    value = probe()
-    while not value and time.monotonic() < end:
-        time.sleep(0.02)
-        value = probe()
-    return value
-
-
 def test_a_running_fetch_records_progress_under_its_own_run_and_clears_it(live, real_pub, upstream, cache):
     from src.artifacts import fetch_live, fetch_progress
 
@@ -814,7 +806,7 @@ def test_a_running_fetch_records_progress_under_its_own_run_and_clears_it(live, 
         current = _progress(live, real_pub)
         return current if current["state"] == "running" else None
 
-    progress = _eventually(running)
+    progress = wait_until(running, timeout=10)
     assert progress is not None and progress["phase"] == "fetching"
     assert progress["fetches"] == [
         {"name": "issues", "source": "github", "pages_received": 0, "pages_expected": None, "state": "running"}
@@ -830,7 +822,7 @@ def test_a_running_fetch_records_progress_under_its_own_run_and_clears_it(live, 
     worker.join(30)
     assert out["open_issues"]["rows"] == [[2, 1800003]]
     assert _progress(live, real_pub) == {"state": "idle"}
-    assert _eventually(lambda: cache.kv_get(key) is None)
+    wait_until(lambda: cache.kv_get(key) is None, timeout=10)
 
 
 def test_a_failing_progress_store_never_fails_the_run(live, real_pub, upstream, cache, monkeypatch):
