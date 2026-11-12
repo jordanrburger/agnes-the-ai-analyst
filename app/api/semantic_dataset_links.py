@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
+from src.audit_helpers import log_safe
 from src.semantic.dataset_links import (
     DatasetLinkError,
     clear_link,
@@ -89,20 +90,35 @@ def put_dataset_link(
 ) -> DatasetLinkStatusOut:
     """Link one dataset of a semantic model to a registered table; the link survives every sync."""
     try:
-        return DatasetLinkStatusOut(**set_link(model_id, dataset, body.table_id, user.get("email")))
+        status = set_link(model_id, dataset, body.table_id, user.get("email"))
     except DatasetLinkError as exc:
         raise _error(exc) from exc
+    log_safe(
+        user_id=str(user["id"]),
+        action="semantic_dataset_link.set",
+        resource=f"semantic_model:{model_id}",
+        params={"model_id": model_id, "dataset": dataset, "table_id": body.table_id},
+        result="success",
+    )
+    return DatasetLinkStatusOut(**status)
 
 
 @router.delete("/api/admin/semantic-dataset-links", status_code=204)
 def delete_dataset_link(
     model_id: str = Query(..., min_length=1),
     dataset: str = Query(..., min_length=1),
-    _: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
 ) -> Response:
     """Remove a dataset's manual link; the dataset falls back to the automatic match, or becomes unmapped."""
     try:
         clear_link(model_id, dataset)
     except DatasetLinkError as exc:
         raise _error(exc) from exc
+    log_safe(
+        user_id=str(user["id"]),
+        action="semantic_dataset_link.clear",
+        resource=f"semantic_model:{model_id}",
+        params={"model_id": model_id, "dataset": dataset},
+        result="success",
+    )
     return Response(status_code=204)

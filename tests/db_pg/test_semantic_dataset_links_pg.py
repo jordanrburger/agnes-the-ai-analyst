@@ -101,3 +101,42 @@ def test_changing_a_link_moves_the_columns_and_an_orphaned_link_can_be_cleared(t
     assert [o["dataset"] for o in orphans] == ["orders"]
     assert client.delete(URL, params=params, headers=_auth(token)).status_code == 204
     assert client.get(f"{URL}/unmapped", headers=_auth(token)).json()["orphaned_links"] == []
+
+
+def test_a_reader_without_access_to_the_table_does_not_learn_its_id_and_a_link_clears_the_draft_mark(
+    tmp_path, monkeypatch, pg_engine
+):
+    from src.repositories import semantic_model_repo, table_registry_repo
+    from src.semantic.effective import effective_rows, resolved_table_of
+
+    client, token = _seed(tmp_path, monkeypatch, pg_engine)
+    _switch(monkeypatch, True)
+    table_id = _register("orders_fact")
+    table_registry_repo().mark_semantic_draft_pending(table_id)
+    params = {"model_id": MODEL_ID, "dataset": "orders"}
+    assert client.put(URL, params=params, json={"table_id": table_id}, headers=_auth(token)).status_code == 200
+    assert table_registry_repo().get(table_id).get("semantic_draft_pending_at") is None
+
+    row = semantic_model_repo().get(MODEL_ID)
+
+    def resolved(can_read):
+        served = effective_rows([row], with_links=True, can_read_table=can_read)[0]
+        dataset = served["document_json"]["semantic_model"][0]["datasets"][0]
+        return resolved_table_of(dataset)
+
+    assert resolved(lambda _: True)["table_id"] == table_id
+    hidden = resolved(lambda _: False)
+    assert hidden["status"] == "linked" and hidden["table_id"] is None
+
+
+def test_the_audit_row_names_the_model_dataset_and_table(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import audit_repo
+
+    client, token = _seed(tmp_path, monkeypatch, pg_engine)
+    _switch(monkeypatch, True)
+    table_id = _register("orders_fact")
+    params = {"model_id": MODEL_ID, "dataset": "orders"}
+    assert client.put(URL, params=params, json={"table_id": table_id}, headers=_auth(token)).status_code == 200
+    rows, _ = audit_repo().query(limit=100)
+    row = next(r for r in rows if r["action"] == "semantic_dataset_link.set")
+    assert MODEL_ID in str(row["params"]) and "orders" in str(row["params"]) and table_id in str(row["params"])

@@ -31,7 +31,7 @@ from src.semantic.dialect import (
     resolve_local_expression,
     unknown_dialect_view,
 )
-from src.semantic.effective import caveats_of, model_metric_caveats
+from src.semantic.effective import caveats_of, model_metric_caveats, resolved_table_of
 
 # Public API type name -> the document key that type's objects live under in
 # a semantic_model document (src/semantic_validation.py's documented shape).
@@ -83,8 +83,10 @@ def _compact(
     obj: dict[str, Any], semantic_type: str, applied_ids: Collection[str], model: dict[str, Any]
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {"name": obj["name"], "summary": _summary(obj)}
-    if semantic_type == "dataset" and isinstance(obj.get("resolved_table"), dict):
-        entry["resolved_table"] = obj["resolved_table"]
+    if semantic_type == "dataset":
+        resolved = resolved_table_of(obj)
+        if resolved is not None:
+            entry["resolved_table"] = resolved
     caveats = caveats_of(obj, applied_ids)
     if semantic_type == "metric" and is_unknown_dialect_metric(obj):
         entry["local_expression"] = unknown_dialect_view(obj)["local_expression"]

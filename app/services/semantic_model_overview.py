@@ -18,7 +18,13 @@ from app.web.semantic_layer_view import (
     warehouse_only_metric_count,
 )
 from src.semantic.dialect import is_unknown_dialect_metric, model_metrics
-from src.semantic.projection import dataset_links_active, dataset_table_status, load_dataset_links
+from src.rbac import can_access_table
+from src.semantic.projection import (
+    RegistrySnapshot,
+    dataset_links_active,
+    dataset_table_status,
+    load_dataset_links,
+)
 
 SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
 
@@ -266,14 +272,24 @@ def build_semantic_model_overview(
     header = overview_header_context(view, slug)
     links_enabled = dataset_links_active()
     links = load_dataset_links() if links_enabled else {}
+    snapshot = RegistrySnapshot() if links_enabled else None
 
     def dataset_table(dataset: dict) -> SemanticOverviewDatasetTable | None:
         if not links_enabled:
             return None
         status = dataset_table_status(
-            dataset, view.row.get("source") or "", model_id=header["resolved_model_id"], links=links
+            dataset,
+            view.row.get("source") or "",
+            model_id=header["resolved_model_id"],
+            links=links,
+            snapshot=snapshot,
         )
-        return SemanticOverviewDatasetTable(**{k: status[k] for k in ("status", "table_id", "via", "reason")})
+        table_id = status["table_id"]
+        if table_id and not can_access_table(user, table_id, conn):
+            table_id = None
+        return SemanticOverviewDatasetTable(
+            status=status["status"], table_id=table_id, via=status["via"], reason=status["reason"]
+        )
 
     return SemanticModelOverview(
         slug=slug,

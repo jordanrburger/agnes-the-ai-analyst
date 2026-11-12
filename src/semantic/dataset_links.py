@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import copy
+import json
+from collections.abc import Callable
 from typing import Any
 
+from src.semantic.addresses import AGNES_VENDOR
+from src.semantic.effective import resolved_table_of
 from src.semantic.projection import (
+    RegistrySnapshot,
     dataset_links_active,
     dataset_links_enabled,
     dataset_table_status,
@@ -120,6 +125,7 @@ def set_link(model_id: str, dataset_name: str, table_id: str, actor: str | None)
         lambda: _links_repo().upsert(model_id=model_id, dataset_name=name, table_id=table_id, created_by=actor),
         _existing(model_id, name),
     )
+    table_registry_repo().clear_semantic_draft_pending(table_id)
     return dataset_table_status(dataset, row["source"], model_id=model_id)
 
 
@@ -154,30 +160,44 @@ def model_dataset_statuses(model_id: str) -> list[dict]:
     require_enabled()
     row = _model_row(model_id)
     links = load_dataset_links()
-    return [dataset_table_status(d, row["source"], model_id=model_id, links=links) for d in _datasets(row)]
+    snapshot = RegistrySnapshot()
+    return [
+        dataset_table_status(d, row["source"], model_id=model_id, links=links, snapshot=snapshot)
+        for d in _datasets(row)
+    ]
 
 
 def unmapped_datasets() -> list[dict]:
     from src.repositories import semantic_model_repo
 
     links = load_dataset_links()
+    snapshot = RegistrySnapshot()
     findings: list[dict] = []
     for row in semantic_model_repo().list_all():
         if row.get("status") != "valid" or not row.get("document_json"):
             continue
         for dataset in _datasets(row):
-            status = dataset_table_status(dataset, row["source"], model_id=row["id"], links=links)
+            status = dataset_table_status(dataset, row["source"], model_id=row["id"], links=links, snapshot=snapshot)
             if status["status"] == "unmapped":
                 findings.append({"model_id": row["id"], "model_slug": row.get("slug"), **status})
     return findings
 
 
-def with_resolved_tables(rows: list[dict]) -> list[dict]:
+def _with_table_extension(dataset: dict, resolved: dict) -> None:
+    kept = [
+        ext for ext in dataset.get("custom_extensions") or [] if resolved_table_of({"custom_extensions": [ext]}) is None
+    ]
+    kept.append({"vendor_name": AGNES_VENDOR, "data": json.dumps({"resolved_table": resolved})})
+    dataset["custom_extensions"] = kept
+
+
+def with_resolved_tables(rows: list[dict], can_read_table: Callable[[str], bool] | None = None) -> list[dict]:
     from src.semantic.effective import effective_hash
 
     if not dataset_links_active():
         return rows
     links = load_dataset_links()
+    snapshot = RegistrySnapshot()
     out: list[dict] = []
     for row in rows:
         document = row.get("document_json")
@@ -190,10 +210,15 @@ def with_resolved_tables(rows: list[dict]) -> list[dict]:
             for dataset in (model.get("datasets") or []) if isinstance(model, dict) else []:
                 if not isinstance(dataset, dict):
                     continue
-                status = dataset_table_status(dataset, row.get("source") or "", model_id=row["id"], links=links)
-                dataset["resolved_table"] = {k: status[k] for k in ("status", "table_id", "via", "reason")}
+                status = dataset_table_status(
+                    dataset, row.get("source") or "", model_id=row["id"], links=links, snapshot=snapshot
+                )
+                resolved = {k: status[k] for k in ("status", "table_id", "via", "reason")}
                 if status["via"] == "manual":
                     manual.append(f"link:{dataset.get('name')}:{status['table_id']}")
+                if resolved["table_id"] and can_read_table is not None and not can_read_table(resolved["table_id"]):
+                    resolved["table_id"] = None
+                _with_table_extension(dataset, resolved)
         served = {**row, "document_json": document}
         if manual:
             served["content_hash"] = effective_hash(row.get("content_hash") or "", manual)

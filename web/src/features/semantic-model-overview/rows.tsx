@@ -88,7 +88,11 @@ function tableCell(
   return (
     <span className="tw:flex tw:items-center tw:gap-1">
       {table.status === 'linked' ? (
-        <code className="tw:text-xs">{table.table_id}</code>
+        table.table_id ? (
+          <code className="tw:text-xs">{table.table_id}</code>
+        ) : (
+          <span className={MUTED}>Restricted table</span>
+        )
       ) : (
         <TooltipProvider>
           <Tooltip tooltip={reason} placement="top" triggerAsChild>

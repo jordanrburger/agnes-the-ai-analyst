@@ -102,7 +102,7 @@ def _agnes_payload(obj: dict) -> dict:
     return merged
 
 
-def _resolve_keboola_table_row(table_ref: str, lookup: dict) -> dict | None:
+def _resolve_keboola_table_row(table_ref: str, lookup: dict, by_name: dict | None = None) -> dict | None:
     """The ``table_registry`` row a raw Keboola tableId (``bucket.table``)
     resolves to, via the ``(bucket, table) -> view name`` ``lookup``
     (:func:`connectors.keboola.semantic_layer.table_lookup_from_registry`).
@@ -120,6 +120,8 @@ def _resolve_keboola_table_row(table_ref: str, lookup: dict) -> dict | None:
     view_name = resolve_table_name(table_ref, lookup)
     if not view_name:
         return None
+    if by_name is not None:
+        return by_name.get(view_name)
     return table_registry_repo().get_by_name(view_name)
 
 
@@ -154,7 +156,7 @@ def _generic_table_lookup() -> dict[tuple[str, str], str]:
     return lookup
 
 
-def _resolve_generic_table_row(table_ref: str, lookup: dict) -> dict | None:
+def _resolve_generic_table_row(table_ref: str, lookup: dict, by_name: dict | None = None) -> dict | None:
     """The ``table_registry`` row a table identifier resolves to via a
     generic LAST-TWO-SEGMENTS split — the Snowflake/Databricks-shaped
     sibling of :func:`_resolve_keboola_table_row`.
@@ -180,7 +182,30 @@ def _resolve_generic_table_row(table_ref: str, lookup: dict) -> dict | None:
     name = lookup.get((bucket.casefold(), source_table.casefold()))
     if not name:
         return None
+    if by_name is not None:
+        return by_name.get(name)
     return table_registry_repo().get_by_name(name)
+
+
+class RegistrySnapshot:
+    def __init__(self) -> None:
+        from src.repositories import table_registry_repo
+
+        rows = table_registry_repo().list_all()
+        self.by_id = {row["id"]: row for row in rows}
+        self.by_name = {row["name"]: row for row in rows if row.get("name")}
+        self.generic: dict[tuple[str, str], str] = {}
+        for row in rows:
+            bucket, source_table, name = row.get("bucket"), row.get("source_table"), row.get("name")
+            if bucket and source_table and name:
+                self.generic.setdefault((bucket.casefold(), source_table.casefold()), name)
+        self.keboola: dict = {}
+        try:
+            from connectors.keboola.semantic_layer import table_lookup_from_registry
+
+            self.keboola = table_lookup_from_registry([r for r in rows if r.get("source_type") == "keboola"]) or {}
+        except Exception:
+            self.keboola = {}
 
 
 def dataset_links_enabled() -> bool:
@@ -207,7 +232,9 @@ def _link_key(model_id: str, dataset: dict) -> tuple[str, str]:
     return (model_id, str(dataset.get("name") or "").casefold())
 
 
-def _linked_table_id(dataset: dict, model_id: str | None, links: dict | None) -> str | None:
+def _linked_table_id(
+    dataset: dict, model_id: str | None, links: dict | None, snapshot: RegistrySnapshot | None = None
+) -> str | None:
     if not model_id:
         return None
     if links is None:
@@ -215,6 +242,8 @@ def _linked_table_id(dataset: dict, model_id: str | None, links: dict | None) ->
     table_id = links.get(_link_key(model_id, dataset))
     if not table_id:
         return None
+    if snapshot is not None:
+        return table_id if table_id in snapshot.by_id else None
     from src.repositories import table_registry_repo
 
     return table_id if table_registry_repo().get(table_id) else None
@@ -227,6 +256,7 @@ def resolve_dataset_table(
     *,
     model_id: str | None = None,
     links: dict | None = None,
+    snapshot: RegistrySnapshot | None = None,
 ) -> str | None:
     """The ``table_registry.id`` a dataset resolves to, or ``None`` when it
     can't be resolved — source-agnostic, used by both the metric-binding
@@ -268,7 +298,7 @@ def resolve_dataset_table(
     Postgres-backed instance resolves correctly too.
     """
     del conn
-    linked = _linked_table_id(dataset, model_id, links)
+    linked = _linked_table_id(dataset, model_id, links, snapshot)
     if linked:
         return linked
     table_ref = dataset.get("source") or dataset.get("name") or ""
@@ -276,6 +306,18 @@ def resolve_dataset_table(
         return None
 
     from src.repositories import table_registry_repo
+
+    if snapshot is not None:
+        if source == "keboola_metastore":
+            row = (
+                _resolve_keboola_table_row(table_ref, snapshot.keboola, snapshot.by_name) if snapshot.keboola else None
+            )
+            return row["id"] if row else None
+        row = snapshot.by_id.get(table_ref) or snapshot.by_name.get(table_ref)
+        if row:
+            return row["id"]
+        row = _resolve_generic_table_row(table_ref, snapshot.generic, snapshot.by_name) if snapshot.generic else None
+        return row["id"] if row else None
 
     if source == "keboola_metastore":
         try:
@@ -331,6 +373,7 @@ def dataset_table_status(
     *,
     model_id: str | None = None,
     links: dict | None = None,
+    snapshot: RegistrySnapshot | None = None,
 ) -> dict:
     from src.repositories import table_registry_repo
 
@@ -340,10 +383,11 @@ def dataset_table_status(
     stale_link = False
     manual_id = links.get(_link_key(model_id, dataset)) if model_id else None
     if manual_id:
-        if table_registry_repo().get(manual_id):
+        registered = manual_id in snapshot.by_id if snapshot is not None else table_registry_repo().get(manual_id)
+        if registered:
             return {"dataset": name, "status": "linked", "table_id": manual_id, "via": "manual", "reason": None}
         stale_link = True
-    table_id = resolve_dataset_table(dataset, source)
+    table_id = resolve_dataset_table(dataset, source, snapshot=snapshot)
     if table_id:
         return {"dataset": name, "status": "linked", "table_id": table_id, "via": "automatic", "reason": None}
     return {
