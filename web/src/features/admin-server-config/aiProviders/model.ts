@@ -6,6 +6,10 @@ import { text, valueOf } from '../connections/shared'
 
 export type ProviderRow = NonNullable<OverviewResponse['ai_providers']>[number]
 export type ProviderUse = ProviderRow['uses'][number]
+export type ChatMain = NonNullable<OverviewResponse['ai_chat_main']>
+export type ChatTarget = 'main' | 'own'
+
+export const CHAT_PROVIDER = 'chat.llm.provider'
 
 export const ROUTING_SWITCH = 'features.llm_model_routing_enabled'
 export const RUNTIME_SWITCH = 'features.inprocess_llm_runtime_enabled'
@@ -275,6 +279,8 @@ export function refusalOf(err: unknown, fallback: string): Refusal {
       text: 'Choose another name: use lowercase letters, digits, dashes and underscores, and avoid words like key, token or secret.',
     }
   if (MODEL_REFUSALS[code]) return { field: 'models', text: MODEL_REFUSALS[code] }
+  if (code.startsWith('chat_main_provider_') && text(detail.message))
+    return { text: text(detail.message) }
   if (REFUSALS[code]) return { text: REFUSALS[code] }
   if (code === 'ai_provider_incomplete' || code === 'ai_provider_invalid') {
     if (field.endsWith('.base_url'))
@@ -296,4 +302,27 @@ export function usesText(uses: ProviderUse[], limit = 3): string {
   const shown = uses.slice(0, limit).map((u) => u.label)
   const more = uses.length - shown.length
   return `Used by ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`
+}
+
+export function chatSwitchText(
+  to: ChatTarget,
+  chatMain: ChatMain | null,
+  rows: ProviderRow[] | null,
+): string {
+  const restart = 'This applies after Agnes restarts.'
+  if (to === 'own')
+    return chatMain?.own_key_stored
+      ? `Chat’s Claude calls will go to Anthropic with the chat key. Agnes’s own AI calls stay on the main provider. ${restart}`
+      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored. Chat stops answering after the restart until you add one on the Chat key card. ${restart}`
+  const main = rows?.find((r) => r.role === 'main')
+  const chat = rows?.find((r) => r.role === 'chat')
+  const label = chatMain?.main_label ?? main?.kind_label ?? 'the main provider'
+  const how = main?.kind === 'vertex' ? 'in its Google Cloud project' : 'with its key'
+  const stored = chat?.key === 'stored'
+  let own = ''
+  if (chat?.kind === 'anthropic')
+    own = stored ? ' The chat key stays stored but is no longer used.' : ''
+  else if (chat)
+    own = ` Chat stops using ${chat.kind_label}.${stored ? ' Its key stays stored but is no longer used.' : ''}`
+  return `Chat’s Claude calls will go to the main provider (${label}), ${how}.${own} ${restart}`
 }

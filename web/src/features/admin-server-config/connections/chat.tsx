@@ -1,4 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AppLink } from '../../../patterns/AppLink'
+import { areaHref } from '../model'
 import type { ConnectionKey, ConnectionTone } from '../../../patterns/ConnectionCard'
 import {
   CHAT_READINESS_QUERY_KEY,
@@ -25,6 +27,7 @@ const CHAT_NEEDS: Record<string, string> = {
   vertex_project_id: 'the Google Cloud project for chat',
   vertex_region: 'the Google Cloud region for chat',
   google_credentials: 'Google Cloud credentials on the server',
+  main_ai_key: "the main provider's key",
 }
 
 const GATEWAY_NEEDS = new Set([
@@ -35,6 +38,8 @@ const GATEWAY_NEEDS = new Set([
 
 const GATEWAY_SWITCH_KEY = 'features.chat_llm_gateway_enabled'
 const PROVIDER_KEY = 'chat.llm.provider'
+const MAIN = 'main'
+const AI_AREA_HREF = areaHref('ai', 'ai.api_key')
 const GATEWAY_ADDRESS_KEY = 'chat.llm.gateway.base_url'
 
 const GATEWAY_FAILURE: Record<string, { status: string; text: string }> = {
@@ -196,6 +201,99 @@ function ChatGatewayConnection({
   )
 }
 
+function ChatMainConnection({
+  r,
+  client,
+  pending,
+}: {
+  r: ChatReadiness
+  client: ServerConfigApi
+  pending: 'joining' | 'leaving' | null
+}) {
+  const queryClient = useQueryClient()
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const mainKeyMissing = r.missing.includes('main_ai_key')
+  const otherNeeds = r.missing.filter((m) => m !== 'main_ai_key').map((m) => CHAT_NEEDS[m] ?? m)
+  const failure = r.llm_runtime
+    ? (CHAT_FAILURE[r.llm_runtime.reason] ?? CHAT_FAILURE.provider_error)
+    : null
+  let status: { tone: ConnectionTone; text: string }
+  if (pending) status = { tone: 'warn', text: 'Saved, applies after restart' }
+  else if (r.enabled && mainKeyMissing) status = { tone: 'bad', text: 'Main provider has no key' }
+  else if (r.enabled && otherNeeds.length)
+    status = { tone: 'bad', text: 'Chat is missing something' }
+  else if (failure)
+    status = {
+      tone: failure.status === 'AI service problem' ? 'warn' : 'bad',
+      text: failure.status,
+    }
+  else status = { tone: r.enabled ? 'ok' : 'off', text: 'Uses the main provider' }
+  const notes = [
+    pending === 'joining' &&
+      'Chat moves to the main provider after Agnes restarts: use the banner at the top of the page. Until then it keeps using its own provider.',
+    pending === 'leaving' &&
+      'Chat goes back to its own provider after Agnes restarts: use the banner at the top of the page. Until then it keeps using the main provider.',
+    !pending &&
+      mainKeyMissing &&
+      "Add the main provider's key in the AI area. Chat uses it from its next call.",
+    otherNeeds.length > 0 &&
+      `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
+    !pending &&
+      !r.enabled &&
+      'Next: turn on Web chat in Essentials above and save. Chat starts after Agnes restarts.',
+    failure &&
+      `${failure.text}${r.llm_runtime?.detail ? ` (${r.llm_runtime.detail})` : ''} The note clears once the main provider answers chat again.`,
+  ].filter(Boolean) as string[]
+  const chatKey: ConnectionKey | undefined =
+    r.anthropic_api_key_source === 'page'
+      ? {
+          ...anthropicKeyField(r, client, refresh),
+          hint: 'Not used while chat runs on the main provider.',
+          removeNote: 'Chat runs on the main provider, so removing this key does not change chat.',
+          onRemove: async () => {
+            await client.removeChatKey()
+            await refresh()
+            return 'Removed. Chat is not affected.'
+          },
+          onSave: async (value) => {
+            await client.saveChatKey(value)
+            await refresh()
+            return 'Saved. Chat keeps running on the main provider.'
+          },
+        }
+      : undefined
+  return (
+    <TrackedConnectionCard
+      id="card-chat-section"
+      ready={!mainKeyMissing && !pending}
+      config={fingerprint(r.llm_provider, r.provider, MAIN, mainKeyMissing, pending)}
+      title="Chat key"
+      about="Chat uses the main provider, so it needs no key of its own."
+      status={status}
+      note={
+        <>
+          {notes.slice(0, 1).map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+          <p>
+            <AppLink href={AI_AREA_HREF}>Open the main provider in the AI area</AppLink>
+          </p>
+        </>
+      }
+      keyField={chatKey}
+      test={{
+        label: 'Test chat',
+        blockedReason: pending
+          ? 'Chat changes provider only after Agnes restarts.'
+          : mainKeyMissing
+            ? "Add the main provider's key in the AI area first."
+            : undefined,
+        run: client.testChatKey,
+      }}
+    />
+  )
+}
+
 function anthropicKeyField(
   r: ChatReadiness,
   client: ServerConfigApi,
@@ -250,8 +348,22 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
         onRetry={() => void readiness.refetch()}
       />
     )
-  const pending =
-    r.llm_provider !== 'gateway' && text(valueOf(data, PROVIDER_KEY)).toLowerCase() === 'gateway'
+  const savedProvider = text(valueOf(data, PROVIDER_KEY)).toLowerCase()
+  if (r.follows_main || savedProvider === MAIN)
+    return (
+      <ChatMainConnection
+        r={r}
+        client={client}
+        pending={
+          r.follows_main === (savedProvider === MAIN)
+            ? null
+            : r.follows_main
+              ? 'leaving'
+              : 'joining'
+        }
+      />
+    )
+  const pending = r.llm_provider !== 'gateway' && savedProvider === 'gateway'
   if (r.llm_provider === 'gateway' || pending)
     return (
       <ChatGatewayConnection

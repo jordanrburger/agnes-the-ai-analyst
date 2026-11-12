@@ -6842,6 +6842,7 @@ def register_foundation_tools(
         limit: Annotated[int, Field(ge=1, le=100)] = 50,
         rows_after: str | None = None,
         groups_after: str | None = None,
+        include_provisional: bool = False,
     ) -> dict:
         """The exact count, sum, average, median, minimum or maximum over one
         node type (`type`) or one relationship type (`edge_type`), in ONE call.
@@ -6858,6 +6859,11 @@ def register_foundation_tools(
           periods with none named. Name a `period` and retry.
         - `unparsed`: not a plain number, such as `$90,000`. Never guessed at.
         - `no_value`: no value for that attribute in that period.
+        - `provisional`, when present: subjects whose only value comes from a
+          draft or other provisional document. They're left out unless
+          `include_provisional` is true; `provisional_included` says which,
+          and an included one's row carries `provisional: true`. A final
+          value always wins over a provisional one for the same subject.
         A subject with one value in several documents counts once.
 
         With `edge_type`, `of` says what's counted: `edge`, or the distinct
@@ -6891,9 +6897,11 @@ def register_foundation_tools(
             limit: Rows and groups per page.
             rows_after: `next_rows_after` from the last answer.
             groups_after: `next_groups_after` from the last answer.
+            include_provisional: Count values from draft or other provisional
+                documents too. Say so when you report the number.
 
         Returns ``{"metric", "value", "counted", "conflicted", "unparsed",
-        "no_value", "exact_over", "scope_note", "rows", "rows_truncated",
+        "no_value", "provisional"?, "provisional_included"?, "exact_over", "scope_note", "rows", "rows_truncated",
         "next_rows_after", "rows_note"?}``, plus ``"group_count", "groups",
         "groups_truncated", "next_groups_after"`` with `group_by`. `rows_note`
         means the full list is too long to read here. Mirrors
@@ -6925,6 +6933,7 @@ def register_foundation_tools(
             "limit": limit,
             "rows_after": rows_after,
             "groups_after": groups_after,
+            "include_provisional": include_provisional,
         }
         try:
             result = await asyncio.to_thread(graph_repo().aggregate, scope, aggregate_read.parse_spec(request))

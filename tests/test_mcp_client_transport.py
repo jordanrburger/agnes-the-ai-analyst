@@ -430,3 +430,34 @@ def test_a_call_failing_on_a_reused_session_drops_it_and_still_scrubs_the_creden
     assert opened == 2
     assert stub_methods["methods"].count("initialize") == 2
     assert RUN_TOKEN not in (exc.mcp_diagnosis.message or "")
+
+
+def test_parallel_calls_open_their_own_sessions_at_the_same_time():
+    from contextlib import asynccontextmanager
+
+    from connectors.mcp.run_sessions import RunSessions
+
+    async def scenario():
+        sessions = RunSessions()
+        opening = {"now": 0}
+        both = asyncio.Event()
+
+        @asynccontextmanager
+        async def opener(relay):
+            opening["now"] += 1
+            if opening["now"] == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), timeout=5)
+            yield object()
+
+        async def call():
+            async with sessions.checkout("slot", "cred", opener, object()) as session:
+                return session
+
+        try:
+            first, second = await asyncio.gather(call(), call())
+        finally:
+            await sessions.aclose()
+        return sessions.opened, first is not second
+
+    assert asyncio.run(scenario()) == (2, True)

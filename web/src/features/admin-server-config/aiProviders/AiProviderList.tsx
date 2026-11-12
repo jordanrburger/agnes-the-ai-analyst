@@ -17,6 +17,8 @@ import { areaHref } from '../model'
 import { isChatSetting } from './chatModels'
 import { ProviderDialog, type DialogTarget } from './ProviderDialog'
 import {
+  CHAT_PROVIDER,
+  chatSwitchText,
   isOn,
   lockOf,
   providersChange,
@@ -24,6 +26,8 @@ import {
   ROUTING_SWITCH,
   usesText,
   withoutProvider,
+  type ChatMain,
+  type ChatTarget,
   type ProviderRow,
   type ProviderUse,
 } from './model'
@@ -62,7 +66,7 @@ function modelsText(row: ProviderRow): string {
   return row.models.length ? row.models.join(', ') : `Set in “${OWN_WORK_MODEL.label}” below`
 }
 
-function ChatProviderCard({ row }: { row: ProviderRow }) {
+function ChatProviderCard({ row, footer }: { row: ProviderRow; footer?: ReactNode }) {
   const status =
     row.key === 'missing'
       ? { tone: 'bad' as const, text: 'Not set up' }
@@ -78,6 +82,7 @@ function ChatProviderCard({ row }: { row: ProviderRow }) {
           <AppLink href={CHAT_KEY_HREF}>Chat settings</AppLink>
         </Button>
       }
+      footer={footer}
     />
   )
 }
@@ -102,9 +107,66 @@ export function AiProviderList({
   const [removing, setRemoving] = useState<ProviderRow | null>(null)
   const [removeBusy, setRemoveBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | undefined>()
+  const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null)
+  const [chatBusy, setChatBusy] = useState(false)
+  const [chatError, setChatError] = useState<string | undefined>()
   const routing = isOn(data, ROUTING_SWITCH)
   const namedLock = lockOf(items, 'ai.providers')
   const rows = overview.data?.ai_providers ?? null
+  const chatMain: ChatMain | null = overview.data?.ai_chat_main ?? null
+  const chatItem = items.find((i) => i.key === CHAT_PROVIDER)
+  const chatLock = lockOf(items, CHAT_PROVIDER)
+
+  const moveChat = async (to: ChatTarget) => {
+    if (!chatItem) return
+    setChatBusy(true)
+    setChatError(undefined)
+    let message: string
+    try {
+      message = await save(
+        [
+          to === 'main'
+            ? { item: chatItem, before: chatItem.value, after: 'main', reset: false }
+            : { item: chatItem, before: chatItem.value, after: null, reset: true },
+        ],
+        [],
+      )
+    } catch (err) {
+      setChatBusy(false)
+      setChatError(
+        refusalOf(err, 'Agnes couldn’t change where chat’s Claude calls go. Try again.').text,
+      )
+      return
+    }
+    await queryClient.invalidateQueries({ queryKey: ['server-config'] })
+    setChatBusy(false)
+    setChatTarget(null)
+    toast.success(
+      `${to === 'main' ? 'Chat will use the main provider.' : 'Chat will use its own provider.'} ${message}`,
+    )
+  }
+
+  const chatButton = (to: ChatTarget) =>
+    canEdit && chatItem ? (
+      <Button
+        type="button"
+        variant="secondary"
+        size="small"
+        disabled={!!chatLock || (to === 'main' && !!chatMain?.blocked)}
+        disabledReason={
+          chatLock ??
+          (to === 'main' && chatMain?.blocked
+            ? (chatMain.reason ?? 'Chat can’t use the main provider yet.')
+            : undefined)
+        }
+        onClick={() => {
+          setChatError(undefined)
+          setChatTarget(to)
+        }}
+      >
+        {to === 'main' ? 'Use the main provider…' : 'Give chat its own provider…'}
+      </Button>
+    ) : undefined
 
   const remove = async (row: ProviderRow) => {
     const name = row.name ?? ''
@@ -197,6 +259,7 @@ export function AiProviderList({
                       Edit
                     </Button>
                   ) : undefined,
+                  footer: chatMain?.following ? chatButton('own') : undefined,
                 }}
               />
             </div>
@@ -254,7 +317,10 @@ export function AiProviderList({
           )}
           {chat && (
             <div className="connection-group">
-              <ChatProviderCard row={chat} />
+              <ChatProviderCard
+                row={chat}
+                footer={chatMain && !chatMain.following ? chatButton('main') : undefined}
+              />
             </div>
           )}
         </ConnectionTestsProvider>
@@ -277,6 +343,7 @@ export function AiProviderList({
           items={items}
           client={client}
           save={save}
+          chatFollowsMain={!!chatMain?.following}
           onClose={() => setEditing(null)}
         />
       )}
@@ -290,6 +357,22 @@ export function AiProviderList({
         error={removeError}
         onCancel={() => setRemoving(null)}
         onConfirm={() => removing && void remove(removing)}
+      />
+      <ConfirmAction
+        open={chatTarget !== null}
+        tone="primary"
+        title={
+          chatTarget === 'main' ? 'Use the main provider for chat?' : 'Give chat its own provider?'
+        }
+        body={chatTarget ? chatSwitchText(chatTarget, chatMain, rows) : undefined}
+        confirmLabel={
+          chatTarget === 'main' ? 'Use the main provider' : 'Give chat its own provider'
+        }
+        busyLabel="Saving…"
+        busy={chatBusy}
+        error={chatError}
+        onCancel={() => setChatTarget(null)}
+        onConfirm={() => chatTarget && void moveChat(chatTarget)}
       />
     </SectionCard>
   )
