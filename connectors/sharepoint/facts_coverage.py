@@ -436,14 +436,16 @@ def discard(report: _Report, file_id: str, entry: Mapping[str, Any]) -> None:
     summary = entry.get("coverage")
     if not isinstance(summary, Mapping):
         return
+    if summary.get("id"):
+        try:
+            extraction_coverage_repo().delete(str(summary["id"]))
+        except Exception:
+            counters(report).failures += 1
+            logger.warning(
+                "facts extraction: document %s — refused coverage manifest not removed", file_id, exc_info=True
+            )
+            return
     counters(report).add(summary, sign=-1)
-    if not summary.get("id"):
-        return
-    try:
-        extraction_coverage_repo().delete(str(summary["id"]))
-    except Exception:
-        counters(report).failures += 1
-        logger.warning("facts extraction: document %s — refused coverage manifest not removed", file_id, exc_info=True)
 
 
 def note_done(report: _Report, work: _Work, result: _DocResult, entry: dict[str, Any]) -> None:

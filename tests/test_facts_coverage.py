@@ -71,3 +71,23 @@ def test_a_document_ingest_refused_loses_its_manifest_and_its_counts(monkeypatch
     assert deleted == ["cov1"]
     rendered = coverage.render(report)
     assert (rendered["coverage_docs"], rendered["coverage_rows_untied"], rendered["coverage_docs_flagged"]) == (0, 0, 0)
+
+
+def test_a_manifest_that_cannot_be_removed_stays_counted(monkeypatch):
+    import src.repositories as repositories
+    from connectors.sharepoint.facts_extraction import _BatchShipper
+
+    repo = type("Repo", (), {"record": lambda self, **_: "cov1", "delete": _broken})()
+    monkeypatch.setattr(coverage, "manifest_enabled", lambda: True)
+    monkeypatch.setattr(repositories, "extraction_coverage_repo", lambda: repo)
+    report = _Report(connection_id="conn1")
+    work = _work(TEXT)
+    docs_state: dict[str, Any] = {work.file_id: {"status": "done"}}
+    coverage.note_done(report, work, _result(work), docs_state[work.file_id])
+
+    _BatchShipper(report=report, anonymize_marked=set(), user=None, docs_state=docs_state)._mark_retry(
+        work.file_id, docs_state[work.file_id], reason="ingest_refused"
+    )
+
+    rendered = coverage.render(report)
+    assert (rendered["coverage_docs"], rendered["coverage_failures"]) == (1, 1)
