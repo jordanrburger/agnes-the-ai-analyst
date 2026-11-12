@@ -23,6 +23,7 @@ from app.services.passthrough_call import (
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import binding as real_binding
 from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
+from src.source_access import session_origin
 from tests.artifacts.test_live_data import (  # noqa: F401
     VIEWER,
     _artifact,
@@ -467,8 +468,8 @@ def test_an_agent_driven_session_cannot_read_fetched_numbers(live, pub, upstream
     def refuse(_request, _user):
         raise SourceAccessRefusal("principal_unresolvable")
 
+    monkeypatch.setattr(session_origin, "assert_session_reads_as_person", refuse)
     monkeypatch.setattr("app.auth.session_binding.request_chat_session_id", lambda _request, _user: "s1")
-    monkeypatch.setattr("src.source_access.session_origin.assert_session_reads_as_person", refuse)
     with pytest.raises(SourceAccessRefusal):
         live.require_person_session(pub, VIEWER, object())
 
@@ -659,8 +660,8 @@ def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gat
         raise SourceAccessRefusal("principal_unresolvable")
 
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    monkeypatch.setattr(session_origin, "assert_session_reads_as_person", refuse)
     monkeypatch.setattr("app.auth.session_binding.request_chat_session_id", lambda _request, _user: "s1")
-    monkeypatch.setattr("src.source_access.session_origin.assert_session_reads_as_person", refuse)
     gated = entry(object())
     assert "completeness" not in gated and gated["row_count"] is None
 
