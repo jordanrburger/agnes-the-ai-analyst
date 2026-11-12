@@ -53,6 +53,7 @@ function AccessRoute() {
     term: search.q ?? '',
     dialog: search.dialog,
     buildApps: search.capability === BUILD_APPS,
+    ownedGroups: bootstrap.switches?.owned_groups === true,
     onSearch: (next, push) =>
       void navigate({
         search: (prev) => validateSearch({ ...prev, ...next }),

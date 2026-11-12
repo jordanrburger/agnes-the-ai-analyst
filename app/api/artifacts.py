@@ -91,7 +91,7 @@ from app.artifacts.export_response import TempFileResponse
 from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
-from app.cursor import MAX_OFFSET
+from app.cursor import MAX_INT4, MAX_OFFSET
 from app import instance_config
 from src.artifacts import covers, page_tree, semantic_search
 from src.artifacts.access_ends import UNSET
@@ -188,10 +188,27 @@ def _content_of(html: str | None, markdown: str | None, markdown_source: str | N
     return {"markdown": markdown}
 
 
+class ArtifactErrorDetail(BaseModel):
+    error: str
+    message: str
+    hint: str | None = None
+
+
+class ArtifactErrorResponse(BaseModel):
+    detail: ArtifactErrorDetail
+
+
 class DataSettingsUpdate(BaseModel):
     data_mode: Literal["none", "shared", "viewer"] | None = None
     data_identity_user_id: str | None = None
-    refresh_min_interval_s: int | None = None
+    refresh_min_interval_s: int | None = Field(
+        default=None,
+        le=MAX_INT4,
+        description=(
+            "Minimum seconds between refreshes. Must be at least the instance floor "
+            "`artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`."
+        ),
+    )
     remote_allowed: bool | None = None
     public_snapshot_allowed: bool | None = None
 
@@ -237,7 +254,13 @@ class ArtifactCreate(BaseModel):
             "Must be a writing style; a document type goes in content_system."
         ),
     )
-    queries: list[dict] | None = None
+    queries: list[dict] | dict | None = Field(
+        default=None,
+        description=(
+            "Live-data bundle for this first version: a list of queries, or the object "
+            '{"schema": 1, "fetches": [...], "queries": [...]} when it declares MCP tool fetches.'
+        ),
+    )
     data_settings: CreateDataSettings | None = Field(
         default=None,
         description=(
@@ -316,11 +339,12 @@ class VersionSubmit(BaseModel):
             "null removes it; a value replaces it. Must be a writing style."
         ),
     )
-    queries: list[dict] | None = Field(
+    queries: list[dict] | dict | None = Field(
         default=None,
         description=(
             "Live-data bundle for this version. Omitted or null keeps the base "
-            "version's bundle (carried forward unchanged); [] removes it; a list "
+            "version's bundle (carried forward unchanged); [] removes it; a list, "
+            'or the object {"schema": 1, "fetches": [...], "queries": [...]}, '
             "replaces it."
         ),
     )
@@ -649,6 +673,8 @@ def list_artifacts(
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
+    space: str | None = Query(default=None, max_length=200),
+    is_space: bool | None = None,
     sort: ListSort | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
@@ -699,6 +725,13 @@ def list_artifacts(
     for ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one
     origin (``person``, ``agent``, ``confluence``, ``notion``); it answers
     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
+    With Spaces on, ``space`` keeps the members of one space (each still under
+    its own access) and ``is_space`` keeps or drops spaces; each row adds
+    ``is_space``, ``space_member_count`` (every member that isn't trashed,
+    including the ones the caller can't open), ``space_locked_count`` (how many
+    of those the caller can't open), ``space_preview`` (the titles of a space's
+    first three members the caller can read, in the space's order) and
+    ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
     """
     route_wall = time.perf_counter()
     route_cpu = time.thread_time()
@@ -712,6 +745,8 @@ def list_artifacts(
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        return {"data": [], "total": 0, "limit": limit, "offset": offset, "view": view}
     governed = instance_config.get_metric_governance_enabled()
     from app.switches import switch_value
 
@@ -725,6 +760,8 @@ def list_artifacts(
         "owner": owner,
         "agent": agent,
         "artifact_id": id,
+        "space": space if _spaces_on() else None,
+        "is_space": is_space if _spaces_on() else None,
         **filters,
     }
     outcome = None
@@ -764,6 +801,8 @@ def list_artifacts(
         }
         if not edits:
             _drop_manager_only(row)
+    if _spaces_on():
+        _add_space_fields(user, rows, svc)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     body = {
@@ -790,6 +829,63 @@ def list_artifacts(
     return body
 
 
+def _spaces_on() -> bool:
+    from src.artifacts.spaces import reader_enabled
+
+    return reader_enabled()
+
+
+SPACE_PREVIEW_SIZE = 3
+
+
+def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo
+
+    summary = artifact_spaces_repo().list_summaries([row["id"] for row in rows])
+    parent_ids = {space for ids in summary["memberships"].values() for space in ids}
+    member_ids = {member for ids in summary["counts"].values() for member in ids}
+    related = svc.repo.get_many(sorted(parent_ids | member_ids)) if parent_ids or member_ids else {}
+    live = {key: row for key, row in related.items() if row.get("status") != "trashed"}
+    keys = sorted(live)
+    levels: dict[str, str | None] = {}
+    for start in range(0, len(keys), 1000):
+        chunk = {key: live[key] for key in keys[start : start + 1000]}
+        levels.update(effective_levels(user, chunk, repo=svc.repo))
+
+    def readable(artifact_id: str) -> bool:
+        return artifact_id in live and levels.get(artifact_id) is not None
+
+    for row in rows:
+        row["is_space"] = row["id"] in summary["spaces"]
+        members = [member for member in summary["counts"].get(row["id"], []) if member in live]
+        opened = [member for member in members if readable(member)]
+        row["space_member_count"] = len(members) if row["is_space"] else None
+        row["space_locked_count"] = len(members) - len(opened) if row["is_space"] else None
+        row["space_preview"] = (
+            [str(live[member].get("title") or "Untitled artifact") for member in opened[:SPACE_PREVIEW_SIZE]]
+            if row["is_space"]
+            else None
+        )
+        row["spaces"] = [
+            {"id": space, "title": str(live[space].get("title") or "Untitled space")}
+            for space in summary["memberships"].get(row["id"], [])
+            if readable(space)
+        ]
+
+
+def _readable_space(user: Any, svc: Any, space: str | None) -> bool:
+    if not space:
+        return True
+    from app.artifacts.access import effective_level
+    from src.repositories import artifact_spaces_repo
+
+    artifact = svc.repo.get(space)
+    if artifact is None or artifact.get("status") == "trashed" or artifact_spaces_repo().get(space) is None:
+        return False
+    return effective_level(user, artifact) is not None
+
+
 @router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)
 def list_facets(
     view: ListView = "all",
@@ -805,6 +901,8 @@ def list_facets(
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
+    space: str | None = Query(default=None, max_length=200),
+    is_space: bool | None = None,
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -818,12 +916,16 @@ def list_facets(
     and is ``null`` for an agent or shared-session credential. ``report`` keeps
     only reports, as on the list. ``origins`` counts each origin over the same
     rows except that it ignores ``origin``; it is absent while the
-    ``confluence_import`` switch is off.
+    ``confluence_import`` switch is off. ``spaces`` does the same for
+    ``space``: rows per space the caller can read, as ``{space, title, count}``,
+    absent while Spaces are off.
     """
     uid = human_id(user)
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        space = "-unreadable-"
     facets = svc.repo.list_view_facets(
         uid,
         report=report and instance_config.get_metric_governance_enabled(),
@@ -833,11 +935,45 @@ def list_facets(
         has_live_data=has_live_data,
         owner=owner,
         agent=agent,
+        space=space if _spaces_on() else None,
+        is_space=is_space if _spaces_on() else None,
+        count_spaces=_spaces_on(),
         **filters,
     )
     if not page_tree.enabled():
         facets.pop("origins", None)
+    space_counts = facets.pop("spaces", [])
+    if _spaces_on():
+        facets["spaces"] = _readable_space_counts(user, svc, _with_chosen_space(space_counts, space))
     return facets
+
+
+def _with_chosen_space(counts: list[dict], space: str | None) -> list[dict]:
+    if not space or space == "-unreadable-" or any(row["space"] == space for row in counts):
+        return counts
+    return [*counts, {"space": space, "count": 0}]
+
+
+def _readable_space_counts(user: Any, svc: Any, counts: list[dict]) -> list[dict]:
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo
+
+    ids = sorted({row["space"] for row in counts})
+    if not ids:
+        return []
+    spaces = artifact_spaces_repo().list_summaries(ids)["spaces"]
+    live = {key: row for key, row in svc.repo.get_many(ids).items() if row.get("status") != "trashed" and key in spaces}
+    levels = effective_levels(user, live, repo=svc.repo) if live else {}
+    shown = [
+        {
+            "space": row["space"],
+            "title": str(live[row["space"]].get("title") or "Untitled space"),
+            "count": row["count"],
+        }
+        for row in counts
+        if levels.get(row["space"]) is not None
+    ]
+    return sorted(shown, key=lambda x: (-x["count"], x["title"].lower(), x["space"]))
 
 
 @router.get("/tags", response_model=ArtifactTagsResponse, response_model_exclude_unset=True)
@@ -2007,7 +2143,20 @@ def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_s
     return svc.data_settings(pub["id"])
 
 
-@router.put("/{artifact_id}/data-settings", response_model=ArtifactDataSettings, response_model_exclude_unset=True)
+@router.put(
+    "/{artifact_id}/data-settings",
+    response_model=ArtifactDataSettings,
+    response_model_exclude_unset=True,
+    responses={
+        400: {
+            "model": ArtifactErrorResponse,
+            "description": (
+                "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the "
+                "instance floor `artifacts.limits.min_refresh_interval_s`."
+            )
+        }
+    },
+)
 def set_data_settings(
     body: DataSettingsUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
 ) -> dict:
@@ -2023,7 +2172,11 @@ def set_data_settings(
 
 @router.get("/{artifact_id}/data", response_model=ArtifactDataResponse, response_model_exclude_unset=True)
 @read_once_per_request
-def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+def get_data(
+    request: Request = None,  # type: ignore[assignment]
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
@@ -2043,7 +2196,18 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
-    manifest = live.manifest_for(pub)
+    from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
+
+    parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
+    has_fetches = bool(getattr(parsed, "fetches", None))
+    reader = user if has_fetches and pub.get("data_mode") == "viewer" and _plain_person(user) else None
+    if reader is not None and not _may_see_own_viewer_data(live, pub, reader, request):
+        reader = None
+    manifest = live.manifest_for(pub, viewer=reader) if reader is not None else live.manifest_for(pub)
+    if has_fetches:
+        from src.artifacts.fetch_live import manifest_fetches
+
+        manifest["fetches"] = manifest_fetches(parsed)
     # Editors see each query's SQL (the detail page's Data table expands a
     # row to it); a reader gets names and freshness only, as on the reader host.
     if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
@@ -2064,6 +2228,29 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
                 (snapshot.get("verification") or {}).get("result_id"),
             )
     return {**manifest, "snapshots": snapshots}
+
+
+def _may_see_own_viewer_data(live: Any, pub: dict, reader: dict, request: Request | None) -> bool:
+    from src.artifacts.code_review import viewer_hold
+    from src.source_access.refusals import SourceAccessRefusal
+
+    try:
+        if viewer_hold(pub, pub.get("head_version"), schedule=False) is not None:
+            return False
+        live.require_person_session(pub, reader, request)
+    except (ArtifactError, SourceAccessRefusal):
+        return False
+    return True
+
+
+def _plain_person(user: Any) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    from src.source_access.principal import is_view_as
+
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id"):
+        return False
+    return not is_view_as(user)
 
 
 @router.post(

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AppLink, Note, StateView } from '../../patterns'
 import { byUrgency, type NoteItem } from '../../patterns/Note'
 import type { ArtifactDetailApi } from './api'
+import { InSpaces, spaceHref } from './InSpaces'
 import { spaceManageHref, spaceReaderHref } from './model'
 
 export function SpaceContext({
@@ -10,6 +11,7 @@ export function SpaceContext({
   spaceShareId,
   spacePath,
   isSpace,
+  canManage = false,
   readerUrl,
   notes = [],
 }: {
@@ -18,6 +20,7 @@ export function SpaceContext({
   spaceShareId?: string
   spacePath: string[]
   isSpace: boolean
+  canManage?: boolean
   readerUrl?: string | null
   notes?: NoteItem[]
 }) {
@@ -30,23 +33,17 @@ export function SpaceContext({
       Boolean(spaceShareId) && (parent.share_id === spaceShareId || parent.id === spaceShareId),
   )
   const available = parents.data?.data ?? []
-  if (
-    !isSpace &&
-    !parents.isPending &&
-    !parents.error &&
-    available.length === 0 &&
-    !parents.data?.partial
-  )
+  const locked = parents.data?.locked_count ?? 0
+  if (!isSpace && !parents.isPending && !parents.error && available.length === 0 && locked === 0)
     return notes.length ? <Note items={byUrgency(notes)} /> : null
   const navigation = (
     <span className="tw:flex tw:flex-col tw:gap-2">
       {isSpace && (
         <span>
-          <strong>Space homepage</strong>
+          <strong>Space home</strong>
           {readerUrl && (
             <>
-              {' '}
-              ·{' '}
+              {' · '}
               <AppLink
                 href={spaceReaderHref(readerUrl, readerUrl, spaceShareId, spacePath) ?? readerUrl}
               >
@@ -54,52 +51,29 @@ export function SpaceContext({
               </AppLink>
             </>
           )}
-          {' · '}
-          <AppLink href="#pd-space">Manage space</AppLink>
+          {canManage && (
+            <>
+              {' · '}
+              <AppLink href="#pd-space">Manage space</AppLink>
+            </>
+          )}
         </span>
       )}
       {parents.error && (
         <span>
-          Could not load spaces. <AppLink href="#pd-space">Retry in space settings</AppLink>
+          Couldn’t load the spaces this is in.{' '}
+          <AppLink href="#pd-space">Try again in Spaces</AppLink>
         </span>
       )}
-      {available.map((parent) => (
-        <span key={parent.id}>
-          {selected?.id === parent.id ? 'From space: ' : 'In space: '}
-          <strong>{parent.title}</strong>
-          {parent.url && (
-            <>
-              {' '}
-              ·{' '}
-              <AppLink
-                href={
-                  selected?.id === parent.id
-                    ? (spaceReaderHref(
-                        parent.url,
-                        readerUrl,
-                        spacePath.at(-2),
-                        spacePath.slice(0, -1),
-                      ) ?? parent.url)
-                    : parent.url
-                }
-              >
-                Open space
-              </AppLink>
-            </>
-          )}
-          {' · '}
-          <AppLink
-            href={spaceManageHref(
-              parent.id,
-              selected?.id === parent.id ? spacePath.at(-2) : undefined,
-              selected?.id === parent.id ? spacePath.slice(0, -1) : undefined,
-            )}
-          >
-            Manage space
-          </AppLink>
-        </span>
-      ))}
-      {parents.data?.partial && <span>Some spaces are unavailable to you.</span>}
+      <InSpaces
+        spaces={available}
+        locked={locked}
+        href={(parent) =>
+          selected?.id === parent.id
+            ? spaceManageHref(parent.id, spacePath.at(-2), spacePath.slice(0, -1))
+            : spaceHref(parent.id)
+        }
+      />
     </span>
   )
   const items: NoteItem[] = [

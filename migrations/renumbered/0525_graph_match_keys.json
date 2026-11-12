@@ -3,7 +3,9 @@
     "0525_artifact_owner_transfers",
     "0526_artifact_access_ends",
     "0527_chat_session_model",
-    "0528_artifact_live_cursors"
+    "0528_artifact_live_cursors",
+    "0529_data_app_trash",
+    "0530_owned_groups"
   ],
-  "stamp": "0529_graph_match_keys"
+  "stamp": "0531_graph_match_keys"
 }

@@ -127,14 +127,20 @@ function OwnerGroupField({
 
 const JOB_RIGHTS: { scope: string; label: string; description: string }[] = [
   {
-    scope: 'write:sync-groups',
-    label: JOB_RIGHT_WORDS['write:sync-groups'],
-    description: 'Create and delete the groups it owns and set their members.',
+    scope: 'write:own-groups',
+    label: JOB_RIGHT_WORDS['write:own-groups'],
+    description: 'Create owned groups only it can change, set their members and delete them.',
+  },
+  {
+    scope: 'read:user-lookup',
+    label: JOB_RIGHT_WORDS['read:user-lookup'],
+    description: 'Find the id of a person by id, email or linked identity, exact match only.',
   },
   {
     scope: 'write:service-problems',
     label: JOB_RIGHT_WORDS['write:service-problems'],
-    description: "Tell every admin in their inbox when the app's sync fails.",
+    description:
+      'Tell every admin in their inbox when a job of the app hits a problem it cannot fix.',
   },
 ]
 
@@ -187,7 +193,7 @@ function PurposeField({
         id={id}
         value={value}
         maxLength={PURPOSE_MAX_LENGTH}
-        placeholder="What it does, such as Nightly Power BI row rules sync"
+        placeholder="What it does, such as Nightly group sync"
         onValueChange={onChange}
       />
     </FormGroup>

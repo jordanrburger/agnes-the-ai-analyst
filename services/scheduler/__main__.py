@@ -609,6 +609,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _artifacts_access_ends_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts-access-ends row")
+        return None
+    return "every 5m"
+
+
 def _artifact_visits_close_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1230,6 +1242,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "artifacts-access-ends": {
+        "kind": "artifacts-access-ends",
+        "idempotency_key": "artifacts-access-ends",
+    },
     "artifact-visits-close": {
         "kind": "artifact-visits-close",
         "idempotency_key": "artifact-visits-close",
@@ -1626,6 +1642,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # from audit-prune 05:30 / retention-prune 05:45 above).
         ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
         ("data-app-credential-rotate", "daily 06:30", "/api/data-apps/rotate-credentials", "POST", 600),
+        ("data-app-trash-cleanup", "daily 06:45", "/api/data-apps/purge-trash", "POST", 600),
         # Artifacts GC (Task 8, spec §6, §18): drains the two-phase
         # blob-deletion outbox, expires reserved versions whose upload
         # never landed, and reconciles the bucket against the metadata
@@ -1900,6 +1917,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    access_ends_sched = _artifacts_access_ends_schedule()
+    if access_ends_sched is not None:
+        jobs.append(
+            (
+                "artifacts-access-ends",
+                access_ends_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-access-ends"],
             )
         )
 

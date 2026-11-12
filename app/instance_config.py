@@ -1313,6 +1313,10 @@ def get_data_app_labels_enabled() -> bool:
     return bool(switch_value("data_app_labels"))
 
 
+def get_data_app_trash_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_trash"))
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
@@ -3770,6 +3774,12 @@ def artifacts_config() -> dict:
             _expiry_reminders_default_days = 14
     except (TypeError, ValueError):
         _expiry_reminders_default_days = 14
+    try:
+        _access_end_reminder_hours = int(raw.get("access_end_reminder_hours"))
+        if not (0 <= _access_end_reminder_hours <= 8760):
+            _access_end_reminder_hours = 72
+    except (TypeError, ValueError):
+        _access_end_reminder_hours = 72
     _telemetry_raw = raw.get("usage_telemetry") if isinstance(raw.get("usage_telemetry"), dict) else {}
     _telemetry_endpoint = str(_telemetry_raw.get("endpoint") or "").strip()
     _telemetry_scope = _telemetry_raw.get("scope")
@@ -3826,6 +3836,7 @@ def artifacts_config() -> dict:
         # call by `ArtifactsService.effective_reminder_days`.
         "expiry_reminders_default_days": _expiry_reminders_default_days,
         "expiry_reminders_enforce": coerce_flag_value(_expiry_reminders_raw.get("enforce"), default=False),
+        "access_end_reminder_hours": _access_end_reminder_hours,
         # Workspace usage telemetry (OTLP/HTTP logs, design
         # 2026-09-26 §2). The auth headers are a vault secret
         # (``artifacts/usage_telemetry_headers``), never here. Read per

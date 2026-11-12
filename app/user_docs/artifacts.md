@@ -127,6 +127,14 @@ prefer to start from scratch. A design system's short name for links uses
 lower-case letters, digits and hyphens; `resolve` is reserved and refused,
 whether you create a design system or fork one.
 
+For agents and CLI users, `agnes design-system register <starter.json>` and
+`design_system_create` with a bundle create the design system and its first
+version together. A refused bundle or failed storage write leaves no empty
+design system holding the short name. Against an older server, the CLI and
+MCP tool use two calls instead; if the upload fails, inspect it with
+`agnes design-system show <slug>` before retrying. Upgrade the server for
+atomic registration.
+
 ### Embedding a video, a design or a Google file
 
 Where your administrator has turned on embeds, an HTML page can show a video,
@@ -560,6 +568,25 @@ view says when more items remain. Ordinary links between loaded Artifacts can
 be shown separately and start hidden. This view uses the existing Artifact
 reference index; it does not claim to include links written inside Pages.
 
+### Spaces in the Artifacts list
+
+Spaces sit in the [Artifacts](/artifacts) list next to everything else. A
+space's cover shows a small stack of the first artifacts in it, and its row
+says how many of its artifacts you can open. An artifact's row names the
+spaces it sits in.
+
+Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
+what one space holds. To change which spaces an artifact is in, choose
+**Add to space…** from its row's menu, or tick several rows and use the
+selection bar. The dialog lists the spaces you can edit. The ones it is already
+in come first, ticked: tick a space to add it, untick one to remove it. When
+several artifacts are selected, a space that holds only some of them shows a
+dash; click it to put all of them in, again to take them all out. Each row
+says what saving will do, the button names the change, and the confirmation
+offers **Undo**. **New space** at the bottom names a new space; it is made
+when you save. Adding or removing never changes who can open an artifact. If
+you can't edit any space, the action isn't shown.
+
 ### Publishing a space homepage
 
 Where the Space reader is enabled, choose an authored homepage
@@ -672,6 +699,31 @@ is not workspace-wide access: it stays behind its password and your admins'
 external-access setting, so sharing reports it as a public link instead. An
 artifact in the bin can be opened only by its owner and admins, whatever its
 settings say.
+
+### Access end dates
+
+Any way into an artifact can stop on a date: the **public link**, **Everyone
+signed in**, one **group** or one **person**. Where focused artifact settings are enabled, open the **Sharing** section and
+pick a day under **Access ends** next to that choice or row. The **People &
+access** section shows an end date of the link read-only. Access lasts through the
+whole of that day and stops at midnight in your time zone; the row shows the
+resolved moment, for example "Access ends Dec 31, 2026, 11:59 PM CET". Choose a
+different day to change it, or **Clear** to remove it, then save. A date
+that was not touched is left as it is when you save, including one set from the
+command line to a time of day.
+
+After the date, that way into the artifact opens for nobody, on every path
+(the web, the API, the agent and anonymous readers of a public link). It shows
+as **Ended on** the date and stays listed until you remove it or set a new
+date. Someone who also has access another way, through another group, a direct
+role, Everyone or the public link, keeps it, and you are never affected. A page
+someone already opened, a file they downloaded, a notification already sent and
+a cover image cached up to five minutes earlier are not taken back.
+
+The date needs access to end, so share with the group or person first. The
+owner and admins can set, change and clear dates; an Editor cannot change who
+Everyone reaches while it has a date. The date is separate from **Valid until**,
+which says how long the document's content stays valid and does not remove anyone's access.
 
 An artifact shared with everyone does not reach service accounts: share it
 with the service account's own group or with the account directly.
@@ -1207,7 +1259,9 @@ with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
 (shared).
 
-The author sets how often the data may be refreshed. Until the next refresh
+The author sets how often the data may be refreshed, no more often than the
+floor an admin sets for the instance (every 60 seconds by default); a shorter
+interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time.
@@ -1310,6 +1364,52 @@ that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
 
+### Numbers from your connected tools
+
+When your admin has turned this on, a report can also take its numbers from
+a tool you are signed in to, such as Linear or GitHub: open issues by
+status, pull requests merged this month. The report asks the tool as you,
+with your own sign-in, so you see only what that tool lets you see, and
+nobody else sees your numbers. This works only in a report that shows each
+reader their own data, and only with tools your admin has approved as
+read-only. Anyone opening the report through a public link sees no numbers.
+
+The report's status bar tells you when something stands in the way, whether
+or not the report shows its document menu:
+
+- **Connect** *tool* **to see these numbers.** (with the tool's name, such
+  as github). You have not connected that tool yet, or your connection
+  expired. The **Connect** link next to it opens
+  [Connections](/settings/connections) for that tool in a new tab; connect,
+  come back and reload the report.
+- **No access to** *tool* **for these numbers.** The tool, your access to
+  it, or the report's permission to use it was turned off. Connecting again
+  does not help; ask the report's author or your admin.
+- **Numbers may be incomplete.** The tool returned more results than the
+  report reads, or said itself that its answer was incomplete. The numbers
+  shown are real but may undercount.
+- **Daily limit reached for these numbers.** The report has used up its
+  calls to the tool for today (the day is counted in UTC). It keeps showing
+  the numbers from its last refresh, with their date, until they expire,
+  which is at most two refresh periods after that refresh.
+
+When the last refresh failed for a passing reason, such as the tool being
+slow or busy, the report keeps showing the last numbers it had, with their
+date; the document menu says they are from an earlier refresh.
+
+When your admin changes something on the {{ brand }} side (turns the feature
+or the tool off, removes your access, or you disconnect the tool), the report
+stops showing those numbers the next time it is opened. Signing in to the
+tool again also computes your numbers afresh; the automatic renewal of your
+sign-in does not. A change made inside the tool itself, such as being
+removed from a Linear team, shows up only when the report next asks the
+tool, which is at most two refresh periods later.
+
+Asking a tool page by page is not an exact snapshot: an item that changes
+while the report reads can be repeated or missed. Use these reports
+for an up-to-date view, not as a record you need to reconcile to the last
+item.
+
 ### Actions in a report
 
 When your administrator has turned report actions on, an author can publish
@@ -1388,6 +1488,12 @@ document follows) and writing styles (how its sentences read) you can use,
 built in and from the Store, each with a link to its guide.
 **Trash** holds what you moved to the trash.
 
+The public design-system gallery on the reader host shows the most recently
+updated systems first, up to 200 at a time. Select **Next page** to browse
+older systems. A system edited while you browse moves to the first page;
+start again from the gallery if you need to see those changes. If a later
+page has no more systems, select **Back to the gallery** to start again.
+
 #### Saving a view
 
 The filters you apply sit together in one bar under the search box. When you
@@ -1432,8 +1538,9 @@ document, the matching passage is shown under the title.
 **Filter** (or press F) works like the filter on the [Library](/library). It
 lists the things you can filter by: **My labels** (your own, private; they
 can be put on apps too, see [data apps](/documentation/data-apps)),
-**Kind** (page, report or app; report only when your instance has metric
-governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
+**Kind** (artifact, space, report or app; space only when your instance has
+Spaces on, report only when it has metric governance on), **In space** (the
+spaces an artifact sits in), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
 your labels; where the web editor is on, clicking a tag on an artifact's page
 or in the list filters the list by it, and clicking it in the list again

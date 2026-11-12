@@ -189,8 +189,9 @@ agnes_pg_max_parallel_workers_per_gather() {
 }
 
 agnes_pg_shm_size_mb() {
-    local ram_mb="$1"
-    agnes_clamp $(( ram_mb * 2 / 100 )) 256 999999
+    local ram_mb="$1" maintenance_mb
+    maintenance_mb=$(agnes_pg_maintenance_work_mem_mb "$ram_mb")
+    agnes_clamp $(( maintenance_mb + ram_mb * 2 / 100 )) 256 999999
 }
 
 # Per-replica Postgres connection budget for the `extraction-worker` service

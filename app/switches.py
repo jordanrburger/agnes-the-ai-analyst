@@ -263,6 +263,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_sync_cancel",
+        purpose="rollout",
+        issue=6955,
+        introduced="2026-11-12",
+        config_keys=("features", "data_sync_cancel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admins can cancel a queued or running data sync from /admin/sync, `agnes admin sync-cancel` or "
+            "POST /api/sync/cancel: the job is marked cancelled, the Keboola extractor's process group is "
+            "stopped (SIGTERM, then SIGKILL) and the run's temporary build is removed; what the extract keeps is "
+            "described under /api/sync/cancel in the API reference. Off: POST /api/sync/cancel answers 404 and a running sync cannot be stopped."
+        ),
+    ),
+    Switch(
         name="session_topic_name_fit_check",
         purpose="rollout",
         issue=4330,
@@ -2237,6 +2256,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_app_trash",
+        purpose="rollout",
+        issue=6609,
+        introduced="2026-11-06",
+        config_keys=("features", "data_app_trash_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Move to trash for apps: an owner or admin can move an app to trash instead of deleting it, "
+            "restore it, or delete it permanently, over the web, REST, the CLI and MCP. A trashed app is "
+            "stopped, keeps its code and its slug stays reserved. Needs a Postgres-backed instance. "
+            "Off by default: staged before every instance gets it."
+        ),
+    ),
+    Switch(
         name="data_app_owner_alerts",
         purpose="rollout",
         issue=6610,
@@ -4149,8 +4187,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Disk guard: a table sync waits (shown as waiting for disk) instead of failing when the data disk is "
-            "below the disk floor, and retries by itself. Its settings are the disk_guard section. Only the switch "
-            "and the settings exist so far: turning it on changes nothing yet."
+            "below the disk floor, and retries by itself. Its settings are the disk_guard section. Only the "
+            "Keboola table sync and the materialized sync are held back so far; the free space is compared "
+            "with the floor, not with the size of the table."
         ),
     ),
     Switch(
@@ -4410,8 +4449,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Live cursors on artifact documents: signed-in readers of the same document version see each other's "
             "pointer and name, and the reader menu shows who is reading now. Each reader chooses once whether "
             "they are shown; an artifact's Editors can turn it off per artifact. Off: no cursor script, the "
-            "presence endpoints answer 404 and open sockets close within 30 seconds. Live, read per page load "
-            "and per re-check."
+            "presence endpoints answer 404 and open sockets close at the next re-check, at most 75 seconds later. "
+            "Live, read per page load and per re-check."
         ),
     ),
     Switch(
@@ -5686,8 +5725,28 @@ SWITCHES: tuple[Switch, ...] = (
             "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
             "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
             "already stored is always enforced, also with the switch off. A rule may also compare CURRENT_TIMESTAMP "
-            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule the sync stopped renewing "
+            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule nobody renewed "
             "returns 0 rows after its bound; off, saving such a rule is refused. Read on every request."
+        ),
+    ),
+    Switch(
+        name="owned_groups",
+        purpose="rollout",
+        issue=7163,
+        introduced="2026-11-11",
+        config_keys=("features", "owned_groups"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A group can be created owned by an admin or by a service account with the write:own-groups job "
+            "right; its creator is its owner and the only one who changes it. Another admin changes it only with "
+            "confirm_owned=true (a confirm in the web, --force in the CLI); directory syncs never adopt or "
+            "write it. Off: no new owned group, /api/own-groups answers 409; existing ones keep their owner. "
+            "Read on every request."
         ),
     ),
     Switch(
@@ -5794,6 +5853,29 @@ SWITCHES: tuple[Switch, ...] = (
             "data_app_jobs_disabled`, but runs already running are still recorded, stopped at their time limit and "
             "their containers and tokens removed; a deploy still reads and stores the file. Postgres only. Read on "
             "every request."
+        ),
+    ),
+    Switch(
+        name="keboola_export_full_refresh",
+        purpose="rollout",
+        issue=7273,
+        introduced="2026-11-12",
+        config_keys=("features", "keboola_export_full_refresh"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Keboola local tables read through the Storage API export: a full refresh of a `local` Keboola table "
+            "(not incremental or partitioned) downloads the table as a parquet export, the same path `materialized` "
+            "tables use, instead of reading it row by row through the DuckDB Keboola extension, so a table of tens "
+            "of millions of rows syncs in minutes instead of hitting the extractor timeout. If the export fails the "
+            "extension is tried; a table with row filters (`where_filters`) also goes through the parquet export "
+            "and is no longer loaded into memory whole. A Keboola full-refresh table with a bucket and no row filters "
+            "registered without a query mode (REST, CLI, MCP) becomes `materialized`, as the Add data source wizard and the "
+            "Register panel already send. Off: as before. Read when each credential group of a sync starts extracting, and on every registration."
         ),
     ),
 )

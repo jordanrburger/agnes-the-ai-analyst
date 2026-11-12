@@ -9,9 +9,11 @@ export interface DataAppsPage {
 
 export function dataAppsApi(api: ApiClient) {
   return {
-    list: async (): Promise<DataAppsPage> => {
+    list: async (trashed = false): Promise<DataAppsPage> => {
       try {
-        const apps = await unwrap(api.GET('/api/data-apps', {}))
+        const apps = await unwrap(
+          api.GET('/api/data-apps', trashed ? { params: { query: { trashed: true } } } : {}),
+        )
         return { enabled: true, apps }
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) return { enabled: false, apps: [] }
