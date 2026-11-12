@@ -6973,8 +6973,9 @@ the model no longer has (`link_dataset_missing`).
 `{table_id}` (an unknown field is a `422`) links the dataset to a registered
 table, replacing an earlier link, re-projects the model and returns the
 dataset's new status. `404 dataset_not_found`, `422 table_not_registered`.
-`DELETE` with the same query removes the link and returns the status the
-dataset falls back to; `404 link_not_found` when none was set.
+`DELETE` with the same query removes the link and answers `204`; the dataset
+falls back to the automatic match, or becomes unmapped. `404 link_not_found`
+when none was set.
 
 ### `/api/admin/semantic-findings`, `/api/admin/semantic-annotations` and `/api/semantic-models/{slug}/annotations` — Semantic annotations
 

@@ -9538,7 +9538,7 @@ def register_foundation_tools(
                 timeout=60,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            return {"cleared": dataset}
 
     @tool(read_only=False, destructive=True)
     async def semantic_model_detach(model_ref: str, confirm_detach: bool) -> dict:

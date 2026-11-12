@@ -1419,7 +1419,9 @@ def link_list(
     model_id: str = typer.Argument(..., help="Model id, as shown by `agnes admin semantic list`"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Each dataset of one model and the registered table it resolves to, or why it does not (admin only).
+    """Show the table each dataset of a model resolves to.
+
+    Admin only. A dataset with no table says why it has none.
 
     Mirrors `GET /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_links_list` tool.
     """
@@ -1436,7 +1438,9 @@ def link_list(
 
 @link_app.command("unmapped")
 def link_unmapped(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
-    """Datasets of every valid model that resolve to no table, and links whose dataset is gone (admin only).
+    """List datasets that resolve to no registered table.
+
+    Admin only. Also lists links whose dataset the model no longer has.
 
     Mirrors `GET /api/admin/semantic-dataset-links/unmapped` and the MCP `semantic_dataset_links_unmapped` tool.
     """
@@ -1468,7 +1472,9 @@ def link_set(
     dataset: str = typer.Argument(..., help="Dataset name in the model"),
     table_id: str = typer.Argument(..., help="Registered table id"),
 ):
-    """Link one dataset to a registered table; the link survives every sync (admin only).
+    """Link a dataset to a registered table.
+
+    Admin only. The link survives every sync of the model's source.
 
     Mirrors `PUT /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_link_set` tool.
     """
@@ -1483,17 +1489,19 @@ def link_clear(
     model_id: str = typer.Argument(..., help="Model id"),
     dataset: str = typer.Argument(..., help="Dataset name in the model"),
 ):
-    """Remove a dataset's link; it falls back to the automatic match (admin only).
+    """Remove a dataset's link to a table.
+
+    Admin only. The dataset falls back to the automatic match.
 
     Mirrors `DELETE /api/admin/semantic-dataset-links` and the MCP `semantic_dataset_link_clear` tool.
     """
     resp = api_delete(_DATASET_LINKS_PATH, params={"model_id": model_id, "dataset": dataset})
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         if _detail(resp).get("error") == "link_not_found":
             typer.echo("That dataset has no link to remove.", err=True)
             raise typer.Exit(1)
         _fail_link(resp)
-    _echo_link_status(resp.json())
+    typer.echo(f"Removed the link of {dataset}")
 
 
 annotations_app = typer.Typer(help="Manage approved caveats and corrections over source-owned semantic models.")

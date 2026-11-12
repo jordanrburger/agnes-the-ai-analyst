@@ -55,8 +55,8 @@ def test_a_link_resolves_the_dataset_and_survives_removal_of_the_link(tmp_path, 
     assert [u["dataset"] for u in unmapped["unmapped"]] == []
 
     gone = client.delete(URL, params={"model_id": MODEL_ID, "dataset": "orders"}, headers=_auth(token))
-    assert gone.status_code == 200, gone.text
-    assert gone.json()["status"] == "unmapped"
+    assert gone.status_code == 204, gone.text
+    assert _status(client, token)["orders"]["status"] == "unmapped"
     assert table_id in [t["id"] for t in tables_without_semantic_coverage()]
 
 

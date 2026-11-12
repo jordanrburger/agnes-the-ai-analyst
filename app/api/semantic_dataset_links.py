@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
@@ -94,14 +94,15 @@ def put_dataset_link(
         raise _error(exc) from exc
 
 
-@router.delete("/api/admin/semantic-dataset-links", response_model=DatasetLinkStatusOut)
+@router.delete("/api/admin/semantic-dataset-links", status_code=204)
 def delete_dataset_link(
     model_id: str = Query(..., min_length=1),
     dataset: str = Query(..., min_length=1),
     _: dict = Depends(require_admin),
-) -> DatasetLinkStatusOut:
+) -> Response:
     """Remove a dataset's manual link; the dataset falls back to the automatic match, or becomes unmapped."""
     try:
-        return DatasetLinkStatusOut(**clear_link(model_id, dataset))
+        clear_link(model_id, dataset)
     except DatasetLinkError as exc:
         raise _error(exc) from exc
+    return Response(status_code=204)
