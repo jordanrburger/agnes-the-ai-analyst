@@ -876,6 +876,11 @@ _EMPTY_FLEET_FACTS: Dict[str, Any] = {
     # other field in this shape follows.
     "orphans_swept": None,
     "orphans_sweep_skipped": None,
+    "coverage_docs": None,
+    "coverage_docs_flagged": None,
+    "coverage_rows_untied": None,
+    "coverage_parts_untied": None,
+    "coverage_flags_by_kind": None,
     "usage": {},
     # TCRD-296 gap #61 — see `_fleet_facts`'s docstring for why these two
     # are connection-level, not read off the run row like everything else
@@ -1040,6 +1045,14 @@ def _fleet_facts(
             out["facts_failed_reasons"] = final_facts.get("facts_failed_reasons")
             out["orphans_swept"] = final_facts.get("orphans_swept")
             out["orphans_sweep_skipped"] = final_facts.get("orphans_sweep_skipped")
+            for key in (
+                "coverage_docs",
+                "coverage_docs_flagged",
+                "coverage_rows_untied",
+                "coverage_parts_untied",
+                "coverage_flags_by_kind",
+            ):
+                out[key] = final_facts.get(key)
             if out["docs_done"] is None:
                 out["docs_done"] = final_facts.get("docs_extracted")
         # The priced usage for JUST this stage — see `_run_total_cost_usd`

@@ -2712,6 +2712,15 @@ FIELDS: dict[str, _Field] = {
         "ontology relationship yields that relationship, quoting the row.",
         "control": "toggle",
     },
+    "extraction.facts.coverage_manifest_enabled": {
+        "label": "Coverage manifest",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Records, for each extracted document, the table rows and the amounts, ids and "
+        "names no kept fact holds, as positions only, and counts them in the run report.",
+        "control": "toggle",
+    },
     "extraction.facts.table_part_rows": {
         "label": "Rows per table part",
         "area": "knowledge",

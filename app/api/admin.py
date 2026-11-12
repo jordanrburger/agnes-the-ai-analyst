@@ -9518,6 +9518,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "extraction_facts_table_relationships switch). Off: no relationship from a row."
                     ),
                 },
+                "coverage_manifest_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "coverage_manifest_enabled"), False),
+                    "hint": (
+                        "Records a coverage manifest per extracted document: table rows no kept fact ties, "
+                        "and amounts, ids and person names no kept fact holds, as offsets only (the "
+                        "extraction_facts_coverage_manifest switch). Off: no manifest."
+                    ),
+                },
                 "table_part_rows": {
                     "kind": "int",
                     "default": 50,
