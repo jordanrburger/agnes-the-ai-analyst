@@ -5227,6 +5227,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A conversation fell back to a temporary sandbox because the owner's computer was unavailable.",
     ),
+    "user.lookup": AuditEvent(
+        "user.lookup",
+        "read",
+        "A service account with the Find users right looked up user ids by id, email or linked identity.",
+    ),
 }
 
 

@@ -258,7 +258,10 @@ class UserGroupMembersPgRepository:
         / ``replace_microsoft_sync_groups`` — mirrors the DuckDB sibling."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE user_id = :u AND source = :s"),
+                sa.text(
+                    "DELETE FROM user_group_members WHERE user_id = :u AND source = :s "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"u": user_id, "s": source},
             )
             for group_id in group_ids:
@@ -266,7 +269,7 @@ class UserGroupMembersPgRepository:
                     sa.text(
                         """INSERT INTO user_group_members
                            (user_id, group_id, source, added_by)
-                           VALUES (:u, :g, :s, :b)
+                           SELECT :u, id, :s, :b FROM user_groups WHERE id = :g AND owner_id IS NULL
                            ON CONFLICT (user_id, group_id) DO NOTHING"""
                     ),
                     {"u": user_id, "g": group_id, "s": source, "b": added_by},
@@ -278,7 +281,10 @@ class UserGroupMembersPgRepository:
         (the group-oriented transpose of ``replace_synced_groups``)."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE group_id = :g AND source = :s"),
+                sa.text(
+                    "DELETE FROM user_group_members WHERE group_id = :g AND source = :s "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"g": group_id, "s": source},
             )
             for user_id in user_ids:
@@ -286,7 +292,7 @@ class UserGroupMembersPgRepository:
                     sa.text(
                         """INSERT INTO user_group_members
                            (user_id, group_id, source, added_by)
-                           VALUES (:u, :g, :s, :b)
+                           SELECT :u, id, :s, :b FROM user_groups WHERE id = :g AND owner_id IS NULL
                            ON CONFLICT (user_id, group_id) DO NOTHING"""
                     ),
                     {"u": user_id, "g": group_id, "s": source, "b": added_by},

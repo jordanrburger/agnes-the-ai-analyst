@@ -2176,6 +2176,7 @@ def build_bootstrap(
         "quick_search": bool(switch_value("quick_search")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
+        "owned_groups": bool(switch_value("owned_groups")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

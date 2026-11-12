@@ -5,8 +5,8 @@ import { CreateServiceAccountDialog, MintTokenDialog } from './dialogs'
 
 const ACCOUNT = {
   id: 'sa1',
-  name: 'Power BI sync',
-  email: 'power-bi-sync@service.local',
+  name: 'Group sync',
+  email: 'group-sync@service.local',
   active: true,
   created_at: '2026-11-01T08:00:00Z',
   token_count: 0,

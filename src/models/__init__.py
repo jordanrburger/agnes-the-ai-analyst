@@ -154,7 +154,6 @@ from src.models.source_access import (
     SourceUserCredential,
 )
 from src.models.group_sync_state import GroupSyncState
-from src.models.powerbi_sync import PowerBiSyncModel, SyncWriterWatermark
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
@@ -543,8 +542,6 @@ __all__ = [
     "SourceOAuthFlow",
     "SourceUserCredential",
     "GroupSyncState",
-    "PowerBiSyncModel",
-    "SyncWriterWatermark",
     "IdempotencyKey",
     "ImprovementProposal",
     "ImprovementProposalEvidence",

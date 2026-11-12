@@ -3,7 +3,8 @@
     "0526_artifact_access_ends",
     "0527_chat_session_model",
     "0528_artifact_live_cursors",
-    "0529_data_app_trash"
+    "0529_data_app_trash",
+    "0530_owned_groups"
   ],
-  "stamp": "0530_computers"
+  "stamp": "0531_computers"
 }

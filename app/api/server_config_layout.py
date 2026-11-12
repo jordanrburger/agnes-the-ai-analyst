@@ -3687,7 +3687,7 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.synced_row_rules": {
-        "label": "Rules synced from Power BI",
+        "label": "Synced row rules",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
@@ -3695,6 +3695,17 @@ FIELDS: dict[str, _Field] = {
         "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
         "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
         "in force.",
+        "control": "toggle",
+    },
+    "features.owned_groups": {
+        "label": "Owned groups",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin, or a service account with the right to manage its own groups, can create a group only "
+        "its creator changes. Other admins change it only after confirming, and directory syncs never write it. "
+        "Off, no new owned group can be created and service accounts cannot write theirs; existing ones "
+        "keep their owner.",
         "control": "toggle",
     },
     "features.mcp_display_names": {

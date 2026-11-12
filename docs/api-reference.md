@@ -1254,7 +1254,7 @@ interactive session and never Admin-group-eligible.
   group with the account as its only member, `409 group_name_taken` when the
   name exists); with it off, `purpose` or `owner_group_id` is `409
   service_accounts_v2_disabled`. `job_scopes` (default `[]`) sets the
-  account's job rights, any of `write:sync-groups` and
+  account's job rights, any of `write:own-groups`, `read:user-lookup` and
   `write:service-problems`: what the jobs of the apps bound to it may do
   beyond reading data. It needs the `data_app_jobs` switch (`409
   data_app_jobs_disabled`, with `setting_href`); any other value is `422
@@ -1315,51 +1315,59 @@ interactive session and never Admin-group-eligible.
 See [`docs/RBAC.md`](RBAC.md#service-accounts) for the identity model and
 the guards (no interactive session, no Admin group, PAT-only minting).
 
-### `/api/sync/groups` — Power BI sync groups
+### `/api/own-groups` and `/api/users/lookup` — Owned groups for service app jobs
 
-Machine endpoints of the Power BI row rules sync job. The caller must be a
-service account whose token carries the `write:sync-groups` token scope;
-anything else is `403 token_scope_required`. Agnes puts that scope only on the
-token of a job run of an app bound to a service account that has it as a job
-right (`job_scopes`): the hand-mint path (`POST /api/admin/service-accounts/{id}/tokens`,
-the CLI, the Mint dialog) refuses it with `422 token_scope_invalid`. Needs the
-`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
-and Postgres app-state.
+An **owned group** is a group with an owner (`user_groups.owner_id`): only the
+owner changes its members, name or deletion. An admin creates one with `owned:
+true` on `POST /api/admin/groups` (CLI `agnes admin group create --owned`); a
+service app job creates its own through `/api/own-groups`. Another admin's
+write to it (`PATCH`/`DELETE /api/admin/groups/{group_id}`, members add and remove,
+and the user page's membership routes) is `409 group_owned` (with `owner_id`)
+unless the request carries `confirm_owned=true` (CLI `--force`, a confirm
+dialog in the web). Directory syncs (Google, Entra, Okta, SharePoint, Keboola)
+never adopt or write an owned group, even one of the same name: the group is
+skipped. Row rules name groups by name, so an account that deletes its groups
+must remove the rules that name them; an account with the right can create any
+free name. Needs the `owned_groups` switch (`409 owned_groups_disabled`) and
+Postgres app-state.
 
-Group names are `pbi:<model GUID>` (the model group), `pbi:<model GUID>::all`
-(the all-rows group) or `pbi:<model GUID>:<role>` (a role group; the role does
-not start with `:`); any other name is `422 sync_group_name_invalid`, and a
-name listed twice in one call is `422 sync_group_name_repeated`. The first
-service account that writes a model's groups owns every name of that model;
-another account gets `409 sync_group_not_owned`. Nobody else can create or
-rename a group into the `pbi:` prefix, and the admin cannot change these groups
-(`409 powerbi_managed_readonly`).
+`/api/own-groups` needs a service account token with the `write:own-groups`
+job right; anything else is `403 token_scope_required`. Agnes puts it only on
+the token of a job run of an app bound to an account that has it as a job right
+(`job_scopes`); the hand-mint path refuses it with `422 token_scope_invalid`. A
+group the caller does not own is `404 group_not_found`.
 
-Every write carries `read_at`, the time the sync read Power BI (with a time
-zone). One that is older than the account's last write is `409 stale_read_time`
-(with `last_read_at`); one more than 60 s in the future is `422
-read_time_in_future`. Members are Entra object IDs matched through the linked
-identity `identity` (`entra_oidc:<tenant GUID>`); an ID with no linked person
-is skipped and counted in `unmatched`. Each call is one transaction.
+- `GET /api/own-groups` — the caller's groups: `[{id, name, description,
+  member_count}]`.
+- `POST /api/own-groups` — body `{name, description?}`; creates an owned group
+  with the caller as owner. `409 group_name_taken` when any group has the name,
+  `409 group_name_reserved` for the super admin group's name.
+- `GET /api/own-groups/{group_id}/members` — `{user_ids}`.
+- `POST /api/own-groups/{group_id}/members/add` — body `{user_ids}` (at most
+  20 000); adds, never removes. Answers `{added, removed: [], skipped}`;
+  `skipped` holds ids that are not an active person's account.
+- `POST /api/own-groups/{group_id}/members/remove` — body `{user_ids}`; removes,
+  never adds. Answers `{added: [], removed, skipped: []}`.
+- `DELETE /api/own-groups/{group_id}` — deletes the group with its members and
+  grants.
 
-- `GET /api/sync/groups` — the caller's groups: `id`, `name`, `description`,
-  `model_id`, `member_count`.
-- `POST /api/sync/groups/remove-members` — body `{read_at, identity, groups:
-  [{name, members}]}`; removes every current member not in `members`, never
-  adds; an absent group is skipped. The first phase of a run.
-- `POST /api/sync/groups/add-members` — same body (`description` per group is
-  used when the group is created); creates a missing group and adds the missing
-  members, never removes. The phase after the rules are written.
-- `POST /api/sync/groups/delete` — body `{read_at, names}`; deletes the groups
-  with their members and grants. The last phase.
+`POST /api/users/lookup` needs the `read:user-lookup` job right and the
+`service_accounts_v2` switch. Body `{by: "id" | "email" | "identity", identity?,
+values}` (at most 1 000 values; `identity` is a linked identity such as
+`entra_oidc:<tenant GUID>` when `by` is `identity`). Answers `{matches:
+{<value>: <user id>}}` for each value that matched one active person exactly
+(email and identity subjects case-insensitive); nothing else about the person.
+Audited as `user.lookup` with the counts, never the values.
 
-Each answers `{groups: [{name, group_id, created, deleted, added, removed,
-unmatched}]}`. The writes are audited per group as `user_group.*` actions; a
-write made with a job run token adds `data_app_slug` and `job_run_id` to
-`params`. `DELETE /api/users/{user_id}` of a service account that owns
-such groups is `409 owns_sync_groups` (with `group_count`) unless
-`delete_sync_groups=true`, which deletes the groups, their members and grants
-first.
+Writes are audited per group as `user_group.*` actions with `source: owner`; a
+write made with a job run token adds `data_app_slug` and `job_run_id`.
+A person who has never signed in has no account yet, so the lookup cannot find
+them and they cannot be added; they join at the job's first run after their
+first SSO sign-in.
+
+`DELETE /api/users/{user_id}` of an account that owns groups is `409
+owns_groups` (with `group_count`) unless `delete_owned_groups=true`, which
+deletes the groups, their members and grants first.
 
 ### `/api/service-problems` — Service problems
 
@@ -1368,8 +1376,11 @@ whose token carries the `write:service-problems` token scope; anything else is
 `403 token_scope_required`. Agnes puts that scope only on the token of a job
 run of an app bound to a service account that has it as a job right
 (`job_scopes`): the hand-mint path refuses it with `422 token_scope_invalid`. Needs the
-`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
-and Postgres app-state.
+`data_app_jobs` switch (`409 data_app_jobs_disabled` while it is off)
+and Postgres app-state. Problems are kept per job (`service-account:<account
+id>:<16-character hash of the app slug and job name>`, fixed size so a long
+slug or job name leaves the full 100 characters for `key`), so a complete report from one job never closes another
+job's problems on the same account.
 
 - `PUT /api/service-problems` — body `{problems: [{key, title, body?}],
   complete}`. Every admin gets one **Service problem** item in Needs you per
@@ -6683,8 +6694,12 @@ otherwise — existence itself is not secret here, unlike an artifact).
 `GET /api/design-systems` takes `q` (a case-insensitive match on name or slug) and returns at most `limit` rows (default 200, at most 1000), newest update first. To read every design system, pass `order=id` and follow the cursor: each next request sends `after=<id of the last row>` until a page returns fewer than `limit` rows. The id order does not move when a design system is edited, so a full read neither skips nor repeats rows; sort the result yourself if you need newest first. `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
-/api/design-systems` registers the metadata row only (`{slug, name,
-description?}`); a `name` is trimmed, and one with no visible character
+/api/design-systems` accepts `{slug, name, description?, bundle?}`. Without
+`bundle` it registers an empty metadata row; with it, validation precedes
+insertion and the first version is written with conditional rollback on failure.
+The response includes `version` (with `warnings`) only when a bundle was sent.
+A successful bundled creation records both `design_system.create` and
+`design_system.version`. A `name` is trimmed, and one with no visible character
 answers `422` here, on `PUT /api/design-systems/{ref}` and on fork. `POST .../versions` validates and stores a bundle
 (`src.artifacts.designs.validate_bundle`) — a component's `html`/`css`
 containing `<script>`, an `on*=` handler, `javascript:`, `<iframe>`,
@@ -6695,8 +6710,10 @@ invalid_bundle` with a `findings` array of JSON Pointers. `POST
 design system (`forked_from: {slug, version}` recorded, immutable); a
 fork whose bundle cannot be stored is removed again, so its slug stays free.
 `agnes design-system register` and the MCP `design_system_create` with a
-`bundle` likewise delete the design system they just created when its first
-version is refused.
+`bundle` use this single call, with no client-side deletion. The CLI falls back
+to a separate version upload when an older server returns no `version`; a
+failed fallback leaves the row for inspection rather than risking deletion of
+another request's version. Upgrade the server for atomic registration.
 Limits (`artifacts.design_systems.*` in `instance.yaml`) cap bytes,
 versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 `max_versions` answers `429 quota_exceeded` / `409 retention_full`.
@@ -12911,7 +12928,7 @@ Sharing a template goes through `PUT /api/sharing/store_entity/{id}` and follows
 
 `POST /api/v1/agents/{agent_id}/template` — owner only, interactive session. Body `{name?, description?, access?: "private"|"everyone", group_ids?: [...]}`; `201` with one template in the list shape. Copies only the role, instructions, tone and greeting, never data, connections, memory, schedules or sharing. The template's Library name is derived from `name` and takes the next free `-2`, `-3`, ... suffix, also when several saves with one name run at once. Refusals: `400 default_agent_not_templatable`, `400 template_description_too_short` / `template_instructions_too_short` (each with the instance's `min`), `403 group_not_shareable`. CLI `agnes agent templates` / `agnes agent save-template`; MCP `agent_templates_list`. MCP `agent_save_template` is listed only to a caller on an interactive session (a session JWT on the SSE transport `/api/mcp`); a PAT, an MCP connector token or a chat credential does not see it, because the route would refuse them.
 
-`POST /api/v1/agents/{agent_id}/duplicate` — no body; the owner, a grantee of a shared agent or an admin, interactive session (every PAT is refused); `404` for anyone else. `201 {id, slug, name, status, dropped_items, dropped}`: a new agent owned by the caller, named `<name> (copy)` with a derived slug, copying the role, instructions, description, tone, greeting, model, graph mode and plugins. Its status is the source's when the caller owns it, otherwise `ready`. Attached knowledge, tables and connections are copied only where the caller has access themselves; the rest are left out, counted in `dropped_items` and listed by kind in `dropped` (`[{type, count}]`, where `type` is `data_package`, `memory_domain`, `collection`, `table`, `connection`, `skill` or `missing` for an attached item that no longer exists; never names). Schedules, sharing, tokens, memories, sign-in modes, the action policy and surfaces are never copied. `400 default_agent_not_duplicable`. Audited as `agent.duplicate`. CLI `agnes agent duplicate`; MCP `agent_duplicate`, listed only to a caller on an interactive session, like `agent_save_template`.
+`POST /api/v1/agents/{agent_id}/duplicate` — no body; the owner, a grantee of a shared agent or an admin; `404` for anyone else. With the `agent_chat_setup` switch off it needs the web session (every PAT is refused); with it on, the person credentials listed above for `POST /api/v1/agents`. `201 {id, slug, name, status, dropped_items, dropped}`: a new agent owned by the caller, named `<name> (copy)` with a derived slug, copying the role, instructions, description, tone, greeting, model, graph mode and plugins, and the source's `plugins_mode`, `connections_mode`, `tables_mode` and `memory_mode` (an `all` mode on the copy resolves to the caller's own access, since the caller owns the copy). Its status is the source's when the caller owns it, otherwise `ready`. Attached knowledge, tables and connections are copied only where the caller has access themselves; the rest are left out, counted in `dropped_items` and listed by kind in `dropped` (`[{type, count}]`, where `type` is `data_package`, `memory_domain`, `collection`, `table`, `connection`, `skill` or `missing` for an attached item that no longer exists; never names). Schedules, sharing, tokens, memories, sign-in modes, the action policy and surfaces are never copied. `400 default_agent_not_duplicable`; `403 full_surface_credential_required` with the `all` modes in `fields` when a stack-surface or connector credential copies an agent that has an `all` scope mode, and no copy is made. Audited as `agent.duplicate`. CLI `agnes agent duplicate`; MCP `agent_duplicate`, listed to a person when the switch is on and otherwise only on an interactive session, like `agent_save_template`.
 
 `POST /api/v1/agents` with a stored template's id as `template_entity_id` counts one use of that template (`used_count`); built-ins are not counted.
 

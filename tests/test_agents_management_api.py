@@ -1079,6 +1079,13 @@ def test_a_connector_edits_content_but_not_spending(mgmt_env, selected_agent_id,
     assert foreign.status_code == 404
     row = agents_repo().get_by_id(selected_agent_id)
     assert (row["tone"], row["token_budget_monthly"]) == ("Friendly", None)
+    agents_repo().update(selected_agent_id, tables_mode="all")
+    owned_before = len(agents_repo().list_for_user(mgmt_env["owner"]["id"]))
+    for stack_token in (token, _user_pat(mgmt_env, "stack")):
+        wide_copy = mgmt_env["client"].post(f"{url}/duplicate", headers=_auth(stack_token))
+        assert wide_copy.status_code == 403, wide_copy.text
+        assert wide_copy.json()["detail"]["fields"] == ["tables_mode"]
+    assert len(agents_repo().list_for_user(mgmt_env["owner"]["id"])) == owned_before
 
 
 def test_an_agent_gets_no_plugin_its_creator_cannot_use(mgmt_env, selected_agent_id, chat_setup_on):

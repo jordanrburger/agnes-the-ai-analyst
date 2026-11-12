@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0529_data_app_trash"
+    "0529_data_app_trash",
+    "0530_owned_groups"
   ],
-  "stamp": "0533_computer_teach"
+  "stamp": "0534_computer_teach"
 }

@@ -297,12 +297,12 @@ describe('ArtifactsFiltersPage', () => {
     const user = userEvent.setup()
     mount({ 'GET /api/artifacts': listHandler([]) })
     await screen.findAllByRole('button', { name: /^Try it/ })
-    await user.click(screen.getByRole('button', { name: 'New page' }))
-    expect(await screen.findByRole('dialog', { name: /New page/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'New artifact' }))
+    expect(await screen.findByRole('dialog', { name: /New artifact/ })).toBeInTheDocument()
     expect(screen.queryByRole('searchbox', { name: 'Search artifacts' })).not.toBeInTheDocument()
   }, 20_000)
 
-  it('puts one New menu in the page header, with New page and New report', async () => {
+  it('puts one New menu in the page header, with New artifact and New report', async () => {
     const user = userEvent.setup()
     mount()
     const search = await screen.findByRole('searchbox', { name: 'Search artifacts' })
@@ -313,8 +313,8 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('link', { name: 'New report' })).not.toBeInTheDocument()
     await user.click(button)
     expect(await screen.findByRole('menuitem', { name: 'New report' })).toBeInTheDocument()
-    await user.click(screen.getByRole('menuitem', { name: 'New page' }))
-    expect(await screen.findByRole('dialog', { name: /New page/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'New artifact' }))
+    expect(await screen.findByRole('dialog', { name: /New artifact/ })).toBeInTheDocument()
   })
 
   it('Sent to me keeps what was sent to you or your groups', async () => {
@@ -497,7 +497,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(bar).toHaveTextContent('3 selected')
     await user.click(within(bar).getByRole('button', { name: 'Mark as final' }))
     await waitFor(() => expect(patched.sort()).toEqual(['/api/artifacts/e1', '/api/artifacts/e2']))
-    expect(await screen.findByText(/1 page left as it was/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 artifact left as it was/)).toBeInTheDocument()
   })
 
   it('Enter on a partly typed tag applies the existing tag rather than creating a new one', async () => {
@@ -943,7 +943,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(details).getByText('A report built on numbers.')).toBeInTheDocument()
     expect(await within(details).findByText('Proposing a system change.')).toBeInTheDocument()
     await user.click(within(details).getByRole('button', { name: 'Use in new artifact' }))
-    const dialog = await screen.findByRole('dialog', { name: 'New page' })
+    const dialog = await screen.findByRole('dialog', { name: 'New artifact' })
     expect(
       await within(dialog).findByRole('combobox', { name: 'Document type' }),
     ).toHaveTextContent('Data report')

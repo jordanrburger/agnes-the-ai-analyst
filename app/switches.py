@@ -5800,8 +5800,28 @@ SWITCHES: tuple[Switch, ...] = (
             "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
             "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
             "already stored is always enforced, also with the switch off. A rule may also compare CURRENT_TIMESTAMP "
-            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule the sync stopped renewing "
+            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule nobody renewed "
             "returns 0 rows after its bound; off, saving such a rule is refused. Read on every request."
+        ),
+    ),
+    Switch(
+        name="owned_groups",
+        purpose="rollout",
+        issue=7163,
+        introduced="2026-11-11",
+        config_keys=("features", "owned_groups"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A group can be created owned by an admin or by a service account with the write:own-groups job "
+            "right; its creator is its owner and the only one who changes it. Another admin changes it only with "
+            "confirm_owned=true (a confirm in the web, --force in the CLI); directory syncs never adopt or "
+            "write it. Off: no new owned group, /api/own-groups answers 409; existing ones keep their owner. "
+            "Read on every request."
         ),
     ),
     Switch(

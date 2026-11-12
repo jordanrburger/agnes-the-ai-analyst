@@ -112,6 +112,9 @@ class UserGroup(Base):
         server_default=text("CURRENT_TIMESTAMP"),
     )
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", name="fk_user_groups_owner_id"), nullable=True, index=True
+    )
 
 
 class UserGroupMember(Base):
