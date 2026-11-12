@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from src import disk_guard, disk_guard_config
 from src.audit_helpers import log_safe
@@ -15,18 +15,22 @@ RESOLUTION = "The tables synced again"
 
 _last_alert_at: datetime | None = None
 _waits_recorded = 0
-_waits_at_start = 0
 
 
-def waiting_before_pass() -> dict[str, dict[str, Any]] | None:
-    global _waits_at_start
+class PassMark(NamedTuple):
+    waiting: dict[str, dict[str, Any]]
+    waits_at_start: int
+
+
+def waiting_before_pass() -> PassMark | None:
     if not disk_guard.enabled():
         return None
-    _waits_at_start = _waits_recorded
+    waits_at_start = _waits_recorded
     try:
         from src.repositories import sync_state_repo
 
-        return {row["table_id"]: row for row in disk_guard.waiting_rows(sync_state_repo().get_all_states())}
+        waiting = {row["table_id"]: row for row in disk_guard.waiting_rows(sync_state_repo().get_all_states())}
+        return PassMark(waiting, waits_at_start)
     except Exception:
         logger.exception("disk-guard wait snapshot failed")
         return None
@@ -96,10 +100,10 @@ def note_wait() -> None:
     _waits_recorded += 1
 
 
-def after_pass(before: dict[str, dict[str, Any]] | None) -> None:
-    if before is None or (not before and _waits_recorded == _waits_at_start):
+def after_pass(mark: PassMark | None) -> None:
+    if mark is None or (not mark.waiting and _waits_recorded == mark.waits_at_start):
         return
     try:
-        _after_pass(before)
+        _after_pass(mark.waiting)
     except Exception:
         logger.exception("disk-guard wait alert failed")
