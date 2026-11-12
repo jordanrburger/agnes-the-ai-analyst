@@ -1059,6 +1059,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/semantic-auto-draft-sweep": "semantic_auto_draft_sweep",
     "POST /api/admin/semantic-coverage/drafter-access": "semantic_drafter.access_grant",
     "POST /api/admin/semantic-models/{model_id:path}/detach": "semantic_model.detach",
+    "PUT /api/admin/semantic-dataset-links": "semantic_dataset_link.set",
+    "DELETE /api/admin/semantic-dataset-links": "semantic_dataset_link.clear",
     "POST /api/admin/semantic-models/{model_id:path}/reattach": "semantic_model.reattach",
     "POST /api/admin/semantic-models/{slug}/packages": "semantic_model.link_package",
     "POST /api/admin/semantic-findings": "semantic_finding.submit",
@@ -2410,6 +2412,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/semantic-models/{slug}/overview": "exempt:ui_support",
     "GET /api/semantic-layer/overview": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/annotations": "semantic_model.annotations_read",
+    "GET /api/admin/semantic-dataset-links": "semantic_dataset_links.browse",
+    "GET /api/admin/semantic-dataset-links/unmapped": "semantic_dataset_links.browse",
     "GET /api/admin/semantic-annotations": "semantic_annotations.browse",
     "GET /api/admin/semantic-annotations/{annotation_id}": "semantic_annotations.browse",
     # -- app.api.settings --

@@ -622,6 +622,7 @@ __all__ = [
     "ResourceSourceTag",
     "ScriptRegistry",
     "SemanticAnnotation",
+    "SemanticDatasetLink",
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",
