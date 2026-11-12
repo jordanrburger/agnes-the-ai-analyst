@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import hashlib
 import logging
 import re
@@ -240,11 +241,15 @@ def coverage_manifest(
             spans = _quote_spans(text, quote)
             unlocated += 0 if spans else 1
             claim.spans.extend(spans)
-    unit_claims: dict[int, list[_Claim]] = defaultdict(list)
-    for index, unit in enumerate(units):
-        for claim in claims:
-            if any(_overlaps((unit.start, unit.end), span) for span in claim.spans):
-                unit_claims[index].append(claim)
+    unit_ends = [unit.end for unit in units]
+    quoting_of: dict[int, set[int]] = defaultdict(set)
+    for number, claim in enumerate(claims):
+        for start, end in claim.spans:
+            index = bisect.bisect_right(unit_ends, start)
+            while index < len(units) and units[index].start < end:
+                quoting_of[index].add(number)
+                index += 1
+    unit_claims = {index: [claims[n] for n in sorted(found)] for index, found in quoting_of.items()}
     kept_text = normalise_text(" ".join([*(q for c in claims for q in c.quotes), *(c.words for c in claims)]))
     value_text = normalise_text(" ".join(c.words for c in claims))
     slugs = frozenset(s for c in claims for s in c.slugs)
@@ -324,7 +329,7 @@ class CoverageCounters:
     docs_flagged: int = 0
     rows_untied: int = 0
     parts_untied: int = 0
-    store_failures: int = 0
+    failures: int = 0
     flags_by_kind: Counter[str] = field(default_factory=Counter)
 
     def add(self, manifest: Mapping[str, Any]) -> None:
@@ -342,7 +347,7 @@ class CoverageCounters:
                 "coverage_rows_untied": None,
                 "coverage_parts_untied": None,
                 "coverage_flags_by_kind": None,
-                "coverage_store_failures": None,
+                "coverage_failures": None,
             }
         return {
             "coverage_docs": self.docs,
@@ -350,7 +355,7 @@ class CoverageCounters:
             "coverage_rows_untied": self.rows_untied,
             "coverage_parts_untied": self.parts_untied,
             "coverage_flags_by_kind": {kind: self.flags_by_kind.get(kind, 0) for kind in FLAG_KINDS},
-            "coverage_store_failures": self.store_failures,
+            "coverage_failures": self.failures,
         }
 
 
@@ -391,7 +396,7 @@ def _store(report: _Report, work: _Work, manifest: Mapping[str, Any]) -> str | N
             manifest=manifest,
         )
     except Exception:
-        counters(report).store_failures += 1
+        counters(report).failures += 1
         logger.warning("facts extraction: document %s — coverage manifest not stored", work.file_id, exc_info=True)
         return None
 
@@ -407,7 +412,12 @@ def note_coverage(
         return None
     counters(report).enabled = True
     parts = [request.part.rows for request in work.parts or () if request.part is not None]
-    manifest = coverage_manifest(document_text(work), nodes, edges, parts=parts)
+    try:
+        manifest = coverage_manifest(document_text(work), nodes, edges, parts=parts)
+    except Exception:
+        counters(report).failures += 1
+        logger.warning("facts extraction: document %s — coverage manifest not computed", work.file_id, exc_info=True)
+        return None
     counters(report).add(manifest)
     coverage_id = _store(report, work, manifest)
     entry["coverage"] = {

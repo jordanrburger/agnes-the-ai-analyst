@@ -57,9 +57,7 @@ def stored(coverage_env):
     _seed_corpus_file(corpus_id="col_closed", file_id="cf_closed")
     repo = extraction_coverage_repo()
     for file_id in ("cf_open", "cf_closed"):
-        repo.record(
-            connection_id="conn1", file_id=file_id, content_sha256="sha1", job_id="job1", manifest=_manifest()
-        )
+        repo.record(connection_id="conn1", file_id=file_id, content_sha256="sha1", job_id="job1", manifest=_manifest())
     return repo
 
 

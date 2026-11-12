@@ -1198,9 +1198,9 @@ second pass over the flagged units.
 
 The run report gains `coverage_docs`, `coverage_docs_flagged`,
 `coverage_rows_untied`, `coverage_parts_untied`, `coverage_flags_by_kind`
-and `coverage_store_failures`. They are `null` when the switch was off for
-the whole pass. A manifest that can't be stored is logged and counted in
-`coverage_store_failures`; it never fails the document. The admin extraction
+and `coverage_failures`. They are `null` when the switch was off for the
+whole pass. A manifest that can't be computed or stored is logged and
+counted in `coverage_failures`; it never fails or holds up the document. The admin extraction
 page shows documents flagged and rows untied beside the facts count.
 
 On Test B (5,000 synthetic documents), the four kinds flag 1,768 units in
