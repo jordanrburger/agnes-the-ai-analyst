@@ -473,19 +473,21 @@ def _plural(n: int, word: str) -> str:
 
 _SCALED_DISPLAY_STEP = Decimal("0.001")
 _MAX_PLAIN_NUMBER_LENGTH = 60
-_LONG_NUMBER_FORMAT = ".15g"
+_LONG_INTEGER_FORMAT = ".15g"
 
 
 def _plain_number(value: int | float | Decimal) -> str:
     number = Decimal(str(value))
     text = format(number, "f")
     text = text.rstrip("0").rstrip(".") if "." in text else text
-    return text if len(text) <= _MAX_PLAIN_NUMBER_LENGTH else format(number, _LONG_NUMBER_FORMAT)
+    if len(text) <= _MAX_PLAIN_NUMBER_LENGTH:
+        return text
+    return str(value) if isinstance(value, float) else format(number, _LONG_INTEGER_FORMAT)
 
 
 def _scaled_number(value: int | float, scale: int | float) -> float | Decimal:
     try:
-        scaled = Decimal(value / scale)
+        scaled = Decimal(float(value) / scale)
     except OverflowError:
         return Decimal(value) / Decimal(scale)
     try:
@@ -496,8 +498,9 @@ def _scaled_number(value: int | float, scale: int | float) -> float | Decimal:
 
 def _money(value: Any) -> str:
     try:
-        return f"${_plain_number(float(value))}"
-    except (TypeError, ValueError):
+        number = value if isinstance(value, int | float) and not isinstance(value, bool) else float(value)
+        return f"${_plain_number(number)}"
+    except (TypeError, ValueError, OverflowError):
         return "No limit set"
 
 
