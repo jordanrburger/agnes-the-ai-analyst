@@ -634,12 +634,12 @@ def register_table(
 
     Modes:
     - **local** (Keboola): batch pull, parquet on disk. Requires
-      `--bucket` + `--source-table`.
+      `--bucket`; `--source-table` defaults to the registered `name`.
     - **materialized** (Keboola): Storage API export to parquet. Requires
       `--bucket`; `--source-table` defaults to the registered `name`. Without
       `--query-mode` the server picks the Keboola mode.
     - **remote** (BigQuery): view only, queries go to BQ. Requires
-      `--bucket` + `--source-table`.
+      `--bucket`; `--source-table` defaults to the registered `name`.
     - **materialized** (BigQuery): server-side scheduled SQL → parquet.
       Requires `--query` (inline or `@file.sql`) AND `--bucket` (BQ
       dataset of the destination identifier). `--source-table` defaults
@@ -649,8 +649,9 @@ def register_table(
       empty `--bucket` here registers the row but breaks subsequent
       schema/describe calls.
 
-    `--dry-run` goes through /precheck (BQ remote only — for materialized
-    rows, dry-run is a no-op since the SQL itself is the contract).
+    `--dry-run` goes through /precheck and registers nothing: BigQuery remote
+    rows are looked up in BigQuery, Keboola rows are checked against Storage,
+    other materialized rows are only validated.
     """
     from pathlib import Path
 
