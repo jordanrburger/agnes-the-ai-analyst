@@ -17861,10 +17861,6 @@
           "head_source_type": {
             "anyOf": [
               {
-                "enum": [
-                  "markdown",
-                  "html"
-                ],
                 "type": "string"
               },
               {

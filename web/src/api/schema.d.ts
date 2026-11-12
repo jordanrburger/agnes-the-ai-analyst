@@ -45318,7 +45318,7 @@ export interface components {
              * Head Source Type
              * @description How the head version was written: 'markdown' for a document, 'html' for a page; null without one.
              */
-            head_source_type?: ("markdown" | "html") | null;
+            head_source_type?: string | null;
             /** Head Summary */
             head_summary?: string | null;
             /** Head Summary Source */
