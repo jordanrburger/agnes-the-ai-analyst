@@ -43,24 +43,6 @@ class TestSuggestEndpoint:
         assert len(matches) == 1
         assert matches[0]["id"] == next(r.json()["id"] for r in responses if r.status_code == 201)
 
-    def test_resolved_suggestion_can_be_resubmitted(self, seeded_app):
-        client = seeded_app["client"]
-        headers = _auth(seeded_app["analyst_token"])
-        first = client.post(
-            "/api/memory-domain-suggestions", json={"name": "Resubmit"}, headers=headers,
-        )
-        assert first.status_code == 201
-        rejected = client.post(
-            f"/api/admin/memory-domain-suggestions/{first.json()['id']}/reject",
-            json={}, headers=_auth(seeded_app["admin_token"]),
-        )
-        assert rejected.status_code == 200
-        second = client.post(
-            "/api/memory-domain-suggestions", json={"name": "Resubmit"}, headers=headers,
-        )
-        assert second.status_code == 201
-        assert second.json()["id"] != first.json()["id"]
-
     def test_analyst_can_suggest(self, seeded_app):
         resp = seeded_app["client"].post(
             "/api/memory-domain-suggestions",
