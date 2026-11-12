@@ -4,12 +4,24 @@ import csv
 import io
 import json
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
 
-from src.facts.match_keys import INITIAL_FORM, INITIAL_INDEX, TypeIdentity, match_keys
+from src.facts.match_keys import (
+    ALIAS,
+    IDENTIFIER,
+    INITIAL_FORM,
+    INITIAL_INDEX,
+    PERSON_NAME,
+    MatchKey,
+    TypeIdentity,
+    match_keys,
+    slug,
+    tokens,
+)
 from src.facts.resolution import (
     DEFAULT_MAX_BLOCK,
     Name,
@@ -261,6 +273,9 @@ def plan_to_csv(plan: dict[str, Any]) -> str:
 RESOLUTION_PLAN_TIER = "match_keys"
 _SUGGESTION_MIN_NODES = 5
 _SUGGESTION_MIN_UNIQUE_SHARE = 0.95
+_PERSON_SHAPE_SHARE = 0.9
+_PERSON_MAX_TOKENS = 4
+_ROLE_ORDER = (IDENTIFIER, ALIAS, PERSON_NAME)
 
 
 def _fact_attrs(conn) -> dict[str, dict[str, Any]]:
@@ -289,52 +304,41 @@ def _keep_apart_groups(conn) -> list[tuple[str, set[str], set[str]]]:
     return list(groups.values())
 
 
-def identifier_suggestions(
-    attrs_by_fact: dict[str, dict[str, Any]], type_by_fact: dict[str, str], identity: dict[str, TypeIdentity]
-) -> list[dict[str, Any]]:
-    seen: dict[tuple[str, str], list[str]] = defaultdict(list)
-    for fact_id, attrs in attrs_by_fact.items():
-        type_ = type_by_fact.get(fact_id)
-        if not type_:
-            continue
-        for attr, value in attrs.items():
-            if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip():
-                seen[(type_, attr)].append(str(value).strip().lower())
-    flagged = {(t, a) for t, ident in identity.items() for a in ident.identifiers | ident.aliases | ident.person_names}
-    out = []
-    for (type_, attr), values in sorted(seen.items()):
-        if (type_, attr) in flagged or attr == "name" or len(values) < _SUGGESTION_MIN_NODES:
-            continue
-        share = len(set(values)) / len(values)
-        if share >= _SUGGESTION_MIN_UNIQUE_SHARE:
-            out.append({"type": type_, "attr": attr, "nodes": len(values), "distinct_share": round(share, 3)})
-    return out
+@dataclass(frozen=True)
+class _Clusters:
+    roots: dict[str, str]
+    rules: dict[str, set[str]]
+    ambiguous_initials: int
+    keys: dict[tuple[str, str], list[MatchKey]]
+
+    @property
+    def count(self) -> int:
+        return len(set(self.roots.values()))
 
 
-def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[str, Any]:
-    rows = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM node_aliases")).mappings().all()
-    attrs_by_fact = _fact_attrs(conn)
-    kept_apart = _keep_apart_groups(conn)
-    aliases_by_fact: dict[str, list[str]] = defaultdict(list)
-    type_by_fact: dict[str, str] = {}
+def _clusters(
+    aliases_by_fact: Mapping[str, Sequence[str]],
+    type_by_fact: Mapping[str, str],
+    attrs_by_fact: Mapping[str, Mapping[str, Any]],
+    identity: Mapping[str, TypeIdentity],
+) -> _Clusters:
     index: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     rules_by_key: dict[tuple[str, str, str], str] = {}
-    keys_by_alias: dict[tuple[str, str], list[Any]] = {}
-    for row in rows:
-        type_, natural_key, fact_id = row["type"], row["natural_key"], row["fact_id"]
-        aliases_by_fact[fact_id].append(natural_key)
-        type_by_fact[fact_id] = type_
-        keys = match_keys(natural_key, type_, attrs_by_fact.get(fact_id), identity.get(type_))
-        keys_by_alias[(type_, natural_key)] = keys
-        for key in keys:
-            if key.automatic:
-                index[(type_, key.kind, key.value)].add(fact_id)
-                rules_by_key[(type_, key.kind, key.value)] = key.rule
+    keys_by_alias: dict[tuple[str, str], list[MatchKey]] = {}
+    for fact_id in sorted(aliases_by_fact):
+        type_ = type_by_fact[fact_id]
+        for natural_key in sorted(aliases_by_fact[fact_id]):
+            keys = match_keys(natural_key, type_, attrs_by_fact.get(fact_id), identity.get(type_))
+            keys_by_alias[(type_, natural_key)] = keys
+            for key in keys:
+                if key.automatic:
+                    index[(type_, key.kind, key.value)].add(fact_id)
+                    rules_by_key.setdefault((type_, key.kind, key.value), key.rule)
 
-    parent: dict[str, str] = {}
+    parent: dict[str, str] = {fact_id: fact_id for fact_id in aliases_by_fact}
 
     def find(x: str) -> str:
-        while parent.setdefault(x, x) != x:
+        while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
@@ -350,11 +354,11 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
         rules[ordered[0]].add(rule)
 
     ambiguous_initials = 0
-    for (type_, kind, value), facts in index.items():
+    for (type_, kind, value), facts in sorted(index.items()):
         if kind in (INITIAL_FORM, INITIAL_INDEX) or len(facts) < 2:
             continue
         join(list(facts), rules_by_key[(type_, kind, value)])
-    for (type_, kind, value), facts in index.items():
+    for (type_, kind, value), facts in sorted(index.items()):
         if kind != INITIAL_FORM:
             continue
         people = {find(f) for f in index.get((type_, INITIAL_INDEX, value), ())}
@@ -363,12 +367,157 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
         elif len(people) > 1:
             ambiguous_initials += len(facts)
 
-    components: dict[str, list[str]] = defaultdict(list)
-    for fact_id in list(parent):
-        components[find(fact_id)].append(fact_id)
+    roots = {fact_id: find(fact_id) for fact_id in parent}
     component_rules: dict[str, set[str]] = defaultdict(set)
     for first, rule_set in rules.items():
-        component_rules[find(first)] |= rule_set
+        component_rules[roots[first]] |= rule_set
+    return _Clusters(roots, dict(component_rules), ambiguous_initials, keys_by_alias)
+
+
+def _with_role(identity: TypeIdentity | None, role: str, attr: str) -> TypeIdentity:
+    base = identity or TypeIdentity()
+    return TypeIdentity(
+        identifiers=base.identifiers | ({attr} if role == IDENTIFIER else frozenset()),
+        aliases=base.aliases | ({attr} if role == ALIAS else frozenset()),
+        person_names=base.person_names | ({attr} if role == PERSON_NAME else frozenset()),
+    )
+
+
+def _scalar_values(value: Any) -> list[str]:
+    items = value if isinstance(value, list) else [value]
+    return [
+        key
+        for item in items
+        if isinstance(item, (str, int)) and not isinstance(item, bool)
+        for key in [slug(item)]
+        if key
+    ]
+
+
+def _person_shaped(raw: Any) -> bool:
+    text = str(raw or "").replace(",", " ")
+    words = tokens(text)
+    return 2 <= len(words) <= _PERSON_MAX_TOKENS and all(word.isalpha() for word in words)
+
+
+def _candidates(
+    facts: Sequence[str],
+    aliases: Mapping[str, Sequence[str]],
+    attrs: Mapping[str, Mapping[str, Any]],
+    base: _Clusters,
+    flagged: frozenset[str],
+) -> dict[str, dict[str, Any]]:
+    own_names: dict[str, set[str]] = defaultdict(set)
+    for fact_id in facts:
+        for natural_key in aliases[fact_id]:
+            own_names[slug(natural_key.partition(":")[2])].add(fact_id)
+    carriers: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for fact_id in facts:
+        for attr, value in attrs[fact_id].items():
+            for key in _scalar_values(value):
+                carriers[attr][key].add(fact_id)
+    out: dict[str, dict[str, Any]] = {}
+    for attr, by_value in sorted(carriers.items()):
+        nodes = len(set().union(*by_value.values()))
+        if attr in flagged or attr == "name" or nodes < _SUGGESTION_MIN_NODES:
+            continue
+        counted = 0
+        named_nodes = 0
+        for value, holders in by_value.items():
+            others = holders - own_names.get(value, set())
+            counted += max(1, len({base.roots[f] for f in others}))
+            if others and own_names.get(value):
+                named_nodes += 1
+        share = len(by_value) / counted
+        if share >= _SUGGESTION_MIN_UNIQUE_SHARE:
+            out[attr] = {
+                "roles": (IDENTIFIER, ALIAS),
+                "nodes": nodes,
+                "distinct_share": round(share, 3),
+                "named_nodes": named_nodes,
+            }
+    if "name" not in flagged:
+        shaped = sum(
+            1
+            for fact_id in facts
+            if _person_shaped(attrs[fact_id].get("name") or min(aliases[fact_id]).partition(":")[2].replace("-", " "))
+        )
+        if shaped / len(facts) >= _PERSON_SHAPE_SHARE:
+            out["name"] = {
+                "roles": (PERSON_NAME, ALIAS),
+                "nodes": len(facts),
+                "person_shaped_share": round(shaped / len(facts), 3),
+            }
+    return out
+
+
+def identity_suggestions(
+    aliases_by_fact: Mapping[str, Sequence[str]],
+    attrs_by_fact: Mapping[str, Mapping[str, Any]],
+    type_by_fact: Mapping[str, str],
+    identity: Mapping[str, TypeIdentity],
+) -> list[dict[str, Any]]:
+    facts_by_type: dict[str, list[str]] = defaultdict(list)
+    for fact_id in sorted(aliases_by_fact):
+        if fact_id in type_by_fact:
+            facts_by_type[type_by_fact[fact_id]].append(fact_id)
+    out: list[dict[str, Any]] = []
+    for type_, facts in sorted(facts_by_type.items()):
+        if len(facts) < _SUGGESTION_MIN_NODES:
+            continue
+        aliases = {f: aliases_by_fact[f] for f in facts}
+        types = dict.fromkeys(facts, type_)
+        attrs = {f: attrs_by_fact.get(f) or {} for f in facts}
+        current = identity.get(type_) or TypeIdentity()
+        flagged = current.identifiers | current.aliases | current.person_names
+        base = _clusters(aliases, types, attrs, {type_: current})
+        candidates = _candidates(facts, aliases, attrs, base, flagged)
+        count = base.count
+        while candidates:
+            best: tuple[tuple[int, int, str], str, str, dict[str, int]] | None = None
+            for attr, candidate in sorted(candidates.items()):
+                by_role = {
+                    role: count - _clusters(aliases, types, attrs, {type_: _with_role(current, role, attr)}).count
+                    for role in candidate["roles"]
+                }
+                if attr == "name":
+                    role = PERSON_NAME
+                    eligible = by_role[PERSON_NAME] - by_role[ALIAS] >= _SUGGESTION_MIN_NODES
+                else:
+                    role = ALIAS if by_role[ALIAS] > by_role[IDENTIFIER] else IDENTIFIER
+                    eligible = by_role[role] > 0
+                rank = (-by_role[role], _ROLE_ORDER.index(role), attr)
+                if not eligible:
+                    del candidates[attr]
+                elif best is None or rank < best[0]:
+                    best = (rank, attr, role, by_role)
+            if best is None:
+                break
+            _, attr, role, by_role = best
+            candidate = candidates.pop(attr)
+            current = _with_role(current, role, attr)
+            count -= by_role[role]
+            entry = {k: v for k, v in candidate.items() if k != "roles"}
+            out.append(
+                {"type": type_, "attr": attr, "role": role, **entry, "joins": by_role[role], "joins_by_role": by_role}
+            )
+    out.sort(key=lambda s: (-s["joins"], s["type"], s["attr"]))
+    return out
+
+
+def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[str, Any]:
+    rows = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM node_aliases")).mappings().all()
+    attrs_by_fact = _fact_attrs(conn)
+    kept_apart = _keep_apart_groups(conn)
+    aliases_by_fact: dict[str, list[str]] = defaultdict(list)
+    type_by_fact: dict[str, str] = {}
+    for row in rows:
+        aliases_by_fact[row["fact_id"]].append(row["natural_key"])
+        type_by_fact[row["fact_id"]] = row["type"]
+    clusters = _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity)
+    components: dict[str, list[str]] = defaultdict(list)
+    for fact_id, root in clusters.roots.items():
+        components[root].append(fact_id)
 
     merges: list[dict[str, Any]] = []
     excluded = {"kept_apart": 0, "different_collections": 0}
@@ -388,7 +537,7 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
             excluded["kept_apart"] += 1
             continue
         entry = _plan_entry(conn, type_, facts, aliases_by_fact, None)
-        entry["rules"] = sorted(component_rules.get(root, set()))
+        entry["rules"] = sorted(clusters.rules.get(root, set()))
         for merged in entry["merged"]:
             if merged["disjoint_evidence"] or merged["evidence_unknown"]:
                 excluded["different_collections"] += 1
@@ -405,10 +554,10 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
         "merges": merges,
         "excluded": excluded,
         "skipped_blocks": [],
-        "ambiguous_initials": ambiguous_initials,
+        "ambiguous_initials": clusters.ambiguous_initials,
         "rules": dict(sorted(rule_counts.items())),
-        "identifier_suggestions": identifier_suggestions(attrs_by_fact, type_by_fact, identity),
-        "keys": keys_by_alias,
+        "identity_suggestions": identity_suggestions(aliases_by_fact, attrs_by_fact, type_by_fact, identity),
+        "keys": clusters.keys,
         "totals": {
             "merges": len(merges),
             "nodes_to_remove": sum(len(entry["merged"]) for entry in merges),

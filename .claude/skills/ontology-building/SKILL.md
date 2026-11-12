@@ -161,9 +161,15 @@ person:
 
 Mark nothing you are unsure of. A wrong `identity` welds different entities;
 a missing one only leaves a duplicate for review. `scripts/facts_resolution_plan.py`
-lists attributes that look like identifiers on an existing graph, as
-suggestions to mark, and every join stays within the collections whose
-evidence the Node already holds.
+suggests Identifying Attributes on an existing graph, each with its role and the
+Nodes it would join: an identifier counts a value repeated only across name
+clusters, so a SKU-only Node beside the named one is evidence rather than a
+repeat; an alias is proposed when the values join more Nodes through their names
+than as exact values; a person name when the names look like people's and the
+person rules join at least five Nodes more than the names alone. Each one is
+counted on top of the ones before it. Check a suggestion with `--identity`
+before you mark it, and every join stays within the collections whose evidence
+the Node already holds.
 
 ## Evidence is not optional
 

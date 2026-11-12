@@ -86,3 +86,41 @@ def test_an_identity_override_keeps_the_types_other_roles():
     assert merged["supplier"].identifiers == frozenset({"former_name"})
     assert merged["supplier"].aliases == frozenset()
     assert merged["person"].person_names == frozenset({"name"})
+
+
+def test_suggestions_pick_the_role_that_closes_splits():
+    from src.facts.merge_plan import identity_suggestions
+
+    nodes: dict[str, dict] = {}
+    for i, name in enumerate(
+        ["alpine-harness", "ridge-tent", "summit-pack", "delta-stove", "fjord-shell", "tarn-boot"]
+    ):
+        sku = f"AB-{5126001 + i}"
+        nodes[f"product:{name}"] = {"sku": sku, "category": "gear"}
+        nodes[f"product:{sku.lower()}"] = {"sku": sku, "category": "gear"}
+    for given, last in [("asha", "abara"), ("bruno", "costa"), ("chen", "dalby"), ("dara", "evans"), ("emil", "frost")]:
+        nodes[f"person:{given}-{last}"] = {"name": f"{given.title()} {last.title()}"}
+        nodes[f"person:{last}-{given}"] = {"name": f"{last.title()}, {given.title()}"}
+    for old, new in [
+        ("northgate", "hallam"),
+        ("orwell", "ibbet"),
+        ("pellow", "jarrow"),
+        ("quarry", "kestle"),
+        ("rook", "lumb"),
+    ]:
+        nodes[f"supplier:{old}-textiles-ltd"] = {}
+        nodes[f"supplier:{new}-weaving"] = {"former_name": f"{old.title()} Textiles"}
+    facts = {f"f{i}": nk for i, nk in enumerate(sorted(nodes))}
+
+    found = identity_suggestions(
+        {f: [nk] for f, nk in facts.items()},
+        {f: nodes[nk] for f, nk in facts.items()},
+        {f: nk.split(":")[0] for f, nk in facts.items()},
+        {},
+    )
+
+    assert [(s["type"], s["attr"], s["role"], s["joins"]) for s in found] == [
+        ("product", "sku", "identifier", 6),
+        ("person", "name", "person_name", 5),
+        ("supplier", "former_name", "alias", 5),
+    ]

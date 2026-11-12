@@ -1128,8 +1128,15 @@ such as a customer id. The ontology-building guide has the details.
 
 Before you turn either on for a graph that already exists, build a list to
 review (technical): `scripts/facts_resolution_plan.py --out plan.json --csv
-plan.csv`. It reads only, uses the same rules, leaves out anything kept apart,
-and suggests attributes that look like identifiers. Apply it as above, with
+plan.csv`. It reads only, uses the same rules and leaves out anything kept
+apart. It also suggests Identifying Attributes, each with its role and how many
+entities it would join on this graph: an identifier such as a SKU, even when
+some entities are named only by it; an alias, such as a former name, when its
+values match other entities' names; and a person name, when a type's names look
+like people's and are written in more than one order or with initials. It lists
+only attributes that join something the ones above them do not. Try a
+suggestion with the `--identity type.attribute=role` it prints, and mark it in
+the ontology once the plan looks right. Apply the plan as above, with
 `agnes admin graph merge --plan`. Add `--write-keys` once to record the names
 already in the graph, so the settings recognise them; it merges nothing.
 
