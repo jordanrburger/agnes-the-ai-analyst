@@ -1036,7 +1036,8 @@ artifact's data. The content
 document's CSP `connect-src` is loosened from `'none'` to the reader host's
 own origin for exactly this one channel. The helper exposes
 `Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
-`Agnes.onData(fn)`, `Agnes.live(seconds)` and `Agnes.bind(el, name, key?)`
+`Agnes.onData(fn)`, `Agnes.onProgress(fn)` (fetch progress, see *Live data from
+MCP tools*), `Agnes.live(seconds)` and `Agnes.bind(el, name, key?)`
 (sets `data-agnes-query` / `data-agnes-key` on an element so the
 companion's Pick and Region modes know which query — and row — fed it; the
 attributes are the whole contract and can be written by hand). It is appended after the
@@ -2008,6 +2009,41 @@ page: Agnes's own `/settings/connections?source=<source id>`, opened in a new
 tab. The reader menu, when it is on, also says `Some numbers are from an
 earlier refresh.` for a stale result. `Agnes.freshness()` exposes the same
 as `incomplete`, `stale` and `refusals`.
+
+**Progress while a run fetches.** A run can take up to `query_timeout_s`, so
+the run that holds the reader's fetch lease records how far it has got in the
+coordination cache, under a key that carries its own run id: which fetches
+are running, done or failed, and how many pages each has received. Pages
+expected are known only for an unpaged fetch (1), for page paging with
+`total_path` after its first page, and for a finished fetch; otherwise they
+are `null`. Writes happen at most every 300 ms, expire with the run, never
+fail or slow the run, and are cleared when it ends. Once the fetches have
+answered, the phase turns to `computing` while the SQL runs and the result is
+kept.
+
+`GET /p/{share_id}/fetch-progress` (data token, reader host only) answers
+`{state: "idle"}`, or `{state: "running", phase: "fetching" | "computing",
+started_at, fetches: [{name, source, pages_received, pages_expected, state:
+"running" | "done" | "failed"}]}`, where `source` is the MCP source's display
+name. It reads only the run of the caller's own fetch plan (the current
+holder of that reader's lease), and only after the checks a refresh takes:
+`viewer` mode, the version not held, a person's own session, the switch,
+admission and the reader's current tool authorization. Any refusal answers
+`idle` with no counts. It is a path of its own, not `/data/progress`,
+because `progress` is a valid query name.
+
+While `Agnes.refresh()` (and so a first `Agnes.data(name)` in `viewer` mode)
+is waiting on an artifact with fetches, the helper polls this route about
+once a second, one poller per refresh, renewing the token as any data call
+does. Each running answer goes to `Agnes.onProgress(fn)` handlers and to an
+`agnes:data-progress` document event with the progress object as `detail`;
+when the refresh settles, late answers are dropped and one `{state: "idle"}`
+follows. Handlers' exceptions are swallowed, as with `onData`. The reader
+status bar shows it without any change by the author: `Fetching numbers from
+Linear and GitHub: 1 of 2 sources done, 9 pages received` (or `9 of 10
+pages` once every fetch's expected pages are known), then `Computing
+numbers...`, and removes it when the data arrives. A source counts as done
+once all its fetches have finished.
 
 **Revocation contract.** Everything Agnes controls takes effect on the next
 serve, with no upstream call: switching the feature off, removing the tool

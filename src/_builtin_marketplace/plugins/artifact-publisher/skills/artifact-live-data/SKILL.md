@@ -617,7 +617,28 @@ The reader status bar, which Agnes always shows whatever the `reader_menu`
 setting, already says `Connect <source> to see these numbers.` (with a
 `Connect <source>` link Agnes builds), `No access to <source> for these
 numbers.`, `Daily limit reached for these numbers.` and `Numbers may be
-incomplete.`; say the same next to the panel it concerns:
+incomplete.`; say the same next to the panel it concerns.
+
+A run over fetches can take tens of seconds. The status bar already shows
+`Fetching numbers from <sources>: N of M sources done, P pages received`
+and then `Computing numbers...`; inside the panel, show the same progress
+instead of a bare "Loading…". `Agnes.onProgress(fn)` (or the
+`agnes:data-progress` document event, `event.detail`) hands you
+`{state: "running", phase: "fetching" | "computing", fetches: [{name,
+source, pages_received, pages_expected, state}]}` about once a second while
+the refresh waits, and `{state: "idle"}` once it has settled:
+
+```js
+Agnes.onProgress((p) => {
+  const el = document.querySelector("#issues-loading");
+  if (p.state !== "running") return;
+  if (p.phase === "computing") { el.textContent = "Computing numbers..."; return; }
+  const pages = p.fetches.reduce((n, f) => n + f.pages_received, 0);
+  el.textContent = `Fetching numbers: ${pages} pages received`;
+});
+```
+
+Then the completeness note:
 
 ```js
 function fetchNote(result) {
