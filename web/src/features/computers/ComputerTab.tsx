@@ -1,7 +1,6 @@
 import { ButtonInline } from '@keboola/design'
 import { AppLink } from '../../patterns'
-import { useComputer } from './api'
-import { ComputerScreen } from './ComputerScreen'
+import { ComputerDock } from './ComputerDock'
 import type { Computer } from './model'
 
 export function RunsOn({
@@ -36,11 +35,10 @@ export function ComputerTab({
   computer: Computer
   changeable?: boolean
 }) {
-  const live = useComputer(computer.id)
   return (
     <>
       <RunsOn computer={computer} changeable={changeable} />
-      <ComputerScreen computer={live.data ?? computer} />
+      <ComputerDock computerId={computer.id} embedded />
     </>
   )
 }

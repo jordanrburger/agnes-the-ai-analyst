@@ -20,7 +20,13 @@ import {
   screenLine,
 } from './model'
 
-export function ComputerDock({ computerId }: { computerId: string }) {
+export function ComputerDock({
+  computerId,
+  embedded = false,
+}: {
+  computerId: string
+  embedded?: boolean
+}) {
   const query = useComputer(computerId)
   const hand = useHand()
   const computer = query.data
@@ -58,14 +64,16 @@ export function ComputerDock({ computerId }: { computerId: string }) {
           <ButtonInline variant="link-reverse" asChild>
             <AppLink href={computerPageHref(computer.id, currentPath())}>Full page</AppLink>
           </ButtonInline>
-          <IconButton
-            variant="invisible"
-            size="small"
-            label="Hide the computer"
-            onClick={closeDock}
-          >
-            <X aria-hidden />
-          </IconButton>
+          {embedded ? null : (
+            <IconButton
+              variant="invisible"
+              size="small"
+              label="Hide the computer"
+              onClick={closeDock}
+            >
+              <X aria-hidden />
+            </IconButton>
+          )}
         </span>
       </div>
       <HandRequestCard

@@ -128,7 +128,9 @@ export function AgentPanel({
       }}
     >
       <div className="agent-panel">
-        {docked ? <ComputerDock computerId={docked} /> : null}
+        {docked && !(tab === 'computer' && computer?.id === docked) ? (
+          <ComputerDock computerId={docked} />
+        ) : null}
         {runsTab ? (
           <div hidden={tab !== 'runs'}>
             <RunsTab
