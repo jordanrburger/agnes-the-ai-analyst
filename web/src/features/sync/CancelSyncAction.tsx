@@ -32,7 +32,7 @@ export function CancelSyncAction({
           <>
             <p>
               {running
-                ? 'A Keboola extraction stops within about two minutes. A materialized query, custom connector or table profile that is already running finishes first, and the rest of the run is skipped.'
+                ? 'A Keboola extraction stops within about two minutes with the default settings. A materialized query, custom connector or table profile that is already running finishes first, and the rest of the run is skipped.'
                 : 'The sync is removed from the queue. If it starts in the meantime, it is stopped like a running one.'}
             </p>
             <p>

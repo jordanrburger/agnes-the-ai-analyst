@@ -1062,8 +1062,10 @@ def _terminate_process_group(proc: subprocess.Popen) -> None:
 
 
 def _discard_cancelled_extraction(env: dict) -> None:
+    import tempfile
+
     from connectors.keboola.extractor import discard_unpublished_build
-    from connectors.keboola.storage_api import sweep_orphaned_scratch
+    from connectors.keboola.storage_api import get_temp_root, sweep_orphaned_scratch
 
     repo_root = Path(__file__).parent.parent.parent
     extract_dir = repo_root / Path(env.get("DATA_DIR", "./data")) / "extracts" / "keboola"
@@ -1072,7 +1074,7 @@ def _discard_cancelled_extraction(env: dict) -> None:
     except Exception:
         logger.exception("could not remove the unpublished extract build of a cancelled sync in %s", extract_dir)
     try:
-        sweep_orphaned_scratch()
+        sweep_orphaned_scratch(root=get_temp_root() or tempfile.gettempdir())
     except Exception:
         logger.exception("could not sweep the scratch directories of a cancelled sync")
 
@@ -2528,6 +2530,7 @@ def _run_sync(
         print("[SYNC] cancelled by an admin — remaining steps skipped", file=_sys.stderr, flush=True)
         raise
     except subprocess.TimeoutExpired as e:
+        _raise_if_cancelled(cancel_event)
         # Outer-handler fallback for any subprocess.run call site (e.g.
         # custom-connectors below) that didn't already catch its own
         # TimeoutExpired. Concrete timeout value isn't available here —
@@ -2544,6 +2547,7 @@ def _run_sync(
             logger.exception("sync-failure notifier raised on timeout path")
         return False
     except Exception as e:
+        _raise_if_cancelled(cancel_event)
         print(f"[SYNC] FAILED: {e}", file=_sys.stderr, flush=True)
         traceback.print_exc()
         # Operator alert on the fatal path. Best-effort: notify_sync_failure
@@ -3803,8 +3807,8 @@ _LIVE_JOB_STATUSES = ("queued", "running")
 _LIVE_SYNC_JOBS_BATCH = 500
 _CANCEL_RERUN_NOTE = (
     "The scheduler starts a data sync on every tick (every 15 minutes by default), so the tables of this run "
-    "will most likely sync again on the next one. To keep a table from syncing, set its schedule to manual or "
-    "switch it to materialized on the Tables page."
+    "will most likely sync again on the next one. To keep a table from syncing, set its schedule to manual on "
+    "the Tables page."
 )
 
 
@@ -3841,17 +3845,15 @@ def _cancel_requested_sync_job(job_id: str) -> list[dict]:
 def _cancel_every_live_sync_job() -> list[dict]:
     repo = jobs_repo()
     cancelled: list[dict] = []
-    for status in _LIVE_JOB_STATUSES:
-        while True:
-            batch = repo.list(status=status, kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_BATCH)
-            done_in_batch = 0
-            for job in batch:
+    while True:
+        done_in_round = 0
+        for status in _LIVE_JOB_STATUSES:
+            for job in repo.list(status=status, kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_BATCH):
                 if repo.cancel(str(job["id"]), error="cancelled_by_admin"):
                     cancelled.append({"job_id": str(job["id"]), "was": job["status"]})
-                    done_in_batch += 1
-            if len(batch) < _LIVE_SYNC_JOBS_BATCH or done_in_batch == 0:
-                break
-    return cancelled
+                    done_in_round += 1
+        if done_in_round == 0:
+            return cancelled
 
 
 @router.post("/cancel", response_model=CancelSyncResponse)
@@ -3879,7 +3881,8 @@ def cancel_sync(
     )
     running = any(c["was"] == "running" for c in cancelled)
     stopping = (
-        "A running Keboola extraction stops within about two minutes; a materialized query, custom connector or "
+        "A running Keboola extraction stops at the worker's next heartbeat (within about two minutes with the "
+        "default settings); a materialized query, custom connector or "
         "table profile already in progress finishes first, and the rest of the run is skipped. "
         if running
         else ""

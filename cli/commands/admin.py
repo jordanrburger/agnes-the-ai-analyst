@@ -1039,7 +1039,11 @@ def sync_cancel(
     """
     resp = api_post("/api/sync/cancel", json={"job_id": job_id} if job_id else None)
     if resp.status_code == 409:
-        typer.echo("No data sync is queued or running.", err=True)
+        detail = error_detail_object(resp)
+        if isinstance(detail, dict) and detail.get("error") == "sync_not_active":
+            typer.echo(f"Sync job {job_id} has already finished ({detail.get('status')}).", err=True)
+        else:
+            typer.echo("No data sync is queued or running.", err=True)
         raise typer.Exit(1)
     if resp.status_code != 200:
         typer.echo(f"Failed: {error_detail(resp)}", err=True)
