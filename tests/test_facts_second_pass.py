@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from connectors.sharepoint.facts_extraction import _DocResult, _Extractor, _Work
-from connectors.sharepoint.facts_second_pass import PURPOSE, SecondPass, SpendCap, merge
+from connectors.sharepoint.facts_second_pass import PURPOSE, SecondPass, SpendCap, call_usd, merge
 
 TEXT = (
     "# Spec sheet for the Ridge Pack\n\n"
@@ -133,3 +133,32 @@ def test_merge_keeps_first_pass_facts_that_share_an_identity() -> None:
     merged, new, enriched = merge(kept, added)
     assert [e["attrs"]["year"] for e in merged] == [2023, 2024, 2025]
     assert (new, enriched) == (1, 0)
+
+
+def test_a_long_table_is_split_into_calls_and_rows_left_unsent_are_recorded(llm_records: list[Any]) -> None:
+    rows = "".join(f"| Pack {n} | Fabric {n} |\n" for n in range(45))
+    text = f"# Materials\n\n| Product | Material |\n| --- | --- |\n{rows}"
+    work = _Work(
+        file_id="f2",
+        doc_id="d2",
+        collection_id="c1",
+        filename="long.md",
+        path="long.md",
+        sha256="y",
+        mapping={},
+        chunk_texts=[text],
+        user_message="",
+        sent_chars=len(text),
+    )
+    result = _DocResult(
+        work=work, nodes=[], edges=[], dropped=0, retried=False, repaired=0, parse_errors=0, seconds=0.0
+    )
+    prepared = _second().prepare(result)
+    assert [len(call.units) for call in prepared.calls] == [40, 5]
+    assert all("| Product | Material |" in call.message for call in prepared.calls)
+    extractor, client = _extractor("NODES\nEDGES\n")
+    ceiling = call_usd("claude-haiku-5-5", prepared.calls[0].input_tokens, extractor.max_output_tokens)
+    state = _second(cap=ceiling).run(extractor, result)
+    assert len(client.requests) == 1
+    assert state["status"] == "done" and state["calls"] == 2 and state["calls_done"] == 1
+    assert [u["reason"] for u in state["unsent"]] == ["skipped_cap"] * 5

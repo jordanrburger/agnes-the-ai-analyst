@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import re
 import threading
@@ -130,27 +131,32 @@ def plan(inputs: Inputs, results: Sequence[Any], second: Any) -> dict[str, Any]:
     requests = []
     flagged = 0
     gaps = 0
+    split = 0
+    over_limit = 0
     for result in results:
         manifest = coverage.coverage_manifest(coverage.document_text(result.work), result.nodes, result.edges)
         flagged += int(bool(manifest["flags"]))
         prepared = second.prepare(result)
         gaps += len(prepared.state["gap_candidates"])
-        if prepared.message is None:
-            continue
-        input_tokens, output_tokens = prepared.input_tokens, prepared.output_tokens
-        requests.append(
-            {
-                "doc_id": result.work.doc_id,
-                "units": prepared.state["units"],
-                "message_chars": len(prepared.message),
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "usd": call_cost_usd(model=inputs.model, input_tokens=input_tokens, output_tokens=output_tokens),
-                "usd_batch": call_cost_usd(
-                    model=inputs.model, input_tokens=input_tokens, output_tokens=output_tokens, batch=True
-                ),
-            }
-        )
+        for part, call in enumerate(prepared.calls):
+            requests.append(
+                {
+                    "doc_id": result.work.doc_id,
+                    "part": part,
+                    "units": len(call.units),
+                    "message_chars": len(call.message),
+                    "input_tokens": call.input_tokens,
+                    "output_tokens": call.output_tokens,
+                    "usd": call_cost_usd(
+                        model=inputs.model, input_tokens=call.input_tokens, output_tokens=call.output_tokens
+                    ),
+                    "usd_batch": call_cost_usd(
+                        model=inputs.model, input_tokens=call.input_tokens, output_tokens=call.output_tokens, batch=True
+                    ),
+                }
+            )
+        split += int(len(prepared.calls) > 1)
+        over_limit += len(prepared.state["unsent"])
     return {
         "lock_version": inputs.lock.raw.get("version"),
         "model": inputs.model,
@@ -160,6 +166,9 @@ def plan(inputs: Inputs, results: Sequence[Any], second: Any) -> dict[str, Any]:
         "documents": len(results),
         "documents_flagged": flagged,
         "calls": len(requests),
+        "documents_split": split,
+        "documents_called": len({r["doc_id"] for r in requests}),
+        "units_over_call_limit": over_limit,
         "units": sum(r["units"] for r in requests),
         "ontology_gap_candidates": gaps,
         "input_tokens": sum(r["input_tokens"] for r in requests),
@@ -183,7 +192,8 @@ class Checkpoints:
         from connectors.sharepoint.facts_second_pass import send
         from src.anonymization_ner import _usage_value
 
-        path = self.directory / f"{subject_id}.json"
+        digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:12]
+        path = self.directory / f"{subject_id}-{digest}.json"
         if path.exists():
             saved = json.loads(path.read_text(encoding="utf-8"))
             with self.lock:
@@ -348,7 +358,7 @@ def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Nam
     by_status = Counter(str(state["status"]) for state in states)
     totals = {
         name: sum(int(state.get(name) or 0) for state in states)
-        for name in ("units", "nodes_added", "edges_added", "facts_enriched", "quotes_dropped", "quotes_repaired")
+        for name in ("units_sent", "nodes_added", "edges_added", "facts_enriched", "quotes_dropped", "quotes_repaired")
     }
     usage: Counter[str] = Counter()
     for state in states:
@@ -360,10 +370,10 @@ def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Nam
         "calls_made": checkpoints.calls,
         "calls_replayed": checkpoints.replayed,
         "documents_by_status": dict(sorted(by_status.items())),
-        "units_sent": sum(int(s["units"]) for s in states if s["status"] == "done"),
+        "units_unsent": sum(len(s.get("unsent") or ()) for s in states),
         "off_ontology_dropped": off_ontology,
         "usage": dict(usage),
-        **{k: v for k, v in totals.items() if k != "units"},
+        **totals,
         "score": compare(inputs.fixture, before, after),
     }
 

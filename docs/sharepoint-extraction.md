@@ -1231,7 +1231,10 @@ ontology. The call carries:
   nodes their cells name), without their evidence, so the model reuses their
   ids and adds rather than repeats.
 
-At most 40 units go in one call. Id and person-name flags are not sent.
+A document's units go in calls of at most 40, in document order, and a
+document gets at most 10 calls. Each call carries the same system prompt and
+opening, the header of each table its rows come from, and the claims kept for
+its own units. Id and person-name flags are not sent.
 
 Routing an amount: the unit's entity types are those of the kept nodes that
 quote it or whose name it contains. When it has such types and none of them
@@ -1265,27 +1268,31 @@ most that call could cost, its input plus the full output allowance, and once
 the call returns the reservation is replaced by the cost its usage records. A
 document whose reservation would take spend past the cap is skipped
 (`skipped_cap`). The reported estimate prices output by unit kind, about 180
-tokens a call plus 360 a table row and 90 per other unit, measured on Test B
-where an answered price-list row ran about 355 tokens. Calls are recorded in `llm_calls`
+tokens a call plus 380 a table row and 90 per other unit, measured on Test B
+where an answered price-list row ran about 380 tokens. Calls are recorded in `llm_calls`
 as purpose `facts_second_pass`, priced through `src/llm_pricing.py`, and
 count toward the daily spend cap (`extraction_facts_spend_cap`) like every
 other extraction call.
 
 **State.** Each document's second pass is recorded in its state entry and,
 when the coverage manifest is on, in the manifest row's `second_pass`
-column: status (`not_needed`, `done`, `skipped_cap`, `skipped_deadline` or
-`failed`), units sent as offsets, cost, nodes and edges added, facts given
-new attributes, quotes dropped, and the ontology-gap candidates as offsets
-plus the quoting node types. No document text is stored. A failed call keeps
+column: status (`not_needed`, `done` when at least one call returned,
+otherwise the first call's `skipped_cap`, `skipped_deadline` or `failed`),
+calls planned and done, units sent as offsets, every unit not sent as offsets
+with its reason (`call_limit`, `skipped_cap`, `skipped_deadline` or
+`failed`), cost, nodes and edges added, facts given new attributes, quotes
+dropped, and the ontology-gap candidates as offsets plus the quoting node
+types. No document text is stored. A failed call keeps
 the first pass's facts and never fails the document. The run report gains a
 `coverage_second_pass` block with the cap, spend, documents by status and
-the same totals; it is `null` when the switch is off.
+the same totals, including the units not sent; it is `null` when the switch
+is off.
 
-On Test B (5,000 synthetic documents) the 828 flagged documents become 669
-calls over 1,318 units, and 387 amount flags become ontology-gap candidates,
-385 of them store sales and ratings the `store` type cannot hold. The free
-estimate is about $0.43 a run synchronously on Haiku 5.5; two paid runs cost
-$0.21 each.
+On Test B (5,000 synthetic documents) the 828 flagged documents become 671
+calls over 1,345 units, two long price lists taking two calls each, and 387
+amount flags become ontology-gap candidates, 385 of them store sales and
+ratings the `store` type cannot hold. The free estimate is about $0.44 a run
+synchronously on Haiku 5.5; two paid runs cost $0.21 each.
 `python -m scripts.eval.coverage_check second-pass --dry-run` rebuilds those
 requests from a pinned build and prints the estimate.
 

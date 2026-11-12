@@ -24,10 +24,11 @@ CAP_KEY = ("extraction", "facts", "coverage_second_pass_max_usd")
 SENT_KINDS = ("table_row", "amount")
 LEAD_CHARS = 1_500
 OUTPUT_TOKENS_PER_CALL = 180
-OUTPUT_TOKENS_PER_ROW = 360
+OUTPUT_TOKENS_PER_ROW = 380
 OUTPUT_TOKENS_PER_UNIT = 90
 MAX_LISTED_CLAIMS = 60
 MAX_UNITS = 40
+MAX_CALLS = 10
 CHARS_PER_TOKEN = 4
 
 _CURRENCY = re.compile(r"usd|eur|gbp|chf|price|cost|budget|amount|revenue|sales|spend|fee|value|salary|pay", re.I)
@@ -55,6 +56,10 @@ NONE_KEPT = "No claims are kept for these lines yet, so every fact they state is
 class Plan:
     units: tuple[int, ...]
     gaps: tuple[dict[str, Any], ...]
+    over_limit: tuple[int, ...] = ()
+
+    def calls(self) -> list[tuple[int, ...]]:
+        return [self.units[i : i + MAX_UNITS] for i in range(0, len(self.units), MAX_UNITS)]
 
 
 @dataclass
@@ -142,7 +147,9 @@ def plan_units(
             gaps.append({"kind": "amount", "start": int(flag["start"]), "end": int(flag["end"]), "types": types})
             continue
         send.add(int(flag["unit"]))
-    return Plan(units=tuple(sorted(send)[:MAX_UNITS]), gaps=tuple(gaps))
+    ordered = sorted(send)
+    limit = MAX_UNITS * MAX_CALLS
+    return Plan(units=tuple(ordered[:limit]), gaps=tuple(gaps), over_limit=tuple(ordered[limit:]))
 
 
 def _named_in(node: Mapping[str, Any], line: str) -> bool:
@@ -345,12 +352,23 @@ def _max_output_tokens(extractor: Any) -> int:
 
 
 @dataclass
+class Call:
+    units: tuple[int, ...]
+    message: str
+    estimate_usd: float
+    input_tokens: int
+    output_tokens: int
+
+
+@dataclass
 class Prepared:
     state: dict[str, Any]
-    message: str | None = None
-    estimate_usd: float = 0.0
-    input_tokens: int = 0
-    output_tokens: int = 0
+    calls: list[Call] = field(default_factory=list)
+    offsets: list[list[int]] = field(default_factory=list)
+
+    @property
+    def estimate_usd(self) -> float:
+        return sum(call.estimate_usd for call in self.calls)
 
 
 @dataclass
@@ -367,11 +385,17 @@ class SecondPass:
         text = coverage.document_text(work)
         manifest = coverage.coverage_manifest(text, result.nodes, result.edges)
         plan = plan_units(text, manifest, result.nodes, self.holders)
+        units = coverage.segment(text)
+        offsets = [[units[i].start, units[i].end] for i in range(len(units))]
         state: dict[str, Any] = {
             "status": "not_needed",
             "prompt_fingerprint": prompt_fingerprint(self.system_prompt),
             "units": len(plan.units),
+            "units_sent": 0,
+            "calls": 0,
+            "calls_done": 0,
             "unit_offsets": [],
+            "unsent": [{"start": offsets[i][0], "end": offsets[i][1], "reason": "call_limit"} for i in plan.over_limit],
             "gap_candidates": list(plan.gaps),
             "cost_usd": 0.0,
             "nodes_added": 0,
@@ -382,63 +406,88 @@ class SecondPass:
             "parse_errors": 0,
             "usage": {},
         }
-        if not plan.units:
-            return Prepared(state)
-        units = coverage.segment(text)
-        state["unit_offsets"] = [[units[i].start, units[i].end] for i in plan.units]
-        message = request_message(work, text, plan.units, result.nodes, result.edges)
-        rows = sum(1 for i in plan.units if units[i].kind == "row")
-        input_tokens = input_tokens_estimate(self.system_prompt, message)
-        output_tokens = output_tokens_estimate(rows, len(plan.units) - rows, _max_output_tokens(None))
-        return Prepared(state, message, call_usd(self.model, input_tokens, output_tokens), input_tokens, output_tokens)
+        calls: list[Call] = []
+        for chosen in plan.calls():
+            message = request_message(work, text, chosen, result.nodes, result.edges)
+            rows = sum(1 for i in chosen if units[i].kind == "row")
+            input_tokens = input_tokens_estimate(self.system_prompt, message)
+            output_tokens = output_tokens_estimate(rows, len(chosen) - rows, _max_output_tokens(None))
+            calls.append(
+                Call(chosen, message, call_usd(self.model, input_tokens, output_tokens), input_tokens, output_tokens)
+            )
+        state["calls"] = len(calls)
+        return Prepared(state, calls, offsets)
 
     def run(
         self, extractor: Any, result: _DocResult, *, deadline: Any = None, sender: Callable[..., Any] = send
     ) -> dict[str, Any]:
         from connectors.sharepoint.facts_extraction import _deadline_expired
 
-        work = result.work
         prepared = self.prepare(result)
         state = result.__dict__["second_pass"] = prepared.state
-        if prepared.message is None:
-            return state
-        if _deadline_expired(deadline):
-            state["status"] = "skipped_deadline"
-            return state
-        estimate = prepared.estimate_usd
-        ceiling = call_usd(self.model, prepared.input_tokens, _max_output_tokens(extractor))
+        outcomes: list[str] = []
+        for call in prepared.calls:
+            outcome = self._call(extractor, result, prepared, call, deadline, sender, _deadline_expired)
+            outcomes.append(outcome)
+            if outcome != "done":
+                state["unsent"].extend(
+                    {"start": prepared.offsets[i][0], "end": prepared.offsets[i][1], "reason": outcome}
+                    for i in call.units
+                )
+        if outcomes:
+            state["status"] = "done" if "done" in outcomes else outcomes[0]
+        return state
+
+    def _call(
+        self,
+        extractor: Any,
+        result: _DocResult,
+        prepared: Prepared,
+        call: Call,
+        deadline: Any,
+        sender: Callable[..., Any],
+        expired: Callable[[Any], bool],
+    ) -> str:
+        work = result.work
+        state = prepared.state
+        if expired(deadline):
+            return "skipped_deadline"
+        ceiling = call_usd(self.model, call.input_tokens, _max_output_tokens(extractor))
         if not self.cap.reserve(ceiling):
-            state["status"] = "skipped_cap"
-            return state
+            return "skipped_cap"
         try:
-            reply, response_usage, truncated = sender(extractor, prepared.message, subject_id=work.file_id)
+            reply, response_usage, truncated = sender(extractor, call.message, subject_id=work.file_id)
         except Exception as exc:
-            self.cap.settle(ceiling, estimate)
-            state.update(status="failed", reason=type(exc).__name__, cost_usd=round(estimate, 6))
+            self.cap.settle(ceiling, call.estimate_usd)
+            state["cost_usd"] = round(state["cost_usd"] + call.estimate_usd, 6)
+            state["reason"] = type(exc).__name__
             logger.warning(
-                "facts extraction: document %s — coverage second pass failed (%s); the first pass's facts stand",
+                "facts extraction: document %s — a coverage second-pass call failed (%s); the first pass's facts stand",
                 work.file_id,
                 type(exc).__name__,
             )
-            return state
+            return "failed"
         cost, usage = _usage_cost(getattr(extractor, "model", self.model), response_usage)
         self.cap.settle(ceiling, cost)
         nodes, edges, dropped, repaired, parse_errors = gate_reply(work, reply)
         result.nodes, nodes_added, nodes_enriched = merge(result.nodes, nodes)
         result.edges, edges_added, edges_enriched = merge(result.edges, edges)
-        state.update(
-            status="done",
-            cost_usd=round(cost, 6),
-            usage=usage,
-            truncated=truncated,
-            nodes_added=nodes_added,
-            edges_added=edges_added,
-            facts_enriched=nodes_enriched + edges_enriched,
-            quotes_dropped=dropped,
-            quotes_repaired=repaired,
-            parse_errors=parse_errors,
-        )
-        return state
+        state["unit_offsets"].extend(prepared.offsets[i] for i in call.units)
+        state["units_sent"] += len(call.units)
+        state["calls_done"] += 1
+        state["cost_usd"] = round(state["cost_usd"] + cost, 6)
+        state["usage"] = {k: int(state["usage"].get(k, 0)) + int(v) for k, v in usage.items()}
+        state["truncated"] = bool(state.get("truncated")) or truncated
+        for name, value in (
+            ("nodes_added", nodes_added),
+            ("edges_added", edges_added),
+            ("facts_enriched", nodes_enriched + edges_enriched),
+            ("quotes_dropped", dropped),
+            ("quotes_repaired", repaired),
+            ("parse_errors", parse_errors),
+        ):
+            state[name] += value
+        return "done"
 
 
 def resolve_cap() -> tuple[str, float | None]:
@@ -528,6 +577,7 @@ class SecondPassCounters:
     batch_extractor: Any = None
     by_status: dict[str, int] = field(default_factory=dict)
     units_sent: int = 0
+    units_unsent: int = 0
     nodes_added: int = 0
     edges_added: int = 0
     facts_enriched: int = 0
@@ -538,8 +588,8 @@ class SecondPassCounters:
     def add(self, state: Mapping[str, Any]) -> None:
         status = str(state.get("status"))
         self.by_status[status] = self.by_status.get(status, 0) + 1
-        if status == "done":
-            self.units_sent += int(state.get("units") or 0)
+        self.units_sent += int(state.get("units_sent") or 0)
+        self.units_unsent += len(state.get("unsent") or ())
         for name in ("nodes_added", "edges_added", "facts_enriched", "quotes_dropped"):
             setattr(self, name, getattr(self, name) + int(state.get(name) or 0))
         self.gap_candidates += len(state.get("gap_candidates") or ())
@@ -555,6 +605,7 @@ class SecondPassCounters:
                 "spent_usd": round(spent, 6),
                 "docs_by_status": dict(sorted(self.by_status.items())),
                 "units_sent": self.units_sent,
+                "units_unsent": self.units_unsent,
                 "nodes_added": self.nodes_added,
                 "edges_added": self.edges_added,
                 "facts_enriched": self.facts_enriched,
