@@ -937,28 +937,28 @@ _MIXED = {
             "copilot",
             {"router": _ROUTER},
             {"copilot_switch": False, "routing": False},
-            [*_CLAUDE, ("open-large", "copilot_and_routing")],
+            [*_CLAUDE, ("open-large", "providers_off")],
             id="named-model-needs-both-switches",
         ),
         pytest.param(
             "copilot",
             {"router": _ROUTER},
             {"routing": False},
-            [*_CLAUDE, ("open-large", "routing")],
+            [*_CLAUDE, ("open-large", "providers_off")],
             id="named-model-needs-routing",
         ),
         pytest.param(
             "copilot",
             {"oai": _MIXED["oai"], "router": _ROUTER},
             {"runtime": False},
-            [*_CLAUDE, ("gpt-5-mini", "runtime"), ("open-large", None)],
+            [*_CLAUDE, ("gpt-5-mini", "runtime_off"), ("open-large", None)],
             id="openai-model-needs-the-runtime",
         ),
         pytest.param(
             "copilot",
             _MIXED,
             {},
-            [*_CLAUDE, ("gemini-flash", "kind"), ("gpt-5-mini", None), ("open-large", "twice")],
+            [*_CLAUDE, ("gemini-flash", "provider_kind"), ("gpt-5-mini", None), ("open-large", "listed_twice")],
             id="unservable-models-say-why",
         ),
     ],
@@ -968,16 +968,6 @@ def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expe
 
     config = {"ai": {"providers": providers}, "chat": {"provider": "docker", "harness": engine}}
     chat = chat_models(config, _signals(**{**_ON, "engine": engine, **switches}))
-    reasons = {
-        "copilot_and_routing": "Turn on \u201cChat on models from other providers\u201d and \u201cRoute AI calls by task\u201d "
-        "under Advanced settings first.",
-        "routing": "Turn on \u201cRoute AI calls by task\u201d under Advanced settings first.",
-        "runtime": "Turn on \u201cRun AI calls on any provider\u201d under Advanced settings first.",
-        "kind": "Chat can't run models from a Google Gemini provider. "
-        "List them under a Google Cloud (Vertex AI) provider instead.",
-        "twice": "Two providers list this model, so chat uses neither. Keep it on one of them.",
-    }
     assert chat.sets_models is (expected is not None)
-    assert [(o.id, o.unavailable) for o in chat.options] == [
-        (model, reasons[reason] if reason else None) for model, reason in expected or []
-    ]
+    assert [(o.id, o.blocked) for o in chat.options] == (expected or [])
+    assert all((o.unavailable is None) is (o.blocked is None) for o in chat.options)

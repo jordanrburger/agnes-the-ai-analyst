@@ -591,6 +591,8 @@ def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, last
     if chat.engine == "claude-code":
         return f"Chat runs on {provider} with Claude Code's default model"
     target = chat_target(merged, chat)
+    if target.model is None and not target.runnable:
+        return "Chat picks its model automatically, but its model for simple messages can't run now"
     if target.model is None:
         return f"Chat runs on {target.provider_label or provider} and picks its model automatically"
     if not target.runnable:

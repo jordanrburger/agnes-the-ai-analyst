@@ -13,6 +13,7 @@ ProviderRole = Literal["main", "named", "chat"]
 KeyState = Literal["stored", "missing", "not_needed", "unknown"]
 UseKind = Literal["own_calls", "tier", "route", "cascade", "fallback", "chat", "chat_model"]
 ChatEngine = Literal["kai-agent", "claude-code", "copilot"]
+ModelBlock = Literal["providers_off", "runtime_off", "listed_twice", "provider_kind"]
 
 KIND_LABELS: dict[str, str] = {
     **{kind: labels[0] for kind, labels in FIELDS["ai.provider"].get("option_labels", {}).items()},
@@ -54,6 +55,7 @@ class ChatModelOption(BaseModel):
     claude: bool
     provider: str
     provider_label: str
+    blocked: ModelBlock | None = None
     unavailable: str | None = None
 
 
@@ -287,14 +289,17 @@ def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatMode
         for model in provider.models:
             if model in offered:
                 continue
+            block: ModelBlock | None
             if model in served:
                 block = chat_model_block(
                     served[model].wire, providers_on=signals.copilot_models, runtime_on=signals.runtime
                 )
                 reason = _block_reason(block, signals)
             elif listed[model] > 1:
+                block = "listed_twice"
                 reason = "Two providers list this model, so chat uses neither. Keep it on one of them."
             elif provider.kind not in WIRE_BY_KIND and provider.kind != "anthropic":
+                block = "provider_kind"
                 reason = (
                     f"Chat can't run models from a {_kind_label(provider.kind)} provider. "
                     f"List them under a {_kind_label('vertex')} provider instead."
@@ -308,6 +313,7 @@ def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatMode
                     claude=False,
                     provider=f"named:{provider.name}",
                     provider_label=provider.name,
+                    blocked=block,
                     unavailable=reason,
                 )
             )

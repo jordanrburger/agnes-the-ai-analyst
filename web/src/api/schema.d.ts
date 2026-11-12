@@ -50064,6 +50064,8 @@ export interface components {
         };
         /** ChatModelOption */
         ChatModelOption: {
+            /** Blocked */
+            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind") | null;
             /** Claude */
             claude: boolean;
             /** Id */

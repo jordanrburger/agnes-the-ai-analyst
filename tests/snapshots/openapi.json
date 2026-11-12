@@ -32285,6 +32285,23 @@
       },
       "ChatModelOption": {
         "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "providers_off",
+                  "runtime_off",
+                  "listed_twice",
+                  "provider_kind"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked"
+          },
           "claude": {
             "title": "Claude",
             "type": "boolean"
