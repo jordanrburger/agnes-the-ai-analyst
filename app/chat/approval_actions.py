@@ -585,6 +585,7 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
         ),
     ),
     ("readership_enabled", "Record who opens it", _on_off),
+    ("live_cursors", "Live cursors", _on_off),
     (
         "presentation",
         "Presentation mode",

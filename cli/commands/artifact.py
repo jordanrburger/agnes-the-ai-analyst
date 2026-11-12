@@ -2000,6 +2000,12 @@ def settings(
     readership: bool | None = typer.Option(
         None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
     ),
+    live_cursors: bool | None = typer.Option(
+        None,
+        "--live-cursors/--no-live-cursors",
+        help="Signed-in readers see each other's cursor and name. Needs the instance switch "
+        "artifact_live_cursors (409 live_cursors_disabled otherwise).",
+    ),
     presentation: str | None = typer.Option(
         None,
         "--presentation",
@@ -2080,6 +2086,7 @@ def settings(
             ("form_responses", form_responses),
             ("reader_menu", reader_menu),
             ("readership_enabled", readership),
+            ("live_cursors", live_cursors),
             ("presentation", presentation),
         )
         if v is not None
@@ -2156,6 +2163,7 @@ def settings(
         "reader_menu",
         "reader_menu_hidden",
         "readership_enabled",
+        "live_cursors",
         "presentation",
         "has_password",
         "expires_at",

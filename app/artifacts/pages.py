@@ -1384,6 +1384,52 @@ def engagement_script_tag(
     )
 
 
+def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: bool = False) -> str:
+    state = {
+        "visible": "Others reading the same page see your cursor and name.",
+        "hidden": "Others reading the same page do not see your cursor.",
+    }.get(current, "You have not chosen yet, so nobody sees your cursor.")
+    if done:
+        title = "Your cursor is shown" if current == "visible" else "Your cursor is hidden"
+        body = "<p>You can close this tab.</p>"
+    else:
+        title = "Show your cursor to others?"
+        action = html.escape("/p/" + quote(share_id, safe="") + "/presence/choice", quote=True)
+        field = f'<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">'
+        body = f"""<p>This applies to every artifact you open.</p>
+<p>{html.escape(state)}</p>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="visible">
+<button type="submit" class="btn btn-primary btn-wide">Show my cursor</button>
+</form>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="hidden">
+<button type="submit" class="btn btn-wide">Hide my cursor</button>
+</form>"""
+    return _page(
+        title,
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
+def presence_script_tag(share_id: str, *, token: str) -> str:
+    return (
+        '<script src="/_static/presence.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
+        "></script>"
+    )
+
+
 def live_data_script_tag(
     share_id: str,
     token: str,

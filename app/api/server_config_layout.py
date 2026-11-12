@@ -1018,6 +1018,34 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Above this many, measuring is skipped and the document still opens.",
     },
+    "artifacts.live_cursors.max_sockets_per_user": {
+        "label": "Live cursor connections per person",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections one person may hold on one document version, for example several tabs.",
+    },
+    "artifacts.live_cursors.max_sockets_per_room": {
+        "label": "Live cursor connections per document",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections per document version on one app process. Above it, new readers see no cursors.",
+    },
+    "artifacts.live_cursors.max_sockets_per_process": {
+        "label": "Live cursor connections per app process",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections on one app process, all documents together.",
+    },
+    "artifacts.live_cursors.max_unauthenticated_sockets": {
+        "label": "Live cursor connections waiting to sign in",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
+    },
     "artifacts.handover.request_budget_s": {
         "label": "Time one bulk reassign request may run",
         "area": "integrations",
@@ -5431,6 +5459,16 @@ FIELDS: dict[str, _Field] = {
         "and selecting other text no longer replaces the passage of a comment you have started (on a computer, not a "
         "phone). Cmd/Ctrl+Enter sends a comment and Esc closes an empty comment box. The reader menu of every "
         "document shows the Open comments count.",
+        "control": "toggle",
+    },
+    "features.artifact_live_cursors": {
+        "label": "Live cursors on artifact documents",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Signed-in readers of the same document see each other's cursor and name, and the reader menu "
+        "shows who is reading now. Each reader chooses whether they are shown, and an artifact's Editors can "
+        "turn it off for that artifact.",
         "control": "toggle",
     },
     "features.artifact_embeds": {
