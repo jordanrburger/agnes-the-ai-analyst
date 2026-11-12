@@ -25,6 +25,7 @@ from xml.sax.saxutils import unescape
 from src.duckdb_conn import _open_duckdb
 from src.extract_edit import edit_extract
 from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
+from src.ingest.csv_types import csv_relation
 from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
     ExcelExtensionUnavailable,
@@ -139,15 +140,15 @@ def _xlsx_sheet_names(storage_path: str) -> list[str]:
     return names
 
 
-def _reader_expr(ext: str, storage_path: str) -> Optional[str]:
+def _reader_expr(con, ext: str, storage_path: str) -> tuple[Optional[str], list]:
     safe = str(storage_path).replace("'", "''")
     fn = _NATIVE_READERS.get(ext)
-    if fn == "read_csv_auto" and ext == "tsv":
-        return f"read_csv_auto('{safe}', delim='\\t')"
+    if fn == "read_csv_auto":
+        return csv_relation(con, storage_path, delim="\t" if ext == "tsv" else None)
     if fn:
-        return f"{fn}('{safe}')"
+        return f"{fn}('{safe}')", []
     if ext in _XLSX_EXTS:
-        return None  # handled via the excel extension in ingest_tabular
+        return None, []
     raise UnsupportedTabular(f"no tabular reader for '.{ext}'")
 
 
@@ -203,7 +204,7 @@ def ingest_tabular(
         with atomic_publish(parquet_path) as tmp_pq:
             con = _open_duckdb(":memory:")
             try:
-                reader = _reader_expr(ext, storage_path)
+                reader, reader_params = _reader_expr(con, ext, storage_path)
                 if reader is None:
                     try:
                         xlsx = open_xlsx(con, storage_path, sheet=sheet)
@@ -214,7 +215,7 @@ def ingest_tabular(
                     reader = xlsx.relation
                     columns_read_as_text = xlsx.columns_read_as_text
                 safe_tmp_pq = str(tmp_pq).replace("'", "''")
-                con.execute(f"COPY (SELECT * FROM {reader}) TO '{safe_tmp_pq}' (FORMAT PARQUET)")
+                con.execute(f"COPY (SELECT * FROM {reader}) TO '{safe_tmp_pq}' (FORMAT PARQUET)", reader_params)
                 rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp_pq}')").fetchone()[0]
             finally:
                 con.close()
