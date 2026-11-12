@@ -1472,7 +1472,11 @@ export const ChatPage = ({
               <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
             )}
             {computerPaneOpen && paneComputerId && (
-              <ComputerPane computerId={paneComputerId} onClose={closeComputerPane} />
+              <ComputerPane
+                computerId={paneComputerId}
+                follow={{ sessionId: chatId, agentId }}
+                onClose={closeComputerPane}
+              />
             )}
             {backgroundRuns && sidePane.isOpen('run') && detailRunId && (
               <SidePanel

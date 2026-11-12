@@ -5,7 +5,7 @@ import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns/AppLink'
 import { useComputer, useHand } from './api'
 import { closeDock, computerPageHref, currentPath } from './dock'
-import { ComputerScreen } from './ComputerScreen'
+import { ComputerScreen, type ScreenFollow } from './ComputerScreen'
 import { HandRequestCard } from './HandRequestCard'
 import {
   BROWSER_UNKNOWN_HEADING,
@@ -23,9 +23,11 @@ import {
 export function ComputerDock({
   computerId,
   embedded = false,
+  follow,
 }: {
   computerId: string
   embedded?: boolean
+  follow?: ScreenFollow
 }) {
   const query = useComputer(computerId)
   const hand = useHand()
@@ -39,7 +41,7 @@ export function ComputerDock({
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <strong>{computer.name}</strong>
         <StatusMark tone={status.tone} label={status.label} />
-        <span className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
+        <span className="tw:ml-auto tw:flex tw:items-center tw:gap-3">
           {control.shown ? (
             control.hold ? (
               <Button
@@ -92,7 +94,7 @@ export function ComputerDock({
         </Note>
       ) : null}
       <Note tone="neutral">{screenLine(computer)}</Note>
-      <ComputerScreen computer={computer} />
+      <ComputerScreen computer={computer} follow={follow} />
       <div className="tw:flex tw:flex-wrap tw:gap-1" aria-label="Allowed sites">
         {sites.length > 0 ? (
           sites.map((site) => <TagChip key={site}>{computerOrigin(site)}</TagChip>)

@@ -1,6 +1,7 @@
 import { ButtonInline } from '@keboola/design'
 import { AppLink } from '../../patterns'
 import { ComputerDock } from './ComputerDock'
+import type { ScreenFollow } from './ComputerScreen'
 import type { Computer } from './model'
 
 export function RunsOn({
@@ -31,14 +32,16 @@ export function RunsOn({
 export function ComputerTab({
   computer,
   changeable = true,
+  follow,
 }: {
   computer: Computer
   changeable?: boolean
+  follow?: ScreenFollow
 }) {
   return (
     <>
       <RunsOn computer={computer} changeable={changeable} />
-      <ComputerDock computerId={computer.id} embedded />
+      <ComputerDock computerId={computer.id} embedded follow={follow} />
     </>
   )
 }

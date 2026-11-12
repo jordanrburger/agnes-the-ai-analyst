@@ -155,7 +155,11 @@ export function AgentPanel({
         {tab === 'files' ? (
           <FilesTab agent={agent} sessionId={sessionId} conversation={conversation} />
         ) : tab === 'computer' && computer ? (
-          <ComputerTab computer={computer} changeable={!recipient} />
+          <ComputerTab
+            computer={computer}
+            changeable={!recipient}
+            follow={{ sessionId, agentId: agent.id }}
+          />
         ) : tab === 'handoffs' && handoffs ? (
           <HandoffsTab api={handoffs} agentId={agent.id} active />
         ) : tab === 'about' ? (

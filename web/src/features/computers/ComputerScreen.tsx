@@ -37,18 +37,34 @@ function useScreenServing(computer: Computer, src: string, enabled: boolean) {
   })
 }
 
-export function ComputerScreen({ computer }: { computer: Computer }) {
+export interface ScreenFollow {
+  sessionId?: string | null
+  agentId?: string | null
+}
+
+export function ComputerScreen({
+  computer,
+  follow,
+}: {
+  computer: Computer
+  follow?: ScreenFollow
+}) {
   const client = useQueryClient()
   const start = useStartComputer()
   const status = computerStatus(computer, true)
   const live = computer.status === 'running' && status.label !== COMPUTER_WORDS.starting
   const reachable = live && status.tone !== 'unavailable'
   const screens = computer.screens ?? []
-  const [choice, setChoice] = useState(OWNER_SCREEN)
-  const shown = screens.find((screen) => screen.display === choice)
+  const [choice, setChoice] = useState<string | null>(null)
+  const followed =
+    screens.find((screen) => follow?.sessionId && screen.session_id === follow.sessionId) ??
+    screens.find((screen) => follow?.agentId && screen.agent_id === follow.agentId)
+  const picked = choice ?? (computer.held ? OWNER_SCREEN : (followed?.display ?? OWNER_SCREEN))
+  const shown = screens.find((screen) => screen.display === picked)
+  const choiceGone = choice !== null && choice !== OWNER_SCREEN && !shown
   useEffect(() => {
-    if (choice !== OWNER_SCREEN && !shown) setChoice(OWNER_SCREEN)
-  }, [choice, shown])
+    if (choiceGone) setChoice(null)
+  }, [choiceGone])
   const screenName = (display: string) => {
     const index = screens.findIndex((screen) => screen.display === display)
     const screen = screens[index]
@@ -114,7 +130,7 @@ export function ComputerScreen({ computer }: { computer: Computer }) {
           type="single"
           size="small"
           aria-label="Screen to watch"
-          value={shown ? choice : OWNER_SCREEN}
+          value={shown ? picked : OWNER_SCREEN}
           onValueChange={(value) => {
             if (value) setChoice(value)
           }}
