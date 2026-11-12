@@ -63421,6 +63421,17 @@
             "title": "No Value",
             "type": "integer"
           },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional"
+          },
           "unparsed": {
             "title": "Unparsed",
             "type": "integer"
@@ -63585,6 +63596,28 @@
           "no_value": {
             "title": "No Value",
             "type": "integer"
+          },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional"
+          },
+          "provisional_included": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional Included"
           },
           "rows": {
             "items": {
@@ -63755,6 +63788,11 @@
             ],
             "title": "Groups After"
           },
+          "include_provisional": {
+            "default": false,
+            "title": "Include Provisional",
+            "type": "boolean"
+          },
           "limit": {
             "default": 50,
             "maximum": 1000.0,
@@ -63885,6 +63923,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional"
           },
           "src": {
             "anyOf": [

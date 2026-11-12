@@ -2394,6 +2394,43 @@ FIELDS: dict[str, _Field] = {
         "permissions are read per document, because that mode's timing hasn't been measured.",
         "control": "toggle",
     },
+    "graph.document_status": {
+        "label": "Mark facts from drafts as provisional",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Every fact keeps the status of the document it came from. A fact from a draft shows as provisional, a "
+        "final value wins over a provisional one, and exact answers leave provisional values out and say how many. "
+        "Off, document status is ignored.",
+        "control": "toggle",
+    },
+    "graph.document_status_attributes": {
+        "label": "Document status attributes",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Attributes of a document's own node that hold its status, used when the source reports none. "
+        "Empty means document_status, doc_status and status.",
+    },
+    "graph.document_status_routes": {
+        "label": "Where document status comes from",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Any of source, node, status_line, heading and filename. Each ingest and extraction pass counts how many "
+        "documents each one marked, so drop one that marks final documents by mistake. Empty means all five.",
+    },
+    "graph.provisional_document_statuses": {
+        "label": "Provisional document statuses",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Words that make a document's status provisional, matched as whole words in any case. Empty means "
+        "draft, proposed and superseded.",
+    },
     "graph.aggregate_max_concurrent": {
         "label": "Exact answers running at once",
         "area": "knowledge",
