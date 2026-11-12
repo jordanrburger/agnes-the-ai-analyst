@@ -931,7 +931,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
     return "\n".join(parts)
 
 
-def _grok_bot_llms_body(server_url: str, brand: str) -> str:
+def _grok_bot_llms_body(server_url: str, brand: str, skills: bool) -> str:
     return "\n".join(
         [
             "## Requirements",
@@ -947,11 +947,17 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             f"  `~/{brand}`) and clones the person's filtered plugin marketplace to `~/.agnes/marketplace`.",
             "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
             "  from the setup code. The code itself is invalid after that exchange.",
-            "- Copies the skills of the person's marketplace plugins into the Bot's own skill",
-            "  folder, `~/agent-data/workflows`, when this instance has `Skills in Grok Bot` switched on.",
-            "  A Bot reads that folder when a conversation starts, so skills show up in a new conversation.",
+            *(
+                [
+                    "- Copies the skills of the person's marketplace plugins into the Bot's own skill",
+                    "  folder, `~/agent-data/workflows`, when this instance has `Skills in Grok Bot` switched on.",
+                    "  A Bot reads that folder when a conversation starts, so skills show up in a new conversation.",
+                ]
+                if skills
+                else []
+            ),
             "- Starts one background shell loop that runs `agnes update --quiet`",
-            "  every 5 minutes, which keeps the CLI, the data and those skills current.",
+            f"  every 5 minutes, which keeps the CLI, the data{' and the skills' if skills else ''} current.",
             "",
             "## Workspace location",
             "",
@@ -983,19 +989,45 @@ def _grok_bot_llms_body(server_url: str, brand: str) -> str:
             "server than the one above, this computer is set up for that server: stop and ask the person",
             "what to do instead of creating a second profile.",
             "",
-            "## Step 3 — Download the data and the skills",
+            "### Skills in the Bot",
+            "",
+            *(
+                [
+                    "The person asked for their skills in the Bot. Opt this Bot in before Step 3:",
+                    "",
+                    "    mkdir -p ~/.agnes && touch ~/.agnes/grok-bot-skills",
+                    "",
+                    "To stop copying later, remove that file; skills already copied stay where they are.",
+                ]
+                if skills
+                else [
+                    "The person did not ask for their skills in the Bot. Make sure this Bot is not opted in:",
+                    "",
+                    "    rm -f ~/.agnes/grok-bot-skills",
+                    "",
+                    "Without that file `agnes update` leaves the Bot's skill folder alone.",
+                ]
+            ),
+            "",
+            f"## Step 3 — Download the data{' and the skills' if skills else ''}",
             "",
             "    agnes update",
             "    agnes update",
             "",
             "The first run may upgrade the CLI itself and says so; the second finishes converging.",
-            "The report lists every step. A `grok-bot-skills` row says how many skills were written to",
-            "`~/agent-data/workflows`; a `skipped` row names the reason. A row that says the person has no",
-            "skills lists no plugin turned on for their agents: tell them to switch one on in the Library.",
-            "With no such row at all, run `agnes self-upgrade` and `agnes update` again before concluding",
-            "anything: the CLI may be older than the server. Only then is `Skills in Grok Bot` switched off",
-            "on this instance (an administrator turns it on in the server configuration). The data and the",
-            "rest work either way.",
+            *(
+                [
+                    "The report lists every step. A `grok-bot-skills` row says how many skills were written to",
+                    "`~/agent-data/workflows`; a `skipped` row names the reason. A row that says the person has no",
+                    "skills lists no plugin turned on for their agents: tell them to switch one on in the Library.",
+                    "With no such row at all, run `agnes self-upgrade` and `agnes update` again before concluding",
+                    "anything: the CLI may be older than the server. Only then is `Skills in Grok Bot` switched off",
+                    "on this instance (an administrator turns it on in the server configuration). The data and the",
+                    "rest work either way.",
+                ]
+                if skills
+                else ["The report lists every step."]
+            ),
             "",
             "## Step 4 — Keep it current every 5 minutes",
             "",
@@ -1055,6 +1087,7 @@ def render_llms_txt(
     override_content: str | None,
     strict: bool = False,
     agent: str | None = None,
+    skills: bool = False,
 ) -> str:
     """Pure renderer behind `GET /llms.txt` and the admin editor's preview.
 
@@ -1099,7 +1132,7 @@ def render_llms_txt(
 
     body: str | None = None
     if agent == "grok-bot":
-        body = _grok_bot_llms_body(server_url, brand)
+        body = _grok_bot_llms_body(server_url, brand, skills)
     elif override_content:
         try:
             env = make_prompt_env()
@@ -1131,17 +1164,19 @@ def render_llms_txt(
         "says how to recover.\n"
     )
     if agent == "grok-bot":
-        confirm = (
-            "\n## When it is done\n\n"
-            "A finished run has a stored token (`agnes auth whoami` names the person), a\n"
-            "`grok-bot-skills` row in the `agnes update` report where the instance enables it,\n"
+        confirm = "\n## When it is done\n\nA finished run has a stored token (`agnes auth whoami` names the person)" + (
+            ", a `grok-bot-skills` row in the `agnes update` report where the instance enables it,\n"
             "and a running update loop (`~/.agnes/grok-bot-update.pid`). A new conversation shows the skills.\n"
+            if skills
+            else "\nand a running update loop (`~/.agnes/grok-bot-update.pid`).\n"
         )
 
     return preamble + body + agent_notes + confirm
 
 
-def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None, agent: str | None = None) -> str:
+def resolve_llms_txt(
+    conn, *, server_url: str, instance_brand: str | None = None, agent: str | None = None, skills: bool = False
+) -> str:
     """Render the body served at `GET /llms.txt`: the admin override from
     `resolve_prompt("install", conn)` when one is configured, else the
     default — see `render_llms_txt` for the structure."""
@@ -1149,5 +1184,9 @@ def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None
 
     override_content, _mode = resolve_prompt("install", conn)
     return render_llms_txt(
-        server_url=server_url, instance_brand=instance_brand, override_content=override_content, agent=agent
+        server_url=server_url,
+        instance_brand=instance_brand,
+        override_content=override_content,
+        agent=agent,
+        skills=skills,
     )

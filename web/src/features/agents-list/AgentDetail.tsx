@@ -957,10 +957,10 @@ export function AgentDetail({
       ? [
           {
             id: 'chats',
-            tone: runStatus(chatLast.status, chatLast.report_kind).tone,
+            tone: runStatus(chatLast.status, chatLast.report_kind, chatLast.end_reason).tone,
             title: 'From chats',
             context: 'Runs people started in a chat',
-            outcome: <b>{runLabel(chatLast.status, chatLast.report_kind)}</b>,
+            outcome: <b>{runLabel(chatLast.status, chatLast.report_kind, chatLast.end_reason)}</b>,
             outcomeDetail: chatLast.started_at ? relativeAgo(chatLast.started_at) : undefined,
             open: openSchedules.has('chats'),
             onToggle: () => toggleSchedule('chats'),
@@ -996,7 +996,7 @@ export function AgentDetail({
           titleOf={(r) =>
             r.status === 'needs_input'
               ? `Asked ${ownerFirst} something`
-              : runLabel(r.status, r.report_kind)
+              : runLabel(r.status, r.report_kind, r.end_reason)
           }
           onOpen={openRunIn}
           onAll={() => setDrawer({ mode: 'history', filter: {} })}

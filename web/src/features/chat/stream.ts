@@ -25,6 +25,8 @@ import {
   stopPollDelay,
   stopSignalCopy,
   STOP_COPY,
+  STOP_MAX_TURNS,
+  PENDING_TURN_STATES,
   type StopEntry,
 } from './turnStatus'
 
@@ -62,6 +64,7 @@ export const CLOSE = {
 export type StreamPhase =
   | 'idle'
   | 'connecting'
+  | 'starting'
   | 'open'
   | 'reconnecting'
   | 'quiescing'
@@ -94,10 +97,17 @@ export interface Ticket {
   turnStatus?: TurnStatus
 }
 
+export interface PreparedConnection {
+  runtimeReady: Promise<boolean>
+  adopt: () => boolean
+  close: () => void
+}
+
 export type StopTone = 'info' | 'warn' | 'error'
 
 const FATAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 export const isFatalStatus = (error: unknown) => FATAL_STATUSES.has(errorStatus(error))
+const isTemporaryUnavailable = (error: unknown) => [0, 502, 503, 504].includes(errorStatus(error))
 
 export interface UndeliveredSubmit {
   clientMsgId: string
@@ -106,15 +116,18 @@ export interface UndeliveredSubmit {
 
 export interface StreamDeps {
   openSocket: OpenSocket
+  requiresRuntimeReady?: () => boolean
   mintTicket: (chatId: string) => Promise<Ticket>
   cancelTurns: (chatId: string, turnIds: string[]) => Promise<TurnCancel>
   turnStatus: (chatId: string, turnIds: string[]) => Promise<TurnStatus>
   trackedTurnIds: (chatId: string) => string[]
   isTurnInFlight: () => boolean
+  isExecutionInFlight?: () => boolean
   onFrame: (frame: ServerFrame) => void
   onFullRefresh: () => void
   onStatus: (status: StreamStatus) => void
   onUndelivered: (submits: UndeliveredSubmit[], note: boolean) => void
+  onAdmitting: (clientMsgId: string) => void
   onSendFailure: (copy: string) => void
   onStopCopy: (copy: string, tone: StopTone) => void
   onTicket: (chatId: string, ticket: Ticket) => void
@@ -144,6 +157,14 @@ export const closeAction = (code: number, reason: string, readOnly: boolean): Cl
 
 export const reconnectDelay = (attempt: number) => 2 ** attempt * 1000
 
+export const isRuntimeReadyFrame = (frame: ServerFrame, requireConfirmation = true): boolean =>
+  frame.type === 'runner_ready' || (!requireConfirmation && frame.type === 'ready')
+
+const isRuntimeStartingFrame = (frame: ServerFrame): boolean =>
+  frame.type === 'ready' &&
+  frame.heartbeat !== true &&
+  typeof frame.steering_supported !== 'boolean'
+
 export const restartReconnectDelay = (
   startedAt: number,
   now: number,
@@ -163,11 +184,20 @@ interface Live {
   socket: SocketLike
   ready: Promise<boolean>
   resolveReady: (ok: boolean) => void
+  admission: Promise<boolean>
+  resolveAdmission: (ok: boolean) => void
+  admissionReady: boolean
+  runnerReady: boolean
   pingSentAt: number | null
   confirmed: boolean
   frameSeen: boolean
   idlePongs: number
   heartbeat: ReturnType<typeof setInterval>
+}
+
+interface Preparation {
+  frames: Map<ServerFrame['type'], ServerFrame>
+  timer: ReturnType<typeof setTimeout> | null
 }
 
 export const createChatStream = (deps: StreamDeps) => {
@@ -177,21 +207,90 @@ export const createChatStream = (deps: StreamDeps) => {
   let attempts = 0
   let gen = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let reopening: Promise<boolean> | null = null
+  let resolveReopening: ((ok: boolean) => void) | null = null
   let stopTimer: ReturnType<typeof setTimeout> | null = null
   let quiesce: { startedAt: number; attempt: number } | null = null
   let restart: { startedAt: number; attempt: number } | null = null
+  let runnerRecovery: 'waiting' | 'expired' | null = null
+  let runnerRecoveryTimer: ReturnType<typeof setTimeout> | null = null
   let readOnly = false
   let revoked = false
   let stopLine = createStopLine()
   let stopPoll: ReturnType<typeof setTimeout> | null = null
+  let preparation: Preparation | null = null
   let lastTurnId: string | null = null
   const pending = new Map<string, string>()
+  const admittedTurns = new Set<string>()
+  const queuedAdmissions = new Set<string>()
+  const terminalAdmissions = new Set<string>()
+  const earlyPending = new Set<string>()
+  const resolvedAdmissions = new Set<string>()
+  const stopPendingSubmits = new Set<string>()
+  const requestedStops = new Set<string>()
+  let checkingAdmissions = false
 
-  const status = (phase: StreamPhase, message?: string) => deps.onStatus({ phase, message })
+  const status = (phase: StreamPhase, message?: string) => {
+    if (preparation) return
+    deps.onStatus(
+      phase === 'open' && runnerRecovery
+        ? {
+            phase: runnerRecovery === 'expired' ? 'failed' : 'reconnecting',
+            message:
+              runnerRecovery === 'expired' ? RECONNECT_FAILED_COPY : QUIESCE_COPY.server_upgrading,
+          }
+        : phase === 'open' && live?.admissionReady && !live.runnerReady
+          ? { phase: 'starting', message: 'Getting the agent ready…' }
+          : { phase, message },
+    )
+  }
+
+  const clearPreparation = () => {
+    if (preparation && preparation.timer !== null) clearTimeout(preparation.timer)
+    preparation = null
+  }
+
+  const clearRunnerRecovery = () => {
+    if (runnerRecoveryTimer !== null) clearTimeout(runnerRecoveryTimer)
+    runnerRecoveryTimer = null
+    runnerRecovery = null
+  }
+
+  const startRuntime = (current: Live) => {
+    if (current.runnerReady) {
+      current.runnerReady = false
+      current.ready = new Promise<boolean>((resolve) => {
+        current.resolveReady = resolve
+      })
+    }
+    if (!runnerRecovery) status('starting', 'Getting the agent ready…')
+  }
+
+  const recoverRunner = (current: Live) => {
+    if (runnerRecovery) return
+    runnerRecovery = 'waiting'
+    current.runnerReady = false
+    current.ready = new Promise<boolean>((resolve) => {
+      current.resolveReady = resolve
+    })
+    status('reconnecting', QUIESCE_COPY.server_upgrading)
+    runnerRecoveryTimer = setTimeout(() => {
+      runnerRecoveryTimer = null
+      runnerRecovery = 'expired'
+      live?.resolveReady(false)
+      status('failed', RECONNECT_FAILED_COPY)
+    }, QUIESCE_DEADLINE_MS)
+  }
 
   const clearRetry = () => {
     if (retryTimer !== null) clearTimeout(retryTimer)
     retryTimer = null
+  }
+
+  const settleReopening = (ok: boolean) => {
+    resolveReopening?.(ok)
+    reopening = null
+    resolveReopening = null
   }
 
   const clearStop = () => {
@@ -201,9 +300,12 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const restorePending = (note: boolean) => {
     if (pending.size === 0) return
-    const submits = [...pending].map(([clientMsgId, text]) => ({ clientMsgId, text }))
-    pending.clear()
-    deps.onUndelivered(submits, note)
+    const submits = [...pending]
+      .filter(([clientMsgId]) => !earlyPending.has(clientMsgId))
+      .map(([clientMsgId, text]) => ({ clientMsgId, text }))
+    for (const submit of submits) pending.delete(submit.clientMsgId)
+    if (submits.length > 0) deps.onUndelivered(submits, note)
+    if (earlyPending.size > 0) deps.onFullRefresh()
   }
 
   const clearStopPoll = () => {
@@ -212,8 +314,10 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const giveUp = () => {
+    clearRunnerRecovery()
+    settleReopening(false)
     status('failed', RECONNECT_FAILED_COPY)
-    deps.onTurn(false)
+    if (earlyPending.size === 0 && admittedTurns.size === 0) deps.onTurn(false)
     restorePending(true)
   }
 
@@ -223,6 +327,7 @@ export const createChatStream = (deps: StreamDeps) => {
     live = null
     clearInterval(old.heartbeat)
     old.resolveReady(false)
+    old.resolveAdmission(false)
     old.socket.close()
   }
 
@@ -243,6 +348,7 @@ export const createChatStream = (deps: StreamDeps) => {
   const dropSocket = (current: Live) => {
     if (live !== current) return
     teardown()
+    if (preparation) return
     handleClose(current.chatId, ABNORMAL_CLOSE, '')
   }
 
@@ -260,19 +366,24 @@ export const createChatStream = (deps: StreamDeps) => {
     reopenAfter(id, delay, () => scheduleRestartReconnect(id))
   }
 
-  const scheduleReconnect = (id: string) => {
+  const scheduleReconnect = (id: string, abnormal = false) => {
     if (restart) {
       scheduleRestartReconnect(id)
       return
     }
+    if (quiesce) {
+      scheduleQuiesce(id, 'server_upgrading')
+      return
+    }
     if (attempts >= RECONNECT_MAX_ATTEMPTS) {
-      giveUp()
+      if (abnormal) scheduleQuiesce(id, 'server_upgrading')
+      else giveUp()
       return
     }
     const delay = reconnectDelay(attempts)
     attempts += 1
     status('reconnecting')
-    reopenAfter(id, delay, () => scheduleReconnect(id))
+    reopenAfter(id, delay, () => scheduleReconnect(id, abnormal))
   }
 
   const scheduleQuiesce = (id: string, reason: string) => {
@@ -291,6 +402,9 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const reopenAfter = (id: string, delay: number, onMintFailure: () => void) => {
     clearRetry()
+    reopening ??= new Promise<boolean>((resolve) => {
+      resolveReopening = resolve
+    })
     const at = gen
     retryTimer = setTimeout(() => {
       retryTimer = null
@@ -303,6 +417,8 @@ export const createChatStream = (deps: StreamDeps) => {
         (error: unknown) => {
           if (at !== gen || chatId !== id) return
           if (isFatalStatus(error)) giveUp()
+          else if (isTemporaryUnavailable(error) && !restart)
+            scheduleQuiesce(id, 'server_upgrading')
           else onMintFailure()
         },
       )
@@ -333,6 +449,7 @@ export const createChatStream = (deps: StreamDeps) => {
         giveUp()
         return
       case 'shutting_down':
+        clearRunnerRecovery()
         status('closed')
         restorePending(true)
         return
@@ -340,16 +457,20 @@ export const createChatStream = (deps: StreamDeps) => {
         scheduleQuiesce(id, reason)
         return
       case 'final':
+        clearRunnerRecovery()
         status('closed')
         return
       case 'reconnect':
-        scheduleReconnect(id)
+        if (earlyPending.size > 0) deps.onFullRefresh()
+        scheduleReconnect(id, code === ABNORMAL_CLOSE)
     }
   }
 
   const markReadOnly = (message: string) => {
+    clearRunnerRecovery()
     readOnly = true
     clearRetry()
+    settleReopening(false)
     clearStop()
     teardown()
     status('readOnly', message)
@@ -359,7 +480,72 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const settleSubmit = (clientMsgId: string | null | undefined) => {
-    if (clientMsgId) pending.delete(clientMsgId)
+    if (clientMsgId) {
+      pending.delete(clientMsgId)
+      earlyPending.delete(clientMsgId)
+    }
+  }
+
+  const advanceAdmission = (turnId: string, terminal: boolean) => {
+    queuedAdmissions.delete(turnId)
+    resolvedAdmissions.add(turnId)
+    if (terminal) {
+      admittedTurns.delete(turnId)
+      terminalAdmissions.add(turnId)
+    }
+  }
+
+  const noteTurnStatus = (id: string, status: TurnStatus) => {
+    if (chatId !== id) return
+    for (const turn of status.turns ?? []) {
+      const admitted = admittedTurns.has(turn.turn_id)
+      const terminal =
+        !PENDING_TURN_STATES.has(turn.state) ||
+        turn.exec_state === 'ended' ||
+        turn.exec_state === 'quiesced' ||
+        turn.stop === 'confirmed'
+      if (terminal) {
+        advanceAdmission(turn.turn_id, true)
+      } else if (turn.exec_state !== 'pending') advanceAdmission(turn.turn_id, false)
+      else continue
+      if (admitted)
+        deps.onFrame({
+          type: 'turn_state',
+          turn_id: turn.turn_id,
+          outcome: terminal ? turn.state : undefined,
+          exec_state: (
+            ['pending', 'reserved', 'delivered', 'ambiguous', 'ended', 'quiesced'] as const
+          ).find((value) => value === turn.exec_state),
+          evidence: turn.evidence,
+          stop: turn.stop,
+          late: terminal,
+        })
+    }
+  }
+
+  const noteAccepted = (
+    id: string,
+    submits: readonly { clientMsgId: string; turnId: string; state?: string }[],
+  ) => {
+    if (chatId !== id) return
+    for (const submit of submits) {
+      const known = pending.delete(submit.clientMsgId)
+      earlyPending.delete(submit.clientMsgId)
+      if (submit.state === 'saved') {
+        if (stopPendingSubmits.delete(submit.clientMsgId)) cancelOverHttp(id, [submit.turnId])
+        continue
+      }
+      if (submit.state && submit.state !== 'queued' && submit.state !== 'running') {
+        advanceAdmission(submit.turnId, true)
+      } else if (known && !terminalAdmissions.has(submit.turnId)) {
+        admittedTurns.add(submit.turnId)
+        if ((!submit.state || submit.state === 'queued') && !resolvedAdmissions.has(submit.turnId))
+          queuedAdmissions.add(submit.turnId)
+      }
+      if (stopPendingSubmits.delete(submit.clientMsgId)) {
+        cancelOverHttp(id, [submit.turnId])
+      }
+    }
   }
 
   const onServerFrame = (current: Live, frame: ServerFrame) => {
@@ -368,25 +554,62 @@ export const createChatStream = (deps: StreamDeps) => {
     if (seq !== null && (lastSeq === undefined || seq > lastSeq)) lastSeq = seq
     if ('turn_id' in frame && typeof frame.turn_id === 'string') lastTurnId = frame.turn_id
     switch (frame.type) {
+      case 'admission_ready':
+        if (frame.protocol === 1) {
+          current.admissionReady = true
+          current.resolveAdmission(true)
+          if (earlyPending.size > 0) deps.onFullRefresh()
+          if (!runnerRecovery && !current.runnerReady)
+            status('starting', 'Getting the agent ready…')
+        }
+        break
       case 'ready':
       case 'runner_ready':
-        quiesce = null
-        restart = null
-        status('open')
-        current.resolveReady(true)
+        if (deps.requiresRuntimeReady?.() === true && isRuntimeStartingFrame(frame))
+          startRuntime(current)
+        if (isRuntimeReadyFrame(frame, deps.requiresRuntimeReady?.() === true)) {
+          if (frame.type === 'runner_ready' || frame.heartbeat !== true) clearRunnerRecovery()
+          attempts = 0
+          quiesce = null
+          restart = null
+          if (!runnerRecovery) {
+            current.runnerReady = true
+            current.resolveReady(true)
+          }
+          status('open')
+          if (earlyPending.size > 0) deps.onFullRefresh()
+        }
         break
       case 'full_refresh':
         lastSeq = undefined
         deps.onFullRefresh()
         return
       case 'user_message_ack':
+        if (frame.client_msg_id && frame.turn_id) {
+          noteAccepted(current.chatId, [
+            {
+              clientMsgId: frame.client_msg_id,
+              turnId: frame.turn_id,
+              ...(frame.state ? { state: frame.state } : {}),
+            },
+          ])
+        }
         settleSubmit(frame.client_msg_id)
         break
       case 'user_message_nack':
+        if (frame.client_msg_id) stopPendingSubmits.delete(frame.client_msg_id)
         settleSubmit(frame.client_msg_id)
         if (frame.reason === 'agent_access') revoked = true
         break
       case 'error':
+        if (
+          frame.kind === 'subprocess_crashed' &&
+          frame.auto_respawn === true &&
+          !frame.client_msg_id &&
+          pending.size === 0 &&
+          (!deps.isTurnInFlight() || (queuedAdmissions.size > 0 && !frame.turn_id))
+        )
+          recoverRunner(current)
         settleSubmit(frame.client_msg_id)
         if (isReadOnlyKind(frame.kind)) readOnly = true
         if (frame.kind === 'agent_access') revoked = true
@@ -396,8 +619,23 @@ export const createChatStream = (deps: StreamDeps) => {
       case 'assistant_message':
         attempts = 0
         break
+      case 'turn_state':
+        if (
+          frame.stop === 'confirmed' ||
+          frame.outcome ||
+          (frame.exec_state && frame.exec_state !== 'pending')
+        )
+          advanceAdmission(
+            frame.turn_id,
+            frame.stop === 'confirmed' ||
+              !!frame.outcome ||
+              frame.exec_state === 'ended' ||
+              frame.exec_state === 'quiesced',
+          )
+        break
       case 'cancelled':
       case 'done':
+        if (frame.turn_id) advanceAdmission(frame.turn_id, true)
         clearStop()
         break
       case 'cancel_result': {
@@ -420,13 +658,82 @@ export const createChatStream = (deps: StreamDeps) => {
     if (!frame) return
     current.pingSentAt = null
     current.frameSeen = true
+    if (preparation) {
+      if (frame.type === 'pong') {
+        current.confirmed = true
+        return
+      }
+      if (
+        frame.type !== 'ready' &&
+        frame.type !== 'runner_ready' &&
+        frame.type !== 'admission_ready' &&
+        frame.type !== 'session_participants' &&
+        frame.type !== 'session_renamed'
+      ) {
+        teardown()
+        return
+      }
+      if (deps.requiresRuntimeReady?.() === true && isRuntimeStartingFrame(frame)) {
+        startRuntime(current)
+        preparation.frames.delete('runner_ready')
+        preparation.frames.delete('ready')
+        if (preparation.timer === null) {
+          const prepared = preparation
+          prepared.timer = setTimeout(() => {
+            prepared.timer = null
+            if (preparation === prepared) teardown()
+          }, READY_TIMEOUT_MS)
+        }
+      }
+      const previous = preparation.frames.get(frame.type)
+      preparation.frames.set(
+        frame.type,
+        frame.type === 'ready' && previous?.type === 'ready' ? { ...previous, ...frame } : frame,
+      )
+      if (frame.type === 'admission_ready' && frame.protocol === 1) {
+        current.admissionReady = true
+        current.resolveAdmission(true)
+      }
+      if (isRuntimeReadyFrame(frame, deps.requiresRuntimeReady?.() === true)) {
+        current.runnerReady = true
+        current.resolveReady(true)
+      }
+      if (current.runnerReady) {
+        if (preparation.timer !== null) clearTimeout(preparation.timer)
+        preparation.timer = null
+      }
+      return
+    }
     if (frame.type === 'pong' || (frame.type === 'ready' && frame.heartbeat === true)) {
       current.confirmed = true
+      attempts = 0
+      quiesce = null
+      if (current.runnerReady || current.admissionReady || deps.requiresRuntimeReady?.() !== true)
+        status('open')
     }
     if (frame.type === 'pong') {
       const idle = frame.turn_in_flight === false && deps.isTurnInFlight() && pending.size === 0
       current.idlePongs = idle ? current.idlePongs + 1 : 0
-      if (current.idlePongs >= HEARTBEAT_IDLE_PONGS) dropSocket(current)
+      if (current.idlePongs >= HEARTBEAT_IDLE_PONGS) {
+        const executing =
+          deps.isExecutionInFlight?.() ??
+          [...admittedTurns].some((turnId) => !queuedAdmissions.has(turnId))
+        if (queuedAdmissions.size === 0 || executing) dropSocket(current)
+        else if (!checkingAdmissions) {
+          checkingAdmissions = true
+          current.idlePongs = 0
+          const at = gen
+          Promise.allSettled(
+            turnBatches([...queuedAdmissions]).map((ids) => deps.turnStatus(current.chatId, ids)),
+          ).then((results) => {
+            if (at !== gen) return
+            checkingAdmissions = false
+            if (live !== current) return
+            for (const result of results)
+              if (result.status === 'fulfilled') noteTurnStatus(current.chatId, result.value)
+          })
+        }
+      }
       return
     }
     current.idlePongs = 0
@@ -435,11 +742,40 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const connect = (id: string, ticket: Ticket) => {
     teardown()
-    deps.onTicket(id, ticket)
-    if (pending.size === 0) deps.onConnected(ticket.turnInFlight)
+    if (!preparation) {
+      if (ticket.turnStatus) noteTurnStatus(id, ticket.turnStatus)
+      deps.onTicket(id, ticket)
+      if (pending.size === 0 && admittedTurns.size === 0) deps.onConnected(ticket.turnInFlight)
+    }
+    const turns = ticket.turnStatus?.turns ?? []
+    if (
+      !ticket.turnInFlight &&
+      !turns.some(
+        (turn) =>
+          (turn.state === 'queued' || turn.state === 'running') && turn.exec_state !== 'pending',
+      )
+    ) {
+      for (const turn of turns) {
+        if (
+          turn.state !== 'queued' ||
+          turn.exec_state !== 'pending' ||
+          turn.stop ||
+          terminalAdmissions.has(turn.turn_id) ||
+          resolvedAdmissions.has(turn.turn_id)
+        )
+          continue
+        admittedTurns.add(turn.turn_id)
+        queuedAdmissions.add(turn.turn_id)
+        deps.onFrame({ type: 'turn_state', turn_id: turn.turn_id, exec_state: 'pending' })
+      }
+    }
     let resolveReady: (ok: boolean) => void = () => {}
     const ready = new Promise<boolean>((resolve) => {
       resolveReady = resolve
+    })
+    let resolveAdmission: (ok: boolean) => void = () => {}
+    const admission = new Promise<boolean>((resolve) => {
+      resolveAdmission = resolve
     })
     const holder: { current: Live | null } = { current: null }
     const socket = deps.openSocket(withLastSeq(ticket.wsUrl, lastSeq), {
@@ -453,6 +789,7 @@ export const createChatStream = (deps: StreamDeps) => {
         const current = holder.current
         if (!current || live !== current) return
         teardown()
+        if (preparation) return
         handleClose(id, code, reason)
       },
     })
@@ -461,6 +798,10 @@ export const createChatStream = (deps: StreamDeps) => {
       socket,
       ready,
       resolveReady,
+      admission,
+      resolveAdmission,
+      admissionReady: false,
+      runnerReady: false,
       pingSentAt: null,
       confirmed: false,
       frameSeen: false,
@@ -477,13 +818,25 @@ export const createChatStream = (deps: StreamDeps) => {
     }
     holder.current = current
     live = current
+    settleReopening(true)
   }
 
-  const open = async (id: string, wsUrl?: string, report = true): Promise<void> => {
+  const openConnection = async (
+    id: string,
+    wsUrl?: string,
+    report = true,
+    prepared: Preparation | null = null,
+  ): Promise<void> => {
+    if (preparation) teardown()
+    clearPreparation()
+    preparation = prepared
     gen += 1
+    checkingAdmissions = false
     clearRetry()
+    settleReopening(false)
     clearStop()
     if (chatId !== id) {
+      clearRunnerRecovery()
       lastSeq = undefined
       lastTurnId = null
       readOnly = false
@@ -491,6 +844,13 @@ export const createChatStream = (deps: StreamDeps) => {
       stopLine = createStopLine()
       clearStopPoll()
       pending.clear()
+      admittedTurns.clear()
+      queuedAdmissions.clear()
+      terminalAdmissions.clear()
+      earlyPending.clear()
+      resolvedAdmissions.clear()
+      stopPendingSubmits.clear()
+      requestedStops.clear()
       quiesce = null
       restart = null
     }
@@ -505,21 +865,65 @@ export const createChatStream = (deps: StreamDeps) => {
       connect(id, ticket)
     } catch (error: unknown) {
       if (at !== gen || chatId !== id) return
+      if (preparation) return
+      if (isTemporaryUnavailable(error)) {
+        scheduleQuiesce(id, 'server_upgrading')
+        return
+      }
       status('closed')
       if (report) deps.onOpenFailure(error)
     }
   }
 
+  const open = (id: string, wsUrl?: string, report = true): Promise<void> =>
+    openConnection(id, wsUrl, report)
+
+  const preconnect = (id: string, wsUrl: string): PreparedConnection => {
+    const prepared: Preparation = { frames: new Map(), timer: null }
+    void openConnection(id, wsUrl, false, prepared)
+    prepared.timer = setTimeout(() => {
+      prepared.timer = null
+      if (preparation === prepared) teardown()
+    }, READY_TIMEOUT_MS)
+    return {
+      runtimeReady: live?.ready ?? Promise.resolve(false),
+      adopt: () => {
+        if (preparation !== prepared || chatId !== id) return false
+        const current = live
+        clearPreparation()
+        if (!current) return false
+        deps.onConnected(false)
+        status('connecting')
+        const frames = [...prepared.frames.values()].sort(
+          (a, b) => (frameSeq(a) ?? -1) - (frameSeq(b) ?? -1),
+        )
+        for (const frame of frames) onServerFrame(current, frame)
+        if (current.runnerReady) status('open')
+        else if (deps.requiresRuntimeReady?.() === true)
+          status('starting', 'Getting the agent ready…')
+        return true
+      },
+      close: () => {
+        if (preparation === prepared) close()
+      },
+    }
+  }
+
   const ensureReady = async (): Promise<Live | string | null> => {
-    if (!chatId || readOnly || revoked) return null
-    if (!live) {
+    if (!chatId || preparation || readOnly || revoked) return null
+    if (runnerRecovery === 'expired') return RECONNECT_FAILED_COPY
+    const id = chatId
+    if (!live && !reopening) {
       attempts = 0
       await open(chatId, undefined, false)
     }
+    if (!live && reopening) await reopening
+    if (chatId !== id) return null
     const current = live
     if (!current) return SEND_FAILURE_COPY.droppedBeforeReady
     const ok = await Promise.race([
       current.ready,
+      current.admission,
       new Promise<boolean | null>((resolve) => setTimeout(() => resolve(null), READY_TIMEOUT_MS)),
     ])
     if (ok === null) return SEND_FAILURE_COPY.notReady('server-ready timeout 30 s')
@@ -541,6 +945,7 @@ export const createChatStream = (deps: StreamDeps) => {
     artifacts: readonly { ref: string }[] = [],
     context: SendContext = {},
   ): Promise<boolean> => {
+    stopPendingSubmits.delete(clientMsgId)
     pending.set(clientMsgId, text)
     const current = await ensureReady()
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
@@ -551,17 +956,28 @@ export const createChatStream = (deps: StreamDeps) => {
         type: 'user_msg',
         text,
         client_msg_id: clientMsgId,
+        ...(current.admissionReady ? { admission_protocol: 1 as const } : {}),
         ...(artifacts.length > 0 ? { artifacts: artifacts.map(({ ref }) => ({ ref })) } : {}),
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.runId ? { reply_to_run_id: context.runId } : {}),
         ...(context.about ? { about: context.about } : {}),
       }
+      if (current.admissionReady) {
+        earlyPending.add(clientMsgId)
+        deps.onAdmitting(clientMsgId)
+      }
       current.socket.send(encodeClientFrame(frame))
     } catch {
+      earlyPending.delete(clientMsgId)
       return failSend(clientMsgId, text, SEND_FAILURE_COPY.droppedBeforeSend)
     }
     return true
   }
+
+  const turnBatches = (ids: string[]) =>
+    Array.from({ length: Math.ceil(ids.length / STOP_MAX_TURNS) }, (_, index) =>
+      ids.slice(index * STOP_MAX_TURNS, (index + 1) * STOP_MAX_TURNS),
+    )
 
   const pollStop = (id: string, ids: string[], startedAt: number, attempt: number) => {
     clearStopPoll()
@@ -570,15 +986,20 @@ export const createChatStream = (deps: StreamDeps) => {
     stopPoll = setTimeout(() => {
       stopPoll = null
       if (chatId !== id) return
-      deps.turnStatus(id, ids).then(
-        (st) => {
+      Promise.allSettled(turnBatches(ids).map((batch) => deps.turnStatus(id, batch))).then(
+        (results) => {
           if (chatId !== id) return
-          const copy = stopLine.merge(stopEntries(st.turns ?? []))
-          if (copy) deps.onStopCopy(copy, 'info')
-          if (stopLine.hasRequested(ids)) pollStop(id, ids, startedAt, attempt + 1)
-        },
-        (error: unknown) => {
-          if (chatId === id && !isFatalStatus(error)) pollStop(id, ids, startedAt, attempt + 1)
+          const entries = results.flatMap((result) => {
+            if (result.status !== 'fulfilled') return []
+            noteTurnStatus(id, result.value)
+            return stopEntries(result.value.turns ?? [])
+          })
+          noteStops(entries)
+          const fatal = results.some(
+            (result) => result.status === 'rejected' && isFatalStatus(result.reason),
+          )
+          if (!fatal && requestedStops.size > 0)
+            pollStop(id, [...requestedStops], startedAt, attempt + 1)
         },
       )
     }, delay)
@@ -586,18 +1007,23 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const noteStops = (entries: readonly StopEntry[]) => {
     const copy = stopLine.merge(entries)
+    for (const entry of entries) {
+      if (stopLine.hasRequested([entry.turn_id])) requestedStops.add(entry.turn_id)
+      else requestedStops.delete(entry.turn_id)
+    }
     if (copy) deps.onStopCopy(copy, 'info')
   }
 
   const stopTargets = (id: string) => {
     const ids = new Set(deps.trackedTurnIds(id))
+    for (const turnId of admittedTurns) ids.add(turnId)
     if (lastTurnId) ids.add(lastTurnId)
-    return [...ids].slice(0, 8)
+    return [...ids].filter((turnId) => !terminalAdmissions.has(turnId))
   }
 
   const sendFrame = (frame: ClientFrame): boolean => {
     const current = live
-    if (!current || !current.socket.isOpen()) return false
+    if (preparation || !current || !current.socket.isOpen()) return false
     try {
       current.socket.send(encodeClientFrame(frame))
       return true
@@ -606,36 +1032,65 @@ export const createChatStream = (deps: StreamDeps) => {
     }
   }
 
-  const cancelOverHttp = (id: string) => {
-    deps.cancelTurns(id, stopTargets(id)).then(
-      (response) => {
-        if (chatId !== id) return
-        const entries = response.turns.flatMap((t) => {
+  const cancelOverHttp = (id: string, targets = stopTargets(id)) => {
+    const batches = targets.length ? turnBatches(targets) : [[]]
+    Promise.allSettled(batches.map((batch) => deps.cancelTurns(id, batch))).then((results) => {
+      if (chatId !== id) return
+      const responses = results.flatMap((result) =>
+        result.status === 'fulfilled' ? [result.value] : [],
+      )
+      const turns = responses.flatMap((response) => response.turns)
+      for (const turn of turns) {
+        if (turn.state === 'stopped' || turn.state === 'finished') {
+          const queued = admittedTurns.has(turn.turn_id)
+          advanceAdmission(turn.turn_id, true)
+          if (queued)
+            deps.onFrame({
+              type: 'turn_state',
+              turn_id: turn.turn_id,
+              stop: 'confirmed',
+            })
+        }
+      }
+      const entries: StopEntry[] = [
+        ...turns.flatMap((t) => {
           const entry = t.state === 'not_found' ? null : stopEntryFromDecision(t)
           return entry ? [entry] : []
-        })
-        if (entries.length === 0) {
-          deps.onStopCopy(stopSignalCopy(response.signal), 'warn')
-          return
-        }
-        stopLine.follow(entries.map((e) => e.turn_id))
+        }),
+        ...results.flatMap((result, index) =>
+          result.status === 'rejected'
+            ? (batches[index] ?? []).map((turn_id) => ({
+                turn_id,
+                stop: 'unconfirmed' as const,
+              }))
+            : [],
+        ),
+      ]
+      if (entries.length > 0) {
+        stopLine.follow([...new Set([...requestedStops, ...entries.map((e) => e.turn_id)])])
         noteStops(entries)
-        const requested = entries.filter((e) => e.stop === 'requested').map((e) => e.turn_id)
-        if (requested.length > 0) pollStop(id, requested, Date.now(), 0)
-      },
-      (error: unknown) => {
-        if (chatId !== id) return
-        if (isFatalStatus(error)) deps.onRefused(error)
+        if (requestedStops.size > 0) pollStop(id, [...requestedStops], Date.now(), 0)
+      }
+      const failure = results.find((result) => result.status === 'rejected')
+      if (failure?.status === 'rejected') {
+        if (isFatalStatus(failure.reason)) deps.onRefused(failure.reason)
         else deps.onStopCopy(STOP_COPY.failed, 'error')
-      },
-    )
+      } else if (entries.length === 0)
+        deps.onStopCopy(stopSignalCopy(responses.at(-1)?.signal), 'warn')
+    })
   }
 
   const stop = () => {
     const id = chatId
-    if (!id) return
+    if (!id || preparation) return
     clearStop()
     const current = live
+    if (admittedTurns.size > 0 || (current?.admissionReady && pending.size > 0)) {
+      for (const submit of pending.keys()) stopPendingSubmits.add(submit)
+      const targets = stopTargets(id)
+      if (targets.length > 0) cancelOverHttp(id, targets)
+      return
+    }
     if (current && current.socket.isOpen()) {
       current.socket.send(encodeClientFrame({ type: 'cancel' }))
       stopTimer = setTimeout(() => {
@@ -648,8 +1103,11 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const close = () => {
+    clearPreparation()
+    clearRunnerRecovery()
     gen += 1
     clearRetry()
+    settleReopening(false)
     clearStop()
     clearStopPoll()
     chatId = null
@@ -658,12 +1116,16 @@ export const createChatStream = (deps: StreamDeps) => {
 
   return {
     open,
+    preconnect,
     send,
     stop,
     close,
     noteStops,
+    noteAccepted,
+    noteTurnStatus,
     sendFrame,
     isLive: () => live !== null && live.socket.isOpen(),
+    isRuntimeReady: (id: string) => chatId === id && live?.runnerReady === true,
     pendingCount: () => pending.size,
     lastSeq: () => lastSeq,
   }

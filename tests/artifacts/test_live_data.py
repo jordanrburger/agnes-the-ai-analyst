@@ -629,19 +629,18 @@ def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos
             }
         },
     }
-    calls = {"n": 0}
+    key = live._viewer_cache_key(pub, VIEWER)
+    original_run = runner.run
 
-    def cached(artifact, viewer):
-        calls["n"] += 1
-        # First read (carry-forward) sees nothing; the re-read before the
-        # write sees the newer run that finished meanwhile.
-        return None if calls["n"] == 1 else newer
+    def run_while_a_newer_run_commits(sql, **kw):
+        cache.kv_set(key, json.dumps(newer), ttl_s=3600)
+        return original_run(sql, **kw)
 
-    monkeypatch.setattr(live, "_viewer_cached", cached)
+    monkeypatch.setattr(runner, "run", run_while_a_newer_run_commits)
     out = live.refresh_viewer(pub, viewer=VIEWER)
     assert out["refreshed"] is False
     assert out["results"]["revenue"]["rows"] == [[42]]
-    assert not cache.values, "the older run must not write over the newer one"
+    assert json.loads(cache.values[key]) == newer, "the older run must not write over the newer one"
 
 
 def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
@@ -1781,20 +1780,19 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
     runner.run = run  # type: ignore[method-assign]
     in_gap = threading.Event()
     release = threading.Event()
-    original = live._viewer_cached
+    original = live._viewer_entry_at
     calls: dict[str, int] = {}
 
-    def cached(artifact, viewer):
+    def cached(key):
         name = threading.current_thread().name
         calls[name] = calls.get(name, 0) + 1
-        value = original(artifact, viewer)
-        # older: 1 = cadence, 2 = carry-forward, 3 = the commit's re-read
+        value = original(key)
         if name == "older" and calls[name] == 3:
             in_gap.set()
             release.wait(10)
         return value
 
-    monkeypatch.setattr(live, "_viewer_cached", cached)
+    monkeypatch.setattr(live, "_viewer_entry_at", cached)
     older = threading.Thread(name="older", target=refresh_as, args=("older",))
     older.start()
     assert in_gap.wait(10)
@@ -2282,3 +2280,66 @@ def test_viewer_cache_stamps_the_mode_of_the_tables_it_reads(svc, repos, live, m
     _set_table_modes(monkeypatch, web_sessions="passthrough")
 
     assert live.snapshot(pub, "sessions", viewer=VIEWER) is None
+
+
+FETCH_BUNDLE = {
+    "schema": 1,
+    "fetches": [
+        {
+            "name": "issues",
+            "source": "github",
+            "tool": "search_issues",
+            "rows_path": "items",
+            "columns": [{"name": "id", "path": "id", "type": "BIGINT"}],
+        }
+    ],
+    "queries": [
+        {"name": "open_issues", "sql": "SELECT count(*) AS n FROM issues", "over": "fetches"},
+        {"name": "revenue", "sql": "SELECT 1 AS n FROM orders"},
+    ],
+}
+
+
+def _unreachable(*_args, **_kwargs):
+    raise AssertionError("a query over fetches reached the catalog")
+
+
+@pytest.mark.parametrize(("switch_on", "code"), [(True, "fetch_execution_unavailable"), (False, "fetches_disabled")])
+def test_a_query_over_fetches_never_reaches_the_catalog_runner(monkeypatch, switch_on, code):
+    from src.artifacts import mcp_fetch_admission
+    from src.artifacts.live_data import LiveDataService
+    from src.artifacts.queries import parse_manifest
+
+    monkeypatch.setattr(mcp_fetch_admission, "enabled", lambda: switch_on)
+    runner = FakeRunner()
+    live = LiveDataService(
+        repo=None,
+        data_repo=None,
+        store=None,
+        runner=runner,
+        cache=FakeCache(),
+        limits={"query_timeout_s": 5, "max_rows_per_query": 10},
+        dependency_resolver=_unreachable,
+    )
+    manifest = parse_manifest(FETCH_BUNDLE)
+    over = manifest.get("open_issues")
+    with pytest.raises(ArtifactError) as run:
+        live._run(over, {"id": "u1"})
+    assert run.value.code == code
+    with pytest.raises(ArtifactError) as resolve:
+        live._resolve_executable(over)
+    assert resolve.value.code == code
+    entry = live._viewer_entry(
+        over,
+        artifact={"id": "a1"},
+        manifest=manifest,
+        viewer={"id": "u1"},
+        http_request=None,
+        previous={"open_issues": {"rows": [[9]], "expires_at": "2999-01-01T00:00:00+00:00"}},
+        prior_cache={},
+        attempt="2026-11-11T00:00:00+00:00",
+        expires_at="2026-11-11T01:00:00+00:00",
+    )
+    assert entry["error_code"] == code and entry["rows"] == [] and entry["row_count"] == 0
+    assert live._query_table_ids(over) == []
+    assert runner.calls == []

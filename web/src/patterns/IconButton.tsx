@@ -4,6 +4,7 @@ import { Info as InfoIcon } from '@keboola/design/icons'
 
 export interface IconButtonProps extends Omit<ComponentProps<typeof Button>, 'aria-label'> {
   label: string
+  tooltip?: string
   tooltipPlacement?: ComponentProps<typeof Tooltip>['placement']
 }
 
@@ -14,7 +15,7 @@ function hasVisibleText(children: ReactNode): boolean {
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, tooltipPlacement = 'top', type = 'button', children, disabledReason, ...rest },
+  { label, tooltip, tooltipPlacement = 'top', type = 'button', children, disabledReason, ...rest },
   ref,
 ) {
   if (disabledReason)
@@ -35,7 +36,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
     )
   return (
     <TooltipProvider>
-      <Tooltip tooltip={label} placement={tooltipPlacement} triggerAsChild>
+      <Tooltip tooltip={tooltip ?? label} placement={tooltipPlacement} triggerAsChild>
         <Button
           ref={ref}
           type={type}

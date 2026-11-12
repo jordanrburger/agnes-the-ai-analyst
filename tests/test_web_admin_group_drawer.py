@@ -92,22 +92,6 @@ class TestPeopleSearchIsOneImplementation:
 
     TEMPLATES = Path("app/web/templates")
 
-    def test_the_shared_lookup_hits_the_admin_search_endpoint(self):
-        js = (STATIC / "js" / "people_search.js").read_text(encoding="utf-8")
-        assert "window.AgnesPeopleSearch" in js
-        assert "/api/users" in js
-        assert "?search=" in js and "encodeURIComponent" in js
-        # Never a wrapped `{ users: [...] }` assumption without a bare-array
-        # fallback — `GET /api/users` returns a bare JSON array.
-        assert "Array.isArray" in js
-
-    def test_it_is_loaded_globally_before_it_is_used(self):
-        """Both callers live on pages that include `_app_scripts.html`; the
-        helper has to be registered there, not copy-pasted into either
-        template's own `<script src>` list."""
-        app_scripts = (self.TEMPLATES / "_app_scripts.html").read_text(encoding="utf-8")
-        assert "js/people_search.js" in app_scripts
-
 
 class TestPeopleSearchDistinguishesErrorFromEmpty:
     """A non-ok response from `GET /api/users` (403/500/501, a network
@@ -127,12 +111,3 @@ class TestPeopleSearchDistinguishesErrorFromEmpty:
     """
 
     TEMPLATES = Path("app/web/templates")
-
-    def test_the_shared_lookup_reports_error_on_non_ok(self):
-        js = (STATIC / "js" / "people_search.js").read_text(encoding="utf-8")
-        # Success resolves error: null; a non-ok response and a network
-        # failure both set a human-readable error string instead of
-        # silently returning the same empty array as a real zero-match.
-        assert "error: null" in js
-        assert "error:" in js and "r.status" in js
-        assert "network error" in js

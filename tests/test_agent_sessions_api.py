@@ -870,7 +870,7 @@ class _AnsweringManager(FakeManager):
         self.approvals: list[tuple] = []
         self.questions: list[tuple] = []
 
-    async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None):
+    async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None, by_person=False):
         self.approvals.append((chat_id, request_id, decision, sender_email))
         return self.delivery
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { EMBEDDED_UNAVAILABLE } from '../../embeddedUnavailable'
 
 export interface FramedPageProps {
   src: string
@@ -51,6 +52,7 @@ export function FramedPage({
       const message = data as { type?: unknown; url?: unknown }
       if (message.type === 'agnes:embedded-escape') onEscape()
       else if (message.type === 'agnes:embedded-changed') onChanged?.()
+      else if (message.type === EMBEDDED_UNAVAILABLE) onUnavailable(true)
       else if (message.type === 'agnes:embedded-location' && typeof message.url === 'string') {
         const url = new URL(message.url, window.location.origin)
         if (url.origin === window.location.origin) onLocation(url.pathname + url.search + url.hash)
@@ -71,7 +73,7 @@ export function FramedPage({
       window.removeEventListener('message', handle)
       window.removeEventListener('blur', onBlur)
     }
-  }, [onEscape, onLocation, onChanged, onMessage])
+  }, [onEscape, onLocation, onChanged, onMessage, onUnavailable])
   return (
     <iframe
       ref={frame}

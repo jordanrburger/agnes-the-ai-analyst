@@ -75,8 +75,7 @@ new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 
 `agnes auth login --password` signs in with your email and password in the
 terminal instead. It saves a personal access token named after this machine
-that expires in 30 days and appears under **Personal access tokens** in [API
-settings](/settings/api); `agnes auth logout` revokes it. As after a browser
+that expires in 30 days and appears under **Personal access tokens** in [API & CLI](/settings/api); `agnes auth logout` revokes it. As after a browser
 sign-in, create further tokens on that page, not with `agnes auth token
 create`. A wrong address, a wrong password and an account without a password
 all fail with the same message; an account that signs in with Google, SSO or a
@@ -251,6 +250,12 @@ mode*:
 `agnes query` works this out for you. It runs on your computer when the data
 is there and on the server when it isn't, and prints a note saying where it
 ran. `--local` or `--remote` forces one or the other.
+
+`agnes query` prints a table by default. `--format json` or `--format csv`
+prints the rows as JSON or CSV instead (`--json` is short for `--format
+json`), and `--limit` caps the rows returned (1,000 unless you set it). Any
+other format, or a limit below 1, stops the command with an error before the
+query runs.
 
 **Use snapshots for big remote tables.** Rather than querying a huge remote
 table over and over, copy just the part you need to your computer:

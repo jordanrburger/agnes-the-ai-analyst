@@ -721,6 +721,7 @@ def test_main_top_level_net_via_a_real_subprocess_no_traceback():
             env["AGNES_SERVER"] = f"http://127.0.0.1:{port}"
             result = subprocess.run(
                 [sys.executable, "-c", driver, "--json"],
+                check=False,
                 cwd=repo_root,
                 env=env,
                 capture_output=True,
@@ -947,3 +948,44 @@ def test_logout_reports_a_rejected_revoke_rather_than_claiming_success(monkeypat
     body = json.loads(runner.invoke(app, ["auth", "logout", "--json"]).stdout)
     assert body["signed_out"] is True
     assert body["server_token_revoked"] is False
+
+
+def test_status_human_output_signed_out_service_account_gets_admin_hint(monkeypatch):
+    bot = pyjwt.encode({"email": "bot@service.local"}, "s" * 32, algorithm="HS256")
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: bot)
+    monkeypatch.setattr(
+        "cli.commands.auth._auth_status_payload",
+        lambda: {
+            "signed_in": False,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": None,
+            "verified": False,
+        },
+    )
+    result = runner.invoke(app, ["auth", "status"])
+    assert result.exit_code == 0
+    assert "agnes admin service-account token bot" in result.output
+    assert "agnes auth login" not in result.output
+
+
+def test_status_signed_out_survives_a_token_read_failure(monkeypatch):
+    def _boom():
+        raise ValueError("malformed token file")
+
+    monkeypatch.setattr("cli.commands.auth.get_token", _boom)
+    monkeypatch.setattr(
+        "cli.commands.auth._auth_status_payload",
+        lambda: {
+            "signed_in": False,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": None,
+            "verified": False,
+        },
+    )
+    result = runner.invoke(app, ["auth", "status"])
+    assert result.exit_code == 0
+    assert "agnes auth login" in result.output

@@ -1,10 +1,8 @@
 """Unit tests for db_state_migrator subprocess orchestrator."""
 from __future__ import annotations
 import json
-from pathlib import Path
-import pytest
 
-from scripts.db_state_migrator import JobStatus, JobWriter
+from scripts.db_state_migrator import JobWriter
 
 
 def test_job_writer_writes_initial_status(tmp_path):

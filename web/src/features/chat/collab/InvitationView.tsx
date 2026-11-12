@@ -9,6 +9,7 @@ import {
   EMPTY_SCOPE,
   collabApi,
   collabKeys,
+  useCollaborativeSessionsOn,
   type CollabClient,
   type HarnessScope,
   type MyInvitation,
@@ -109,12 +110,15 @@ export const InvitationView = ({
 }) => {
   const client = useMemo(() => collabApi(api), [api])
   const queryClient = useQueryClient()
+  const enabled = useCollaborativeSessionsOn()
   const list = useQuery({
     queryKey: collabKeys.list,
     queryFn: client.list,
+    enabled,
     retry: false,
     meta: { errorShownInline: true },
   })
+  if (!enabled) return <>{fallback}</>
   if (list.isPending) return <StateView state="loading" message="Loading your invitation" />
   const invitation = list.data?.invitations.find((i) => i.session_id === channelId)
   if (!invitation) return <>{fallback}</>

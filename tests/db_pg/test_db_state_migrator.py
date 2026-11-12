@@ -100,7 +100,7 @@ def test_verify_row_counts_match(tmp_path, pg_engine):
 
 def test_verify_row_counts_detects_mismatch(tmp_path, pg_engine):
     """When PG missing rows, verify returns table-level diff."""
-    import duckdb, sqlalchemy as sa
+    import duckdb
     from src.db import _ensure_schema
     from scripts.db_state_migrator import alembic_upgrade_head, verify_row_counts
 
@@ -190,6 +190,13 @@ def test_copy_pg_to_pg_idempotent_same_url(tmp_path, pg_engine):
         conn.execute(sa.text(
             "INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A')"
         ))
+        conn.execute(sa.text(
+            "INSERT INTO chat_sessions (id, user_email, surface) VALUES ('intent-chat', 'a@x', 'web')"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO llm_call_intents (call_id, session_id, turn_id, policy_source) "
+            "VALUES ('intent-call', 'intent-chat', 'intent-turn', 'fixed')"
+        ))
 
     summary = copy_pg_to_pg(url, url)
     assert summary["tables_migrated"] > 0
@@ -200,6 +207,11 @@ def test_copy_pg_to_pg_idempotent_same_url(tmp_path, pg_engine):
     # Verification reports no diffs.
     diffs = verify_pg_row_counts(url, url)
     assert diffs == []
+    with pg_engine.connect() as conn:
+        intent = conn.execute(sa.text(
+            "SELECT call_id, session_id, turn_id, policy_source FROM llm_call_intents"
+        )).one()
+    assert tuple(intent) == ("intent-call", "intent-chat", "intent-turn", "fixed")
 
 
 def test_main_to_cloud_requires_source_url(tmp_path, monkeypatch):
@@ -540,7 +552,6 @@ def test_main_cloud_to_side_car_dr_rollback_smoke(tmp_path, pg_engine, monkeypat
     """
     import json
     import sqlalchemy as sa
-    from src.db_pg import Base
     from scripts.db_state_migrator import main, alembic_upgrade_head
 
     # Set up: source PG fully migrated + has a row, treated as 'cloud'.
@@ -598,7 +609,6 @@ def test_verify_row_counts_opens_duckdb_read_only(tmp_path, pg_engine):
     import duckdb
     import src.models  # noqa: F401
     from src.db import _ensure_schema
-    from src.db_pg import Base
 
     from scripts.db_state_migrator import alembic_upgrade_head, verify_row_counts
 
@@ -686,7 +696,6 @@ def test_copy_pg_to_pg_preserves_array_and_jsonb_round_trip(tmp_path, pg_engine)
 
     import sqlalchemy as sa
     import src.models  # noqa: F401 — registers ORM models onto Base.metadata
-    from src.db_pg import Base
 
     from scripts.db_state_migrator import alembic_upgrade_head, copy_pg_to_pg
 
@@ -1004,7 +1013,6 @@ def test_pre_copy_scrubs_audit_log_pii(tmp_path, pg_engine):
     import sqlalchemy as sa
     import src.models  # noqa: F401 — registers ORM models onto Base.metadata
     from src.db import _ensure_schema
-    from src.db_pg import Base
 
     from scripts.db_state_migrator import alembic_upgrade_head, copy_duckdb_to_pg
 

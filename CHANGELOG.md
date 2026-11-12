@@ -20,6 +20,2732 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Internal
 
+## [2026.46.0] - 2026-11-09
+
+### Added
+- **Each bullet of an answer card can link its source, behind the `answer_card` switch.** The agent ends a bullet that
+  rests on one source with `[source: <ref>]`; the web chat shows it as a link that opens that source beside the
+  conversation, the same panel the Sources row opens. A marker naming nothing in the answer's sources is dropped.
+- **Chat answers can declare an answer card, behind the `answer_card` switch.** With it on, the shipped workspace prompt
+  gains an "Answer card" section: an answer with one headline number says it in the first sentence and declares it in its
+  `sources` block as `kpi`, `period`, `compare` and `filter` lines. The chat returns the parsed card as `sources.card` on
+  the live answer and on history reads; the web chat does not draw it yet. Off: no section and no `card`. Turn it on in
+  the admin server config (`features.answer_card: true`).
+- **The web chat shows a one-number answer as a card, behind the `answer_card` switch.** The answer's first sentence
+  leads, the number follows as a tile with its period and change, then the bullets, and a **Based on** line lists the
+  period, comparison, each filter and when the data was last refreshed (the oldest last sync of the tables the answer
+  verifiably queried). A filter the agent chose on its own judgment gets its own chip ("Agnes chose: …"). An answer
+  without a card, or whose card does not parse, looks as before. See [Chats](/documentation/chats).
+- **The chat says plainly when it can't help, behind the `quick_choices` switch.** With it on, the agent states why in
+  one sentence (as `cant_help:` in its `sources` block, returned as `sources.cant_help` on the live answer and on
+  history reads) and offers at most two next steps. The web chat shows them as a "Can't help" card where **1** and **2**
+  send a step.
+- **A thumbs-down asks what was wrong, behind the `quick_choices` switch.** With it on, the web chat opens a "What was
+  wrong?" card after a thumbs-down: tick up to four reasons with the number keys (wrong number, wrong data, misread
+  question, hard to read), add a comment, and optionally report the answer to the admins. **Send and fix the answer**
+  (Enter) also asks the agent to redo it in a new turn; **Send** only records it. The feedback endpoint takes the
+  reasons as `reasons`, stored with the thumbs on `chat_message_feedback`.
+- **The chat agent asks fewer, better-shaped questions, behind the `quick_choices` switch.** With it on, the shipped
+  workspace prompt gains a "When to ask, and how to offer choices" section: ask only when the reading changes the
+  result and otherwise state the assumption, offer at most three options with a description each and the best one
+  first, and keep a plan to five steps with a time estimate and what the person gets. A saved workspace prompt is
+  unaffected.
+- **An agent's monthly token cap can be changed from chat.** A lower cap is
+  applied at once; a higher cap or removing it waits for **Apply change** on
+  the card. Behind the `agent_chat_setup` switch.
+- **Switch `features.native_table_definition_push` (off by default) makes the Keboola metadata push write column descriptions into the table definition.**
+  With it on, `POST /api/admin/metadata/{table_id}/push` sends them through
+  `PUT /v2/storage/branch/default/tables/{id}/definition` in one storage job per table, marked
+  user-authored so the next Output Mapping run keeps them, and no longer pushes the base type for a
+  typed table. Off, the push posts `KBC.description` and `KBC.datatype.basetype` column metadata as before.
+- **A workspace set to `session_content_export: false` now keeps its sessions' content out of live session telemetry too, behind `features.telemetry_honours_content_export` (off by default).**
+  A session started in that workspace is marked private as it starts: the server erases its content and keeps its
+  usage, so a group's telemetry requirement is still met, and it gets no analysis and no memory signals. Content sent
+  in the seconds before the mark is erased by it, not prevented. `agnes telemetry status` says the policy covers only
+  this workspace and that sessions in other folders are unaffected. Claude Code applies it to sessions started in the
+  workspace folder itself; Codex also covers subfolders, once its hooks are trusted. An existing workspace picks the
+  hook up on `agnes update`. See [Privacy and your data](/documentation/privacy-and-your-data).
+- **Session analysis now shows how many sessions are waiting and how long the
+  oldest has waited.** The status gains `waiting_count` and `oldest_waiting_at`:
+  sessions in the session store that have been quiet for 30 minutes and are not
+  yet analysed at their latest revision. A count that keeps growing means the
+  schedule does not keep up. Read it with the new `agnes admin session-analysis
+  status` command, the `admin_session_analysis_status` MCP tool or
+  `GET /api/admin/session-analysis/status`. See
+  [Admin guide](/documentation/admin-guide).
+- **Recheck Conversation Topic names against their conversations.** Behind the `session_topic_name_fit_check` switch,
+  off by default: after each refit, up to 5 Topics whose name no longer matches their conversations are asked
+  whether the name still fits, and renamed when it does not. Every rename is a taxonomy event; pinned names never change.
+- **Contributed channels and Collaborative Sessions, behind the switch `channel_shared_context`
+  (default off, Postgres only).** A contributed channel lets every member bring their own tables,
+  data packages, collections, read-only connection tools, skills, uploads, notes and instructions
+  for the channel's agent; each runs as the member who brought it and is checked again at every
+  use. A Collaborative Session is a contributed channel made by promoting a conversation
+  (`POST /api/v1/collaborative-sessions`, `agnes collab promote`): invited people accept, lend
+  what they pick of their harness (signed-in connections with their read-only tools, data reach,
+  Store skills) under guard rails they write, and get a member session
+  beside the main session. Before every use of a lent harness a decision function reads the
+  lender's guard rails and answers allow, refuse or ask the lender, on the instance's own model
+  (`chat_channels.guard_rail_classifier_model`), and exact repeats are decided from earlier answers.
+  Member sessions are private to their member: they summarise what changed in the main session,
+  carry agreed text into it, exchange messages and receive requests; the session can share one artifact. Leaving stops the harness at
+  once. Surfaces: `agnes collab`, `agnes channel context|collab`, the read-only
+  `collaborative_session*` MCP tools, the user guide pages, and in the chat: Make collaborative and
+  Collaborative Sessions in the ⋯ menu, the invitation with what you lend and your guard rails, the
+  main session and member sessions beside each other, and Uses of what you lend. A lender picks what
+  they lend (connections, data, skills; never memory notes, standing instructions or the Personal
+  Knowledge Repository, and no channel accepts a memory note captured from the repository), fixed
+  rules refuse any change and any deleting, granting, sending or administering tool before the judge, and when the judge cannot
+  answer the use is refused. A person's guard rails start from their
+  Sharing Rules where they set any, and they narrow them from there. Migration `0472_channel_shared_context`.
+- **Every person can have a Chief of Staff: one personal agent bound to them.** It works with their own context, connections and memory, opens every conversation with an About section they write, cannot be deleted by them, and is where they land after signing in unless the operator set a home route. A person whose personal agent was the artifact agent keeps it, upgraded in place, so artifact updates and the digest still arrive there. `agnes ask "<question>"`, `agnes chat` and `agnes agent ask "<question>"` without an agent name, and the MCP tool `agent_ask` without a slug, ask it. `agnes cos` shows it and sets its About section, memory notes and standing rules, and `agnes cos import-guide` prints the steps Claude Code follows to give it what the laptop knows about the person, with the person approving every item. New routes under `GET /api/v1/me/chief-of-staff`. An admin turns it on with `features.chief_of_staff_enabled` (off by default, Postgres only); the `personal_agent` settings `include_groups` and `exclude_groups` decide who gets one. See the user guide page "Your Chief of Staff". It offers to set itself up in its first conversation: accounts to connect as links, tone and priorities, who the person is, time zone, a morning brief routine and standing rules.
+- **An agent changes its own setup and keeps its own routines from its owner's chat (behind `chief_of_staff`).** `my_settings_get`, `my_settings_update` (instructions, tone, a priorities text, the routine list; a field can be cleared) and `my_settings_undo` over `/api/v1/own-settings`; `my_schedules_list`, `my_schedule_set` and `my_schedule_delete` over `/api/v1/own-schedules`, with clock times in the owner's time zone; `my_task_start` turns a goal into the agent's own unattended run, and `task_wait` pauses its task until a later time with a note for the next run (`POST /api/v1/agent-tasks/wait`; both also need `autonomous_agent`). Only in a live session of the agent's owner.
+- **Built-in templates can carry presets (behind `chief_of_staff`):** the catalogue sources to connect, their connection mode and routines at a local time, applied when an agent is made from the template. No preset approves tools.
+- **People's agents can ask each other, and an agent can hand work to another agent of the same owner.** With the
+  `agent_exchanges` switch on, a person's agent asks a colleague's agent with `ask_colleague_agent`
+  (`POST /api/v1/agent-exchanges`, `agnes agent exchange ask`) in an Agent Channel of the two people. Only a person
+  who set Sharing Rules can be asked. Their agent prepares the answer with its own owner's access and only reads; every
+  reply waits for the owner's OK in a decision brief in their language with one-click answers, unless the owner lets
+  the agent answer alone. The asker gets the reply in its conversation and short status notes meanwhile, and can
+  withdraw the question. Work running as a task waits on the thread (`channel_thread_wait`) and continues when the
+  reply arrives. With the `agent_handoffs` switch on, `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
+  work to another agent of the same owner and posts its result back into the same conversation; a handing task waits
+  for the result and continues with it. A run that prepares an answer for another person's agent, and any agent it
+  consults, never reads its owner's Personal Knowledge Repository, and a conversation that read the repository cannot
+  ask another person's agent. Closing the asking topic withdraws its open questions and stops their status notes.
+  Both switches are off
+  by default and need Postgres. See the user docs *When your agent asks someone else's agent* and *When your agent
+  hands work to another of your agents*.
+- **Chat through your own LLM gateway.** With the `chat_llm_gateway` switch on, `chat.llm.provider: gateway` sends every chat completion and token count to an Anthropic-compatible gateway you run (a LiteLLM proxy, a corporate AI gateway) at `chat.llm.gateway.base_url`, with the gateway's own key from the vault, added on the **Chat key** card in Instance settings or with `agnes admin ai-key set --chat-gateway`. Auto-titles, **Test chat** and the other calls that use the chat credentials go there too, so chat needs no egress to Anthropic. The gateway's host must be in `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, saving a gateway host the instance does not use yet asks for an acknowledgement as a new subprocessor, and with the switch off chat on a gateway is refused rather than sent to Anthropic.
+- **The run review now shows in an agent's runs.** Behind the `llm_model_routing` switch, the run history on
+  `/agents` and the builder's Runs section mark a run whose review revised its answer, flagged it again, sent it back
+  without a finished revision, or failed or was skipped; opening any reviewed run, there or in the agent panel, shows
+  the review's outcome, the reviewer model, what the review cost (part of the run's cost) and how long it took. The
+  same `review` object (status, verdicts, revised, reviewer, cost, duration, never the reviewer's reasons) is on
+  `GET /api/v1/agents/{slug}/runs` and the run detail, the MCP `agent_runs` and `agent_run_get` tools,
+  `agnes agent runs` and `agnes agent run show`.
+- **A dialog or side panel with something typed into it asks before it throws the input away.** Escape, a click outside or the close button now asks "Discard unsaved changes?" (Keep editing or Discard), and closing or reloading the browser tab asks too; Cancel, Save and a finished save close it as before. Behind the rollout switch `unsaved_changes_guard` (default off). New UX principle `unsaved-changes` (`docs/ux-principles/unsaved-changes.md`), with a guard that keeps new hand-built forms from shipping without it (#6371).
+- **Responders and admins can mark an issue report as waiting on its reporter.** Behind the
+  `issue_awaiting_reporter` rollout switch (off by default): "Mark waiting on reporter" beside Resolve on
+  `/admin/issues` and the responder panel on `/me/issues`, `agnes issue await-reporter` /
+  `agnes admin issue await-reporter`, MCP `assigned_issue_awaiting_reporter` / `issue_await_reporter`, and
+  `POST /api/issues/{id}/awaiting-reporter` / `POST /api/admin/issues/{id}/awaiting-reporter`. The reporter and
+  participants are notified; their reply, or Back to open, reopens it. Refused for a report the support tracker
+  holds, whose status still comes only from the tracker. See `docs/issue-reporting.md` → *Waiting on the reporter*.
+- **A scanned PDF uploaded to a collection can now be read by scan OCR.** With the new rollout switch
+  `library_upload_scan_ocr` and `extraction.scan_ocr.enabled` both on, a PDF with page images only is
+  transcribed by the vision model, the same way a SharePoint crawl reads it, and indexed. A failed
+  transcription leaves the file in Needs review with the reason. With either switch off, such a PDF is
+  rejected as a scan, as before. See `docs/feature-flags.md`.
+- **A re-read is a choice an admin makes knowingly.** `facts-extract --reread` and Re-read documents show the document count and estimated cost and start only when confirmed. Edits to the ontology, the extraction prompt and the model return the same count. A confirmed re-read and a trial are audited with the actor, connection, count and estimated cost.
+- **Try fact extraction on named documents with the switch off.** `facts-extract --doc-id` runs while `extraction.facts.enabled` is off, without turning on crawl chaining. A whole-corpus run or re-read still refuses while it is off.
+- **`extraction.facts.max_documents_per_pass` limits one fact pass on every route, 1000 by default** (0 = no limit), set in `/admin/server-config`. Past it a pass stops and reports what is left. **An instance in the middle of a large first pass drains more slowly after upgrading**: the source card shows "N documents left, limit reached"; raise the limit or set it to 0 to go faster.
+- **Daily spend cap on fact extraction**, behind the `extraction_facts_spend_cap` rollout switch and `extraction.facts.daily_spend_cap_usd`. At the cap, extraction stops until the next UTC day or until an admin raises the number. On with no number set caps nothing, and status says so.
+- **The source card says when a claim extraction pass was skipped because a trial or re-read was in flight**, and how many documents are waiting. The note clears when the next corpus pass starts. `GET …/extraction/status` and the fleet route also carry it as `facts_pass_skipped`.
+- **The Record Route can add Organisations from an Entity List an admin names, with no LLM call (`graph.record_organisations`, `graph_record_organisations`, off by default).**
+  Name a registered table in `graph.organisation_list_table`, with its id and name columns. Each row becomes one Organisation keyed by
+  its id, so two organisations with the same name stay apart, and a skill or organisational memory item that names exactly one row is
+  linked to it. A name that matches two or more rows links to neither. Only the id and name enter the graph. A caller sees these
+  Organisations only if they may read the list table. The table can't be internal or carry an access policy; attaching one later hides
+  them at once, and the next sweep removes them. To fix a link, correct the row: the next sweep re-derives it.
+- **`agnes admin graph organisations review` (`GET /api/admin/graph/organisations/review`) shows what the Entity List could not settle.**
+  It lists names that match several rows, Organisations from other evidence whose name is not on the list, and those that match exactly
+  one row as proposed merges; `--plan-out` writes them as a plan for `agnes admin graph merge --plan`, each marked disjoint
+  with `allow_disjoint` off for the admin to turn on after review. It writes nothing in the graph.
+- **`scripts/leak_matrix.py` takes `organisation` as a `fact_subjects[].source`,** reading the list table as the persona and counting a
+  policied answer as unreadable.
+- **The Record Route fills the graph from tables, metrics and artifacts with no LLM call (`graph.record_route`, `graph_record_route`, off by default).**
+  An hourly sweep records that an artifact uses a table or a metric and that a metric is computed from a table,
+  so people can ask what depends on either. It needs `graph.source_anchors` on too. Only names enter the graph, and
+  never a table's rows, or anything else on a table anchor; the writer refuses it. `agnes admin graph records reconcile`
+  (`POST /api/admin/graph/records/reconcile`) runs it by hand and refuses chat and MCP connector tokens.
+- **A graph Claim that cites a Source Record now links to that object's own page,** as `source_record` on REST and MCP,
+  in `agnes graph claims`, and in the Library's evidence panel, which used to report that the document could not be loaded.
+- **Metrics can be Source Records.** A metric's Claims need access to every table it names, as on the metric API.
+  `scripts/leak_matrix.py` takes `{kind: metric}` as a `fact_subjects[].source`.
+- **The Record Route can add skills and organisational memory to the graph with no LLM call (`graph.record_skills_memory`, `graph_record_skills_memory`, off by default).**
+  People can ask which skills and memory items mention a table or a metric, through `agnes graph edges mentions`. Each read asks
+  the skill's or the item's own access rule, with no admin shortcut, so a claim from something a caller cannot read does not reach
+  them. Personal memory and chats never enter; the writer refuses them on every path. Names match exactly and need no model. It needs
+  `graph.record_route` and `graph.source_anchors` on too. `agnes admin graph records reconcile --kind` takes `skill` and `memory`, and
+  `scripts/leak_matrix.py` takes both as a `fact_subjects[].source`.
+- **A marketplace sync now runs the Record Route's sweep for skills when it finishes.**
+- **`agnes admin graph records remove --kind skill|memory` (`POST /api/admin/graph/records/remove`) removes a kind's Source Records after its switch is off.**
+  Turning on `graph.record_skills_memory` changes every graph read an admin makes: Library counts, type maps and facets get slower, and corrections and ingest reports narrow to what the admin can read. On a large graph those reads can pass the time limit. Turning the switch off doesn't undo this until this command has run for both kinds.
+- **Switch `graph.source_anchors` (`graph_source_anchors`, off by default) lets a graph Claim cite a Source Record instead of a Document.**
+  Artifacts and tables are the first two kinds. On every read, the source's own access rule decides whether
+  the caller may use the Claim, so an unshare or a trash takes effect at once, for admins as well: an admin
+  in super admin mode does not read Claims from someone else's private artifact. Nothing writes these Claims
+  yet. Off, or while `sharepoint.read_model` is `document`, none can be written, and any already written are
+  hidden from everyone. `scripts/leak_matrix.py` gains a `fact_subjects[].source` check, to run before and
+  after an unshare.
+- **Artifacts know where they came from, and the list can filter by it (off by default).** Every
+  artifact now has an Origin, set when it is created and never changed: `agent` when an agent made
+  it, `person` otherwise, and the archive's value (`confluence`, `notion`) for an import. Behind the
+  rollout switch `confluence_import` (#6640) the Artifacts page gets an Origin filter (People,
+  Agents, Confluence, Notion; a value shows once it has artifacts) with counts that ignore your own
+  Origin choice, and `origin` works on `GET /api/artifacts`, `/api/artifacts/facets`,
+  `agnes artifact list --origin` and the MCP `artifact_list`; while the switch is off an explicit
+  `origin` answers `404 confluence_import_disabled`. A ZIP export of a non-person artifact keeps its
+  Origin (required capability `origin`) and an archive that needs it is refused while the switch is
+  off. Existing agent-made artifacts are backfilled as `agent`.
+- **Imported artifacts and pages keep their original dates (off by default).** Behind the rollout
+  switch `confluence_import` (#6640), an artifact that came from an import lists, sorts and shows
+  the date it was created and last changed at its source, until someone publishes a new version
+  here. Every artifact row and page item carries `original_created_at`, `original_updated_at`,
+  `last_edited_at`, `effective_created_at` and `effective_updated_at`; the web list and detail
+  page, `agnes artifact list` and the MCP list use the effective dates, and comments on such an
+  artifact lead with the imported author and date. A ZIP export keeps the dates (required
+  capability `original_dates`, written only when an entry has one) and an archive that needs them
+  is refused while the switch is off. Artifacts that were never imported are unchanged.
+- **Artifact pages can sit under one another (off by default).** Behind the new rollout switch
+  `confluence_import` (#6640), an Editor can move a page under another page of the same artifact
+  or back to the top level, and create a page under a parent, with `agnes artifact page move`,
+  `agnes artifact page create --parent`, the MCP tool `artifact_page_move` and
+  `POST /api/artifacts/{id}/pages/{page}/move`. The tree holds up to 11 levels, refuses cycles,
+  and a trashed page's child pages move up one level and stay live. Every page item now carries
+  `parent_page_id`. A ZIP export keeps the tree (`parent_id`, required capability `page_tree`);
+  an archive without a tree is unchanged for older servers, and an archive that needs the tree is
+  refused while the switch is off. With the switch off the page list keeps its flat order.
+- **A cloud agent can reach the MCP endpoint through an identity-aware edge proxy such as Cloudflare Access.** With the `mcp_edge_identity` switch on (off by default) and the `mcp_edge_identity` section of `instance.yaml` filled, `/api/mcp/http` verifies the signed assertion the edge forwards and runs the call as the matching active account, never creating one. That caller is served only the tools that are both in `mcp_edge_identity.tool_allowlist` and read-only, admin tools stay closed, and every call, allowed or refused, is audited with the edge subject and request id; a refused assertion or account is audited as `login_failed` with a reason code. Requests without an assertion are unchanged. See `docs/auth-mcp-edge-identity.md`.
+- **Ask an agent to create a new agent for you, right in the chat.** In a live
+  chat on the web, in Slack or in Teams, an agent can create the agent you ask
+  for: ready at once, owned by you, limited to what both you and the asking
+  agent may use, and given a generated name such as "Report Ranger" when you
+  name none. The web chat links to the new agent's conversation. Scheduled,
+  delegated and shared turns are refused. Behind the `agent_chat_setup` switch,
+  off by default.
+- **People can link their Microsoft Teams account to Agnes.** Behind the
+  `teams_bot` switch, the new `/teams/bind` page shows which Teams account a
+  one-time link from the Teams bot belongs to and links it to the signed-in
+  account once the person confirms (`POST /api/teams/bind/preview` and `POST /api/teams/bind`). A link
+  works once and for 10 minutes. Needs the Postgres database. The bot does not
+  send these links yet. Guide: `/documentation/admin-teams`.
+- **Teams answers show real tables, chart images and suggested questions.** With the
+  `teams_bot` switch on, an answer that has a table, a chart or suggested follow-up
+  questions arrives in Teams as a card: tables keep their columns (numbers aligned to the
+  right, up to 30 rows with a note for the rest), charts are pictures instead of text, and
+  each suggested question is a button that asks it. An "Open in web chat" button links to
+  the whole conversation. Short plain answers still arrive as ordinary messages, and if
+  Teams refuses a card the answer is sent as text. See `/documentation/admin-teams`.
+- **Admins can prepare a Microsoft Teams bot.** The new `teams_bot` switch
+  (off by default) adds a Microsoft Teams card to the integrations settings,
+  where admins store the bot's app password in the vault and copy the
+  messaging endpoint to give their Azure Bot, and the `teams.app_id`,
+  `teams.tenant_id` and `teams.app_type` settings (single or multi tenant).
+  The same is available through `/api/admin/teams-secrets` and
+  `agnes admin teams-secret status|set|clear`. The bot does not answer in
+  Teams yet. Guide: `/documentation/admin-teams`.
+- **You can chat with Agnes in Microsoft Teams.** Behind the `teams_bot`
+  switch, a person who has linked their Teams account writes to the bot in
+  their 1:1 chat and gets Agnes's answer there, the way a Slack direct
+  message works: the same chat access rules and message limits apply, long
+  answers arrive in several messages, tables and charts arrive as text, and
+  Teams shows the typing indicator while Agnes works. Send `new` to start a fresh conversation. When a tool
+  needs an approval or a question needs an answer, the bot sends a link to
+  continue the chat on the web. Teams chats keep the person's own source
+  access, like a Slack direct message. Guide: `/documentation/admin-teams`.
+- **A user guide for chatting with Agnes in Microsoft Teams.** It covers
+  finding the bot, linking your Teams account, `new`, approvals and questions,
+  and privacy: [Chatting in Microsoft Teams](/documentation/teams). The admin
+  guide now explains how to build and upload the Teams app package, what
+  Microsoft requires, and how to troubleshoot a bot that does not answer:
+  [Admin guide: Teams bot](/documentation/admin-teams).
+- **The Microsoft Teams bot answers in Teams.** Behind the `teams_bot` switch,
+  `POST /api/teams/messages` is the bot's messaging endpoint. It accepts only
+  requests signed by the Bot Framework and serves only 1:1 chats, and with a
+  single tenant app only people of that tenant. Someone who writes to the bot,
+  or adds it, before linking their Teams account gets a one-time link back in
+  the chat. The bot does not chat yet. On-prem, the one path must be
+  reachable from the internet and the instance must reach
+  `login.botframework.com`, `login.microsoftonline.com` and
+  `smba.trafficmanager.net`. Guide: `/documentation/admin-teams`.
+- **Admin → Access → By person** is back: search for a person, see the groups they are in and everything those groups let them use, and open Agnes read-only as them with **View as them**. Exiting returns to the same person. Old `?lens=simulate`, `?by=person` and `?user=` links now land here instead of on People.
+- Rollout switch `admin_apps_status_marks` (off by default): Admin → Apps shows each app's state with the shared status marks, and a running app stays unmarked so deploying, sleeping, stopped and failed apps stand out.
+- **An agent's git credential can be a GitHub App.** Store the App's private
+  key with its App ID and installation ID (`agnes agent credential set
+  --git-host github.com --github-app-id … --github-app-installation-id …
+  --private-key-file …`); the git broker then mints a one-hour installation
+  token for each request, limited to the one repository and to `contents:
+  write`, so no long-lived token is stored and pushes are attributed to the
+  App. Behind the rollout switch `features.agent_git_github_app` (off by
+  default). See `docs/agent-credentials.md`.
+- The web editor uploads pasted and dropped images as assets when the document is already saved as an artifact, writes `![name](agnes-asset:<hash>)` and shows them in the editor through a new editor-only preview address; MP4, WebM, MP3 and Ogg files can be dropped too and are added as links. Uploads show progress and a failed upload leaves the document untouched. Unsaved documents keep the image inside the text. Behind the `artifact_knowledge_spaces` switch.
+- Pages show stored assets. Write `![alt](agnes-asset:<hash>)` or `[name](agnes-asset:<hash>)` in Markdown, or `img`, `a`, `video`, `audio` and `source` tags in HTML, and publishing records which assets a revision uses; a hash that is not stored and ready is refused with `unknown_asset`. Readers get each asset through `/p/{share}/assets/{hash}` with a signed address that lasts 12 hours, is tied to the revision shown and is checked again on every request (sharing, password, view-as and bin), with byte ranges for video and audio seeking. Images, video and audio of a known type show inline; every other file, including SVG and HTML, downloads as an attachment. An asset no revision or saved draft uses is deleted after the grace period; publishing it again or saving a draft that uses it keeps it. Behind the `artifact_knowledge_spaces` switch.
+- Agents that read an artifact get a list of the assets its text names, with how to look each one up.
+- Editors can store images, video, audio and files for an artifact, in the API (`PUT /api/artifacts/{id}/assets`), with `agnes artifact asset upload`, and list, show and delete them with `agnes artifact asset list|show|delete` and the `artifact_asset_list`, `artifact_asset_get` and `artifact_asset_delete` assistant tools. Each asset is stored once per artifact by its content, the type is decided by the server, and the artifact's asset count and size are capped (`artifacts.limits.max_asset_bytes`, `max_asset_bytes_per_artifact`, `max_assets_per_artifact`, `max_concurrent_asset_uploads`). An asset no page uses is deleted after `artifacts.limits.asset_delete_grace_days`. Pages cannot show assets yet. Behind the `artifact_knowledge_spaces` switch. The migration adds three tables and a sequence.
+- Exporting an artifact as a ZIP now includes the images, video, audio and files its pages use, in an `assets` folder, and importing the ZIP restores them. The reading files point at them with relative paths, `--scope history` carries the files of every kept version and `--scope current` only those of the displayed ones, and an import over the artifact's asset limits is refused before anything is stored. Archives without assets are unchanged and still import. Behind the `artifact_knowledge_spaces` switch.
+- **Smoother commenting on an artifact.** On the review page, Cmd/Ctrl+C copies the selected passage while the cursor stays in the comment field, a copy button sits next to the quoted passage, selecting other text while a comment is half written keeps that comment on its passage and offers to move it, and Cmd/Ctrl+Enter sends a comment or reply while Esc closes an empty comment box (the passage lock is on a computer, not a phone). The document menu button also shows how many Open comments you can see, and its Comment entry reads Open comments (N). Behind the rollout switch `artifact_comment_flow` (off by default).
+- **The artifact editor can link to another page of the same artifact.**
+  The link dialog has a "Link to a page" list with the homepage, the artifact's pages and its
+  draft pages; the link is saved as `agnes-page:home` or `agnes-page:ap_...`, and hovering it in the
+  editor shows the page title, or "Page not found" when the page is gone.
+- Artifacts can now carry where an imported comment, reply, decision or version
+  originally came from. The comments panel, the editor's comments and the
+  decisions card append "Originally Alice, 3 Oct 2026" to the local author
+  when the archive claimed one. The claims are never matched to
+  local accounts. Behind the `artifact_knowledge_spaces` switch.
+- An artifact that is still being imported, or whose import failed, is hidden
+  everywhere (detail, list, search, feed, knowledge bundle, reader host,
+  collections, notifications) until the import completes.
+- **The artifact editor shows and edits math formulas.**
+  Formulas written as `$...$`, `$$...$$`, `\(...\)` or `\[...\]` appear as typeset math, and a click on one
+  opens a dialog with its source. The Insert menu has Formula and Display formula. The source of an
+  unchanged formula is written back exactly as it was, and the assistant sees a formula as its source.
+- Markdown artifacts show mathematical formulas written as `$...$` or `\(...\)` inline and `$$...$$` or `\[...\]` as a block, in published pages, previews and slides. The page loads the formula typesetter only when it contains a formula. Part of the web editor rollout (`features.artifact_web_editor`); the AI assistant now knows it can write formulas.
+- An editor can move the inline base64 images and media of one artifact page into stored assets with `POST /api/artifacts/{artifact}/pages/{page}/convert-media`, `agnes artifact page convert-media` or the `artifact_page_convert_media` assistant tool. The conversion is all or nothing: it publishes one new revision that points at the stored files, or nothing when the page has too many media, would pass the asset limits or an upload fails. Types that are not images, video or audio, links, scripts, code examples and media only in an HTML page's Markdown companion stay inline and are counted in the answer; retrying with the same key returns the original counts. Earlier revisions keep their inline media. Behind the existing `artifact_knowledge_spaces` switch. The new settings `artifacts.limits.max_media_conversions_per_call` and `artifacts.limits.max_concurrent_media_conversions` bound it. Deploy with writers stopped (new table `artifact_media_conversions`).
+- Pages imported from an artifact export remember the ids they had in earlier exports, so `agnes-page:` links written against an older generation still open the right Page after a second export and import. Deploy with writers stopped.
+- A page of an artifact shows which pages link to it and which pages it links to, in the API (`GET /api/artifacts/{id}/pages/{page}/links`), `agnes artifact page links`, the `artifact_page_links` assistant tool and the knowledge bundle. The answer follows the revision readers see now and leaves out pages readers cannot see. Links of older revisions are indexed in the background; until then the answer says it is not complete. Deploy with writers stopped.
+- **Page links work in an exported artifact.** In the ZIP reading files, links to other
+  Pages now point at the sibling files, so they open in Obsidian; links to trashed or
+  unknown Pages stay as written and the README lists them. The reader's Markdown export
+  turns page links into reader links, and agents that read an artifact get a `links` list
+  next to the unchanged text. The kept versions and `/raw` are not changed. A ZIP exported
+  with the switch on cannot be imported by an older release (`link_rewrite: projections`).
+- **Comments and decisions in the export.** The ZIP reading files now include `Comments.md` (comments and replies by page and revision) and `Decisions.md` (the decision register) when there is something to list.
+- Links between the pages of one artifact, written as `agnes-page:home` or `agnes-page:<page id>`, now open the right page for readers and keep working when the share link changes. A link to a deleted or unpublished page shows as plain text. Available with the web editor.
+- Pages of an artifact can now carry a summary and keywords on each version, like the homepage: in the editor's Publish
+  dialog, with `--summary` and `--keywords` on `agnes artifact page create` and `page update`, and through the page
+  tools and routes. They appear in the page list, the artifact's knowledge view and search, and travel in an export
+  and import. Leaving keywords out keeps the previous ones; an empty list clears them. Behind
+  `artifact_knowledge_spaces`; deploy this release with the web service and workers stopped while the migration runs.
+- **Comment on a Page in the review page.** A Page of a Space now has its own review page (Comment in the Page's menu, `/p/<share>/pages/<page>/review`): select a passage to comment, reply and change status, with every comment kept on that Page and the version you are viewing. Each comment keeps its original quote and shows whether it is still present, appears more than once or is gone in the version being viewed. Comment links for Page threads open this page. Behind `artifact_knowledge_spaces` and `artifact_space_reader`.
+- **An Editor can read the page of an HTML artifact, not only its Markdown
+  companion.** `agnes artifact read --html` and MCP
+  `artifact_read(representation="html")` return the stored page, so it can be
+  changed and republished; `read --source` now says when the page is available.
+  The user guide has the full recipe under *Changing an HTML artifact from the
+  command line*. Editors only, while `artifact_space_reader` is on.
+- **Edit is in the reader menu of a Page, and selecting text offers Comment.** On the latest revision of a Page, an Editor now sees **Edit** in the document menu, and it opens that Page in the editor (or with the assistant for an HTML Page) rather than the homepage. Selecting text in a document you may comment on shows a small **Comment** button that opens the review page of the version you are reading with the passage already in the composer; if the passage is not in that version, the page says so. Both appear only where Spaces are turned on.
+- Each revision of an artifact or page can carry a small flat map of properties (text, numbers, true/false, lists of text): the `properties` field when creating or publishing through the API and the assistant tools, and `--properties-file` on `agnes artifact update` and `agnes artifact page update`. Leaving them out keeps the base revision's map, an object replaces it, `{}` clears it. They are shown on page and version reads, shown on the approval card, and travel in an export and import. Behind the existing `artifact_knowledge_spaces` switch. Deploy with writers stopped while the migration runs.
+- A Markdown page of an artifact can be read as an outline of sections and have one section replaced without sending the whole page: `GET .../pages/{page}/outline`, `GET` and `PUT .../pages/{page}/sections/{section}`, `agnes artifact page outline|section|section-update` and the `artifact_page_outline`, `artifact_page_section_read` and `artifact_page_section_replace` assistant tools. The replacement publishes a new full revision, keeps everything outside the section byte for byte, refuses a section that changed since it was read and returns the first revision when the same call is retried. Behind the existing `artifact_knowledge_spaces` switch. Deploy with writers stopped. The new setting `artifacts.limits.max_sections_per_revision` caps the sections of a page.
+- **Export a whole artifact as one ZIP.** `agnes artifact export <id>` (REST `GET /api/artifacts/{id}/archive`) downloads every retained version, Pages including trashed ones, comments, replies and form responses, decisions, related links, the cover and the settings, for Editors and admins. People appear by display name only; sharing, links, passwords, webhooks and live-data settings are never included. The archive is built from one consistent read and verified before it is sent, a missing stored file fails the export instead of returning a partial ZIP, and its size is capped by the new `artifacts.limits.max_transfer_bytes` (default 512 MiB). Available where the `artifact_knowledge_spaces` switch is on. See the artifacts user guide.
+- **Import a whole artifact from a ZIP.** `agnes artifact import FILE` (REST `POST /api/artifacts/imports`) turns a ZIP made by `agnes artifact export` into a new artifact you own, with every version (exact bytes, renumbered from 1, head pin kept), Pages, comments, replies, form responses and decisions. The new artifact stays hidden until the import completes; importing the same file again returns the same artifact, `--as-copy` makes another, and a different file with an already imported export id is refused. Original author names and dates are shown as claims next to the importer, live data stays off, queries are kept as evidence and listed in the report, and a design or content system is attached only when it resolves here. Failed or abandoned imports are removed by the daily artifacts GC. New `artifacts.limits.max_concurrent_imports` (default 4). Available where the `artifact_knowledge_spaces` switch is on. See the artifacts user guide.
+- Artifact search, behind the `better_search` switch (off by default): a query with several words now finds artifacts that contain any of them instead of finding nothing unless every word is present; the best match still comes first. With the switch on, search snippets come only from the current version of the artifact.
+- **Artifact search can rank by meaning**, behind the `better_search` switch (off by default): with an embedding
+  model configured under `search.embeddings` in `/admin/server-config` (an optional re-ranking model under
+  `search.reranker`, an optional API key through `agnes admin search-key set`),
+  artifacts and their Pages are indexed by heading section, a search ranks them by meaning, each result names the
+  section that matched best (and the Page it is on, as `best_section.page_id` and `page_title`) and the list says `search_mode: semantic` (with `reranked: false` when the re-ranking model failed or ran out
+  of time and the results keep the combined meaning and word order). When the embedding model is not reachable or the
+  search runs past `search.deadline_ms`, it falls back to word matching and says `search_mode: degraded`. The deadline
+  bounds model calls and database statements rather than discarding results: a stage it skips or cuts (re-ranking,
+  match snippets, or the meaning ranking when every model slot is busy) leaves `partial: true` on the answer. The Postgres `vector` extension is optional: without it the section vectors are
+  stored as arrays and ranked exactly in the app process (up to `search.memory_max_sections`, default 200,000 sections); an instance that gains the extension later switches its
+  section index over on the next index sweep.
+  Each call to a search model runs in a separate worker process that is killed at the search deadline, so a model
+  server that stalls (even before it sends its headers) cannot hold the app's threads or call slots.
+  A partial HNSW vector index, built by the index sweep without blocking writes, keeps the meaning ranking fast on
+  large instances; the re-ranking model reads each result's title and best section (plus the second-best one when both
+  fit in `search.reranker.passage_chars`, default 1,200 characters).
+- `agnes artifact list <query>` prints a `search:` line (semantic, re-ranked or word matching) and `--json --envelope` carries `search_mode`, `reranked` and `partial`; search snippets no longer show HTML comment markers from bilingual documents.
+- **Admins can see where a semantic artifact search spends its time:** the response carries a `Server-Timing` header with each search stage, wall clock and CPU, in milliseconds. Only with better search on.
+- **`/clear` clears an agent's context without leaving the conversation.** With
+  the `chat_clear_command` switch on (off by default), a message that is exactly
+  `/clear` is no longer sent to the agent, which used to leave an empty answer
+  behind. The conversation's sandbox restarts, a "Context cleared" divider
+  appears in the transcript, and from then on the agent is given only the
+  messages after it, also after a later sandbox restart. Web chat hides the
+  messages above the divider behind **Show earlier messages**; nothing is
+  deleted. It works in a main conversation with an agent, in `agnes chat` and in
+  `POST /api/v1/sessions/{id}/messages` (a `CONTEXT_CLEARED` event, then
+  `RUN_FINISHED`), the composer's slash menu offers it, and it is refused while
+  an answer is being written. See [Clearing the context](/documentation/clear-context).
+- **One answer to messages sent while the agent is answering.** With
+  `features.chat_merge_follow_ups_enabled` on, a web chat message that arrives during an answer
+  stops that answer at the next safe point (never in the middle of a tool call), its unfinished
+  text disappears from the chat, and the agent answers the earlier and the new message together
+  in one reply, with the stopped answer's tokens counted in it. Messages waiting behind an answer
+  are answered together too. Scheduled, topic and API turns never merge, and the stopped turn is
+  recorded as stopped, not failed. Native runner only; off by default.
+- **Artifacts, tables and metrics can be graph evidence while SharePoint permissions are read per document.**
+  A new switch, **Use artifacts and tables as graph evidence with per-document permissions**
+  (`graph.source_anchors_document_mode`, off by default, under Knowledge → Knowledge Graph), lets
+  `graph.source_anchors` work in document mode. Each read still asks the source's own access rule, record
+  nodes keep their names and counts for readers who may open the source, and reads of one relationship type
+  start from that type's own edges so they fit the time limit. Off, anchored claims stay hidden from everyone
+  in document mode, as before. Leave it off until the faster document-mode facets and type map are released:
+  until then the Knowledge Map can fail for people who can open most documents, and a search for one record
+  type is slow for them.
+- **A switch for reading one relationship type from its own edges in SharePoint document mode**
+  (`graph.type_first_edges`, off by default, under Knowledge → Knowledge Graph). On, a Knowledge Map or `graph_edges`
+  read of one relationship type that names no node starts from that type's own edges and checks endpoints only
+  on edges the reader can see. Such a read no longer runs past the time limit when a reader can see only a few
+  edges of a large type, and is a few seconds slower when they can see most of one. What each reader sees is
+  unchanged. Collection mode is unaffected.
+- **Exact answers from the knowledge graph, behind a switch that's off by
+  default.** With `graph.exact_answers` on, `POST /api/graph/aggregate`, `agnes
+  graph aggregate` and the `graph_aggregate` tool give an exact count, sum,
+  average, median, minimum or maximum over one node type or one relationship
+  type, with range filters and group-by. The number covers only what the caller
+  can read, and it says so. It takes one value per fact per period, and facts it
+  can't use are left out and counted: `conflicted`, `unparsed` or `no_value`.
+  Rows and groups come in pages, and the output limit can't cut the number. Past
+  `graph.aggregate_max_concurrent` a caller gets a busy answer with no queue. It's
+  refused while the SharePoint read model is `document`.
+- **Agents offer to add a missing connection right in the chat.** When a task needs a service, the agent
+  shows a card: "Connect Gmail" signs you in and brings you back to the conversation, and the agent uses it
+  at once (with an Undo). A service an admin limited to other groups gets "Ask an admin for access": one
+  click puts the request in every admin's Inbox, where they approve or decline it inline, and you get a
+  notice when they decide. A service nobody registered says only an admin can add it, with a link to MCP
+  sources for an admin. Behind the `agent_chat_setup` switch.
+- Experimental Copilot conversations use a lightweight model for everyday questions and a stronger model for independent background work. Agent model choices, access, tool approvals and spending limits remain authoritative. Operators enable the default-off Copilot rollout and its durable-turn prerequisites once; people need no model configuration.
+- Create a scoped agent from a conversation, keep talking while its background task runs, send acknowledged task updates and stop each task independently. Interrupted agent creation resumes from its original operation receipt.
+- Background results arrive once in their owner's conversation and retain run details, follow-up context and navigation after reopening.
+- **My labels on apps.** The private labels you keep on artifacts now work on apps too: tick apps in the
+  Artifacts list and add a label, and the My labels filter and its counts cover pages and apps together.
+  Also `agnes app label`, `agnes app labels`, `agnes app list --label`, the MCP tool `data_app_label`
+  and `PUT /api/data-apps/{slug}/labels`. Anyone who can open an app can label it; nobody else sees the labels.
+  Off by default behind the `data_app_labels` switch (`features.data_app_labels_enabled`).
+- **Admins can see how often each app is opened in the Activity center.** With the `open_counts` switch on (off by default, in Server config), an Apps tab at `/admin/app-usage` shows, for the window chosen at the top, how many times each app was opened, by how many different people, and when it was last opened. It has search, an Owner and an Opened filter, and ordering by opens, people, last opened or name. It shows counts, not the names of the people. `GET /api/admin/data-apps/usage`, `agnes admin apps usage --days N` and the MCP tool `admin_data_apps_usage` take an optional `days` only while the switch is on; with it off the counts stay all-time.
+- **An admin guide for setting up issue reporting.**
+  [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting)
+  says how issue reporting can run (your own support only, or with a support
+  team), which issue switches we recommend and what each does while off, how to
+  write a triage rubric, where admins and teams work on reports, and what to
+  agree with your operator. The issue reports entry in the admin guide now
+  points there.
+- The editor's Insert menu now adds video and audio as well as images, in a saved artifact with knowledge spaces on; before, they could only be dragged in.
+- **Pages in a new document before it is published.** A document started in the web editor can now hold draft pages (when the web editor and Artifact Pages are enabled): `POST /api/artifacts/working-copies` with `parent_working_copy_id` adds one, and publishing the document publishes it together with its pages in order. The publish answer says `complete` or `partial` with an outcome per page, a retry after a lost response or a crash finishes the remaining pages without duplicating any, and edits, saves or deletes during a publish answer `409 document_publishing`. The number of draft pages is capped by `artifacts.limits.max_pages_per_new_document` (default 30).
+- The browser editor has a **Pages** button in the top bar. A new document can hold draft pages that are published together with it, and the side panel keeps its tab and open state when you move between pages.
+- On an artifact's Pages list, each page has a direct **Edit** action.
+- **The web editor can now hold a draft of one page of an artifact.** A working copy targets the artifact's home page or one of its pages (`page_id`, new in every working-copy response); opening a page draft seeds it from the page's live Markdown, publishing it goes through the same per-page publish as the CLI and MCP and is retry-safe, and the receipt names the page (`page_id`, page head version, page reader URL when the Collection reader is on). Page drafts exist only where Artifact Pages are enabled: with that switch off, or while the page is in the bin, a draft stays readable and deletable but cannot be saved, previewed, rebased, published or sent to the assistant, and turning the switch off during a publish cancels it. Comment-based assistance is refused for page drafts. Collection members now say whether the viewer can open them in the editor (`can_edit`), and the draft list carries `artifact_title`.
+- **The browser editor now edits the pages of an artifact and shows its collections.** Open the new Pages tab to switch between the home page and the artifact's Markdown pages (the editor saves first and stays where it is if the save fails), or choose **New page** and **Create and publish page** to add one; the page is published right away. Publishing a page needs no summary or keywords, history, comparison and "a newer version exists" work per page, and **Open the page** follows a publish. A page draft turns read-only, with the reason, when Pages are switched off, the page is in the bin or access is gone. **Edit in editor** appears on Markdown pages of the artifact page, the draft list shows the page title with its artifact, and an HTML or uneditable page offers Edit with Agnes naming that page. For a collection, the editor lists the members you can see, with **Edit** only where you may edit them, a note when members are hidden, the collections the artifact belongs to, and a note when readers see the generated index instead of the homepage text.
+- **Fact extraction can read a long table in parts, so a long price list keeps
+  its facts.** With the `extraction_facts_table_parts` switch on (off by
+  default), a markdown table with more than `extraction.facts.table_part_rows`
+  rows (default 50) or `extraction.facts.table_part_chars` characters of rows
+  (default 10000) is cut into table parts, each with the document's opening text
+  and the table's header row, and each table part is its own model call. The facts
+  are merged under the one document, a node named in several parts once, and
+  the document counts as done only when every part succeeded. Works on both
+  the sync and the batch transport; the run report adds `docs_in_parts` and
+  `document_parts`.
+- **A report the support tracker resolved now says who resolved it.** The
+  admin panel's "Resolved by" line and the reporter's report sheet show the
+  person's name, or "Automation" for a tracker automation, once the tracker
+  sends `resolved_by` with the resolution on `POST /api/support/changes`.
+  The first name is kept, and reopening clears it. Reports resolved before
+  the tracker sent a name keep "—" until their ticket changes.
+- **Tables marks a partitioned Keboola table whose numbers lose precision.** NUMERIC, DECIMAL and NUMBER
+  columns of a partitioned table stay floating point, so large values can lose digits (the switch
+  `keboola_precision_notice`, off by default, #5723). With it on, the table's row shows a "Precision"
+  mark naming the columns, and the admin registry returns them as `precision_notice`. Changing the table to a
+  full refresh or an incremental sync stores them exactly and clears the mark. The data is the same with the switch off.
+- **Brain, one place for what Agnes knows, behind a new switch (off by default).** With
+  `features.knowledge_enabled` on, the menu gets a single Brain row (at `/knowledge`) that replaces Library and
+  Decisions. Opening Brain lands on Needs review when something waits on you, and on Topics otherwise. Every Brain
+  page shares one sidebar next to the main menu, with the page centred beside it: Needs review (with a count of what
+  waits on you) and Map; Browse (Topics, Definitions, Decisions, Learned, Ready answers, Data packages, Documents);
+  and Subjects (Finance, Sales…), each opening its topics. Definitions include the metrics and terms from semantic
+  models; a definition's page and a semantic model's pages show the same sidebar. The sidebar keeps where you are in
+  view, and on a phone it folds behind a button that names where you are. With the switch on, the decision, request
+  and report forms say Subject where they said Area. A metric's owner approves it on its Brain page. Map shows
+  topics, data packages and the people, clients and projects Agnes found in documents on one map, each layer
+  switchable in Display, in 2D or 3D, and opens full screen with Explore; picking a person or client opens what
+  Agnes knows about them. Needs review is a list like the others (search, filter, grouped by type) of conflicts, decisions to confirm, open questions you can
+  answer, definitions you own that need a look and learned items to review. A topic gathers
+  everything about one business concept on one page: what agents use, a side-by-side card when two items
+  disagree (curators can settle it there), the definition, decisions, what Agnes learned, ready answers and the
+  data that uses it; items open in a side panel on the topic. A breadcrumb leads back to its subject, and the
+  header says who agreed it, when, and who owns it; what agents use names its sources, says agents follow it over
+  what they learned or read in documents, and falls back to the definition marked "Not agreed yet". Learned items
+  say who they apply to (Company or a group's name) in an Applies to column and filter on Learned and All knowledge,
+  on topic pages and in the item's panel; Learned points to Settings › Memory for what Agnes remembers only for you. Record a
+  decision sits in the topic's menu and in ⌘K, opens with the area filled in, and points to an open request on
+  the same question. The Library's data and files open as Brain's Data packages and Documents. ⌘K lists matching topics
+  first.
+  Old Decisions, Memory and Semantic layer index links open the matching list with their search kept. Off:
+  nothing changes. Documented in `docs/feature-flags.md`.
+- `GET /api/knowledge/topics` (behind the `knowledge` switch, 404 while off; people only). Topics are grouped once from every definition, decision and memory item; each caller
+  gets only what they may see: a topic lists only visible items and takes its name, address and area from them alone
+  (a topic named after something hidden is renamed from what is visible), related topics name only topics the caller
+  has, and topics with nothing visible are left out. A measure joins its
+  concept (Monthly Churn Rate under Churn), three or more definitions that share a distinctive word fold into one
+  topic (Pipeline), related topics link both ways, and areas come only from the team areas used for decisions and
+  memory.
+- **Decisions and decision requests share one list in Knowledge.** With the `knowledge`
+  switch on, `/knowledge/decisions` groups everything by state: Agreed, In progress
+  (decisions waiting for confirmation plus open requests, folded) and History (folded).
+  Requests are rows in the same list ("Decision request · 3 people asked"). Search, Filter
+  (Status, Area, Decided by, Kind) and Display work across both. People who can act get a
+  "Needs my action" filter: decisions waiting for their confirmation and open requests in
+  the areas they decide.
+- **A decision or request opens in the side panel** (the selection is in the URL as `sel`).
+  A decision shows its statement, why, area, who decided and when, review date, the memory
+  items it settles, sources and history. A request shows its question, context, who asked,
+  how many people asked and who decides it. Confirm, Reject, Reaffirm, Supersede, Retire,
+  Add your vote and Decide sit in the panel by role; rows get an actions menu.
+- **"Record a decision" and "Ask for a decision" in the Knowledge header.** The first shows
+  only to people who hold decision rights in at least one area. The separate "Decision
+  requests" button is gone.
+- **"Decided by" is a person picker** on the record-a-decision and decide-a-request forms,
+  defaulting to you, instead of a raw user id field. It offers only people who hold decision
+  rights for the chosen Area. `GET /api/decisions/people?q=&domain_id=` backs it for people who
+  hold decision rights and for admins (query trimmed to 2-64 characters, rate limited).
+- **The decision forms say "Area" instead of "Domain".**
+- `GET /api/decisions` and `GET /api/decision-requests` return `domain_name`; decisions also
+  return `settles` and `settles_count` (the memory items the decision retires, counting
+  approved and pending retirements; titles only for people who can reach the item) and requests
+  return `requested_by_name` (a neutral "A colleague" for non-admins without a name),
+  `decider_names` and `decider_ids`.
+- **A definition opens inside Knowledge.** With the `knowledge` switch on, clicking a row on
+  Definitions opens the metric, glossary term or ready answer in the side panel (the
+  selection is in the URL as `sel`), and every one has a full page at
+  `/knowledge/definitions/<kind>/<id>`. The panel and the page show the same content: who
+  approved it and when (or "Not reviewed yet"), what it means, other names for it, how it is
+  calculated with the SQL one click away, the ready answers on a metric with "Run in chat",
+  the semantic model it comes from, related terms, and the data packages that use it. Rows
+  get an actions menu (Open, Open full page, Ask Agnes about it). Data package pages list
+  "Definitions used here" and link each to its panel.
+- **Definitions has a "Needs my action" filter** for people who own a definition (and
+  admins): the ones they own that are not reviewed or out of date.
+- **Group definitions by semantic model.**
+- **Report or ask on every Knowledge item.** With the `knowledge` switch on, the side panel and
+  the item page of a definition, a decision, a decision request and a memory item get a
+  "Report or ask" action. You pick what's going on (this is wrong, nobody has decided this, we
+  need this defined), write an optional note, and see who it goes to before you send. A wrong report
+  reaches the owner (a memory item's curators, a metric's or certified query's owner, the person
+  who decided a decision). Items nobody owns go to admins, and the dialog says so. "Nobody has
+  decided this" files a decision request for the area's deciders; "We need this defined" files a
+  certification request, or an issue request when metric governance is off.
+- `POST /api/knowledge/reports` and `GET /api/knowledge/reports/route` (behind the `knowledge`
+  switch, 404 while off; people only, never agents). The first sends the report, the second
+  previews who it reaches. No new tables: reports land in the existing issue, semantic feedback,
+  memory report, decision request and certification request queues. At most 20 reports an hour
+  per person. The new `knowledge_report` notification tells an owner what was reported and
+  links to the item.
+- **Memory in Knowledge lists memory items, not areas.** With the `knowledge` switch on,
+  `/knowledge/memory` shows the items that reach you, grouped as In use (open) and History
+  (folded: retired items and the ones you dismissed). Curators also see every item in the areas
+  they curate, and admins see everything. Search, Filter (Status, Area, Mark) and Display
+  (group by Status or Area, sort by recently updated or name) work like the other tabs, and
+  Group by Area adds an "Open area page" link to each area.
+- **Memory items carry the shared marks.** Conflict (disputed items), Out of date (failing
+  checks) and Checked (verified). Ordinary unreviewed items stay unmarked.
+- **A memory item opens in the side panel** (the selection is in the URL as `sel`) with its
+  statement, area, where it came from, status ("Verified on 3 Oct", "Disputed: conflicts with
+  …") and, when a company decision retires it and you can see that decision, "Settled by" with
+  a link to it. A conflict shows the other side. Members get Dismiss for me and Restore;
+  curators and admins get Resolve or Review in Improvement and Retire; everyone gets Ask Agnes
+  about it. Curators and admins with a conflict or a proposal to decide get a "Needs my action"
+  filter.
+- `GET /api/knowledge/memory-items` (behind the `knowledge` switch, 404 while off) returns the
+  memory items the caller sees in Knowledge, with area names, conflict partners, the settling
+  decision and the reviewer's open proposal. It reads through the memory reader per role, so a
+  member never gets an item that does not reach them.
+- **Admin-set prices and a cost preview for model routing.** With **Route AI
+  calls by task** (`llm_model_routing`) on, an admin can give a model the
+  built-in price table does not know its price under Instance settings → AI →
+  Admin-set prices (`ai.prices`), as `input=0.30 output=2.50`, optionally with
+  `cache_read=` and `cache_write=`, so a routed Gemini or gateway model is no
+  longer costed at Claude Opus rates. A model the table already prices cannot be
+  given another price, and while the switch is on, or in the save that turns it
+  on, a cascade onto a model with no price is refused (`ai_cascade_unpriced`).
+  `agnes admin telemetry llm-route-preview KEY TARGET`
+  (`GET /api/admin/telemetry/llm-routes/preview`) estimates what a route change
+  would cost: the last 30 days of recorded tokens of the calls it would move, with their real
+  mix of uncached input, cache writes, cache reads and output, priced at the
+  target model's rates, and it flags a target that does not cache prompts. With
+  the switch off or no `ai.prices` set, every cost is as before. See
+  `docs/llm-routing.md`.
+- **Each named provider that needs a key gets a key card in Instance settings.** With **Route AI calls by task** on, every such provider on the **AI** page has its own card under Connections, next to the AI key. The card shows whether the provider's key is saved, the models it serves and where customer data goes, marks a missing key or a gateway address the server refuses, and lets a super admin set, replace or remove the key without `agnes admin ai-key set --provider NAME`. The Overview lists a provider with no key and links to its card. A Google Cloud (Vertex) provider needs no key and gets no card, unless a key is still saved for it, so that key can be removed. A provider is still added under **Named providers** in Advanced settings, where a new subprocessor is acknowledged. See [Instance settings](/admin/server-config).
+- **Named providers for model routing.** With **Route AI calls by task** on, `ai.providers` adds named providers next to the instance's own (Anthropic, Vertex, an OpenAI-compatible gateway, and Gemini or OpenAI with the in-process runtime), each listing the models it serves; a route or tier that names one of those models runs there, with the provider's own key (`agnes admin ai-key set --provider NAME`). Saving a named provider whose company or host the instance does not use yet asks for an acknowledgement as a new subprocessor, and a gateway's host must be in `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`.
+- **Compare a cheaper model with your stored answers before routing to it.** With **Route AI calls by task**
+  (`llm_model_routing`) on, a super admin runs `agnes admin telemetry route-compare --purpose session_facets
+  --model <model> --sample 50` on the instance itself. `--dry-run` prices the run and calls no model; `--yes`
+  starts the run, waits and prints how often the other model gave the stored answer for each compared field,
+  the conversations that disagreed (their ids and the fields that differed, never their text), and the cost on
+  the other model next to what the task cost in the last 30 days; `--job <id>` shows a run's result later. The
+  run replays up to 500 stored session analyses pinned to the model you name, leaves them untouched, never
+  retries, and records every call in the LLM ledger under `session_analysis` / `shadow_compare`, which ignores
+  routes, so it stays out of `session_facets`' own numbers and out of a route preview. It is
+  `POST /api/admin/telemetry/route-compare` (an estimate without `confirm`, a queued run with `confirm: true`)
+  and `GET /api/admin/telemetry/route-compare/{job_id}`. Only `session_facets` can be compared for
+  now. See `docs/llm-routing.md`.
+- **Fallback models for routed AI calls.** With **Route AI calls by task**
+  (`llm_model_routing`) on, Instance settings → AI → Model fallbacks
+  (`ai.fallbacks`) lists, for a route key, the tiers or models a call moves to
+  when the route's model is unreachable, rate-limited, out of quota or failing at
+  the provider, comma-separated and tried in order. A fallback answers only the
+  call that failed, and the next call starts on the route's model again, unless
+  that model is missing or out of quota, in which case the rest of the batch or
+  run stays on the fallback. Each attempt is recorded as its own call in the LLM
+  ledger, and `agnes admin telemetry llm-routes` shows how often each route fell
+  back (`fallbacks`, `fallback_rate`). Fallbacks need a route under the same key
+  and, while the switch is on, a priced model (`ai_fallback_without_route`,
+  `ai_fallback_unpriced`). With the switch off nothing changes. See
+  `docs/llm-routing.md`.
+- **An MCP client can read one skill's full instructions, in parts.** With the `mcp_skill_read` switch on (off by default), the new `skill_read` MCP tool returns one marketplace skill's SKILL.md body in parts that fit the tool output budget, with a `content_hash` each continuation must repeat so a skill that changes mid-read is refused instead of spliced; every part re-checks access. The same text is available at `GET /api/v2/marketplace/skill` and with `agnes marketplace skill read NAME`. The MCP server instructions then also tell the client to load the matching skill (for example `artifact-publisher` before artifact work) before acting; a client already connected sees that after it reconnects. Only the SKILL.md body is served, not a skill's other files.
+- **MCP sources get a display name people see, apart from their technical name.**
+  An admin adds a source as `Keboola CRM` instead of having to type
+  `keboola_crm`: the technical name that names the source's tables and tools is
+  made from the display name (`keboola_crm_2` when taken) and does not change
+  when the source is renamed under Advanced settings, which now shows the
+  technical name read-only. Source lists, the source page, My connections, the
+  Library and chat connection cards show the display name. From the command
+  line, `agnes admin mcp source add --display-name "Keboola CRM"`; the API
+  takes `display_name` on create and update and still accepts an explicit
+  `name`. Behind the `mcp_display_names` switch, off by default; the display
+  name is stored on Postgres-backed instances only.
+- **Corrections to agreed definitions can stay out of automatic approval.** With
+  the new **Keep changes to agreed definitions out of automatic approval** setting
+  on, knowledge that names an agreed metric or glossary term waits for a person, is
+  not proposed to everyone, and is offered to the metric's owner as a suggested
+  change. The agent is told that definitions come first and to say when a team's
+  rule differs. Off by default.
+- **Groups can keep their own corporate memory.** For several companies or legal
+  entities in one instance: list the groups under **Groups that keep their own
+  knowledge** and turn on **Let groups keep their own knowledge**, and new
+  knowledge taught by a member reaches only that group. Only a person can widen
+  it. Someone in several listed groups waits for a person to choose. Someone in
+  none stays organization-wide, and admins are told, so a missing group member
+  doesn't reach everyone unnoticed. Off by default.
+- The ops export sends a new `llm_routes` table: the model each LLM tier (`light`, `standard`, `heavy`) resolves to, and for every workload and purpose seen in the last 30 days the model it routes to, its cascade model, why that model was chosen, and how many calls failed the format check or escalated. The table is sent only while `llm_model_routing` is on. With `llm_daily` it shows how much of a month's spend went to which model and why that model was chosen.
+- The ops export accepts a Keboola personal access token (`kbc_pat_...`) as its
+  Storage token. It is sent as `Authorization: Bearer` with the new
+  `ops_export.project_id` setting as `X-KBC-ProjectId`, to both the connection
+  and the import host. `project_id` (digits only) is a destination setting fixed
+  once provisioned, taken by the provisioning call, `POST
+  /api/admin/ops-export/setup` and `agnes admin ops-export setup --project-id`,
+  and shown by `status`.
+- The ops export carries two more recent-row tables: `turn_outcomes_recent` (how each chat turn ended and what all its LLM calls cost, with how many calls failed and how many could not be priced; turns of private conversations are left out) and `llm_error_links_recent` (the chat turn and session a failed call ran in and how many calls of the same purpose that turn made, so a recovered failure can be told from one that ended the turn). Both ride the existing `ops_export` switch and carry no account, prompt or answer.
+- **The Agnes Ops package has a daily table of chat turn outcomes.** `agnes_ops_turn_outcomes_daily` has one row
+  per UTC day, outcome (completed, failed, interrupted, not answered) and outcome reason, with the turns, how many of them had a
+  failed model call, and their calls and cost, retries included. Totals no longer depend on the 2000-turn window
+  of `agnes_ops_turn_outcomes_recent`. Turns of private conversations and a person's own memory calls are left out,
+  and nothing names an account or carries text. Rows exist only where durable chat turns are on, and the ops
+  export sends the table once its destination table exists.
+- **Admins can stop session analysis of telemetry sessions without stopping uploads.** Turn off
+  **Analyse telemetry sessions** under Session analysis in Instance settings (the
+  `session_analysis_telemetry_sessions` switch, on by default). While it is off, a session received
+  only as telemetry costs no AI call and gives no facets or memory signals, uploaded sessions and
+  chat conversations are still analysed, and a session with both telemetry and an uploaded file is
+  analysed from the file alone. It takes effect with no restart, stops new analysis only and deletes
+  nothing: existing facets, topics and memory signals stay, and purge still removes them. Turned
+  back on, waiting sessions are analysed, and a session already analysed from its file is analysed
+  again only if telemetry added something the file lacks. `/admin/session-analysis` and
+  `GET /api/admin/session-analysis/status` (`telemetry_sessions`) say when it is off.
+- **Session telemetry can be processed in groups, so the background worker keeps up with many more clients.** With the `otlp_grouped_drain` switch on (off by default; needs `otlp_store_first`), each worker slot stores up to 32 waiting telemetry batches in one database transaction with a fixed number of statements, instead of one transaction and about thirty statements per batch. The stored sessions, events, owners and private marks are the same as when the batches are processed one by one. A batch that is retried or cannot be read is still processed on its own, in its place among the others, and a group that fails is tried again or processed one batch at a time.
+- **Comments and decisions can be about a page.** A comment or decision names the page of an artifact
+  (`page_id`, or `--page` in `agnes artifact comment`, `comments` and `decision add|update`, and the
+  matching `artifact_comment*` / `artifact_decision_*` MCP arguments) and, for a comment, a revision of
+  that page; omitted still means the home page, and a decision with neither a page nor a revision stays
+  about the whole artifact. Lists and counts show one page at a time. Page comments and decisions travel
+  with an artifact export and import, and need the knowledge-spaces switch. Deploy with writers stopped:
+  the release carries a migration, and downgrading it is refused while page comments or page decisions
+  exist.
+- **Session analysis shows how a run really ended.** A conversation's panel shows
+  **How the run ended**, from its latest agent run: end reason, status, trigger,
+  compactions and stop reason. With the `session_analysis_run_end` switch on (off
+  by default), a run the platform recorded as stopped also counts as a technical
+  failure instead of taking the model's opinion, which can turn a success into a
+  failure. It costs no AI call and changes no prompt, and conversations already
+  analysed keep their verdict until they are analysed again. See
+  `docs/session-analysis.md`.
+- **Session analysis can separate automated conversations from people's.** With
+  the `session_analysis_started_by` switch on (off by default), **Started by**
+  splits the page into People, Automated and API, and **Person** and **Agent**
+  filter the tiles, trend, Themes, Categories and the list. It reads the agent
+  runs already recorded for each conversation, so it costs no AI call and covers
+  existing rows. The Conversation Taxonomy table, Topics, tools and Audit still
+  count every conversation, and say so while a filter is on. See
+  `docs/session-analysis.md`.
+- **Rows under Why conversations failed and Sentiment open those conversations** on Session analysis.
+- **Memory counts on a Theme, Category or Topic open the conversations behind them.** On Session
+  analysis, each memory signal count, "Reached by a memory item" and each failure type in the detail
+  panel link to Conversations. Conversations can be filtered by memory signal and by whether a memory
+  item reached them, on the page and with `signal` and `memory_reached` on the facets API.
+- **Session analysis can open with what needs attention.** With the new switch on, the Overview tab
+  starts with up to five rows: open Topic Findings first, then the worst problems in the chosen
+  window and source. Each row links to the conversations behind it, and to the finding's proposal or
+  memory review where there is one. Off by default (`session_analysis.needs_attention.enabled`).
+- **Session analysis shows how many sessions are waiting to be analyzed,** and how long the oldest
+  has waited, in the page header. REST, the CLI and MCP already reported it.
+- **Read the notes colleagues share with you.** Behind the new `knowledge_repository_sharing` switch (off by
+  default, needs `knowledge_repository`), a person can list, search and read the notes other people open to them
+  from their Personal Knowledge Repositories: `agnes knowledge-repo shared [search|read]`, the
+  `shared_with_me`, `shared_knowledge_search` and `shared_knowledge_read` tools, and
+  `GET /api/v1/me/shared-knowledge`. Only a named person, or a member of a group the reader and the owner both
+  belong to right now, reads a note; the admin role grants nothing. Inside chat this works only in a conversation
+  that is the reader's alone, which the first shared read makes private. Links to notes the reader cannot see show
+  their text, not their path. Every read and search hit is recorded for the owner, never the search text.
+  See [Notes shared with you](/documentation/shared-with-me).
+- **Shorter chat answers, behind the `short_answers` switch.** With it on, the
+  default chat agent leads with the answer, keeps it to about 120 words unless
+  you ask for detail, and drops process narration, repeated table contents and
+  closing summaries, and so do agents with their own instructions. In the
+  comparison run the median answer went from 127 to 58 words with no loss in
+  correctness. Turn it on in the admin server config.
+- **Agnes answers in Slack as cards.** With the `slack_rich_replies` switch on, a Slack reply shows
+  headings, labelled fields, a native Slack table, charts drawn in text and the suggested next steps as
+  buttons that send the step as the next message; the reply fills in while the agent writes it instead
+  of arriving all at once. Off by default; turn it on in Instance settings under Integrations → Slack.
+  See [Answers as cards in Slack](/documentation/chats).
+- **A VM can send its monitoring to any OpenTelemetry backend, next to Datadog.**
+  The Terraform module installs a pinned OpenTelemetry Collector on every VM
+  whose instance sets `otel_collector_enabled = true`, sending host, container,
+  app, Postgres, HTTP/TLS-check and heartbeat metrics plus container and
+  host-job logs to the endpoint in the module's `otel_collector` object, with
+  the token from its `token_secret`. Off by default; a VM picks it up on
+  recreate.
+  See `docs/otel-collector.md`.
+- **The app image carries `org.opencontainers.image.version`**, so a log
+  shipper can tag container logs with the release without reading the
+  container's environment.
+- **`--judge-model` chooses the model for `scripts/facts_quality_report.py --judge`:** a tier or a model id, printed before the first call.
+- **Operators can measure Knowledge Graph quality before and after a cleanup.** `scripts/facts_quality_report.py` is read-only and reports counts, off-ontology share, dated Claims, duplicate surplus, the same name under several types, thin evidence and malformed ids. Options add known Entities (`--anchors`), named SQL checks (`--checks`), the share from excluded paths (`--exclude-path`) and a capped, paid evidence sample through the instance's own LLM provider (`--judge --max-usd`). It works on older schemas, reporting what it can't measure as unavailable. See `docs/facts-quality-report.md`.
+- `scripts/ops/facts_prune_rehearsal.py` rehearses a prune on a scratch database restored from a dump, using the same selection, delete and sweep code, and reports wall time and counts. It only counts unless given `--apply`, and refuses a database named `agnes`. See `docs/sharepoint-extraction.md`.
+- **Admins can merge duplicate Knowledge Graph Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.**
+  Switch `features.graph_merge_tools` (off by default). `scripts/facts_merge_plan.py` builds the list from strict name
+  matches, as JSON and CSV, read-only. `agnes admin graph merge --plan <file> [--dry-run]` applies it one merge at a time,
+  safe to stop and run again, and refuses a merge whose evidence sits in disjoint collections unless the plan allows it,
+  and while a facts-extraction pass or submitted batch is running. `agnes admin graph merges`, `undo <id>` and
+  `separate <node>` cover the rest. Undo survives a restart because each merge is recorded, and a reader still sees only
+  what their collections allow. Postgres only. See `docs/api-reference.md`.
+- **Two new pages in the user guide: "Making files available: what to index
+  and who can read it" and "Admin guide: connecting SharePoint".** The first
+  covers where files belong (collection, data package, chat, memory), what
+  indexing does, which files are worth indexing, and how collection sharing
+  decides who reads them, with recipes and the limits to know up front. The
+  second takes an admin from what to ask IT for, through choosing folders and
+  the read model, to the first crawl. The SharePoint read model and document
+  permissions sections moved there from the setup admin guide. The chat agent
+  answers these questions from both pages.
+- Home's **Add a number** dialog can offer a **Usage** group of counted numbers that need no artifact: your questions and your agent runs finished, and for people who can see the admin usage figures the same counts for the whole instance plus active people. Each counts the last 30 days against the 30 before and says on the tile whether it counts just you or everyone. Behind the `home_usage_numbers` switch (off by default); Postgres-backed instances only.
+- A **Grok Bot** tile under *Which agent are you using?* on Home, with a prompt that sets up a Grok Bot's own computer end to end: it installs the CLI, signs in with the one-time code, creates the workspace, downloads your data, copies the skills of your marketplace plugins into the Bot's skill folder, and starts a silent background loop that runs `agnes update` every 5 minutes (a Bot computer has no cron). `agnes update` does the copy and keeps the skills current, removing the ones you lose access to. Off by default behind the `grok_bot_skills` switch; a page in the documentation describes the setup.
+- **Activity says when it counts only uploaded sessions.** Without session telemetry, Agnes gets only the Claude Code
+  sessions `agnes push` uploads from the Agnes workspace, so Codex and other folders were missing with no sign of it.
+  With the `telemetry_off_notice` switch on, My activity tells a person who holds no telemetry token (and whose sessions
+  received no telemetry in the period shown) which sessions are counted and to run `agnes telemetry enable`, Adoption marks such people **Uploads only**, and Claude Code shows
+  a one-line notice when a new session starts on a machine where telemetry is off and the server does not require it.
+  See [Session telemetry](/documentation/session-telemetry).
+- **Create and edit agents from Claude and the command line.** Ask Claude to
+  create an Agnes agent through your connector, or run `agnes agent create
+  "Pipeline Watch"` with your own token: the agent is ready at once, yours, and
+  never reaches data, plugins or connections you cannot use. Only the name is
+  needed, and even that is optional. `agnes agent update` and the new
+  `agent_update` tool change its fields, and `agent_duplicate` now works from
+  Claude too. An agent run cannot create or change agents this way, and budget,
+  model and access settings stay in the web app. Behind the `agent_chat_setup`
+  switch, off by default.
+- **See time and scroll for each load of a public artifact link.** With Access
+  analytics on, a public-link reader with no reader-host session now produces a
+  visit with its UTM label, Page, active time and furthest scroll position, in
+  `GET /api/artifacts/{id}/visits`, `agnes artifact visits` and the MCP tool
+  `artifact_visits`. `agnes artifact utm-link` and `artifact_utm_link` build a
+  labelled link, and the opt-in webhook event `engagement` sends a visit's numbers
+  when it closes. The numbers are untrusted telemetry from the reader's browser.
+  No rollout switch: artifacts that already have Access analytics on start
+  measuring on deploy, and their readers see the longer notice "Reads, time and
+  scroll depth are recorded". Visits are kept for
+  `retention.artifact_visits_days`, 365 by default. See `docs/artifacts.md` ->
+  *Visits: time and scroll on public links*.
+- **Visits now cover everyone who opens an artifact, with signed-in readers named.**
+  With Access analytics on, a signed-in reader's load of any artifact, public or
+  not, becomes a visit with time and scroll, recorded under their name. The
+  Visits table on the artifact page has a Reader column, and `agnes artifact
+  visits`, `artifact_visits` and `GET /api/artifacts/{id}/visits` return a
+  `reader` for each visit (a person, or Anonymous for a public-link reader). The
+  reader notice and menu say the visit is recorded under the reader's name. The
+  `engagement` webhook adds `reader.signed_in` and never carries a name, email
+  or user id. An admin's view-as open is not measured. No rollout switch, by the
+  same decision as visits on public links.
+- **Admins see which uncovered tables the semantic auto-draft sweep cannot read, and can let it read them.**
+  With the `semantic_drafter_access` switch on, `GET /api/admin/semantic-coverage` and
+  `agnes admin semantic coverage tables` mark each such table with the reason: it is in no Data Package, or
+  its Data Package is not granted to the drafter. `agnes admin semantic coverage grant-drafter TABLE_ID…`
+  (`POST /api/admin/semantic-coverage/drafter-access`) grants the `Semantic drafter` system group, whose only
+  member is the identity the sweep runs as, the smallest Data Package holding each table, so the next sweep
+  drafts it. The semantic layer page's Health tab lists these tables with a confirmed Grant button, and
+  `/admin` shows them under Needs fixing. The grant is audited as `semantic_drafter.access_grant` and can be revoked on the Access page.
+- **Edit a watch channel, including a URL channel's address, without re-adding it to your artifacts.** My watches has Edit in each channel's ⋯ menu for its name, how often it sends, its auth header and, for a URL channel, the receiver URL; for an agent channel, what the agent does and where its answer goes. Every artifact that uses the channel follows the change, and the channel keeps its watches and signing secret, so a receiver that checks `x-agnes-signature` needs no change. After a URL change the dialog offers Send test. With it, a channel's other actions (Send test, Make default, Pause, Remove) sit in the same menu, so they no longer run over the channel's name on a phone. A stored auth header only goes to the URL it was set for, so a URL change asks you to enter it again or remove it. Also `agnes artifact channel update NAME --url URL`, `url` on `PATCH /api/me/artifact-watch-channels/{id}` and on the `artifact_watch_channel_update` MCP tool. Behind the `watch_channel_edit` switch, off by default.
+- Home's **Add a number** dialog can offer a **Metrics** group: the semantic-layer metrics the person can read. A pinned metric shows as a live number computed from the metric's own SQL with the person's access, table access policies included; a per-period metric shows its latest period with the change and a trend line. Values are kept five minutes per person. Behind the `home_semantic_metric_numbers` switch (off by default); Postgres-backed instances only.
+- **Agent work can stay in the main chat.** With the `inline_agent_output`
+  switch on, one progress line names the step the agent is on ("Querying
+  orders…") and replaces itself, and finished steps fold into one summary line
+  ("Queried data 3 times · 2 more steps") instead of an expandable step list
+  with "Ran a command". On the Agents page the side panel starts closed and
+  drops its Runs tab; run details show in the chat, and run history stays on
+  the agent's schedules and in admin. Off by default.
+- A marketplace plugin granted to Everyone can reach every account's agents without anyone turning on *Agents use it* in the Library. A grant to a narrower group keeps the opt-in. Off by default behind the `everyone_plugins_automatic` switch (*Plugins granted to Everyone reach agents* in the server configuration), live on every request.
+- **A new agent sets itself up, and you configure any agent from chat.** A new
+  agent's conversation opens by asking what it should do and what to check with
+  you before acting; answer with a click or the keys 1–4, or S to keep the
+  default "before any write, send or delete". Ask in chat to rename an agent,
+  change its instructions, tone, data, plugins, connections, where it answers,
+  sign-ins, allowed actions or routines: in your own turn it is done at once and
+  the chat shows what changed with an Undo. A change a scheduled run or another
+  agent asks for, and a change that widens what an agent may do, waits on a card
+  for you to apply or decline. Behind the `agent_chat_setup` switch, off by default.
+- **Agents pass work along in chains.** Behind the `agent_handoff_chains` switch, an agent can hand work to any
+  agent you may use, and that agent can hand part of it on. The first time one agent hands work to another you
+  allow it once in the chat ("Allow Pipeline Watch to message Deal Desk?"); after that it runs on its own. The
+  chain shows as one line ("Pipeline Watch → Deal Desk → Finance Desk") with a Stop that stops every agent in it,
+  a handoff back to an agent already in the chain is refused, and the agent panel's Handoffs tab shows each step.
+  See [/documentation/agent-handoffs](/documentation/agent-handoffs).
+- You choose how much your agents may do without asking, in Settings → Notifications and per agent: always ask, everything except critical (what you ask for in a chat runs without an approval card), or everything (also scheduled, triggered and delegated runs). Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused. An agent's pre-approved tools also skip the card in its owner's own chats. On an agent shared with you, your own choice counts. Behind the `approval_levels` switch.
+- **A compact panel beside an agent's chat.** With the `compact_agent_panel`
+  switch on, the Agents page shows a narrower panel of small cards next to
+  the agent's chat, in place of the tabbed panel. A card appears only once it
+  has something in it: what the agent works with (with how many connections
+  need you to sign in again), its recent activity (a run opens its details
+  in the panel), work handed off and in progress, outputs, its schedule, its
+  spending mandate and what it has spent, and an About card, open from the
+  start, where its name, what it does, its instructions and what it asks
+  you before save as you leave the field, with Undo, and show changes made
+  from the chat right away. Each card
+  collapses and stays as you left it; hide the panel and it stays hidden.
+  `GET /api/v1/wallet/mandates?usage=true` adds what each of your own
+  spending mandates has spent. Off by default.
+- **Question and plan cards in the new look.** With the `quick_choices` switch on, a question card
+  shows each option with its number and description, says which question you are on ("1 of 2"),
+  takes your own answer in a "Something else" box and has **Skip, you choose**. A plan card lists
+  the steps with **Start**, **Change the plan** and **Cancel** (keys 1, 2, 3); a change you write
+  goes back to the agent, which revises the plan. See [Answer questions and approvals with the keyboard](/documentation/answering-cards-with-keys).
+- **"Allow for this chat" on approval cards.** With the `quick_choices` switch on, an approval card
+  offers a third choice next to allow and deny: allow and don't ask again for the same action in this
+  chat (key 2; deny moves to 3 and Esc). It is not offered for plans, shell commands, deletes and other actions that
+  cannot be undone, while approval levels (`approval_levels`) decide what asks, or a conversation about an artifact.
+- **Answer chat questions and approvals with the keyboard.** While a question or approval card is
+  open it takes the keyboard: number keys choose, Enter continues, Esc skips the question or denies
+  the action, and the message box gets the keyboard back after the last choice. Behind the
+  `quick_choices` switch, off by default. See [Answer questions and approvals with the keyboard](/documentation/answering-cards-with-keys).
+- **A simpler Agents list.** With the `simple_agents_list` switch on, the
+  Agents page, in a narrower list, shows Agnes on her own at the top as your
+  default agent, with her own lasting conversation in the
+  middle that never shows among Chats, then your agents in one list by their
+  newest message (from you or another agent) or finished run, so an agent
+  that just received work moves up under her; changing an agent's settings
+  doesn't move it. Each row shows the agent's picture, name and a one-line
+  preview of its last message, an unread dot until you open it, and a
+  separate mark when it needs you. The ⋯ menu, also on right-click, holds
+  Mark as unread, Rename and Delete. New agent asks only for a name (Enter
+  creates it), and a magnifier opens search. The views, filters, display
+  menu, Templates tab and the admin hint are gone from the list.
+  Off by default.
+- Every approval card in chat now says in one plain sentence what the agent wants to do, for Agnes tools, connected services and sandbox commands alike, with the exact call folded under Details. Long values are cut short and secrets are never quoted. Behind the `plain_approval_cards` switch.
+- **A new agent chat invites you in.** With the `agent_first_prompts` switch
+  on, an agent you have not talked to yet shows its greeting (or one line on
+  what it does) and up to three suggested first prompts instead of an empty
+  page. Click one to send it. Off by default.
+- You can share an artifact from the chat: "share this report with Pavel Doležal" or "give the Sales group edit access". In your own chat it happens at once, and a card shows the new roles with an Undo. A person can be named by full name; if it fits several people, the chat asks which one. Sharing with everyone still asks. Behind the `chat_artifact_sharing` switch.
+- **Change every agent setting from chat.** Anything the agent builder edits can now be asked for in
+  chat: status, instructions from an artifact, team channels, run limits and internet access,
+  runtime and answer review, triggers, allowed actions, unattended tools, sharing, the spending budget, voice calls,
+  your approval level, pause and resume, copy, save as template and delete. Changes that widen what
+  the agent may do wait for **Apply change**; secrets are entered in a secure form the chat card
+  opens, never in the chat. Behind the `agent_chat_setup` switch, off by default. See
+  [Creating an agent from chat](/documentation/creating-agents-from-chat).
+- Product events can now leave an instance through the ops export. While `ops_export.include_product_events` (a new setting, off by default) and `product_events` are on and `product_events.endpoint` is empty, each export run uploads the queued events to a Storage table named `agnes_event` (primary key `instance` + `event_id`) and marks them sent only after the upload succeeded, so a failed run loses nothing and a replay adds nothing. `product_events.include_person` still removes the hashed person id, the e-mail domain and the other person fields. With an endpoint set, delivery is unchanged. A missing destination table leaves the events queued.
+- `agnes admin ops-export setup --product-events` and the provisioning call's `product_events` field turn product events on for the instance and set `ops_export.include_product_events`, each only when it was never set, so an explicit off is never overwritten.
+- **A team channel's posted answer can leave out the agent's "let me check" note.**
+  With `features.channel_answer_scratch_filter_enabled` on, a single line of up
+  to 120 characters that starts like an announcement ("Let me check", "I'll
+  look at the data") and sits right before a tool call is left out of the
+  answer posted to the channel; an answer that would be empty without it is
+  posted unchanged. Off by default: the whole answer is posted.
+- **Chat can load tool definitions on demand.** With the `chat_tool_search`
+  switch on (off by default), a docker chat sandbox sends the model only the
+  names of most MCP tools and the agent loads a tool's full definition with
+  tool search when it needs it, so each model call carries fewer input
+  tokens. The data tools (`catalog`, `schema`, `describe`, `query`), the
+  posting and task tools and any tool an admin lists in
+  `chat.tool_search_always_load` stay loaded, and the sandbox prompt tells the
+  agent to prefer those data tools over the `agnes` CLI. See
+  `docs/feature-flags.md`.
+- New setting `chat.vertex_background_model` (editable in `/admin/server-config`) for chat on Vertex AI: the Vertex model id the chat CLI uses for its background work such as session titles. Blank keeps today's behavior. Set it when the logs show `404 Publisher model ... was not found` for `claude-sonnet-4-5@20250929`, the CLI's default for that work, in a project that has not enabled that model. The value is read when a chat session starts.
+- **Owners and Editors can get Read and Expiry events through a saved watch
+  channel** instead of adding a per-artifact webhook with the same URL to every
+  artifact. The watch dialog offers Read and Expiry only on artifacts you can
+  manage, and both are checked again before every delivery: someone whose
+  Editor role is removed stops getting them, and a reader never does. A URL
+  channel gets an expiry reminder with the owner webhook's body and an agent
+  channel runs its agent once with it; reads arrive in the channel's digest.
+  `agnes artifact watch add --events` and the MCP `artifact_watch_add` tool
+  take `read` and `expiry` under the same rule. Behind the rollout switch
+  `artifact_watch_manager_events` (off by default).
+
+### Changed
+- **With `features.native_table_definition_push` on, column types of a typed Keboola table are read
+  from its definition.** Parquet schemas, pandas dtypes and date columns follow `definition.columns[]`
+  and the base type, so they stay correct after a table swap; a non-typed table, and every table with
+  the switch off, keeps reading `KBC.datatype.*` from the column metadata.
+- **BREAKING** **Artifact Collections are now called Spaces.** The renamed, still unreleased concept
+  appears as Space in the artifact pages, the reader host, the `agnes artifact space` CLI group, the
+  `artifact_space_*` and `artifact_spaces` MCP tools, the `/api/artifacts/{id}/space*` REST routes and
+  the `artifact.space.*` audit actions. The rollout switches are now `features.artifact_space_reader`
+  and `features.artifact_space_map`; an instance that had the old switches on keeps them on, because
+  the old keys are read as the new names. The artifact transfer archive moves to schema 3, so archives exported before this release are
+  refused with a re-export message. Library Collections are unchanged.
+- **Session analysis no longer pays again for a session whose text did not
+  change.** A telemetry session that gets a new revision without new text, for
+  example when its uploaded file merges with nothing the telemetry lacked, is
+  recorded as analysed with no AI call. A new turn, an earlier turn that
+  arrived late or a new tool error still changes what the model would read,
+  and is analysed.
+- **`LLM_DISPATCHER_URL` is deprecated.** It logs a warning at startup naming its replacement, `chat.llm.provider: gateway`, and a gateway ignores it. A later release removes it with its `.env.template` entry and the `customer-instance` module's `dispatcher_*` arguments.
+- **The notification and badge for a report waiting on its reporter now read "Waiting for your reply"**, instead of
+  "Support is waiting for you" and "Waiting for you", since the team answering a report inside Agnes can ask too.
+- **Listing a graph type with no search term stays fast on large types once Source Record claims are live.**
+- **Stable ids no longer show as a graph name.** `artifact:id:…` keys are hidden from labels and alias lists. Two
+  Source Records with one title stay two entities, the second named `title [id]`.
+- **`graph.source_anchors` now also covers metrics.** An anchor's link is set by the writer, not its caller.
+- **Hidden source collections stay out of every collection listing, lookup and grant.** The grant picker,
+  document-name matching and all `/api/collections/{id}` routes refuse them, for admins too.
+- **The issue-report pages of the user guide link the pages they name.** Issue triage, Issue reports, My reports and its Shared with me and Assigned to my teams tabs, the Inbox and the Support settings in Instance settings are now links in [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting), [Reporting a problem](/documentation/reporting-a-problem), Inbox and Getting started. A link to a page or tab that is off on your instance shows as plain text, so none leads to a missing page.
+- **Tidier chat header, with files in a side panel.** The side-panel toggle now sits last on the
+  right, Copy transcript moved into the ⋯ menu (above a divider that separates conversation
+  actions from agent actions), and the ⋯ button is quiet like the icons next to it. In the new
+  look, a conversation's artifacts and files moved out of the header popover: an agent's chat on
+  the Agents page shows them on the agent panel's Files tab (now with an Artifacts section, and
+  conversation files keep Preview, Save to Library and Publish), and
+  any other chat gets a Files toggle that opens a Files side panel listing Artifacts, then Files.
+- **The Apps page of the Activity center and the usage period now follow the `open_counts` switch.** The separate `app_opens_telemetry` switch is gone: one switch, **Count opens of artifacts and apps** in Server config, now counts the opens, shows them to everyone who can see the item, adds the Apps page at `/admin/app-usage` and lets `days` of `GET /api/admin/data-apps/usage`, `agnes admin apps usage` and the MCP tool `admin_data_apps_usage` limit the counts to a period. With it off the page is hidden and `days` is ignored. An instance that had turned on only `app_opens_telemetry` shows no Apps page until it turns on `open_counts`.
+- Artifact management uses Overview, Connections and Settings views with persistent saved-access context and retained drafts when the artifact settings rollout is enabled. Existing versions, decisions, sharing, Pages, Collections, data checks and delivery controls remain available.
+- Artifact management groups inline settings by task, keeps saved summaries visible when collapsed, and separates activity, organization and personal context behind the artifact settings rollout switch.
+- Reader settings explain document and presentation choices, and content-validity warnings remain visible above collapsed settings.
+- Artifact page items from the pages API, CLI and MCP tools now carry `canonical_id` and `kind` (`home` or `page`); the home page keeps the id `home`, and its derived id is accepted wherever `home` is, including reader URLs under `/p/{share}/pages/`.
+- The Artifacts plugin (1.11.0) now teaches assistants how to place stored images, video, audio and files on a page, how to set revision properties and how to export and import a whole artifact as a ZIP. It no longer says images can only be embedded as `data:` addresses on instances with knowledge spaces.
+- Behind the artifact settings rollout switch, configure reader tools and lifecycle in a focused panel. Final marks a completed creation phase while content and collections remain editable; an opt-in webhook identifies the current published version for downstream processes.
+- Artifact sharing under the focused settings rollout uses a spacious inline editor for people, groups and link access, with one save, a preview of proposed changes and a separate summary of saved access. Adding a recipient preserves everyone else's access.
+- Recorded additive sharing as a UX principle, with proposed principles for distinguishing saved and proposed settings and saving one coherent task.
+- **The artifact ZIP now reads like an Obsidian vault and still transfers the whole artifact.** `agnes artifact export` (REST `GET /api/artifacts/{id}/archive`) writes a `README.md`, `Home.md` and one Markdown file per Page at the root, plus the byte-exact history and manifest under `.agnes/` (schema 2). `--scope history` (default) keeps every retained revision and the trash; `--scope current` keeps only what each Page displays. `agnes artifact import` restores from the history, refuses an archive whose reading files were edited (`edited_projection`, naming the files) and refuses schema 1 archives (`unsupported_schema`: re-export from the source instance). The import report now lists every version with queries instead of the first 100. Available where the `artifact_knowledge_spaces` switch is on. See the artifacts user guide. A vault zipped again by hand imports as long as no reading file was edited. Content an import cannot hold yet is refused up front (`unsupported_content`), imported history is no longer limited by the destination's publish cap, and the import report counts and bounds every list.
+- **Better search is faster under load:** a search sends the database only each candidate artifact's best sections and checks for stale index entries after the response, at most once a minute per process. Results stay the same. A changed artifact can wait up to a minute longer for its sweep when no other event queued it. Only with better search on.
+- **Search results in the web list show how they were ranked and where they matched** when better search is on: a "Ranked by meaning" or "Ranked by words only" note above the results, the matching section (with its Page name) under the title, the start of that section or the highlighted matching words without Markdown symbols, and, where Pages can be opened on their own, a result that matched on a Page opens that Page. Only the first five results are shown, with "Show N more results" for the rest. `agnes artifact list` and agents get the same plain match text. With better search off nothing changes.
+- **Chat (new look): artifacts and files in one header popover.** With the new look on, the
+  "Artifacts in this conversation" strip no longer takes space above the messages, and the session
+  files no longer open as a side panel that squeezed the conversation. The header's **Artifacts
+  and files** button counts both and opens a popover: published and commented artifacts first,
+  each with what happened to it, then the files, with a filter past six entries. Picking a file
+  opens its preview beside the chat. The current look is unchanged.
+- **A deploy now ends a running chat answer as interrupted instead of pausing it.**
+  Durable chat turns (`chat_durable_turns`, *Recover answers after a restart* under
+  Chat) are on by default on Postgres-backed instances. Each web chat message is
+  recorded with the server that runs it, an answer cut off by a deploy or a lost
+  server keeps the part already written and is marked interrupted, and nothing is
+  sent again by itself. Stop also works after a reload or a lost connection. An
+  instance that already saved this setting keeps its choice; turn it off in
+  `/admin/server-config` to keep pausing running answers at a deploy. DuckDB
+  instances are unaffected.
+- **With the new look, a pane beside the chat is sized by what it shows.** Artifact, deck and app
+  previews open at half the chat area; a source's detail, the session files and the agent panel open
+  at 400px; a width you drag is kept per kind until the page reloads. The pane's header shares the
+  56px row of the conversation header without a divider line, the conversation keeps a 24px side
+  margin while a pane is open, and below 1280px a preview folds the navigation to icons until it
+  closes. The current look keeps the pane at 42% as before.
+- **New-look chat waits with the thinking orb.** Before an answer's first
+  words, the new look shows the thinking orb with a quiet activity line
+  ("Getting the agent ready…", "Thinking…", the tool being used) instead of
+  the plain spinner. Once an answer is finished, its step line drops the
+  green check and reads as a quiet summary; a failed or declined run keeps its
+  mark.
+- **New-look answer sources read as one quiet line.** Under a finished
+  answer, "7 sources · 6 not checked · 1 assumption" replaces the row of
+  source chips. Hovering it (or clicking or tapping it) shows the list:
+  sources used to answer, sources only named in the answer, and the
+  assumptions. Clicking a source opens its detail in the side panel, as
+  before. The classic look keeps the chips.
+- **The Node graph settings group in Server configuration is now called Knowledge Graph**, the product's name
+  for it. The settings in it are unchanged.
+- Opening a chat or agent conversation prepares its executor before the first question without a paid model call. Preparation uses a quiet pulsing input outline; typing and Send remain available, with no startup banner or reserved space inside the field.
+- Copilot loads tools on demand, reuses verified CLI packages and maintains conversation history automatically. Fixed conversations retain their model and supported thinking-history settings when reopened.
+- Routed costs combine recorded physical calls and retain known usage when accounting is incomplete. Durable dispatch intents preserve partial or unavailable accounting after audit retention and for turns with no assistant reply; exports and the CLI show the same distinction.
+- Saved question receipts follow the normal 30-day completed-turn retention period. A retained original message still prevents duplicate admission; retrying after both its message and expired receipt are deleted has no permanent deduplication guarantee.
+
+- Native Copilot activation uses one rollout switch and validates the complete configuration before saving it. Existing safety controls remain independent; general deployments run their executors in Docker sandboxes.
+- **Datadog receives the per-endpoint request counter for 5xx responses only.**
+  `agnes.http.requests.count` no longer carries any other status, which was
+  over 99% of it. A dashboard or monitor that counts all requests with it must
+  move to `agnes.http.request.duration.count` before the upgrade, or it counts
+  only errors. The app's own `/metrics` still exposes every status. An instance
+  picks this up once its `docker-compose.yml` is refreshed.
+- **The Inbox row in the app rail now shows an inbox icon instead of a bell**, in both the React and the server-rendered rail, and it tints like the other rows when active.
+- **The simpler Improvement area is now on by default.** Improvement has five
+  tabs instead of seven, the Review list shows one Status per proposal worked
+  out for the person looking, filters and waiting counts cover every proposal,
+  and each decision says what it will do before you confirm it. An instance that
+  set any of these switches keeps its choice. Turn them off in Instance settings
+  under Knowledge & memory. Automatic approval and who receives memory are
+  unchanged.
+- **A report's responder history says "Declined by support"**, the same words
+  the Issue triage page uses, and the **Issue triage model** setting says
+  which model a blank value uses on each AI provider.
+- **Map legends are simpler.** Click a type to hide or show it, double-click it to show only that type, and Show
+  all brings everything back; hiding the last visible type also shows them all again.
+- **How Brain works is a short tour.** Pick a topic on the left to see a small example of it: a topic page, the
+  order agents trust things in, statuses, what needs you and who an item applies to, each with a link to the place. The examples move a
+  little, like Agnes reading the topic, and stay still when the system asks for reduced motion.
+- **Decisions pages read more plainly, for everyone, with or without Brain.** A decision request shows who asked
+  and how many others want it in one Asked by line instead of From, Asking and Domain, and its dates show the day.
+  Notes say area where they said domain. On a decision, Reaffirm moves into the ⋯ menu. The Decided by picker on
+  the decision form searches people with decision rights through a new `GET /api/decisions/people`.
+- **Settings and other pages with a side menu centre their content.** The side menu sits next to the main menu and the
+  page is centred in the space beside it instead of hugging the left.
+- **The map on a page no longer zooms when you scroll past it.** Zoom with its buttons or open Explore.
+- **A learned item a decision replaced reads "Out of date" everywhere** in Brain, and Learned lists those items
+  under Out of date instead of In use.
+- **Curators review in Brain.** With the `knowledge` switch on, a memory curator approves or rejects what
+  Agnes proposes right where the item lives: the Memory panel, a topic's disagreement card and the All list open
+  the same review dialogs as Improvement, and new items waiting for review are listed at the top of Memory. For a
+  curator who is not an admin and owns no metrics, Improvement leaves the menu and its lists open Brain ›
+  Learned; a proposal's full review page stays one click away. Admins and metric owners keep Improvement.
+- **Curators hear about waiting proposals in Inbox.** With the `knowledge` switch on, each curator gets one Needs-you
+  item per area they curate, named after the proposal when only one waits, or "Data memory: 2 to review", that opens Brain ›
+  Learned, and newly appointed curators are pointed there too. These items now run whenever Brain is on, not
+  only with `features.memory_curator_tools`. Metric owners and instances without Brain keep the Improvement link.
+- **Knowledge uses "Agreed" and "Waiting" as row status words** instead of "Binding" and
+  "Pending, not binding". The panel keeps the precise wording ("Waiting for Tomas Berg to
+  confirm", "Superseded by …").
+- Back links on the request pages return to Knowledge Decisions when the switch is on.
+- The person picker, the "Area" wording and `/api/decisions/people` apply wherever
+  `company_decisions` is on, whatever the `knowledge` switch says.
+- **Definitions use three status words**: Agreed, Not reviewed and Out of date. The panel
+  keeps the precise wording.
+- **A glossary term that names a metric is shown inside that metric** instead of as a second
+  row.
+- **Owners appear by name** on metrics and ready answers (`owner.name` on the metric
+  approval and certified query responses).
+- **The Inbox names every kind of notification in plain words, with the `knowledge` switch on or off.** Decision, decision request,
+  metric owner, certification request, memory and semantic-sync notices no longer show
+  "Notification", and a "Decision waiting for your confirmation" has a Confirm button on its row
+  (with the usual Undo) so you can confirm without opening the decision. These two apply whether
+  or not the `knowledge` switch is on.
+- **A report waits on its recipient in Knowledge.** The item's page and panel show a
+  "Waiting on you" note with who reported it, what they said and the note, plus Mark resolved.
+  Resolving it clears it for everyone it was sent to and tells the reporter in their Inbox
+  updates. `GET /api/knowledge/reports/open` and `POST /api/knowledge/reports/{report_id}/resolution`.
+- **Knowledge panels and item pages follow one layout.** Every definition, decision, decision
+  request and memory panel now reads top to bottom: kind tile, title, "Kind · Area" and the status
+  mark; a "Waiting on you" note when you must act; the statement in regular text size without
+  repeating the title; a property list (owner, area, approved or decided by, unit, grain, source
+  table, updated); then titled sections. The definition page puts the same facts in its side column
+  and its title tile now shows.
+- **One button in each panel bar and item header.** If you have a role action (Confirm, Decide,
+  Resolve in Improvement, Reaffirm) it is the one primary button. Otherwise "Ask Agnes about it" is
+  the only button. Everything else, including Add your vote and Report or ask, sits in the ⋯ menu,
+  and the bar wraps instead of clipping at narrow widths. Each panel and page ends with
+  "Something wrong or missing? Report or ask".
+- **Definition kinds are easy to tell apart.** Metrics, terms, ready answers and semantic models
+  each get their own tile colour and glyph, the kind word leads the row in a stronger weight, the
+  repeated "Name — " is dropped from descriptions, "Glossary term" is now "Term", and a model named
+  `sales_reporting` reads "Sales reporting".
+- **Memory conflicts are obvious.** The row says "Conflicts with “<other title>”" next to the
+  Conflict mark. The panel shows a "Two items disagree" note with both statements and a link to the
+  other item.
+- **Decision lists skip the repeated badge.** Rows no longer repeat "Agreed" or "Waiting" inside a
+  list grouped by status; the badge returns when you group by something else.
+- **Decision requests.** People who can decide a request are offered Decide, never Add your vote.
+  "Asking: 2 people asked" became "Asked by Nora Lind and 1 other". The Inbox reason "You decide for
+  this request's domain" now says "You decide for this area", and Knowledge and Inbox copy says
+  "area" instead of "domain".
+- **Rows and panels say who they wait on.** A decision or request that waits for you reads "Waiting on you" in the list; panels read "Waiting on Dana Novak to confirm" or "Waiting for the Sales deciders", and your own name shows as "You". History rows show Replaced, Retired or Rejected. "Resolve in Improvement" is now "Resolve conflict". Search placeholders are shorter. Item pages share the panel layout and one date format.
+- **The panel menu is the same everywhere:** Open full page, Copy link, role actions, Ask Agnes, then Report or ask.
+- **Report or ask** shows radio dots, hides "We need this defined" and "Nobody has decided this" on agreed items, and says "You look after this. It will be filed for the admins." when you own the item.
+- A definition you can't open says "This definition doesn’t exist or you don’t have access to it."
+- **Knowledge lists are tables.** Definitions, Decisions and Memory show Name, Kind or Area, Status (always), Owner or Decided by or Source, and Updated, with column headers. Kind is a chip, and Agreed reads as success. Lists group by Status by default: "Needs you" first (never folded), then Agreed, Not reviewed and Out of date for definitions, Agreed, In progress and History for decisions, and Conflicts, In use and History for memory.
+- **Needs you is easy to find.** A pinned "Needs you" group heads each list, each tab shows your count, the filter is one "Needs you" checkbox, and /knowledge opens the first tab where something waits on you.
+- **Search follows you across tabs.** Tabs keep the query, and an empty result says "Nothing in Definitions matches “q”" with links to the other tabs.
+- **Report or ask** is in every row menu, and "This is wrong" needs a note. Deciding a request prefills the decision title from its question. The toolbar stays on one row beside an open panel.
+- **One status look, fixed columns, phone rows.** Every Knowledge status draws a mark (Agreed, Not reviewed, Replaced and the rest), "Waiting on someone else" is neutral, columns share widths on all three tabs, and below 600px a row stacks its name, description and status. Needs you for a request means you are one of its routed deciders; admins act through the ⋯ menu. The one visible button is primary only when something waits on you, otherwise "Ask Agnes about it". Decisions and requests only offer "This is wrong" in Report or ask. While you search, tabs show match counts, and an empty result offers Ask Agnes when nothing matches anywhere. Your open requests get their own group after Needs you. Item pages stack their Details column in narrow panes.
+- **The slimmed Library is easier to scan.** With the `knowledge` switch on, the All view shows at most five rows per kind with a "See all N" button that opens that kind's tab. A data package's side panel lists its tables. When the knowledge map is on, searching also lists matching people, clients and projects found in documents as their own group; picking one opens the map on it. On a phone, a selected item always opens full screen instead of a docked side panel.
+- **Map legends work without a mouse.** On a focused legend type, Shift+Enter shows only that type, and on a
+  touch screen pressing and holding a type does the same. A click still hides or shows it and a double-click
+  still shows only it.
+- **Brain reads are on the audit trail.** Listing Brain topics (`knowledge_topic.browse`), reading the open
+  reports sent to you about an item (`knowledge_report.browse`) and searching people for the Decided by picker
+  (`decision.people_search`) are now recorded.
+- **Resolving a Brain report closes its issue on the record.** When a report was stored as an issue report,
+  Mark resolved closes it the same way the admin issue queue does: an `issue.resolved` entry, the responders'
+  Inbox items close, and the people on the issue are told. A report whose issue was already closed, or is
+  tracked in an external tracker, still resolves and leaves the issue as it is.
+- **The Library's knowledge map now opens as a flat 2D map, with a `2D | 3D` switch.** Entities no
+  longer turn while you try to pick them, labels never collide and more appear as you zoom in, and
+  selecting an entity frames it with its neighbours clear of the side panel. 3D is one click away,
+  beside **Explore** on the card and above the zoom buttons in the full-screen map, and your choice
+  is remembered in this browser. With reduced motion or without WebGL the switch is hidden and the
+  map stays 2D. Part of the `library_knowledge_map` rollout.
+- **Curator review tools are now on by default.** Memory domain curators get one
+  Inbox item per domain they curate and Improvement in the main navigation, can
+  read their domains' open questions without conversation samples, and can co-sign
+  a proposal that names two domains. An admin still decides those. An instance that
+  already set this keeps its choice. Turn it off in Instance settings under
+  Knowledge & memory.
+- The ops export page now lists the chat turn outcomes, the links from failed calls to their turn and the model routing snapshot among what is sent.
+- Provisioning the ops export, or storing a `kbc_pat_` token, without a project
+  id is refused with `422 project_id_required`. Other tokens keep working
+  unchanged with `X-StorageApi-Token`.
+- **Your artifact agent's digest and notices can be read in the conversation itself.** The daily digest now lists up to eight updates as links with what happened and why it matters, names a few of the smaller updates it left out, and counts those no longer available, instead of a one-line count. A share names who shared what with you and in which role, and a mention shows the start of the comment with a link straight to it. Ask the agent "what did you skip?" to go through the rest. A message posted in the conversation is checked against what you can read when it is posted and stays there afterwards; the digest at [Your artifact agent](/me/personal-agent) is still checked every time it is opened.
+- **A database connection timeout now says what held the connections.** When a
+  caller gives up waiting, the process logs at most one warning a minute per
+  connection pool, listing each connection's holder by code location, age, thread
+  and request id. See
+  `docs/migrations.md`.
+- The rail no longer has an Admin row. Admins open Admin from the account menu under their name, where the Admin badge now sits next to the name so the email stays on one line.
+- The admin rail is shorter: Inbox stays only in the main rail, the logo goes to the home page and no longer shows the instance name under "Admin", and API docs moved to the Help menu.
+- The Help menu has an API docs item for admins, a Privacy item like the other entries, and below its last divider only the version and update time.
+- **Session analysis speaks plainly.** Failure types, sentiments, what decided a verdict and tool
+  names read as words rather than internal values, with the tool's id on hover. "Warm", "Fit", "Drift
+  since fit", "Nearest the centre" and "Corpus" are replaced, counts use the right plural, and
+  "Signals / conversation" is now "Memory signals", with an explanation on hover. A shortened name
+  shows in full on hover.
+- **Run now on Session analysis asks first and estimates the cost.** The button used to start a
+  paid run on one click. It now opens a confirmation with an estimate of the analysis cost, or says
+  so when it can't be estimated. Drafting memory signals costs extra and isn't included.
+- **Session analysis says how far to trust the success rate, next to it.** "Model opinion only" moved
+  from the Audit tab to beside the success rate, with an explanation on hover, and it no longer
+  needs Audit log access to see. The Failures tile is gone because it only added Technical and
+  Behavioral together.
+- **Suggesting a repository note for organisation review now follows the note's effective sharing scope.** It
+  needs sharing turned on in the vault and a folder that may be shared that widely, not only
+  `federation_scope: org` in the front matter.
+- **A SharePoint connection in the document model shows when its content last
+  synced, not its last crawl.** With `sharepoint.read_model: document`, the
+  content delta keeps documents current and the crawl stops running on a
+  schedule, so the card's "Last run" kept showing an old crawl date and read
+  as a stopped sync. When every drive of a connection is managed by the
+  content delta, the source card and the Data sources list show **Last sync**
+  (the oldest drive's last completed content round) and hide the crawl's
+  Last run and Next run; its Crawls list keeps only crawls from the last
+  7 days, so a crawl started by hand still shows. Connections in the
+  collection model are unchanged. A Last sync older than an hour (the
+  content delta reads each drive at least every 5 minutes) marks the source
+  Stalled in the Data sources list and the fact amber on the card, and Run now
+  says that it walks every library once by hand.
+- **No more "SharePoint crawl overdue" for a connection in the document model.**
+  The crawl-overdue watcher now skips a connection whose drives the content
+  delta all manages, because it is not crawled on a schedule; an open item for
+  it is resolved as "No longer crawled on a schedule".
+- **Slack answers show charts as pictures and tables as searchable data
+  tables.** With `slack_rich_replies` on, a chart in an answer is drawn as an
+  image (ranking bars, trend line or area, share ring) and the first table is
+  a Slack data table with clickable links, green and red chips for signed
+  changes and tags for short repeated values. The card holds only the final
+  answer, not what the agent wrote between tool calls. Chart images need the
+  `files:write` scope, now in the Slack app manifest; an existing app without
+  it keeps Slack's own charts until it is reinstalled with the new manifest.
+- **Every table in a Slack answer is a searchable data table.** With
+  `slack_rich_replies` on, a second or third table no longer falls back to
+  aligned text that wraps on a narrow screen; tables share Slack's per-message
+  size budget and only fall back once it is used up. A change column (headed
+  Change, Δ, QoQ, YoY, vs and the like, or one where every value carries a sign)
+  shows green and red chips for amounts too, not only percentages. A table
+  without a heading or a "…:" lead-in gets no caption instead of its column
+  names, and a long lead-in is shortened to its first clause.
+- **The OpenTelemetry Collector reads the app's metrics every 30 seconds
+  instead of every 60.** A dashboard that rates the request counters and
+  latency histograms over its default window now shows data on short time
+  ranges instead of empty panels. Every other receiver keeps its interval.
+  See `docs/otel-collector.md`.
+- **The OpenTelemetry Collector reads host and container metrics every 30
+  seconds instead of every 60.** CPU, memory, disk, network, load, uptime and
+  container CPU throttling get twice the resolution, so dashboards draw finer
+  lines and catch shorter spikes. Postgres, the HTTP and TLS checks and the
+  heartbeat files keep their intervals. See `docs/otel-collector.md`.
+- **The nightly Postgres restore check no longer restores the whole dump.** Each night the backup job
+  reads the whole dump and restores everything except the rows of `corpus_chunks` into a scratch
+  database. The complete restore now runs every Sunday at 19:00 UTC; a failed one alerts and fails the
+  nightly job until a later restore passes. `backup.daily_schedule`, `backup.full_restore_schedule` and
+  `backup.quick_check_skip_table_data` in `/admin/server-config` change the times, the interval and the
+  skipped tables without a restart. Applies once an instance adopts the matching `customer-instance`
+  module version. See `docs/DEPLOYMENT.md`.
+- The skills and plugins guide now says an over-long plugin name must be renamed before a new upload or before `agnes store update --access everyone`, which is where the limit is enforced, instead of before any sharing with everyone.
+- **Home: "Add a number" always offers a way forward.** "Ask Agnes to track a number…" now sits at the top of the "Add numbers to Home" dialog and puts a complete request in the Home box; with nothing to pin, the dialog says where numbers come from and who can turn on an artifact's live data, and hides its search. A number whose query fails is shown greyed out with its reason and can't be pinned, and offers the fix that fits: Try again when the data source didn't answer, Fix with Agnes (a pre-filled request naming the query and its error) and Open artifact when you can edit it, the owner's name when you can't, and Show details for the raw error. Customize's arrange bar gets an "Add a number" entry that opens the same dialog. Behind the `home_dashboard` switch.
+- Home: Needs you shows its five most urgent items with a "Show all" control, rows no longer repeat "You are an admin on this instance" when an item has no description, admin check descriptions start with a capital letter, an agent with several failing schedules says how many failed (and why, when they share one reason), and the "Moved up today" note says which section moved and why.
+- An agent's "lessons learned" Inbox item no longer ends with a CLI command; the agent documentation names the command instead.
+- **The new look now includes the Home page.** With `new_look` on, everyone who sees the new look gets
+  Home at `/dashboard`, its rail item and the grouped sidebar. Under `preview`, a browser that opted in
+  with `?look=next` gets them too. An explicit `features.home_dashboard_enabled` (true or false) still
+  wins. See `docs/feature-flags.md`.
+- Home's **Add a number** tile offers two buttons: **Pick one** opens the "Add numbers to Home" dialog, and **Ask Agnes to build one** puts the build request straight in the Home box. Without chat it opens the dialog as before. Start here's number card is called **Add a number** too and leaves once a number is pinned, and a pinned number no longer suggests a "Why did it go up N%?" question when its previous value is under 5.
+- Five more forms ask before typed text is lost when you leave the page or close the tab: the Describe a job brief on Agents, the saved-view name and description on Artifacts (Escape asks too), the variable or secret and file upload forms on a data app, the first-time setup wizard, and the reply box in the Inbox.
+- Removing a session annotation in Admin → Sessions now asks first and says that its tags, note, review and rating cannot be restored.
+- Disabled row actions and menu items now say why they are disabled: a tooltip on a row action, a muted line under a menu item. This covers admin apps, extraction runs, the prompt repository, session-analysis topics, Space curation, MCP tools and workflow versions; an artifact already in your library says so on its Added button.
+- Home number tiles in a currency (EUR, CZK and others) now write their amount in your browser's locale, like every other number in the app.
+- Behind the new rollout switch `mutation_success_toast` (off by default): saving or removing a session annotation, saving or deleting a saved view in Admin → Sessions, and starting a cache warmup in Admin → Tables confirm with a short message; a warmup that was already running says so.
+- Links inside pages (documentation, features, admin lists, wallet and more) now open the next page without reloading the whole app, the same way the main navigation does.
+- A list or a record page that fails to load now offers Try again, which loads it again; a record page that failed used to show a blank area.
+- Skills in a Grok Bot are now chosen when the Bot is set up from Home (**Copy my skills into the Bot**, on by default) instead of for every Bot of an instance that has the feature switched on. A Bot set up without the option, or before this change, keeps its data current but no longer has skills copied into its skill folder; set it up again from Home to opt in.
+- When a per-viewer artifact query fails because your own source account is not connected or has expired, the artifact data read (`GET /api/artifacts/{id}/data/{name}`, `agnes artifact query`, the `artifact_query` MCP tool) can name that connection in `error_connection` (`key`, `label`), and Home's **Connect your account**, on a number you are about to pin and on a pinned number, opens that connection in Settings → Connections instead of the whole list. A pinned number that fails this way, or whose technical account is not connected, now offers the same fix as the Add numbers dialog instead of **Retry**. Behind the `home_credential_connection_link` switch (off by default); with it off nothing changes. `GET /api/page-data/home` reports the switch as `credential_connection_link`.
+- Home's link from a failed number to the exact source connection, and its **Connect your account** fix on pinned numbers, are now on for every instance: the `home_credential_connection_link` switch is removed, so an admin no longer turns anything on. The artifact data read always names the connection in `error_connection`, and `GET /api/page-data/home` no longer returns `credential_connection_link`.
+- **Page trees show in the interface (off by default).** With the `confluence_import` switch on,
+  the Pages section of an artifact, the editor's Pages tab and the reader's page list show nested
+  pages indented under their parent, a page nested under others shows its parent pages as a trail
+  above it, the editor can move a page under another page or to a chosen position, and **New page**
+  can create a page under a parent. With the switch off nothing changes.
+- **Asking Agnes to track a number happens inside the Add numbers dialog.**
+  Behind `home_numbers_guided_add`, "Ask … to track a number…" and the number
+  tile's "Ask … to build one" open a field in the dialog for what to follow;
+  submitting it opens a new chat with the complete request already sent,
+  instead of closing the dialog and leaving a half-written "Build a live number
+  for my Home that tracks" in the Home ask box.
+- **The Add numbers dialog speaks plainly when there is nothing to pick.** Behind
+  `home_numbers_guided_add`, the empty list no longer talks about artifacts and
+  live data: it tells the person to say what they want to follow (weekly sales,
+  open support tickets) and links to how numbers on Home work.
+- **Home keeps "Your numbers" in view before the first number is pinned.** With
+  nothing pinned, a quiet Home used to show only a Start here card, so the
+  numbers section seemed to vanish after Customize › Done. Behind the new
+  `home_numbers_guided_add` switch (off by default), Your numbers stays on Home
+  with its Add a number button and Start here no longer repeats it.
+- **A conversation about an artifact or a data app opens on the message box,
+  not the chat welcome.** The greeting, avatar, description and generic
+  starter questions are left out; the artifact's own suggested questions sit
+  directly below the input, under the "Discussing" line, and the empty input
+  reads "Ask about this artifact…" (or "Ask about this app…").
+- **The Add a number tile's ask button fits on one line.** It now reads
+  "Ask Agnes" (with your instance's name) next to "Pick one", instead of
+  "Ask Agnes to build one" wrapping onto two rows.
+- A link that opens a new tab now shows the same ↗ mark everywhere and tells screen readers it opens a new tab; before, most such links gave no sign and a few showed their own icon.
+- Names, titles and lines cut with an ellipsis in pickers, lists and headers now show their full text when you hover them.
+- The search on Apps, Certified queries, Decisions, Memory items, Metric catalog and the admin Agents, Chat, Knowledge digests, Marketplaces, MCP sources, Semantic sources, Studio and Sync lists stays in the page address, so a reload, Back or a copied link keeps it.
+- Errors shown in notes, failed states and dialogs (artifacts, admin pages, issues, data sources and more) now say what went wrong in plain words with the next step, instead of the raw server response.
+- When the server refuses what you typed in the New app dialog or when renaming a session-analysis topic, the message now shows next to the field it is about instead of at the bottom of the dialog.
+- Before your first number, Home's **Your numbers** leads with up to three suggestions that read as numbers: a readable name ("KPI summary", not "Kpi summary"), the current value and change, and **Pin**. Queries that don't give one number or a period series are left out, and no more than two come from the same artifact. Without chat, the **Add numbers** dialog keeps **Ask … to track a number…** visible but inactive and says building a new number needs chat. Behind the `home_numbers_guided_add` switch.
+- In Home's **Add numbers** dialog, metrics that can't be a number on Home no longer fill the gallery with disabled cards: they fold into one collapsed line, "N metrics can't be numbers on Home", that opens to list each with a short plain reason (no access, too slow, can't run as a query) instead of a raw query error. Behind the `home_semantic_metric_numbers` switch.
+- **The menu now stays in place when you move between pages.** Client
+  navigation (`spa_client_navigation`, *Menu drawn by the app* under Look &
+  feel) is on by default: the app draws the rail and the admin navigation
+  itself, so moving between pages no longer reloads the whole page. An admin
+  who wants the previous behaviour turns it off in `/admin/server-config`; an
+  instance that already set `instance.client_navigation: false` stays off.
+- The product-events status no longer reports `stalled: endpoint_not_configured` while the ops export is provisioned and carries the events; it reports `stalled: ops_export_not_delivering` when the oldest queued event is more than two export intervals old and the table has not succeeded since.
+- **`agnes admin telemetry export` reads `usage_events` once instead of twice,
+  and a failed CSV or JSON read answers an error, never a short file.** Both
+  formats are written to a temporary file under `AGNES_TEMP_DIR` before the
+  response starts, which needs disk space for the export's size. On Postgres the
+  file is fed from a cursor, so the result no longer sits in the server's memory;
+  the DuckDB backend and Parquet still hold it in memory.
+- **The `usage.export` audit row is written after the read,** with `result`
+  `success`, `error.timeout` or `error`. An invalid `since` or `until` now leaves a row
+  too.
+- **New setting `telemetry.export_statement_timeout_s`** (default 300, editable
+  in server config) bounds each statement of the export; a read over it answers
+  504.
+- **The telemetry inbox limit is an Instance settings value.** `session_telemetry.inbox_limit_mib` (64 to 32768 MiB, 512 by default, so nothing changes until it is set) is how much unprocessed session telemetry the store-first receiver holds before it answers `503` with `Retry-After: 1`. An admin raises it in `/admin/server-config` when the background worker cannot keep up at peak, and it applies within a few seconds without a restart.
+- **Revoking a spending budget, removing a table from a data package and
+  deleting a data app's file now ask first.** The dialog names what is removed
+  and what is lost. A new UX principle, `destructive-confirms`, makes every
+  irreversible action ask through `ConfirmAction` (or offer Undo when it can be
+  taken back), and a guard keeps new delete buttons from skipping it.
+- Numbers, file sizes, percents and dollar amounts in the web app are now written
+  in your locale with one format per kind: grouped digits, sizes in KB/MB with at
+  most one decimal, and the same percent and currency style on every page.
+- Every count shown with a noun in the web app now uses the word that agrees
+  with it and writes the count in your locale ("1 table", "1,204 rows"), from
+  one shared helper instead of hand-written variants on each page.
+
+### Fixed
+- **An instance upgrading across the artifact home-page and artifact-origin
+  migrations in one step starts again.** The `0494_artifact_origin` migration
+  now adds its check constraint before backfilling `origin`, so Postgres no
+  longer refuses the `ALTER TABLE` with "pending trigger events" when the
+  same upgrade already rewrote `artifacts`.
+- **A scoped agent's workspace prompt now lists only what its scope reaches.** The "Your collections" section used to name every collection its caller could open, including ones the agent's tools refused, so the agent spent steps on a list it could not use. The tables, metrics and semantic models the prompt names were filtered the same way. An agent that narrows its caller is now given a prompt rendered for its own authority, on the native sandbox and on the embedded engine alike. That prompt also carries the colleague and hand-off rails, which the graph-withheld prompt had been missing.
+- **More links that would answer 404 are shown as plain text.** Link text with
+  square brackets is now recognised, the capability cards and trust points on the
+  Agnes features pages drop a link to a page that is switched off, What's new no
+  longer links this product's private repository, and marketplace descriptions,
+  connection hints and semantic layer definitions drop relative and
+  switched-off links the same way.
+  Documentation pages now also show a link to Apps or Certified queries as
+  text while those pages are switched off.
+- **On the DuckDB app-state backend, a write whose commit fails now reports
+  the real error.** Device-token creation, OAuth token issuance and
+  revocation, source-connection writes, Telegram linking, marketplace plugin
+  refresh, usage reset, vault writes and four schema migration steps used to
+  replace a commit-time conflict (for example a duplicate key written by a
+  concurrent request) with "cannot rollback - no transaction is active".
+  Nothing was committed either way; only the reported error changes.
+- **The agent pane on `/agents` opens the agent's live chat when agent
+  conversations are off.** The pane used to start a blank chat even when you
+  already had an open chat with that agent, including one with no messages
+  yet; it now opens the chat the agent's conversation list marks as live.
+  With agent conversations on, nothing changes.
+- **Times written by Postgres are UTC regardless of the server's time zone.**
+  Agnes now pins every Postgres connection to UTC, so a column without a time
+  zone (data apps, among others) no longer stores the database server's local
+  time. On a Postgres server not set to UTC, a freshly linked app showed
+  "in 60 minutes" in the Artifacts list; it now shows "now". Rows written
+  before the upgrade keep their old value.
+- **Graph extraction now counts the facts a corrective retry fails to return.**
+  A failed fact counts as recovered only when the retry returns a verbatim fact
+  with the same identity (an entity by its id, a relationship by its source,
+  type and target); every other failed fact is counted in
+  `facts_quotes_dropped`. Before, a retry that re-emitted unrelated or
+  already-kept facts reported no drops while the failed facts were lost. A
+  retry fact that repeats a fact already kept is no longer added twice. The
+  same rule applies to the live and Batches API retries and to tables
+  extracted in parts.
+- **The card for an agent you just created from a chat opens its conversation.**
+  The agents page now checks its list again before calling a newly made agent
+  unknown, so an admin is no longer sent to the admin agents page and nobody
+  sees "We couldn't open that agent".
+- **A new agent greets you in your language.** Its opening question about what
+  to check with you before acting, its choices and the answer a click sends
+  follow the language you use, instead of always English.
+- **A handoff started from an ordinary chat says where to allow it.** When the
+  card and the result go to your conversation with the handing agent rather than
+  the chat you asked in, the agent now tells you so, with a link to that
+  conversation.
+- **The default assistant appears under the instance's name** in handoff cards
+  and chain lines, instead of "Default".
+- **The cards an agent shows when its settings change from chat show only what
+  changed.** A changed instruction text lists just the added, removed or edited
+  lines, with the changed words marked, instead of the whole old and new text.
+  A failed agent call reads as a plain sentence instead of raw JSON, an
+  approval card names the agent you are talking to instead of Agnes, and its
+  summary joins line breaks with a space instead of ↵. The secret card's reply
+  points to the card below it.
+- **Agent activity previews read as plain text, handed-back results show their sources like any answer, and an agent no longer posts its private wait note.** Run previews in the agent panel drop the markdown marks. A result another agent hands back ends in the usual Sources row instead of a raw `assumption: … | origin: …` list. The "I continue this at …" line no longer carries the agent's "Note to myself". The question card's key hints stay in view on a short window.
+- **The "settings changed" card in chat is compact.** Undo now sits next to the
+  Changed status on the title row, a changed instruction shows only its added
+  or removed lines without "…" filler, and the card's padding and spacing match
+  the other chat cards.
+- **An agent's conversation header says Running while the agent works.** It
+  used to stay idle during your own message and for the first half minute of
+  a scheduled run, then jump straight to the result.
+- **An agent's conversation no longer sticks on "Loading conversation…".**
+  When its run cards arrived before the conversation history, the history
+  read was dropped and the page never finished loading.
+- A file the agent delivers in a chat answer keeps its card under that answer after a page reload on instances without an object store, including local and on-prem installs without signed-URL distribution. Each turn now records the `outputs/` files it produced (TEAG-1594).
+- **Pages no longer call the agents API for avatar looks while agent
+  profiles are off.** With glass avatars on and agent profiles off, opening an
+  avatar the page had no look for (an "agent shared with you" notice for an
+  agent no longer shared) fired `GET /api/v1/agents/avatar-looks`, answered
+  `403`. Glass avatars now follow agent profiles: while profiles are off, agent
+  avatars keep the classic style, and the Inbox's shared-agent panel stops
+  checking the agents list too.
+- **A session marked private no longer costs an analysis call when it runs a slash command.** The store pass of
+  session analysis skips a session its owner marked private; before, the slash command's name reached the model.
+- **A private mark now always wins over session analysis.** A session marked
+  private while it is being analysed keeps no facet row and no memory signal,
+  even when the mark lands during the model call. An uploaded file of a marked
+  session costs no analysis call. A mark now hides a conversation only when
+  the person it belongs to made it, so marking someone else's session id
+  hides nothing. Because a mark leaves an uploaded file on disk, admins can no
+  longer read such a file: the transcript view and download answer
+  `403 transcript_private`, the sessions search shows no snippet from it, and
+  conversation topics leave it out.
+- **Session analysis of a telemetry session is deleted with the session.**
+  When session-store retention or an account purge removes a session received
+  over telemetry, its facets, memory signals and proposal evidence go with it,
+  as they already did for uploaded transcripts, unless another session, usage
+  summary or transcript file still holds the session id. The daily
+  `retention-prune` now also sweeps analysis whose source is already gone,
+  once it is 7 days old, on every instance (trail `session_analysis_orphans`).
+- **Session analysis no longer reads a finished long run as cut off.** With personal memory capture on, shortening a
+  long transcript could cut the final reply at its opening, and the model could then judge the run as ended abruptly.
+  The last assistant message now keeps its ending, and the model is told that a `[...]` is the platform's shortening.
+  Conversations already analysed keep their verdict until they change. Where the shortening changed, the conversation
+  panel says so and offers Re-extract now instead of showing a transcript the model never saw. Prompt & vocabularies
+  now shows what the model is told. See `docs/session-analysis.md`.
+- **A telemetry session sent with prompt logging off no longer costs an
+  analysis call.** Session analysis treats the placeholder Claude Code
+  (`<REDACTED>`) and Codex (`[REDACTED]`) send in place of the text as no
+  text.
+- **A session attributed only on the client's word feeds no organization
+  memory.** A telemetry session whose owner comes from the client's
+  `user.email` under a shared token still gets facets, but no memory signal
+  is captured from it until a token, an upload, an admin assignment or
+  `agnes.user` vouches for the owner.
+- **A refused upload can no longer replace someone else's session
+  analysis.** An uploaded transcript whose session id the session store holds
+  for another person is analysed under its own file key.
+- **A token pasted into a Claude Code or Codex session no longer reaches the
+  session store or the analysis model over live telemetry.** The server now
+  replaces JWT-shaped strings with `[REDACTED-JWT]` in a telemetry event's
+  content and command before storing it, as `agnes push` already did for
+  uploaded transcripts. Raw request bodies keep it for their 7-day window.
+- **Conversation Topics get named again when one proposes a new Category.** The naming job crashed while recording
+  that change, which rolled back the name and stopped every smaller Topic in the same run.
+- **Conversation Topic descriptions no longer contain stray model output.** Naming calls no longer ask for a Category
+  when they have nowhere to put it, output is validated, and each naming run cleans stored descriptions with no AI call, recorded as a new `description_changed` event rather than a rename.
+- **Library entity facets and the entity typeahead no longer show a name the
+  reader cannot read.** A label now comes only from an alias minted in a
+  collection the reader can open, so an entity mentioned in two collections
+  shows the name from the readable one, and typing part of a name that only an
+  unreadable collection uses finds nothing. Subjects an admin marked `wrong` or
+  `restricted` leave the menu, a `revealed` subject keeps its name, and counts
+  and rows in a tiered collection follow the reader's audience class. Library
+  labels and counts can change on upgrade: fewer names, corrected subjects gone.
+- `agnes admin sharepoint scope bulk-add --path /` (and `POST …/scopes/bulk` with the path `/`) now adds the whole library as a drive scope. It used to store the drive's root item as a folder scope, which the crawl could not read, so it ended with 0 files and a failed run.
+- **A metric owner no longer sees or decides a fix source gap from a memory domain they cannot read.** A gap whose domains the owner has no read grant on is left out of the metric's waiting list, returns 403 on its detail and cannot be decided; a gap with no domain is unchanged.
+- **The admin source-gap alert counts a fix gap again when its metric owner cannot read its domain.** A domain that was deleted no longer counts as readable for the owner.
+- **Admin → Instance settings no longer leaves the other restart targets unrequested when one of them is still in its cooldown.** Restart now asks for every target and, if any was requested less than 2 minutes ago, says so and when to retry instead of stopping at the first refusal; a restart request for one worker lane no longer counts as restarting every worker.
+- **A refused restart no longer hides the Restart now button.** The banner shows the reason and keeps the button, so an admin can retry without reloading the page.
+- **The MCP connector's own OAuth discovery documents named `http://localhost:8000` on an instance with no public URL pinned.** `/api/mcp/http/.well-known/oauth-authorization-server` and `/api/mcp/http/.well-known/oauth-protected-resource/api/mcp/http` now name the host the request arrived on, like the root discovery documents; a pinned public URL still wins.
+- **A stopped chat answer keeps its "This answer was stopped." notice after a reload.**
+  The notice now appears right after the partial answer in the saved
+  conversation instead of disappearing.
+- **A conversation that holds only an agent's own posts shows them.** The chat page showed the empty start page over
+  a conversation nobody had typed in yet, such as the owner's conversation that a decision brief or a scheduled run
+  posted into; it now shows the posts.
+- **Agent-to-agent review fixes (behind `agent_exchanges`).** A reply that reaches a task before its run pauses is kept and continues the task at once. A reply that could not be posted into the asker's conversation stays open and a later sweep posts it once. A person who left an Agent Channel is added back when a new question lands there. With `autonomous_agent` or `chat_channels` off, `agent_exchanges` and `agent_handoffs` answer as disabled instead of queuing work nothing runs. The colleague lookup no longer offers someone whose agent was deleted. `agent_exchange_reply` accepts as the owner's own words only what the owner wrote after the question arrived. A channel thread the owner may no longer read gives an agent no messages. A batch of tool calls from an answering run that holds one write gets an answer for every call, and none of them runs. An agent post marks a thread read only for someone who had read up to it. `agnes agent exchange rules set --clear-allow|--clear-consult` empties those lists. A run that read data only its owner may see cannot answer alone: `channel_reply_send` answers `409 approval_required`, even under `when_needed`.
+- **Chat on Vertex AI no longer sends two failing requests to `claude-sonnet-4-5@20250929` on every turn.** The chat CLI asked that model for a session title of its own on each turn, a project that has not enabled it refused both attempts, and each refusal was recorded as a failed model call. The runner now gives the CLI session a name, so the CLI makes no title call on any provider; Agnes titles chats itself. `chat.vertex_background_model` still sets the model for the CLI's other background work, such as reading a web page it fetched.
+- **A chat open in a second tab shows the question as well as the answer.**
+  The server sends each saved user message to every tab attached to the
+  conversation, and the tab that sent it recognises it and shows it once.
+- The **Add a participant** picker on an issue report finds people again on
+  instances with artifacts off. It searches through the new
+  `GET /api/issues/{issue_id}/participant-search`, open to who may add people
+  to the report, instead of the artifacts people search, and leaves out the
+  reporter and people who cannot see the report.
+- A person picker whose search fails now says so instead of "Nobody matches",
+  and still offers to add or invite a typed email address.
+- **A SharePoint file no longer keeps broader access after it moves on a drive
+  that two connections cover.** When one connection's content sync re-bound an
+  edited file that the other connection had bound to its permission set, the
+  file's binding switched connection but kept the old set. Neither connection
+  then applied later permission changes to it (a move into a narrower folder,
+  narrower permissions on its folder) until the next full walk. The binding
+  now stays with the connection that owns its set (#6250).
+- **An ontology, prompt or model change no longer re-reads every document by itself.** Before, adding one attribute, rewording a description or an upgrade moving the default model made every document on every SharePoint connection go back to the model on the next pass. A pass now reads only new and changed documents; existing ledgers stay valid with no migration, and nothing re-extracts because of this upgrade. **A re-read already under way at upgrade stops, and an admin starts it again with `agnes admin sharepoint facts-extract <id> --reread` or Re-read documents on the source.** A better default prompt in a release also reaches documents already read only through a re-read; the source card shows how many documents are on an older version.
+- **A Source Record whose name starts with punctuation, such as `[Draft] plan`, now gets a graph entity.** It was left out by a rule meant for quotes. A name that is one character or has no letter or digit is still left out.
+- **The Store listing and its owner filter no longer show other people's hidden items to a paused admin or to an admin's narrowed token,** matching what the item's own page shows a paused admin. This applies whichever way `graph.record_skills_memory` is set.
+- **A reply or a resolve from the team answering a report inside Agnes now notifies the reporter and
+  its participants** ("New reply", "Resolved"), never the person who acted. Reports the support tracker
+  holds keep their tracker notifications.
+- **"Waiting for your reply" is now under Needs you in the Inbox**, and is marked handled once the
+  reporter or a participant replies, the report stops waiting, or it is resolved.
+- **A report filed from a page that needs a right goes to the coordinators**, instead of a team whose
+  members cannot see it, and cannot be reassigned to such a team (`409 responder_cannot_see`).
+- **A reply from a responder team shows the team's name** to the reporter instead of "Admin".
+- **A ticket the support tracker closes no longer says "Replies closed" when a reply still opens a
+  follow-up ticket**; the notification says "Ticket closed. A reply opens a follow-up ticket".
+- **`agnes admin issue rubric show --json` output can be passed to `agnes admin issue rubric set`**:
+  the read-only fields it prints are ignored, and unknown fields are still refused.
+- The empty My reports page now says Report a problem is in the Help menu.
+- **Adding the Teams bot sends the binding link.** Teams leaves the person's
+  name out of the event it sends when someone adds the bot, so the bot
+  answered that the account had no display name. It now looks the name up in
+  Teams and sends the link.
+- **Teams shows that the bot is working right away, and shows only the
+  answer.** The typing indicator starts as soon as the message arrives
+  instead of after the conversation has started, which took several seconds
+  on a first message. The reply no longer includes what the agent said to
+  itself before its tool calls ("I'll start by reading…"), only the answer
+  after the last tool, as in Slack.
+- **Links, labels and buttons in the brand green are readable on the `navy`
+  theme.** The `navy` (and `auto` in light mode) primary green is darker
+  (`#15724c`, hover `#0f5e3e`), so text in that colour on a light surface and
+  white labels on a green button meet the WCAG AA 4.5:1 contrast minimum; they
+  were about 3.0:1 before.
+- **Focus returns to the menu button after a dialog that was opened from a menu closes.**
+  The /agents page, the watch-channel and webhook dialogs, the table sample
+  preview, the digest editor and the artifact examples dialogs now give focus
+  back to the button that opened the menu, the same way the shared dialog
+  already did.
+- The Display and tag pickers on list pages now announce a name to screen readers.
+- Group rows inside a section of the group access page no longer break the heading order.
+- The sign-in pages have one main heading and one main landmark, and the error states of the ontology builder, CLI authorization, access request and SSO test result pages have a main heading.
+- **An admin who reads every collection gets entity names back in graph corrections while a kind of Source Record can't answer "all".** The corrections list and a correction's response show the names that come from evidence the admin can read, instead of none, and never a name only a refused skill or memory item gives. SharePoint connections show their graph counts again. An entity known only from such an item still answers "not found" to a correction, and a correction on an entity that no longer exists stays out of the list.
+- **Admin → Access keeps one layout across its tabs.** By group, By resource and By person share the same title, description and tab row, so switching tabs no longer moves them. By group and By person are a list beside the open group or person; each side scrolls on its own, a newly opened record starts at its top, and on a phone the list is part of the page instead of a box that scrolls inside it.
+- **By resource reads as one table.** One header per kind of thing (Collections, Data packages, …) instead of two look-alike levels, column labels once at the top, and each kind's description on hover instead of a cut-off line in every header.
+- **Artifacts granted to a group show their titles on Access, not their ids.** `/api/admin/access-overview` now carries `grant_names` for granted things whose type the page does not offer.
+- **Viewing as someone no longer hides the top of the page under the read-only banner**, and the banner names the person instead of showing their email.
+- **Tables at the bottom of a card follow the card's rounded corners** instead of painting square over them.
+- **Deleting a group can no longer fire twice** on a quick double click, and Enter in the new-group name creates the group.
+- The tier column on Access is called **How they get it** and explains Optional and Automatic on hover.
+- **An admin's Library loads quickly again on a large Knowledge Graph when a kind of Source Record can't answer "all".** A collection's fact count now comes from the maintained rollup whenever the admin reads every collection, as it did before Source Records. In `graph.visibility_mode: all_evidence` it stays on the checked path while any kind refuses, because a subject with evidence the admin can't read is hidden there and must not be counted.
+- **Admin sharing and grant writes now respect the credential.** On a
+  `surface='stack'` credential (the token `agnes auth login` stores, an MCP
+  connector, the Kai engine's tools) an admin can no longer share someone else's
+  collection, file, agent, data app, store item or design system: that answers
+  `404`. Items no person owns stay manageable only where the credential can read
+  them, such as a linked data app, and owners keep sharing their own items. Chat
+  and agent sandbox tokens and MCP
+  connector tokens also get `403 sandbox_credential_not_allowed` on routes that
+  write a grant or group membership, delete a group, change super admins, decide
+  a share request or transfer ownership, so an admin's agent or connector can no
+  longer take ownership of an artifact, agent or data app. The token `agnes auth
+  login` stores keeps `agnes admin grant` and `agnes admin group`, and a browser
+  session keeps everything.
+- Admin → Tables → access policy → Preview shows the raw sample again with the rows the persona loses struck through and hidden columns crossed out, as the classic page did, instead of only the rows the persona keeps.
+- **An admin's type map, facets and collection summaries stay quick on a large Knowledge Graph while a kind of Source Record can't answer "all".** Entities with document evidence pass on the maintained totals, and only those whose evidence all sits behind a refusing kind are checked one by one, so nothing of that kind shows. An admin also keeps every audience variant of a claim again. In `graph.visibility_mode: all_evidence` these reads stay on the slow path while a kind refuses.
+- **An agent answer asked for while its owner required approval is no longer sent unapproved when the
+  owner switches to answering alone mid-answer.** `channel_reply_send` now checks the approval mode in
+  the same transaction that marks the answer sent, and an exchange keeps the approval mode it was
+  asked under; `approval_required` comes back unless both allow answering alone, so the agent
+  proposes the answer instead (`agent_exchanges` switch).
+- **A refused `channel_thread_wait` or ask no longer leaves a thread watch behind.** When the task
+  cannot wait (the run is cancelling, the agent is paused, the topic is closed), the watch created for
+  that wait is closed, so a later reply in the thread cannot resume the task; a reply to a question
+  that was already posted reaches the owner's conversation instead (`agent_exchanges` switch).
+- **A handoff from an unattended run that fails to start no longer strands the run on a waiting
+  task.** The task bound for the wait is cancelled, released from the run and its topic closed, so the
+  run continues as before (`agent_handoffs` switch).
+- **Transferring an agent to another person now changes the owner, removes its webhooks and revokes its agent PATs
+  together or not at all.** Before, `POST /api/admin/agents/{agent_id}/transfer-ownership` (also
+  `agnes admin agents transfer` and the `admin_agents_transfer` MCP tool) saved the new owner first, so a failure
+  during cleanup left the previous owner's webhooks and agent PATs working, and retrying answered `already_owner`
+  without finishing the cleanup. A failed transfer now leaves the agent untouched and can be retried.
+- **`agnes app label` says what went wrong.** An invalid label (empty, longer than 40 characters, more than 20 on an app) now prints the reason instead of only `invalid_label`, and `agnes app label|labels` on an instance with My labels switched off says so instead of printing `data_app_labels_disabled`.
+- **App label errors say "label".** Setting an invalid label on an app now returns `400 invalid_label` with a message that talks about labels, not tags (`PUT /api/data-apps/{slug}/labels`, `GET /api/data-apps?label=`, `agnes app label`, MCP `data_app_label`).
+- **An admin's chat agent, MCP connector and default CLI token no longer reach
+  other people's private artifacts.** A `surface='stack'` credential (the token
+  `agnes auth login` stores, the chat sandbox, an MCP connector, an
+  `X-StorageApi-Token`) could read, comment on and change any artifact, list them
+  all with `view=instance`, share them to everyone, list every access request
+  and approve its own. Admins on those credentials are now treated like any other
+  person: someone else's private artifact answers `404`, `view=instance` answers
+  `403 admin_required`, and `agnes artifact review` shows only artifacts they can
+  read, though `require_admin` routes such as approving a review still work. A
+  chat about an artifact not shared with you is refused when it opens, even from
+  the browser, because its agent could not read it. A browser session, a regular
+  personal token and `agnes init --as-admin` keep the Admin level.
+- Keep comment-rule cancellation scoped to redesigned artifact management, preserving the existing sharing dialog's controls.
+- Artifact archives exported before the Collection to Space rename (export schema 2) import again; the older schema 1 is still refused with a re-export message.
+- **A video or audio file dropped into the editor now plays as a player.** A Markdown link to a stored video or audio file of the same artifact is shown as a player with the link text as its caption once the page is published; the Markdown source and the editor keep the link, and the editor preview still shows a link. Opening such a file's address directly now saves it instead of showing an empty black player. `agnes artifact page show` and `read` print a page's properties, keys included, inside one untrusted-content fence.
+- Changing reminder settings preserves the intended whole-day validity date instead of displaying or extending it by one day.
+- **Publishing to an artifact with a pinned current version now says readers still see the pinned version.**
+  `agnes artifact update` and `agnes artifact page update` print the version readers see and the
+  command that shows the new one; the publish API and the `artifact_update` and
+  `artifact_page_publish` tools return `head_version` and `head_pinned`.
+- Artifact settings keep collection and Page navigation while sharing dialogs save people and groups together without discarding pending link-access or comment-rule changes.
+- Saving group sharing no longer silently discards pending artifact sharing changes, and an empty group list does not hide people or link settings.
+- Artifact sharing can be collapsed and reopened without losing unsaved changes.
+- **Auto-upgrade no longer reports image drift on every tick on a role split
+  with a single `api` service.** Such a deployment defines no `app` service,
+  so the tick found no running container to compare against the tag and ran
+  `docker compose up -d` every five minutes. On such a deployment (no `app`
+  service, a `worker`, and one `api` service rather than `apiN` replicas) the
+  tick now compares the image its `api`, `gateway` and `worker` services run,
+  and recreates the stack when any of them is stopped or still on another
+  image, so an `api` left behind by a partial upgrade is repaired on the next
+  tick. A role split with `apiN` replicas keeps comparing `worker` and
+  upgrading the replicas one by one, as before.
+- **An instance whose new image fails its database migration keeps serving
+  the previous image.** The auto-upgrade tick now applies the new image's
+  migrations in a one-off container before it recreates anything; when they
+  fail it leaves the running stack alone, alerts once, and waits for the next
+  image instead of taking the instance down.
+- **The nightly Postgres backup check no longer fails on every run after `infra-v1.48.0`.** Under systemd,
+  the check that lists a dump's contents reported a good dump as `pg=FAILED` and left it unverified. The
+  dump itself was written. It reaches an instance with the next module version and a VM replacement.
+- The daily database backup job no longer writes or changes ownership as root inside the backup directory the application container controls; a compromised container could otherwise have overwritten host files through a planted link. An existing VM gets this when it is replaced with the next infra tag, because Terraform does not update the startup script of a running VM.
+- **A file attached to a chat that has already started now reaches the agent's Docker sandbox.** The Docker provider shows the sandbox only the uploads that belong to the chat, and it linked them only when the sandbox started. So a file in the first message of a new chat worked, but a file pasted with Ctrl+V or chosen in the upload dialog later in the same chat never reached the sandbox, and the agent answered that the file did not exist. The chat's uploads are now linked again before each message reaches the running sandbox (#6509).
+- **A new chat keeps showing that it is working until the first answer arrives.**
+  The first message of a new chat lost its working indicator as soon as the
+  chat's connection opened, which left an empty screen until the answer started.
+- A restart or update of the server during a chat answer now shows an informational "is restarting" notice and keeps reconnecting for up to two minutes, instead of reporting a crashed sandbox and giving up after three attempts.
+- **With follow-up merging on, the web chat lets you send while the agent is answering.** With
+  `features.chat_merge_follow_ups_enabled` on, text in the box goes out on Enter during an
+  answer, so the server can answer both messages together; with the box empty the button still
+  stops the answer. Off (the default), the composer keeps Stop as its only action while an
+  answer is being written. See [Chats](/documentation/chats).
+- **Expanding the navigation while a page holds it folded now expands it.** Before, the click kept it
+  folded and saved "collapsed" as your preference.
+- **A metric with no display name no longer shows its raw id to readers.**
+  Chat landing's starter questions, the knowledge topics' definitions and the
+  Library's related definitions now humanize an id-shaped metric name
+  (`active_headcount` → "Active Headcount", `revenue/MRR` → "Revenue MRR"),
+  and `agnes admin metrics import` stores that humanized name when a YAML
+  entry has no `display_name`. A declared `display_name` and any word already
+  written with capitals (`MRR`, `eNPS`) keep their spelling.
+- Continuing a chat after stopping an answer no longer adds that answer's late token usage or latency to the next response.
+- Collection edit and delete help now says an admin needs a full-surface credential (browser session, regular personal access token or `agnes init --as-admin`) to change another person's collection, in `agnes collections edit` / `rm --help`, the API text and the `collection_update` tool. TEAG-803
+- **In collection mode, a Knowledge Map or `graph_edges` read of one relationship type filtered by endpoint type
+  finishes within the time limit again.** Such a read, for example `led` edges from people to engagements, used to
+  take 30 to 90 seconds for a reader with access to only a few collections, and data-source reads (`uses`,
+  `computed_from`) often ran past the limit for every reader. When the read names no node, filters by source or
+  destination type, and is either a data-source relationship or comes from a reader without access to every
+  collection holding edges, it now starts from the edges the reader can see. What each reader sees is unchanged.
+  This covers `POST /api/graph/edges`, the `graph_edges` MCP tool and `agnes graph edges`.
+- **On SharePoint document-mode instances the Knowledge Map, the graph type map and graph facets open within the time limit again.** They used to check each reader's access one edge claim at a time, so a reader with access to many permission sets waited 20 to 85 seconds and often got a timeout, and the whole Map failed with it. They now find what the reader can read in one pass, and the type map's node and edge counts run side by side. What each reader sees is unchanged. This covers `GET /api/graph/type-map`, `GET /api/graph/facets`, the `graph_type_map` and `graph_facets` MCP tools, and `agnes graph type-map` and `agnes graph facets`.
+- Older standard updaters adopt the current driver before preparing or migrating a native chat release, retaining the serving release when the driver cannot be installed.
+
+- Database moves preserve model-call intents using their call identifiers, and instance settings expose the Copilot rollout switch.
+- Idle Copilot crashes can recreate their runner without clearing a replacement. Cancelling a queued question preserves the running answer's identity, and Stop after reopening includes both running and queued questions.
+- Stop records its request before signalling, preserves already completed answers and works through the owning gateway. Kai conversations mark a stopped answer only after the engine confirms its end, including a stop before the first text. Run details share Stop progress and errors with conversation controls; task-update controls recover from history receipts after reconnecting.
+- Preparation reads bounded context files away from the gateway event loop. Shutdown honors the remaining drain budget and retains ownership of unfinished workers instead of claiming they have stopped.
+- Existing background-run history stays readable after agent eligibility changes. Empty run lists remain valid for default agents, and delayed fixed-model accounting reconciles into conversation totals.
+- Background admission and task updates recheck authority without acquiring another pooled connection while holding the root transaction lock.
+- Private image upgrades preserve verified runtime identity, and intervening schema migrations preserve earlier Copilot turns and runs.
+- Queued questions, Stop controls, history refreshes and task updates remain consistent after connection interruptions.
+- Permanent conversation or account deletion removes background-work text while preserving accounting totals. Temporary rollout pauses retain result delivery without exhausting its attempts.
+- Native sandbox and matching sidecar readiness are checked before adopting a gateway that depends on their runtime contract; private base overrides support customer registries.
+- Automatic upgrades resolve writable chat configuration through the supported application image and report actionable failures, without requiring a YAML library on the host.
+- Opportunistic cleanup of abandoned background work no longer aborts ordinary result delivery on lock contention. Permanent deletion keeps scrubbing and deletion scoped to the same account, including legacy case-variant accounts.
+- **An admin's connector or Kai engine token can no longer obtain the push
+  credential for someone else's data app.** Before, a Kai engine token got a
+  24-hour credential that carried the app owner's identity and outlived the token
+  that asked for it. `POST /api/data-apps/{slug}/git-credential` and the
+  `data_app_git_credential` MCP tool now answer `403
+  sandbox_credential_not_allowed` to those tokens when the admin does not own the
+  app, even if they are also a collaborator, and creating a draft returns a URL
+  with no credential. The app's owner and a collaborator who is not an admin keep
+  both on their own tokens; a browser session and `agnes app git-credential` are
+  unchanged.
+- **Chat content no longer reaches Datadog through sandbox container logs.** The Datadog agent
+  collected the stdout of `agnes-chatsbx-*` containers, whose frames carry assistant text, tool
+  arguments and tool results. The bundled Terraform module now excludes those containers from log
+  collection, so their stdout and stderr stay on the VM. A running VM picks this up only when it is
+  recreated, see `docs/datadog-logging.md`.
+- **Deleting a collection while its files are still processing no longer leaves its tables
+  behind.** Each such file is either refused or has its table removed by the delete. Before,
+  the file wrote its table into the deleted collection, and every later rebuild kept attaching
+  it.
+- In the web editor, asking the assistant to explain, describe or write up a topic now adds the text to the document instead of answering in the chat, and a long assistant reply is shortened at a sentence or word boundary with "…" instead of being cut mid-word.
+- In **Open in the editor, not published**, the "Last saved" time no longer overlaps the Open and Discard buttons, and a document whose pages are still unpublished stays listed with its page count.
+- **The artifact editor no longer adds an indentation space to lines continuing a numbered list item each time you save.** A second paragraph or line break inside a numbered item, including nested lists, now stays exactly as written across repeated saves. Numbered lists that contain a code block are unchanged.
+- **A page that names a design system in its header now publishes the way it previews.** Creating or publishing a page through the API, CLI or MCP no longer fails on a design system that the preview renders.
+- **The Pages and comments buttons in the top bar of the web editor each open their own tab of the side panel.** The comments button no longer opens Pages, a button closes the panel only when its own tab is showing, and only the button of the open tab is pressed.
+- The browser editor no longer gives up with "Save failed (HTTP 503)" while Agnes is updating or restarting. It keeps your text, says "Agnes is updating — your changes will be saved", retries by itself and saves as soon as Agnes answers. Publishing and the assistant say "Agnes is updating, try again in a minute" instead of an HTTP code, and the editor offers a reload when a new version of Agnes has been deployed.
+- **Session analysis now reads messages people send while Claude Code is
+  busy.** A correction typed mid-task is saved in the uploaded Claude Code
+  transcript only as a queued attachment, and analyst facets skipped it.
+  Facets now read it as the person's message. A queued message from another
+  agent session is shown to the model as `other_session`: it is never counted
+  as the person's words or used as evidence for a memory signal. Sessions
+  already analysed are re-read only when their transcript changes. Sessions
+  rebuilt from session telemetry still miss these messages.
+- **Moving a file while it is being deleted no longer reports a successful move
+  of a file that is then gone.** The move now waits for a delete running in the
+  same server process and answers 404. An upload into a collection that a move
+  is emptying keeps the collection alive, and an upload that arrives after the
+  collection was removed answers 404 instead of storing a file nobody can reach.
+  Replicas of a role-split deployment do not share this protection.
+- **The Knowledge Graph merge tools now need a full-surface admin credential.** `GET /api/admin/graph/merges` names every alias a merge
+  moved, whatever collection it came from, so a `surface=stack` PAT could read names of Nodes it couldn't otherwise see, and it could also
+  apply, undo and separate on them. All four routes now refuse that token with `403`, so `agnes admin graph merge`, `merges`, `undo` and
+  `separate` stop working with the token `agnes login` creates. Run `agnes init --as-admin`, or use a browser session or a
+  full-surface personal access token.
+- **A merge refuses a row of the Entity List as the Node to merge away (`listed_organisation`).** Each row stays its own Organisation, so
+  two rows can't be merged. Merging an organisation from documents into a row still works.
+- **`agnes admin graph records remove` says when another sweep held the lock.** It used to report 0 empty graph entries cleared; the
+  response now has `orphan_sweep_skipped`, and the CLI says the entries weren't cleared.
+- **Reading one node's relationships no longer scans the whole graph.** `graph_edges`, `POST /api/graph/edges`
+  and `agnes graph edges` with a source or destination node, and their extension hop, now start from that node's
+  own edges. Timings on a synthetic graph of 2.4M edges and 3.6M claims fell from seconds to milliseconds, and they
+  no longer grow with the number of collections the reader can see. What each reader can see is unchanged.
+- **Knowledge extraction keeps facts quoted from table rows and headings.** A
+  verbatim quote that started with a table pipe (`|`), a heading mark (`#`) or
+  a blockquote mark (`>`) was dropped as not meaningful, although the
+  extraction prompt asks for table rows quoted as they appear. These leading
+  marks are now trimmed before the quote check, and the trimmed quote, still an
+  exact substring of the document, is what reaches the graph. When a quote is
+  still rejected because it is a fragment such as `.pdf`, the corrective retry
+  now tells the model that reason instead of saying the quote was not verbatim.
+- **Agents are no longer told to get totals from the Knowledge Graph's row-capped tools.**
+  `graph_search` and `graph_edges` stop at 100 rows and can't count or sum, yet their
+  descriptions recommended them for aggregation and said `graph_edges` lists every
+  Relationship of a type. The tool descriptions, the default Workspace Prompt, the
+  instructions a persona agent gets and `agnes graph` help now say what the tools return,
+  how to recognise a cut result, and that a cut result isn't a total. An agent uses
+  `graph_type_map` for the exact count per type and calculates only over a result that wasn't
+  cut. Otherwise it gives a count as "at least N" and says a sum or average can't be worked
+  out. Tool behaviour is unchanged. An instance with its
+  own Workspace Prompt keeps that text until an admin edits it.
+- **Graph tool results now reach agents marked as untrusted.** `graph_search`,
+  `graph_neighbors`, `graph_edges`, `graph_claims`, `graph_facets` and
+  `graph_type_map` carry `untrusted: true` and a `notice`, and quotes, aliases,
+  attribute values, attribute names that are not plain identifiers, facet labels
+  and document names and paths arrive between
+  `UNTRUSTED_ARTIFACT_CONTENT` markers, so instructions in a document cannot
+  pass as Agnes's own words. `agnes graph` prints the same markers, and adds the
+  flag and notice to `--json`. The fence counts toward the tool output budget,
+  so a large result keeps fewer edges or subjects than before, and
+  `graph_search` and `graph_facets` now disclose a cut with `truncated_note`.
+- **Home's artifacts card is now titled "Your artifacts" and says what it lists.** It shows only the
+  artifacts you made, so when you own none it reads "You haven't made one yet" and points to
+  **All artifacts** for the ones shared with you, instead of "No artifacts yet" next to a number
+  pinned from someone else's artifact. Home is behind the `home_dashboard` switch.
+- **A gated feature now answers with its own status instead of a misleading one.**
+  The semantic-model builder turn refuses non-admins with `403 studio_disabled`
+  while the Studio is off, instead of spending an LLM call on a draft they cannot
+  save. Creating an inbound trigger answers `403 inbound_triggers_disabled`
+  while `agents.inbound_triggers.enabled` is off, instead of handing out a fire
+  URL that answers 404. `PUT /api/sharing/{type}/{id}` answers
+  `422 users_not_supported_for_resource_type` when a non-empty `users` is sent for anything
+  but an artifact, instead of ignoring it. `POST /api/v1/agents/{slug}/responses`
+  answers `429 budget_exhausted` (was 502) once the agent's monthly token budget
+  is spent. A new schedule no longer shows a `last_run_at` for a run that never
+  happened. `POST /api/marketplaces/{id}/sync` answers `502` naming the
+  repository URL (was 500 carrying the git error text, which could include a
+  server path).
+- **Telemetry ingest no longer queues behind one busy client identity.** Every batch took a row lock on its client identity and held it while the session was recounted, so a single install with thousands of sessions a day made the other ingest workers wait on it and cut the drain to a fraction of its rate (or answered `503 busy` on the receiver path). A batch now leaves an identity seen within the last five minutes untouched, and batches no longer wait for each other to refresh it; the last-seen time shown on the admin identity lists can lag behind the newest batch by a few minutes. Assigning or unassigning an identity now waits for the batches of that identity that are being processed.
+- **The Inbox's Proposals to review panel loads again.** It showed "The review queue could not be
+  loaded" on every instance with skill proposals turned off, and for curators who are not admins,
+  because it asked for every kind of proposal, including kinds the viewer does not review. It now
+  asks only for the kinds the Review page shows that viewer.
+- **An uploaded `.xlsx` sheet with a blank row no longer loses every row below it.** Fully empty rows are now skipped instead of ending the read.
+- **Numeric column histograms in the data profile are filled again.** The bucketing no longer depends on a function DuckDB does not have, and a failure is logged as a warning.
+- **One column holding `inf` or `NaN` no longer wipes the numeric statistics of the other columns in the profile.**
+- An oversized `run_budget_usd` on an agent profile is refused with a normal 422 instead of a 500.
+- An agent schedule interval longer than one year is refused with `400 invalid_schedule` instead of being accepted and later breaking the schedule listing.
+- A workflow `budget.usd` outside the storable range (0.000001 to 99999999.999999) fails validation instead of failing at run start.
+- Creating a user or group with an over-long email or name, or with an empty name, is refused with a 422.
+- A NUL character in the JSON or form body of password sign-in, `/auth/token` and the MCP OAuth `register`, `token` and `revoke` endpoints is refused with a 422 instead of a 500.
+- **The issue reporting pages match what the product does.** Reporting a
+  problem covers duplicates, participants, the follow-up ticket and who can
+  mark a report waiting; the admin guide names each setting as Instance
+  settings shows it and covers reports the support team holds, rubric limits
+  and the command line; Privacy and your data says what an issue report
+  carries and who sees it. See
+  [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
+- **Session projections no longer fail to queue under load.** When a worker
+  claimed a session's queued projection while new telemetry for that session
+  was being queued, the enqueue failed with an `AssertionError` ("session
+  projection: could not queue …"). The enqueue now retries the insert once the
+  guard allows it.
+- **Keboola `TIMESTAMP` columns load their values again instead of arriving empty (#5184).** Storage text timestamps such as `2026-10-20 08:40:01.000 Z` (a space before the zone) were turned into NULL during the typed rewrite, so filters and ordering on those columns returned nothing without an error. They now parse as UTC, with or without a zone suffix. A single value that cannot be parsed becomes NULL and the sync logs how many; a column where no value parses stays text instead of being published empty. Mixed formats within one column no longer drop the rows that differ from the first. Every Keboola table re-extracts once on its next sync after the upgrade, and an incremental or partitioned table whose stored timestamp columns hold no values downloads its whole history once instead of only the changes.
+- The title tile glyph on the definition page no longer renders tiny.
+- The decisions header no longer shifts when your decision rights load.
+- A ready answer's question no longer runs underneath its "Run in chat" button.
+- "Report or ask" on a decision request page now opens its dialog.
+- **Older learned items no longer drop out of Brain topics.** Topics used to see only the newest 1,000 memory
+  items; they now read every item the viewer may see.
+- **A conflict only admins may see no longer shows through.** It no longer marks a learned item disputed, and it
+  no longer pulls the two items into one topic.
+- **A renamed topic no longer gets a numbered address** (`churn-2`) that hinted at a topic the viewer cannot see;
+  it joins the visible topic of the same name.
+- **"Nobody has decided this" without a note no longer puts the item's name in the request question**, which
+  more people can read than the item. The question reads "What applies to this <kind>?" and the name stays in
+  the request's context.
+- **A push of more than 1 MiB to a Personal Knowledge Repository no longer fails with `HTTP 400`.**
+  Before such a push git sends a 4-byte probe, and Agnes refused it as a malformed push. Agnes now
+  answers the probe the way `git http-backend` does, on the git URL and on the sandbox route, so a
+  vault no longer needs `git config http.postBuffer` raised. The probe needs the same credential as
+  a push, records nothing and takes no writer lease; the push that follows meets every check.
+- **The Library's knowledge map now says when it can't load instead of
+  disappearing.** If the graph reads fail, a person who has knowledge to show
+  sees a failure message with the next step, where the card used to go away and
+  look the same as having nothing to show. Viewing as someone else now says the
+  map and the full-screen explorer's search and connections aren't available in
+  that mode. Someone with nothing readable still sees no card.
+- **Global search no longer freezes the app on a large Knowledge Graph.** `GET /api/library`, its item and membership routes and `GET /api/knowledge/search` now run off the event loop, so `/api/health` and every other request keep answering while they work. `GET /api/library` also stops counting facts and reading entity facets, which its response never included. The Library page still shows "N facts" on each collection, now within a 5 second limit for the whole page: a collection whose count doesn't finish in time shows its files with no fact count, never a wrong number.
+- Listing marketplaces in the admin API no longer blocks the server. `GET /api/marketplaces` and the plugin list run their database work off the event loop, and the token provenance lookup reads only marketplace create and update entries of the audit log. Before this fix, one slow listing could stall every other request handled by the same worker for minutes.
+- **Corporate memory no longer cuts off one in four of its improvement decisions.** The decision on a memory
+  signal, the merge of several proposals and the grading of a memory check each had an output limit (700, 500
+  and 400 tokens) that the model often ran past, so about one improvement decision call in four ended truncated
+  and was retried with a doubled limit. No decision was lost, but every truncation cost an extra model call and
+  showed as a failed call in the LLM usage views. The limits are now 1,500, 1,000 and 800 tokens.
+- **Chat, Agents and the agent builder no longer call switched-off features.**
+  With Collaborative Sessions turned off, chat no longer asks for
+  collaborative sessions and an existing session's channel hides its session
+  actions. With handoff chains turned off, the agent panel no longer asks for
+  them. The browser console no longer shows failed requests for either. The
+  bootstrap now carries the `collaborative_sessions` and
+  `agent_handoff_chains` guards the pages read.
+- **Session telemetry keeps up with a busier instance.** The worker now processes
+  stored telemetry batches on 8 slots instead of 4. A full inbox has its own
+  outcome, *Refused, inbox full*, on the telemetry health report instead of being
+  counted as a database that did not answer, and the report's verdict names it.
+  Near the inbox limit the receiver reads the pending total at most four times a
+  second per process rather than on every request, so a full inbox adds far less
+  database load.
+- **Session telemetry keeps up when a long session sends more batches.** Every stored batch used to
+  count all events of its session again, so a session with 165,000 events made each of its batches
+  read the whole month of events and the inbox fell behind at peak. The event count is now carried
+  forward by what each batch adds and removes; the first and last event times still come from the
+  index, and every count stays exactly what a full recount gives.
+- **The Outputs card no longer asks for the conversation files about 24 times a second when the listing fails.**
+  It keeps showing the failure and retries less often each time it fails again, up to every five minutes.
+- `/login/password` has a single `main` landmark: the sign-in card no longer renders a second `main` inside the page shell's (TEAG-1214).
+- **`agnes admin sharepoint facts-prune-excluded` no longer keeps an excluded file's claims because of a copy that was never extracted.** An excluded file was left in place whenever a byte-identical copy in its collection wasn't excluded, even if that copy wasn't indexed and had never been extracted. The copy now counts only when it is indexed or its facts ledger entry is `done` (a copy being re-indexed keeps its claims), so the rest are pruned and fewer files are reported as `files_kept_for_copy`. Behind the existing `facts_exclude_paths` switch.
+- **Every session uploads when several Codex or Claude Code sessions end at
+  once.** A session upload that found another upload running gave up
+  silently, so its session stayed on the laptop until someone ran
+  `agnes push` by hand. It now waits up to ten minutes for the running upload
+  to finish, then uploads its own session, and it checks the workspace's
+  content-export setting again once it gets its turn.
+- **A query on a table you cannot see, or one that does not exist, points you
+  at `agnes catalog`.** The refusal used to send you to an admin even for a
+  mistyped table name.
+- "Show setup steps" in the Help menu opens the Finish setup steps again when the React rail is on.
+- Pressing Escape in the Help or account menu closes it without showing a focus ring or the Help tooltip on the button.
+- The Help menu shows one divider above the version line instead of two.
+- **Session analysis, Analyst sessions, Audit log and Open questions are back in the
+  admin navigation** on instances with `spa_client_navigation` on. The React navigation
+  hid every row that depends on Transcript access or Audit log access, even for admins
+  who hold them; the pages themselves stayed reachable by URL. It now follows the same
+  rights as the server-drawn navigation.
+- **Error toasts on React pages say what went wrong in plain words.** A failed save, delete or
+  load used to put the raw API detail into the toast, so a validation error read as a JSON list
+  and a server error as `HTTP 500`. About a hundred toasts across the admin, agents, issues,
+  memory, metrics and catalog pages now show the same readable message with a next step as the
+  rest of the app, and a lint rule keeps new toasts from showing the raw text.
+- **The startup repair for a database stranded on a renumbered migration no longer boots with part of a migration missing.** When one object in a migration already existed, the repair skipped the rest of that migration. It now skips only that object and finishes the rest. After a repair the boot checks that what those migrations create is there, and refuses to start until anything missing is added, naming what is missing. A database with no repair to run is not checked. What to do when the boot refuses is in `docs/migrations.md`.
+- **A commented passage in an artifact's review view no longer breaks the layout around it.** Highlighting text inside a flex or grid element (a checklist item with an icon, a card row) used to split the text into separate columns; the highlight now stays inline in the sentence it belongs to.
+- **Session analysis records a chat run that ended without a reply.** A
+  conversation whose last turn ran tools and stored no answer now counts as an
+  `abrupt_termination`, decided by that recorded fact rather than the model's
+  opinion. The rule was meant to cover this and never fired on chat. A question
+  still waiting for a person and an unattended run, which can finish by acting
+  through a tool, keep the model's verdict. No AI call or prompt change;
+  conversations already analysed keep their verdict until they are analysed
+  again.
+- **A scheduled agent that handed work on and is waiting for it shows "Waiting" on its schedule line.**
+  It used to read "Finished" there while the run itself already said "Waiting".
+- **Server config no longer says a save needs a restart when it doesn't, or
+  when a restart from Agnes wouldn't help.** Saving the email sender address
+  now reports it as applied right away, because the next email already uses
+  it. A save that only the server operator can apply (Telegram) now says so
+  instead of "applies after Agnes restarts".
+- **Integrations says plainly whether a mail relay is set up.** The area
+  summary shows "Email relay set up" once `SMTP_HOST` is set. When it isn't,
+  the warning names what the operator must set: `SMTP_HOST`, plus `SMTP_USER`
+  and `SMTP_PASSWORD` if the mail server asks for a login. When the server
+  sets the sender with `SMTP_FROM` or `EMAIL_FROM_ADDRESS`, the sender field
+  is shown as set by the server instead of offering a save that changes
+  nothing.
+- **Session analysis shows cost, tokens and tool errors per Category again.** With the Conversation
+  Taxonomy on, the page had dropped the table that showed them.
+- **The Conversation Taxonomy now counts one time window.** Conversations and
+  Share in the table, group headers, node panel and child tables follow the
+  chosen window, like Success already did, so a row no longer reads "21
+  conversations, 100% success" when the window holds 1. A Theme's count now
+  matches the Themes table. All-time counts appear only where they are labelled
+  "all time". `agnes admin session-analysis taxonomy list` and `show` print the
+  same window figures, with the all-time count in brackets.
+- **Session analysis no longer shows a percentage on a tiny count.** A rate shows
+  its count ("62% · 8 of 13"). Below 10 conversations it shows only the count
+  ("3 of 8") with no coloured pill, and the 4-week trend counts only weeks with
+  at least 10, otherwise it reads "Too few".
+- **The Topics fact shows the real number of Topics**, not the number the
+  grouping asked for. The daily trend tiles lead with the window's figure and name
+  the latest day in the footnote.
+- **A Topic with no Category now says how it relates to Unplaced.** The "Not in a
+  Category yet" group shows its conversations in the window and that they count
+  under Unplaced, and the Themes section says what Unplaced means.
+- **What changed on Session analysis shows one row for one new Topic.** A new Topic that was then
+  named and placed took three rows. It now reads "New Topic: "name" in "Category"", and the Topic's
+  History does the same. A Topic named for the first time reads "Named" rather than "Renamed
+  "unnamed"".
+- **The Prompt & vocabularies dialog no longer clips its text** at the right edge.
+- **A long title in a compact activity list wraps instead of running over its date.** This was
+  most visible in a Topic's History on Session analysis.
+- **A table at the bottom of a card no longer hides the card's rounded corners** on an instance
+  whose brand makes cards rounder than the default. The table now follows the card's own corner.
+- **A conversation from before a chat runtime switch now says why it can't
+  continue.** When an instance moved from the Kai engine to native chat and a
+  conversation's files have not been imported yet, sending a message used to
+  show "could not finish that answer… ask an admin to check the chat engine"
+  with a Resend that could never work. It now says the conversation predates
+  the upgrade, keeps its history readable, and asks the person to start a new
+  conversation; the error code is `session_awaiting_import` and the app log
+  names the exact reason.
+- **Topic Findings no longer count the same evidence twice.** A Category whose failures or signals
+  all sit in one of its Topics was flagged alongside that Topic with the same numbers. Now only the
+  Topic is flagged. A live double closes on the next daily check, unless it is dismissed or a
+  proposal references it. The Category is flagged again once another Topic adds to the count.
+- **A note with a front matter value YAML cannot build no longer breaks indexing or reading a repository.** A note
+  with an impossible date or a tag such as `!!bool foo` is now labelled private, as Scout labels it.
+- **The SharePoint conversion memory guard now covers LibreOffice.**
+  `extraction.crawler.convert_child_max_rss_mb` counts the LibreOffice
+  process a conversion starts, not only the conversion worker itself, so a
+  runaway LibreOffice conversion is stopped and that one file counts as
+  `convert_failed` instead of pushing the extraction worker towards an OOM
+  kill. A conversion that is stopped, recycled or crashes now also ends the
+  LibreOffice processes it started; any process that outlived its conversion
+  worker is logged as a warning (`killed N process(es) a conversion worker
+  left behind`).
+- **A large document is less likely to get the extraction worker container
+  OOM-killed.** On Linux, conversion processes, LibreOffice included, are
+  ranked above the extraction worker for the kernel's OOM killer, and a
+  process converting a document above an idle one, so that when the container
+  runs out of memory the kernel is likely to stop a conversion process rather
+  than the worker. This is a preference, not a guarantee: the kernel may still
+  pick a different conversion process, the worker, or the whole container. A
+  document whose conversion process was stopped counts as `convert_failed`;
+  when an idle conversion process is found dead before a document is sent to
+  it, the document goes to a ready standby process if there is one. A LibreOffice
+  process killed this way is reported as `memory_kill`, no longer as a
+  document LibreOffice could not convert. After each conversion, its
+  conversion process kills any processes the conversion left behind.
+- **Google and Microsoft sign-in no longer admit a new person whose group
+  membership could not be confirmed.** With `AGNES_GOOGLE_GROUP_PREFIX` set (or
+  `AGNES_MICROSOFT_GROUP_PREFIX` with Entra group sync on), a sign-in where the
+  group check got no answer or an empty list used to create the account and
+  sign the person in. A first sign-in is now refused —
+  `group_check_unavailable` / `microsoft_group_check_unavailable` when the
+  provider could not be asked, `not_in_allowed_group` /
+  `microsoft_not_in_allowed_group` for an empty list — and no account is
+  created. During a Google outage an existing member still signs in on a
+  stored snapshot that holds a group under the current prefix and is at most 7
+  days old; while Microsoft Graph cannot be asked, every Microsoft sign-in is
+  refused. While a group prefix is set, the email magic link creates no new
+  accounts.
+- **Google sign-in requires a verified email address, and with
+  `auth.allowed_domain` set, an account of an allowed Workspace domain.** An
+  unverified address gets `google_email_unverified`; a personal Google account
+  registered on a company address (no `hd` claim) gets `domain_not_allowed`.
+- **Slack chart dates no longer overlap.** Date labels under a trend chart
+  image in a rich Slack reply are placed by their real width, so the first and
+  last labels no longer run into their neighbours, and a value axis of
+  non-negative data no longer dips below zero.
+- **Slack button notices now show up in the thread.** When someone clicks a
+  suggestion or Stop button they may not use, the "this belongs to someone
+  else" notice is posted to them inside the answer's thread, so they see it
+  instead of nothing.
+- **Slack buttons clicked by someone else no longer overwrite the answer.**
+  When a person other than the asker clicks a suggestion or Stop button on an
+  Agnes answer in a channel, the "this belongs to someone else" notice now
+  appears only to them instead of replacing the answer for everyone.
+- **Slack trend charts show the change, with readable dates.** A line chart
+  image in a rich Slack reply now scales its value axis to the data and labels
+  it, instead of starting at zero and flattening the trend; area charts keep a
+  zero baseline. Date labels are spaced by their width so they no longer run
+  into each other, the curve no longer overshoots between points, and the
+  last-value label sits above the line where there is room.
+- **The Space map opens again on instances whose build includes the math editor.** The map bundle now carries KaTeX fonts in `.woff` and `.ttf` form, which the map's asset check refused, so the map showed "The space map is unavailable".
+- **Instances that had the Artifact Collection reader and map switched on keep them on after the Space rename.**
+  The old `features.artifact_collection_reader` and `features.artifact_collection_map` keys are read as
+  `features.artifact_space_reader` and `features.artifact_space_map` in the static config and the overlay
+  (a new key in the same layer wins), saves store the new names, and the config export shows only them.
+- **Datadog's Postgres metrics no longer mix instances.** The Postgres
+  side-car check reported under the container's IP address, which is the same
+  on every VM, so one instance's dashboard and Postgres monitors showed other
+  instances' database sizes, connections and commits. The check now reports
+  under the VM's own hostname. A VM picks this up when it is next recreated.
+- **A VM boot no longer fails when an auto-upgrade tick runs at the same
+  time.** After a reboot, root's cron fired the auto-upgrade tick while the
+  startup script was still pulling the app image; the tick's prune, pull and
+  recreate raced the boot's own pull (`failed to prepare extraction snapshot
+  … parent snapshot … NotFound`), and under `set -e` the rest of the boot did
+  not run. The startup script now holds the tick's lock,
+  `/var/lock/agnes-auto-upgrade.lock`, for the whole boot: a tick that fires
+  meanwhile exits as it already does when another tick runs, and a boot that
+  starts during a tick waits for it, up to 30 minutes.
+- **The store upload dry-run now refuses a plugin whose served name (`<name>-by-<username>`) is over 64 characters.**
+  It returns the same `plugin_name_too_long` 400 the real upload does, instead of reporting the bundle as publishable.
+  `POST /api/store/entities/dryrun` accepts the optional `name` field the real upload takes, so the name you will
+  publish under is the one measured; without it the manifest name is used.
+- **The "Rename this plugin first." hint is no longer appended when the owner's username alone leaves no room for a plugin name.**
+- **The store upload dry-run now refuses a name that is not a valid plugin name (`invalid_name_format`), like the real upload.**
+  This closes a path-traversal hole: a `name` field or manifest name such as `../../x` reached the throwaway bake tree unchecked.
+- **Tokens minted before `POST /auth/tokens` was limited to `general` and
+  `bootstrap-analyst` stop working.** A personal access token whose stored
+  scope is anything but `general`, `bootstrap-analyst` or `telemetry` (for
+  example a year-long `data-app-preview:<slug>` token that opened a hosted data
+  app without the viewer check) is now refused with `401` on every route ("Token
+  scope does not allow this request" on the REST API; the OTLP ingest answers
+  `otlp_unauthorized`), and so is a person's `telemetry` token that has an
+  expiry, which only `POST /auth/tokens` could mint. A token minted there
+  before 2026-10-07 has no stored scope, so its `scope` claim decides: a
+  `data-app-preview:<slug>` claim with no expiry or living longer than the
+  30-minute preview grant, a person's `telemetry` claim with an expiry, or a
+  `data-app:<slug>` claim held by anyone but that app's owner, is refused the
+  same way, and any other claim on such a token keeps working as
+  before, as its owner. A token, data-app viewer token, artifact reader
+  credential or agent file link minted from a token whose stored scope is not
+  `general`, `bootstrap-analyst` or `telemetry` is refused too. Service-account
+  `telemetry` tokens keep working with or without an expiry, as do tokens from
+  `POST /auth/tokens/telemetry` (`agnes telemetry enable`). The rows are not
+  revoked or deleted: they stay on the tokens pages and in the audit log, and
+  their owners or an admin can revoke them. Expired tokens no longer count
+  toward the cap of 20 telemetry tokens, so a person whose old expiring
+  telemetry tokens filled the cap can run `agnes telemetry enable` again. A
+  person's never-expiring `telemetry` token named `telemetry · <device>` cannot
+  be told apart from one minted on `POST /auth/tokens` by its row alone and
+  keeps working; it reaches only the OTLP ingest as its owner. To find those
+  minted on `POST /auth/tokens`, look in the audit log for `token.create`
+  entries with `scope` `telemetry` that carry neither `replaced` nor
+  `for_user_id`, and revoke the matching tokens. On a Postgres app-state
+  database, this read-only query lists the tokens with a stored scope that
+  the change now refuses (ids and prefixes only; not the tokens minted from
+  them): `SELECT p.id, p.prefix, p.user_id, p.name, p.scopes,
+  p.expires_at FROM personal_access_tokens p JOIN users u ON u.id = p.user_id
+  WHERE p.revoked_at IS NULL AND (p.expires_at IS NULL OR p.expires_at >
+  now()) AND p.scopes IS NOT NULL AND (p.scopes NOT IN ('general',
+  'bootstrap-analyst', 'telemetry') OR (p.scopes = 'telemetry' AND
+  p.expires_at IS NOT NULL AND u.kind <> 'service'))`, and this one the
+  `telemetry` tokens minted on `POST /auth/tokens`, expiring ones included:
+  `SELECT resource, params FROM audit_log WHERE
+  action = 'token.create' AND params->>'scope' = 'telemetry' AND NOT
+  params ? 'replaced' AND NOT params ? 'for_user_id'`.
+  Tokens without a stored scope that are now refused show in the audit log as
+  `token.create` entries with `scope` starting `data-app-preview:` or equal to
+  `telemetry`; entries written since 2026-09-04 also carry `surface`.
+- **The Knowledge Graph quality report's evidence sample now finishes usefully on Claude 5 models.** Replies were cut off at too low a token limit, which left many Claims without an answer, and a run that reached its cap never got to the last types. Replies now have room, cut-off replies are counted on their own, and Claims are judged across types in rotation. The whole-graph rate is withheld when too much of the sample went unanswered, and the cost estimate now reflects real output.
+- **`agnes admin sharepoint facts-prune-excluded` now works with two connections on one collection.** It used to skip every collection another SharePoint connection also routes into, so it removed nothing there. A file in a shared collection is now pruned when every connection routing into that collection excludes it, because then none of them will extract it again. `shared_collections_skipped` now counts only collections where another connection has no exclude paths, and the command refuses while a facts pass or a submitted batch is in progress for any connection feeding a collection it would prune. It also no longer deletes claims that a kept byte-identical copy relies on: an excluded file holding them stays in place and is reported as `files_kept_for_copy` and `claims_kept_for_copy`, because nothing would re-extract the kept copy. Behind the existing `facts_exclude_paths` switch.
+- **`agnes admin sharepoint facts-prune-excluded` no longer stops when one request takes longer than 30 seconds.** On a large collection a request at the default `--batch 2000` can run past that, so the command failed with a read timeout while the server kept deleting. It now waits up to 600 seconds for each request. If a request does time out, it may still be running on the server; see `docs/sharepoint-extraction.md` for how to tell before running the command again.
+- **Merging two Knowledge Graph Nodes no longer deletes the merged Node's relationships and their evidence.** The merge
+  used to delete the Node without moving its Edges, so the database removed them along with their Claims. Edges now move
+  to the canonical Node, and an Edge the canonical already has keeps both sets of Claims. Nothing called the merge in a
+  shipped surface before this release.
+- **A long answer now ends with its first line in view.** When a chat answer taller than the screen finishes, the chat scrolls back to where the answer starts instead of staying on its last line, and the "Latest" button still jumps to the bottom. Following the text while it is being written is unchanged, and nothing moves if you had scrolled away or the answer fits the screen (TEAG-1043).
+- **Copying a chat answer says whether it worked.** "Message copied" shows only
+  once the answer is on the clipboard, and a failed copy says "Couldn't copy to
+  clipboard", as the chat did before the React port.
+- A documentation or guide heading that contains a link now keeps that link working. The heading's permalink is a separate `#` link shown on hover, instead of a link wrapped around the whole heading, and the heading's anchor no longer includes the link's address (`## [Docs](/docs)` links to `#docs`).
+- `agnes explore`, `agnes describe`, `agnes schema`, `agnes metrics` lookups and the MCP `schema` and `describe` tools now percent-encode the table or metric name in the request path, so a name containing `?`, `#` or a control character is looked up as named and reports "not found" instead of crashing or requesting a different path. The table profile route accepts a table name containing `/`.
+- **A policy-filtered snapshot no longer becomes readable again after its table
+  grant is revoked.** `agnes pull` withheld the snapshot view while the table
+  was still listed, but once the revoked table dropped out of the manifest the
+  next pull registered the old view again. A snapshot that recorded its
+  policied table now stays withheld while the manifest lists that table
+  nowhere, and returns when the grant does (TEAG-115).
+- **Studio selects start on their first option again.** On
+  `/admin/studio/mcp`, Transport starts on `http` as it did before the React
+  builder, so Create no longer asks you to fill it in.
+- **Chat uploads say Plugins when the Plugins destination is on.** The
+  + menu hint, the Skill / Agent / Plugin upload dialog and its success
+  message named the Library even where the sidebar shows Plugins.
+- **A person's admin page links to their Adoption page again.** The closing line of
+  `/admin/users/{id}` points to Access, Tokens and that person's Adoption view, as the
+  page did before it moved to React.
+- **The API reference names the version the instance runs again.** `/documentation/api`
+  shows "Running version" beside the Swagger UI and ReDoc links, as it did before it
+  moved to React.
+- **`/me/activity` says again how it counts days.** The overview explains that an active day
+  is a calendar day with at least one session and that day counts and charts use UTC dates,
+  as the page did before it moved to React; times in the record stay in your time zone.
+- **A running SharePoint crawl says again when it started and when its numbers were last
+  true.** The source's Indexing section on `/admin/data-sources` shows "Started … · N elapsed ·
+  as of …" while a crawl runs, as it did before the page moved to React.
+- **Copying works on instances served over plain http.** "Copy launch command", the agent
+  setup prompt and the `/setup` install script fall back to copying through the selection
+  when the browser offers no async clipboard, as the pages did before they moved to React.
+- **Home, chat and workflow Run now load on plain-http instances.** Browsers leave out
+  `crypto.randomUUID` outside a secure context, and the app (and the design system's Avatar)
+  called it on load; a polyfill now supplies it.
+- **A file dropped anywhere on the skill builder's conversation attaches again.** On `/skills`
+  the Create tab takes a dropped file over the whole conversation pane, not only on the
+  message box, as the builder did before it moved to React.
+- **Leaving the package builder to connect a source no longer loses the package.** The table
+  picker on `/admin/data-packages/new` offers Register a table and Connect a source again; the
+  half-built package comes back afterwards with the tables registered on the way already
+  added, as the builder did before it moved to React.
+- **A half-built MCP source survives a reload.** `/admin/mcp-sources/new` keeps its connection,
+  tools, groups and conversation (never the token) until the source is registered.
+- **An artifact's page remembers which sections you opened or closed.** The choice is kept per
+  reader in the browser, as it was before the page moved to React.
+- **An artifact's topics sit under its header again,** linking to the artifacts that share them
+  where topic links are on.
+- **Links to `#lifecycle` and `#pd-tags` put the cursor in the field again**, and the Data
+  section's summary says when the shared numbers were last refreshed or that a refresh failed.
+- **An artifact's Data summary shows when the shared numbers were refreshed in the app's
+  date format,** with the exact local and UTC time, also for refreshes older than a week.
+- **Chat restores five behaviours of the page before React:**
+  - closing a citation pane puts the keyboard focus back on its source chip;
+  - after the gap resolver adds packages, your question shows once, not twice;
+  - a shared agent's line warns when some of its tools aren't available to you;
+  - a tool-budget stop says "Tool budget reached." on the status line;
+  - session-file previews draw Markdown tables as a grid.
+- **Restoring an old plugin version reports an overlong name clearly.** Versions baked with a plugin name over 64 characters now return `plugin_name_too_long` with guidance before staging any files. Restored names remain unchanged.
+- **Picking a conversation in global search on `/chat` switches to it in
+  place again** instead of reloading the page, so an open side pane or
+  artifact dock stays open.
+- **Marketplace detail and the Library label an organization's own items "Organization" again**, with a building mark and
+  "Published by your organization", instead of "Verified", which suggested the item had been checked. A
+  quarantined item's findings are listed in its note again instead of folded under Details, so owners and
+  admins see at once why it is blocked.
+- **On a branded instance, the chat's empty state shows the instance's logo mark again** instead of a
+  monogram of its name. The monogram stays for an instance that set a logo but no mark. A logo or mark
+  uploaded as an image (PNG, or SVG through the upload) now also shows in the sidebar, where it used to
+  render as a broken image.
+- **Keboola row filters are built from rows again.** Registering or editing a Keboola table on
+  `/admin/tables` offers column · operator · values rows and a date range instead of
+  hand-written JSON, with "Edit raw JSON" one click away, as the page did before it moved to
+  React.
+- **Signing out or entering view-as in another tab drops cached
+  conversations.** Picking a recent conversation afterwards loads it for the
+  new identity instead of first showing the previous identity's transcript.
+- **Session transcripts get their debugging tools back.** On `/admin/sessions/{user}/{file}`,
+  Next error jumps from one failed call to the next, `#ev-N` links open the event they name,
+  a tool's input and output switch between pretty and raw and copy in one click, and each call
+  shows its attributes (ids, duration, tokens, model), as the page did before it moved to React.
+- **A Bad answer comment that failed to send can be sent again.** After
+  "Couldn't send feedback.", pressing Enter or leaving the field sends the
+  same comment again, as the chat did before the React port.
+- **Each prompt editor on `/admin/prompts` is announced by its own label.**
+  Screen readers named every editor after the first section's label because
+  the sections shared field ids; every settings form whose sections repeat a
+  field name is fixed the same way.
+- **`/corporate-memory` explains Memory to someone who has none.** It still
+  opens the Library's Memory section; when there is none for you, the
+  Library now says what Memory is and how it reaches you (admins get the link
+  to corporate memory) instead of showing nothing about it.
+- **Turning "Incremental answer rendering" off in `/admin/server-config`
+  works again.** `features.chat_stream_block_sealing` had no effect since the
+  React chat: off now paints each streaming answer whole, as before.
+- **The admin session transcript shows its turn timeline and span waterfall again, and opens JSON and CSV tool payloads as a tree and a table.**
+  A strip of turns sized by wall time (failed turns in red) opens a turn; each turn starts with its
+  spans (prompt, replies, tool calls), and clicking one jumps to that event. A JSON payload opens as a
+  folding tree and a comma- or tab-separated payload as a table, with Pretty and Raw still a click away.
+  Restores what the Jinja page had before the React port (TEAG-1202).
+- **The password sign-in form now refuses a request without a matching CSRF token.** Another site could post the form and sign a visitor in to the attacker's account, where the visitor would then keep working. `POST /auth/password/login/web` now requires the `web_csrf` cookie and the `csrf_token` field to match, and the sign-in page sends the pair. A script that posts this route directly gets a 403 until it sends the pair too; `POST /auth/token` is unchanged. A browser submitting a sign-in page that has gone stale returns to the sign-in page with a message and no session.
+- **Moving the last file out of a collection no longer deletes it for its owner when an Editor does it.** Only the owner or an admin can now empty a collection into deletion, and the deletion also removes the collection's grants, which used to stay behind in access administration. When an Editor moves the last file out, the empty collection stays. A collection a source connection feeds is never deleted this way. (TEAG-1205)
+- **A query error no longer names a table you cannot read.** While a table you
+  can read is registered but not yet queryable, for example just after an
+  upload, `/api/query` and its dry run now answer that the table is not ready
+  instead of DuckDB's `Catalog Error` with a `Did you mean` suggestion drawn
+  from the whole catalog. The same suggestion is removed from other query
+  errors and the remote sample error for non-admins, and the materialized-table
+  hint now only describes tables the caller can read.
+- **A dry run on a built-in table is cheap again on Postgres.** `POST /api/query`
+  with `dry_run: true` over `agnes_audit` and most other built-in tables no longer
+  copies the rows it can read: on 900,000 audit rows it answers in about 0.2 s
+  instead of about 5 s. It still refuses what a real run refuses, with the same
+  text, and still enforces the 1,000,000-row cap. Tables whose column types depend
+  on their values (`agnes_llm_calls`, `agnes_issues`) still copy them.
+- **A password on a public artifact link now needs at least 8 characters.** A shorter one, or one
+  padded with whitespace to reach the length, is refused with `400 invalid_content` when an artifact
+  is created, when its link is made public and when the password is set, in the web UI, the CLI and
+  MCP alike. Passwords already stored keep unlocking their links. A refused create no longer leaves
+  an empty artifact behind.
+- A comment on an artifact, or a decision's statement and rationale, containing a long unbroken string (a URL or a token) no longer makes the page scroll sideways; the text wraps inside its block.
+- **CLI refusals read as a sentence, not a bare code or a raw structure.** `agnes semantic-model`, `agnes mcp my-secret`, `agnes chat` and `agnes agent task` print a server refusal through the shared error renderer, and a refusal shaped `{error, message}` (for example a query the server cannot parse) is no longer printed as a Python dict. The switch-off and not-found codes `agent_conversations_disabled`, `conversation_not_found`, `feature_disabled` and `studio_disabled` carry a next step. `agnes collections create --json` prints `{error, message}` on a refusal.
+- **`agnes admin sharepoint facts reset` and `facts-prune-excluded` print the server's hint**, such as the `graph.enabled` switch to turn on.
+- **`agnes admin mcp source materialize` no longer says a run was triggered when there was nothing to run.** It prints the server's note and exits non-zero.
+- **Linking a file outside `outputs/` says only files under `outputs/` can be linked**, instead of suggesting the file is missing or too large.
+- **`POST /api/v2/scan` and `/api/v2/scan/estimate` with a malformed request name the field** (`table_id: Field required`) instead of returning raw validation text.
+- **`agnes agent <command> <agent id>` reads the agent by id**, so an admin reaches an agent another person owns.
+- **Parallel reads of a large built-in table no longer restart the app.** On
+  Postgres, three parallel `select count(*) from agnes_audit` over about 900,000
+  rows exceeded the app container's 4 GiB limit and the kernel killed the process,
+  ending every request in flight. A query over a built-in table now streams its
+  rows in batches into a DuckDB copy limited by `query.internal_memory_limit_mb`
+  (default 768) that spills to disk, and at most `query.internal_max_concurrent` copies (default 2) exist at once. Further
+  queries wait up to `query.internal_queue_timeout_s` (default 60 s) and are then
+  refused with `429` and `Retry-After`; beyond `query.internal_max_queued` waiting
+  queries (default 8) they are refused at once.
+- Admin → Tables → access policy → Column masks builds a tiered mask as rows again, as the classic page did: each tier picks its groups from the instance's groups and what they see, tiers move up and down, and the first matching tier wins, instead of typing `Group=Reveal; …` into one cell.
+- Admin → Tables → Edit on a BigQuery table has **Discover** and **List tables** again beside the Dataset and Source table / view fields: they list the project's datasets and the dataset's tables and views as suggestions in the field, as the classic page did, so an admin no longer has to type the names from memory.
+- Admin → MCP sources → a source that lists apps shows **Apps this server lists** again, with **Publish its apps** opening Publish apps with that server already chosen, so an admin wiring a server's apps no longer has to find the second page on their own.
+- The SharePoint connect flow no longer says that people only see the documents SharePoint lets them open. Under the default Collection read model every reader of a collection reads all of its files, and the Share step now says so.
+- A document or image attached in a chat now reports "Saved to your Library", where it is actually kept, instead of "Saved to your Artifacts".
+- A scanned PDF uploaded without a text layer now tells the uploader to add one with OCR and upload it again, instead of pointing to an OCR setting that uploads do not use.
+- **Moving a CSV or spreadsheet to another collection now moves its table with it.** The table keeps its id but is filed under the target collection: people granted only the source collection lose SQL read on it and people granted the target gain it, deleting the source no longer removes the moved table, and deleting the target or the file does. Grants made directly on the table, data-package memberships and access policies stay with it, and a failed move leaves the table under the source.
+- **Password reset and account setup now refuse a request without a matching CSRF token.** Another site could post either form with the attacker's own link token and sign a visitor in to the attacker's account. `POST /auth/password/reset/confirm` and `POST /auth/password/setup/confirm` now require the `web_csrf` cookie and the `X-CSRF-Token` header to match, and the reset and setup pages already send the pair, including on a first visit from an emailed link. A script that posts these routes directly gets a 403 until it sends the pair too; `POST /auth/password/setup` is unchanged. A page that has gone stale shows a message asking to reload it, and its link stays valid.
+- **Opening an email sign-in link no longer signs you in by itself.** Another site or a forwarded link could sign a visitor in to the attacker's account, and a mail scanner that opened the link used it up. `GET /auth/email/verify` now shows a page with the address, and **Sign In** posts to the new `POST /auth/email/verify/confirm`, which requires the `web_csrf` cookie and the `X-CSRF-Token` header to match before it uses the link. Links already sent keep working through the page. A request refused by the CSRF check leaves the link valid. Scripts an administrator added to the instance no longer load on sign-in, reset and setup link pages, because their address holds a live token. `POST /auth/email/verify`, the JSON route for programmatic clients, is unchanged. A script that followed the emailed link to get a session must now post to the new route.
+- **Editing a Keboola table on Admin → Tables with refresh "On a schedule" and no schedule saved it as "every sync cycle".** Save now refuses it with "Enter a schedule (e.g. every 6h, daily 03:00) or choose another refresh mode." on the Schedule field, as the classic page did. A table that already has an empty schedule still opens on "On a schedule" with the field empty.
+- **Uploading, reingesting or replacing a tabular Document in a Collection no longer fails while queries run.** The ingest wrote the collection's `extract.duckdb` in place, which DuckDB refuses while any query has it attached, so the Document was rejected with `ingest_error: ... Could not set lock on file ... extract.duckdb` (or `Unique file handle conflict`), more often the busier the instance. The ingest now edits a copy and swaps it in, the way collection deletes do. Documents already rejected this way index on a reingest.
+- **Something a group already has no longer looks switched off in the Grant access picker.**
+  A row Everyone already has (Cloud chat, for instance) or that the group already holds now
+  shows a ticked box beside its reason instead of an empty greyed one. The same goes for the
+  pickers that add tables to a package, documents to a space, and skills or groups to a plugin.
+  Cloud chat, Agent Wallet, Slack channels, Build apps and Memory domain curation also get their
+  own icon in that picker instead of an empty square that looked like a second checkbox.
+- Home's "Add numbers to Home" dialog no longer offers to fix the query of a number that fails because a data source account is not connected. It says so and links to your connections, or, when the artifact's technical account is the one missing it, to the artifact's Data settings (or names the owner who can change it).
+- Saving a new data package no longer shows a "Leave site? Changes you made may not be saved" warning before it opens the new package.
+- **Adding a private skill or plugin shared with your group now shows as added.** The Library and
+  the Marketplace read installs without the caller's store-entity grants. A hidden item reached
+  through a grant was added, and it was served to the user's agents, but its row still read
+  "Add" after every reload. Both now read installs with the same grant set the serve path uses.
+- **A query using another dialect's function says it doesn't exist in DuckDB.** `IFF`, `NVL`,
+  `ZEROIFNULL`, `TO_VARCHAR` and similar Snowflake or BigQuery functions were refused as if they
+  were unsafe, so the agent kept retrying them. The refusal now says the statement runs on DuckDB
+  and asks for the query to be rewritten in DuckDB SQL. The error code `sql_function_not_allowed`
+  is unchanged.
+- **The Library table keeps item names readable at narrow widths.** Below
+  about 900px the Owner and Sharing columns step aside instead of squeezing
+  the Name column to nothing, and the owner and sharing details move into each
+  row's second line. Every list built on the shared table layout gets the same
+  behaviour.
+- **The CLI no longer tells you to point it at a sign-in page when an access gateway turns a request away.**
+  When a gateway such as Cloudflare Access in front of the server answered with a redirect to its own
+  sign-in page, the CLI reported "server moved" and advised setting the server address to that page.
+  It now says the gateway wants credentials the CLI does not send, and leaves the configured address alone.
+- **`agnes update` names why the marketplace step failed.** When a long `git clone` error pushed the
+  real reason out of the report, the marketplace line showed only the start of the output ("Cloning
+  into ...") and cut the closing `fatal:` line that says what went wrong, such as an HTTP 403 from a
+  gateway that does not let the path through. The report now keeps the end of the message.
+- **The semantic auto-draft sweep no longer drafts tables its drafter identity cannot read.**
+  The sweep drafts as the non-admin `semantic-drafter` user, so for a table outside that user's stack
+  every `schema` and `query` call of the session was refused, and the table came back for another
+  try a week later. Such tables are now skipped and counted in the sweep result as `unreadable`.
+- **The chat's "That finished while you were away" offer no longer stays under the conversation.**
+  It now goes away when you send the next message or open another chat, instead of coming back
+  every time you return to that chat.
+- **Keboola-imported metrics no longer hand agents Snowflake or BigQuery SQL as if DuckDB could run it.**
+  The Metastore import reads each model's `sql_dialect` (it read a `sqlDialect` key that Keboola never
+  sends, so every metric was tagged `ANSI_SQL`). A model without one takes its project's warehouse backend;
+  when that is unknown too, only a metric that already passes the SQL gate as DuckDB runs locally, and every
+  other metric is marked to run server-side. Each metric written in a warehouse dialect is now
+  translated to DuckDB: `IFF`, `DIV0`, `IIF`, `INITCAP` and similar functions become DuckDB SQL. A
+  translation that passes the SQL gate is the metric's runnable `sql`, and its `notes` keep the original
+  warehouse expression. A metric that does not translate is marked to run server-side.
+  `get_semantic_context` adds a `local_expression` to each full warehouse-dialect metric, and
+  `validate_semantic_query` counts a translatable metric as locally executable. Existing instances
+  pick this up on their next scheduled semantic-layer sync.
+- **The MCP `query` tool now says up front that statements run on DuckDB.** Its
+  short description asks for DuckDB SQL, so agents stop writing functions
+  DuckDB lacks, such as `IIF`; a statement over remote BigQuery or Databricks
+  tables only still uses that engine's dialect, named by `sql_flavor`.
+- **Hosted apps that use WebSockets, such as Streamlit, work on an app subdomain again.** Every WebSocket
+  handshake to `<slug>.<subdomain_base>` failed with a 500 before it reached the app, so a Streamlit app
+  never rendered past its loading screen; the path form `/apps/<slug>/` was not affected. The subdomain
+  routing now reads the session cookie in a way that works for WebSockets too, and still records the
+  `data_app.access` audit entry for a logged-in visitor.
+- **Charts that an answer drew as raw SVG show as charts again in chat.** An answer that holds a
+  complete `<svg>` document in its own paragraph (often a matplotlib figure that starts with an XML
+  prolog) used to show its markup. Now it renders as a sized chart and is sanitized the same way as a
+  fenced `svg` chart. This fixes charts in older conversations too.
+- **Pages no longer ask for agents while agent profiles are switched off.**
+  With `agent_profiles` off, My watches (`/me/artifact-watches`), the Watch
+  dialog on Artifacts and on an artifact's page, the artifact's reminder agent
+  setting, Home and the Inbox still requested `GET /api/v1/agents`,
+  `/api/v1/agents/index` or `/api/v1/agent-schedules`, and a chat link to an
+  agent (`/chat?agent=<ref>`) with `agent_conversations` on requested
+  `GET /api/v1/agent-conversations`. Each answered
+  `403 agent_profiles_disabled` and left an error in the browser console. They
+  now follow the switch: with it off none of these requests is sent and the
+  Watch forms treat agents as turned off; with it on they behave as before.
+- **Keboola metrics whose SQL dialect is unknown now appear everywhere metrics are read.**
+  The semantic layer pages, `get_semantic_context` and the `agnes pull`
+  semantic cache all list them now, and semantic annotations can be attached
+  to them. Their SQL is labelled "warehouse (unknown dialect)" and is marked
+  as not runnable locally, so it has to run server-side.
+- **Internal usage tables (`agnes_sessions` and the other `agnes_*` tables) are no longer reported as
+  missing semantic coverage, and the auto-draft sweep never picks them.**
+- `agnes pull` and `agnes update` no longer report `No module named 'sqlglot'` on a CLI installed with `install.sh`; the local semantic-layer cache is rendered again.
+- **The Watch dialog's channel picker shows the channel name, not its full webhook URL.** "Where changes go" used to
+  put the whole target, a long URL and the digest included, into both the closed picker and its open list, where it
+  ran out of the dialog. The picker and its list now read the channel name (and "(default)"), a long name is cut short
+  inside the dialog with the full name on hover, and the picked channel's target and digest sit on a line under the
+  picker that wraps inside the dialog.
+- **On artifacts you own, you can pick one of your saved watch channels instead of pasting its URL again.** The Webhooks section now starts with "Use a saved watch channel", which opens the watch dialog for your agent and URL channels; adding a webhook by URL stays below it. The watch dialog no longer starts on a channel the artifact already uses: channels already on the artifact are marked and can't be picked, and when all of them are, it starts on setting up a new one. Watching through a channel no longer makes it your default, so "Make default" on My watches sticks; your first channel still becomes the default. The confirmation and the remove question now name a URL or your agent, matching the channel.
+- **An idle chat no longer reports "could not finish that answer" when its sandbox stops.** A
+  sandbox that stopped while no answer was running, for example during a server update, showed
+  that error with Details `subprocess_crashed` even though nothing had been asked. The error now
+  appears only when an answer was actually running.
+- **Settings sections no longer show the old values for a moment after you save.** On a page
+  such as an artifact's Ask, Lifecycle and For readers settings, a toggle or select you had
+  just saved briefly went back to its previous value until the page reloaded its data, which
+  made the save look lost. The section now keeps the saved values and takes the server's
+  values once they change.
+- **Home cards keep their text inside.** A long artifact name on a "Pin" card
+  now ends with an ellipsis instead of running into the next card, and the
+  Needs you and New for you lists no longer show a stray horizontal scrollbar
+  or clip a highlighted row.
+- **The conversation loading skeleton on Agents sits in the chat column.** It
+  no longer sticks to the top-left edge of the conversation pane while a
+  conversation loads.
+- **On Windows, `agnes mcp` servers from closed Claude sessions no longer pile up and block CLI updates.** The
+  stdio MCP server now ends a few seconds after the session that started it is gone, also when its stdin stays
+  open or a tool call is still running. Before a deferred Windows update gives up on a busy install, it stops
+  `agnes mcp` servers whose session has already closed and never touches one whose session is open. When the
+  update still has to wait, the status line names what holds the install (for example
+  `deferred: held by 2 open sessions`) instead of only saying it will retry, and `agnes version` reports the same
+  reason.
+- **Google sign-in no longer fails with a Google error for people who granted wide access to another app in the
+  same Google Cloud project.** With BigQuery passthrough on, sign-in and the BigQuery connect step asked Google to
+  merge in every scope the person had granted any client in that project, and Google could answer with a 500. Both
+  flows now ask only for the scopes they need, and the stored BigQuery credential records only those scopes.
+- **A digits-only search in the address no longer breaks the page.** Opening
+  `/knowledge/all?q=2025`, any Knowledge tab, `/documentation`, `/agents` or
+  Admin → Access → Resources with a search term made only of digits showed
+  "Something went wrong!" instead of the results. The pages now read a plain
+  value in the address (digits, `true`, `false`) as the text it was typed as.
+- **Ask about an artifact opens its Ask chat again.** The Ask link
+  (`/chat?artifact=…&ask=1`) lost its `ask=1` and always started a plain new
+  discussion; it now reuses or starts the artifact's Ask chat, as designed.
+- **Signing in with Okta, or with any generic OIDC provider, works again.** Since the
+  authlib 1.9 upgrade the external SSO client runs on `httpx2`, while its SSRF-guarded
+  transport was still built for `httpx`, so every discovery request failed and the sign-in
+  page answered "External SSO sign-in failed". The transport now matches the client
+  (`SSRFGuardHttpx2AsyncTransport`) and the userinfo fallback catches `httpx2` errors.
+  Entra sign-in was not affected.
+- **The artifact Share dialog has one Save.** Link access and comment rules no
+  longer have their own buttons inside the dialog; the footer Save saves them
+  with people and groups, the footer says when they are unsaved, and Done no
+  longer warns "Discard your changes?" right after saving. A too-short link
+  password now focuses the field and shows its message.
+- **"Set up your tools" opens on its own only the first time.** A person who
+  hasn't installed the CLI was sent to it on every sign-in and every visit to
+  `/`; after they have seen it once they land on the normal home page.
+- **On phones the top bar stays pinned while you scroll,** so the menu button
+  is reachable without scrolling back to the top.
+- **A plugin whose manifest names a folder for its agents installs again.** Current Claude Code
+  refuses a `plugin.json` whose `agents` names a folder (or whose `hooks` names a folder), so
+  `agnes update` failed its marketplace step for everyone subscribed to such a plugin. The served
+  manifest now lists the agent files in that folder (and the hooks file for a `hooks`
+  folder), so existing plugins install without a re-upload. The Store refuses new uploads
+  with that shape and says what to change, and when a plugin still fails to install, `agnes update`
+  prints the `agnes marketplace remove` command that drops it from your stack.
+- Asking Agnes in chat to create an agent ("create an agent", "make me a bot that…", "I need an assistant for…") now creates a lasting agent in your Agents list at once, without an approval card. It is named from what you said it is for, the answer names it with a link to its conversation, and the card opens the agent's page under its name. Behind the `agent_chat_setup` switch.
+- **The card shown after creating an agent in chat looks like the other chat cards.** It has a
+  border and inner padding, so its icon no longer sits on the edge, and on hover it lifts like
+  other clickable cards instead of turning grey, in light and dark theme.
+- **Opening a chat or an agent no longer jumps through several loading states.** The page
+  appears in its final layout straight away, with the header, the ⋯ menu, the panel button and
+  the message box already in place. Only the conversation itself shows a loading state.
+  On /agents the conversation pane no longer flashes the agent's icon and a second skeleton.
+- Sharing with everyone or making an artifact public from an agent's sandbox or chat credential is now refused by the server unless you approved that action on an approval card, so a script an agent writes cannot do it on its own, whatever approval level you chose. Your own sharing in the web app is unchanged. Behind the `approval_levels` switch.
+- **Handed-off work can be handed on again.** With agent chains on, the second agent's `hand_off_to_agent` no longer stops at a tool card nobody can answer: the person who started the chain gets the "Allow Deal Desk to message Finance Desk?" card, as for the first handoff. The tool itself runs without a prompt, so the chat no longer asks twice either.
+- **An agent waiting for a handed-off result shows as Waiting, not Failed.** A run whose task waits for another agent (or for a later time) is recorded as succeeded and reads "Waiting" on the Agents page and in the run list; its `end_reason` is `task_waiting`.
+- **Slack threads no longer get `:warning: server_restarting` and `:warning: subprocess_crashed` after an answer
+  has finished.** When Agnes restarts, a Slack conversation with no answer in progress stays quiet, as web chat
+  does. An answer cut off by the restart gets one plain message instead of the raw error names: that Agnes is
+  trying again when it can pick the message up by itself, or that the reply stopped and the message should be sent
+  again when it cannot.
+- **Agent conversations lose four leftovers.** An agent handing work on no longer posts "I continue this at … at the latest."; a result handed back lists its sources once, in the Sources row; an answer that names no source no longer shows "Sources none declared"; and a scheduled run's result no longer includes the agent's notes to itself.
+- **Activity says "Needs you" while a conversation waits for your answer or OK,** instead of "Working on it".
+- **Rows in the simplified Agents list are less cramped.** The unread dot no longer touches the ⋯ button, the button keeps the same margin from the row's right edge as the content has on the left, an unread row's title uses all the space the dot and button don't take, and the ⋯ tooltip reads "More actions" instead of repeating the agent's name.
+- The compact agent panel on the Agents page has one tighter rhythm: smaller card padding and title gap, closer fields, the month headings in Activity without a band, the "Asks before" choice on one line, and textarea scrollbars inset from the border.
+- **Docker chat sandboxes can no longer reach the cloud metadata server, in any
+  egress mode.** Under `chat.docker_egress_mode: open` a sandbox sat on a plain
+  bridge and could reach `169.254.169.254`, which on a cloud VM can hand out
+  the VM's service-account token. apps-runner now installs blackhole routes for
+  the IPv4 and IPv6 metadata addresses inside every new sandbox's network
+  namespace before the sandbox's runner starts, which the sandbox cannot
+  remove, and checks that they hold. If they do not, it removes the sandbox
+  and refuses the create (`sandbox_metadata_guard_failed`,
+  `sandbox_metadata_reachable`). A sandbox created before this release is
+  respawned fresh instead of resumed, and one left running is removed by the
+  orphan sweep once it is older than two minutes and no live chat holds it. This needs
+  no firewall from the deployment, and an on-prem host without a metadata
+  server is not affected. As a second layer, the host firewall rule from
+  `scripts/ops/agnes-metadata-harden.sh` now covers the chat sandbox
+  network (`agnes-apps` and the configured `chat.docker_network`) whether or
+  not data apps are on, and the IPv6 metadata addresses. It is installed at boot and
+  re-applied on every `agnes-auto-upgrade` tick, which now also refreshes the
+  helper from the image.
+- Chat and personal agent page data now report agent conversations as unavailable when agent profiles are disabled, matching the conversation API.
+- **Session analysis no longer calls success with and without a memory item "Impact".** A Theme, Category or Topic's panel now shows it as "Success with and without a memory item", with the counts behind each percentage and a short note that it isn't a measure of effect, because who a memory item reaches isn't random and reaching a conversation doesn't mean it was used. Improvement and the CLI now say an item "reached" a conversation instead of "used", since that is what is recorded. The note also appears on Improvement → Health & impact, in `agnes admin session-analysis taxonomy show` and in `agnes admin memory impact`. API fields and command names are unchanged. The panel also no longer lists "Knowledge missing" twice.
+- **The session analysis Success rate and Technical count leave probe and test
+  conversations out.** The rate divided successes that included probes by a
+  total that did not, so it read slightly high, and Technical counted probes.
+  Both now count the same conversations as the Analyzed total, the breakdowns
+  and the daily trend.
+- **The Inbox badge on the React rail updates without a reload.** With
+  `spa_client_navigation` on, reading or resolving Inbox items, or new ones
+  arriving, now refreshes the rail's needs-you count, its new/unread markers
+  and the menu dot live, as the server-rendered rail already did.
+- **Opening an agent that has no conversation yet no longer logs a failed request.** With agent
+  conversations on, the conversation pane on `/agents` checks the caller's conversation list
+  (`GET /api/v1/agent-conversations`) before asking for the agent's conversation, so an agent never
+  chatted with sends no `GET /api/v1/agents/{agent_id}/conversation` that answers 404; the first
+  message and an agent link create the conversation the same way. The endpoint still answers
+  `404 conversation_not_found` for an agent without a conversation.
+- **What's new no longer links to pages that answer 404.** A release note that
+  links a documentation page whose feature is off on this instance (for example
+  `/documentation/agent-topics`) now shows the link text without the link, and
+  the link comes back as soon as the feature is turned on. The Agnes features
+  pages (`/features/...`) treat their "User guide" links the same way. Links to
+  repository files (`docs/RBAC.md`, `LICENSE`, ...) and the placeholder `(url)`
+  in older notes render as plain text. In `GET /api/whats-new` only
+  `headline_html` and `detail_html` change; the `headline` and `detail`
+  markdown that `agnes changelog` prints is unchanged. A new fragment that
+  links a repository path now fails `tests/test_changelog_integrity.py`.
+- **A blank chat message is refused instead of being stored and answered with an engine error.** A
+  web chat message of only spaces or line breaks, from the owner or a co-driver, is refused
+  before storage or delivery to the chat provider. The local-manager gate emits an `error` frame
+  of kind `message_empty`; submissions carrying a client message ID also receive a
+  `user_message_nack`. A forwarding producer refuses the message without a local error frame.
+  A Slack DM or `@Agnes` mention with no text gets "Type a message for Agnes to
+  answer.", and so does `/agnes` with only byte-order marks, before a session starts.
+  Agent session messages and agent responses refuse
+  it with `422`, as before, and now also when the `input` is only byte-order marks and whitespace.
+  Team channels also refuse byte-order-mark-only messages before storing them.
+  An agent job whose prompt renders blank fails with
+  `message_empty` instead of an uncertain dispatch failure. Delegation also refuses blank or
+  byte-order-mark-only requests before creating a child session.
+- **Slack mentions wait for the bot's identity.** While the bot's Slack identity is not yet
+  known (Slack unreachable at startup, or a bot token replacement still being looked up), an
+  `@Agnes` mention gets "Agnes is still connecting to Slack — please resend in a few seconds."
+  instead of starting a turn with the unstripped mention; the identity is retried automatically.
+  Failed or outdated identity lookups cannot restore the previous bot's identity. Changing only
+  the Slack app token, or saving the same bot token again, keeps the resolved identity.
+- **The 90-day token a Cowork setup bundle creates now names its bundle.**
+  `POST /api/auth/exchange-setup-token` names the token
+  "Agnes Cowork (bundle a1b2c3d4)", where `a1b2c3d4` is the prefix of the
+  bundle's "Agnes Cowork Setup (auto-generated)" token, so on the **API & CLI**
+  settings page (`/settings/api`, under **Personal access tokens**) you can
+  tell which token came from a leaked bundle and revoke it. Revoking the
+  bundle's setup token (`DELETE /api/user/setup-tokens/{token_id}`) or its
+  "Agnes Cowork Setup (auto-generated)" token does not revoke this token.
+  Tokens created before this change keep the name "Agnes Cowork
+  (auto-generated)".
+- **The CLI says a revoked token was revoked.** `agnes auth whoami` and the
+  other commands that report a refused credential with the `credential_expired`
+  error code now name the server's reason
+  ("Your token was revoked", "Your session was revoked", "The server does not
+  recognize your token", "Your credential is invalid or expired") instead of
+  always saying the credential expired; a refusal that gives no reason (for
+  example an HTML 401 from a proxy) says "The server refused your credential".
+  The `credential_expired` error code is unchanged.
+- **Deleting or editing a semantic model whose source was removed now names detaching instead of a source
+  that is gone.** The `409 source_owned` from `DELETE`, `PUT` and `POST /api/admin/semantic-models` and from
+  `POST /api/semantic-models/apply` says the source no longer exists and points to detaching
+  (`POST /api/admin/semantic-models/{model_id}/detach` on the admin routes, "an admin has to detach it" on
+  `/apply`, and that detaching needs the Postgres app-state backend on a DuckDB-backed instance); the
+  detail carries `source_removed: true`, and `agnes admin semantic delete` prints the detach command without
+  the "a sync would recreate it" hint.
+- **Semantic coverage actions open the model builder with Studio turned off.** The coverage report's **Add a metric**, **Add glossary terms** and **Author a model** actions now open the existing semantic model builder instead of the disabled Studio page. The builder does not yet bind a metric to a table or add glossary terms.
+- Graph API routes and MCP graph tools now report `graph_disabled` with a hint
+  naming `graph.enabled` when the knowledge graph is switched off, instead of
+  the obsolete `facts_disabled` error. The HTTP status remains 404.
+- **Overlong plugin names now explain the limit.** Uploads and renames reject names whose owner-suffixed form exceeds 64 characters with a clear error and the available name length; upload previews and the web upload and Edit forms show the same guidance, and a plugin already over the limit is asked to be renamed before a new version or sharing with everyone.
+- **Instance settings refuse an out-of-range number for more settings instead of saving a value Agnes never uses.** `POST /api/admin/server-config` now answers 422 with the key and its range for the `session_analysis` knobs (`max_concurrent`, `max_conversations_per_run`, `interval_minutes`, `quiet_minutes`, and an `interval` shorter than 5 minutes or longer than a week), `session_analysis.failure_issues`, `session_analysis.findings` and `session_analysis.findings.agent`, `corporate_memory_v2`, `chat_channels`, `standing_instructions`, `push`, `access_policies.native_preview_max_personas` / `native_preview_max_bytes`, `chat.pdf_conversion` and `extraction.scan_ocr` (`max_pages`, `concurrency`, `triage.preview_pages`, `triage.min_pages`, `triage.max_pages_for_preview`, `triage.max_size_mb`). Before, these values were stored and shown as changed while the runtime clamped them or fell back to the default. Values already stored are left as they are.
+- **Updating an MCP tool with an explicit `null` for a required field no longer
+  answers 500.** `PUT /api/admin/mcp-tools/{tool_id}` with `null` for
+  `original_name`, `exposed_name`, `mutating` or `enabled` now answers 422 on
+  both app-state backends, where Postgres answered 500 and DuckDB a 409 that
+  quoted the database error; `null` for `mode` answers 422 instead of a 400.
+  A database constraint violation on `POST /api/admin/mcp-tools`,
+  `PUT /api/admin/mcp-tools/{tool_id}` and
+  `POST /api/admin/mcp-tools/{tool_id}/grants` answers 409 with a fixed code
+  (`mcp_tool_conflict` for a tool, `mcp_tool_grant_conflict` for a grant) on both
+  backends instead of a 500 or the raw database message.
+- **Deleting a linked app now says it keeps the groups that can open it.** The
+  admin Apps page's delete dialog, the data apps guide, `agnes app delete
+  --help`, the MCP tool `data_app_delete` and the `DELETE /api/data-apps/{slug}`
+  description said deleting an app also deletes its sharing. That holds for an
+  app Agnes hosts; a linked app loses only its registry entry and its
+  collaborators and keeps the groups that can open it, which get it back when
+  an MCP server lists it again under the same slug (an app linked again by hand
+  starts shared with nobody). The dialog for a linked app also no longer says the app is
+  stopped and its code deleted, and the dialog for a hosted app now says its
+  drafts, files, secrets and sharing are deleted. Behaviour is unchanged.
+- **A narrowed admin credential no longer lists other people's private collections in collection mode.** On a
+  `surface='stack'` credential (the `agnes init` PAT, MCP connectors, the web-chat sandbox) the grant picker
+  (`GET /api/admin/access/resources/{resource_type}/search`), the collection and file blocks of
+  `GET /api/admin/access-overview`, `GET /api/graph/corrections`, `GET /api/graph/ingest-runs`, the SharePoint
+  connection's `facts-graph-counts` and the agent reach and panel (`GET /api/v1/agents/{agent_id}/reach`,
+  `/panel`) now show only what the credential reaches, as they already did in SharePoint document mode. A
+  browser session and a full-surface PAT see the same lists as before, unless the admin's collection reach is
+  narrowed by the elevation pause (with `admin_pause_covers_reads` on) or by super-admin mode; complete grant
+  management needs one of those.
+- **A refused browser sign-in no longer tells you to retry the address that just failed.** When
+  the server does not identify itself in the sign-in callback of `agnes auth login` or
+  `agnes onboard`, the message now says the server is older than the CLI or is not an Agnes
+  server and points at its administrator or the manual token fallback, instead of
+  `sign in with --server` the same address. The manual fallback now names the server you signed
+  in to, including in `agnes onboard --server-url`, and gives `agnes auth import-token --server`.
+- **Artifacts opened from an old or hand-edited link no longer show "These
+  filters could not be applied".** `/artifacts?view=trash` opens the Trash,
+  an unknown `view` or `sort` falls back to the default list instead of failing
+  or crashing the page, and `watching` no longer narrows the Trash. The same
+  fix stops unrecognised address parameters from reaching Activity center,
+  Admin → Sessions, the Improvement pages, Certified queries, Decisions,
+  Admin → App usage, Telemetry health, What's new, My issues, Admin → Semantic
+  layer and Admin → Adoption, where they caused page errors, failed loads or a
+  tab that never loaded.
+- **An agent run transcript now says why a failed turn stopped.** A turn refused by the run budget
+  or the agent's monthly token budget, or one that failed for another reason, shows its error
+  message as a notice in `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`, the
+  `agent_run_transcript` MCP tool, `agnes agent run show --transcript` and the
+  `agnes chat transcript` export, as web chat already did. Before, a turn refused before it wrote
+  anything came back empty.
+- **Small links and buttons on the wallet pages are easier to hit.** The
+  external-link icon next to a merchant on `/wallet/merchants`, a mandate's
+  task link on `/wallet/mandates` (its clipped second line no longer reaches
+  into the next row), and the "Signed, not settled" toggle and "View signed
+  purchases" link on `/wallet` now meet the 24 px pointer-target minimum.
+- **A hosted data app served at `/apps/<slug>/` on the main Agnes host (in-chat
+  preview or `data_apps.allow_same_origin`) can no longer use its HTTP response
+  headers to replace the sign-in `session` cookie, set cookies for the rest of
+  Agnes, widen a service worker's scope over the whole site, or change
+  site-wide browser policies.** The proxy now drops an app's `Set-Cookie` for
+  `session`, for a `Path` outside `/apps/<slug>/`, with a `Domain`, or whose
+  last `Path` is missing, relative or over 1024 bytes (which browsers ignore)
+  on a percent-encoded
+  `/apps%2F<slug>%2F...` request, and its
+  `Service-Worker-Allowed`, `Strict-Transport-Security`, `NEL`, `Report-To`,
+  `Reporting-Endpoints`, `Set-Login`, `Alt-Svc`, `Accept-CH`, `Critical-CH`,
+  `Origin-Agent-Cluster`, `Sec-Session-Registration` and
+  `Secure-Session-Registration` headers. An app on its own subdomain keeps its
+  own `session` cookie.
+- **`GET /api/library?query=`, `agnes library list` and the MCP tool `library_list` find
+  what the Library page's search box finds.** A query of several words, such as
+  `sales orders`, now lists a row that holds every word in any order across its name,
+  description, type, owner, tags and table names, ignoring case and accents (`cafe` finds
+  `Café menu`). Before, the whole query had to appear as one piece of text in the name or
+  description, so a multi-word search on the CLI or through an agent returned nothing.
+- **Filing a certification request with an out-of-range artifact version now
+  answers 422 instead of 500.** `POST /api/certification-requests` refuses an
+  `occurrence.version_number` above 2147483647 with a validation error before
+  anything is written.
+- Opening a metric whose data is not shared with you (`GET /api/metrics/{id}`, the metric citation panel in chat, metric approvals) now answers 403 naming only the metric. It used to name the id of the table behind the metric, a table you could not read and had not asked about.
+- **A table made from an uploaded file shows up in `GET /api/v2/catalog`, the MCP `catalog` tool and `agnes catalog` as soon as the file is indexed.**
+  Deleting the file or its collection, or re-ingesting the file, is also reflected at once; before, the catalog's
+  row cache served the old registry rows for up to five minutes. The same holds for tables added by
+  `POST /api/admin/discover-and-register` and for a hosted data app's deleted app-owned table.
+- **Chat no longer asks for the agent picker when agent profiles are switched off.** With
+  `agent_profiles.enabled: false`, opening `/chat` or a conversation sent
+  `GET /api/v1/agents?runnable=true&view=picker`, got a 403 `agent_profiles_disabled` and logged a
+  console error although chat worked. The chat page now reads the agent profiles switch the page
+  already receives at load and skips the picker request when it is off.
+- **Chat no longer asks for the agent panel while the `agent_panel` switch is
+  off.** Opening a channel (`/chat?channel=<id>`) requested
+  `GET /api/v1/agents/{agent_id}/panel` as soon as the channel loaded, which
+  answered `404 agent_panel_disabled` and left an error in the browser console,
+  and a conversation with an agent showed the Agent panel button, which opened
+  a panel that could not load. Both now follow the switch: with it off the
+  channel view makes no panel request and a conversation shows no Agent panel
+  button; with it on they behave as before.
+- **Artifacts no longer requests data apps when data apps are off.** With
+  `artifacts_apps_merged` on and `data_apps.enabled` off, opening Artifacts
+  called `GET /api/data-apps`, which answered 404 and left a failed request in
+  the browser console. The page now treats apps as folded into Artifacts only
+  when data apps are on too, as the switch describes, and lists only pages
+  otherwise.
+- **Deleting a user now revokes its personal access tokens.** Before, the
+  tokens of a deleted user kept no revocation time, so the admin **Tokens**
+  page and `GET /auth/admin/tokens` listed them as Active and counted them,
+  although they no longer signed anyone in. `DELETE /api/users/{user_id}`
+  (also with `hard=true`) and `agnes admin remove-user` now mark every
+  unrevoked token of that user revoked in the same step; tokens revoked
+  earlier keep their original revocation time. Tokens left behind by
+  earlier deletes are not changed.
+- **A new SharePoint file is no longer removed by a second connection that
+  syncs at the same time.** When two connections write to the same collection
+  and their document-mode syncs ran together, one could remove a file the
+  other had just indexed. Now a connection removes only files it indexed
+  itself.
+- Uploading an artifact or a store docs file whose name contains a control character such as a NUL byte now answers 400 `invalid_filename` instead of 500.
+- A store docs file is now checked by its real final extension, so `evil.md?.html` answers 415, and a name containing `?` or `#` answers 400 `invalid_filename` because its download link could not resolve.
+- A failed `POST /api/store/entities` (for example a docs file of an unsupported
+  type) no longer leaves an orphan entity directory on disk.
+- **An agent conversation's first turn no longer stalls other users.** The
+  agent's tool check and profile (seconds for an agent with many connected
+  tools) now run off the request loop, so other pages keep answering while a
+  conversation starts.
+- **A team-channel agent turn that cannot start now says why.** Instead of a
+  bare `turn_failed`, its system note names the cause:
+  `turn_failed:sandbox_capacity` when the host has no free sandbox,
+  `turn_failed:seat_unavailable` when the channel's agent session could not be
+  reached, `turn_failed:seat_undelivered` when the question was stored but
+  never reached the agent, and the chat runtime's own code (for example
+  `turn_failed:session_runtime_unavailable`) when the runtime is down.
+- **Starting a chat no longer freezes the whole instance for seconds.** Every
+  chat start walked the user's agent conversations from the last day and
+  resolved each agent's full authority only to read one yes/no answer, on the
+  request loop, so every page and API call waited behind it. Only
+  conversations with an open turn are checked now, and the answer comes from
+  the agent row alone. A passthrough conversation with the user's own agent is
+  now also recognized as sharing the user's workspace rules, which the old
+  check never did.
+- **The Inbox reloads less while you work in its panel.** A conversation
+  open in the panel no longer reports its own housekeeping requests (turn
+  tickets, preparing the session, telemetry) as Inbox changes, each of which
+  reloaded both lists and the unread count. The Inbox no longer restarts its
+  unread-count request every time a list finishes loading, and the navigation
+  bell stops polling its own count while the Inbox is open and keeping it up
+  to date.
+- **An Inbox item about a conversation opens the conversation in the panel.**
+  An agent's question or a task that could not be finished links to the
+  conversation; the Inbox refused to frame the chat page, so the panel showed
+  only the notice text. It now shows the conversation, where you can read
+  what happened and reply. See
+  [Notifications](/documentation/notifications).
+- **A materialized Keboola sync no longer re-reads the table metadata file for
+  every table.** Each table's Keboola client parsed
+  `data/metadata/table_metadata.json` again, so an instance with over a
+  thousand Keboola tables parsed that file once per table and kept a core busy
+  for the whole pass. The parsed file is now kept per process, keyed on its
+  path, modification time and size; each client still gets its own copy.
+- **A long conversation's turn no longer kills its sandbox seat.** The chat
+  runner read the manager's stdin frames with asyncio's default 64 KiB line
+  limit, so a turn prompt carrying a long thread history failed before its
+  first tool call and the turn stayed running until its lease expired. The
+  runner now accepts frames up to 32 MiB.
+- **The store review no longer blocks a bundle for using Agnes's own tools.**
+  The automated review treated a skill or agent template that tells the agent
+  to use built-in Agnes tools (for example posting to the person's
+  conversation) as an exfiltration or credential risk. The review now lists
+  the built-in tools a bundle names, with their purpose from the tools' own
+  definitions, outside the submitted content, and judges the bundle's own
+  instructions instead of the safety of the platform's tools.
+- **A theme change now reaches every open page at once.** Switching between
+  Light, Dark and System in the account menu used to repaint only the page it
+  was clicked on: the conversation beside the Agents list and any other tab of
+  the instance kept the old theme until reloaded. They now follow straight
+  away, the account menu in another tab shows the new choice, and System keeps
+  following the operating system in each of them.
+- **Deleting a collection, or a file with a table, no longer stops the whole instance.** The purge and analytics rebuild ran on the event loop, so `/api/health` and every other request waited 15-60 s; they now run on a worker thread. The delete request itself still waits for the rebuild.
+- **Tables of deleted collections no longer pile up and slow every rebuild.** The cleanup failed whenever a query or rebuild had the collection's `extract.duckdb` open, leaving rows that logged `Failed to create master view ... No files found` on every rebuild. The cleanup no longer conflicts with readers, and the next rebuild removes the rows and collection extracts left behind earlier.
+- **MCP no longer offers `agent_duplicate` to callers it always refuses.**
+  `tools/list` lists `agent_duplicate` only to a caller on an interactive
+  session (a session JWT on the SSE transport `/api/mcp`), like the
+  agent-template tools: its route `POST /api/v1/agents/{agent_id}/duplicate`
+  needs an interactive session, and a PAT, an MCP connector token or a
+  chat-session credential is refused with `interactive_session_required`.
+  Duplicating an agent stays on the `/agents` page.
+- `agnes admin remove-user` accepts an email as well as a user id.
+- `agnes artifact space curate` reports an unreadable or non-JSON `--file` instead of an internal CLI error.
+- `agnes auth token create` after sign-out tells you to sign in again instead of printing the raw server error.
+- `agnes auth import-token --server` no longer leaves a half-written profile behind when the token is refused.
+- `agnes artifact` commands print the "no artifact you can read" hint only when the artifact itself is missing, not for a missing version.
+- `agnes stack collections list` says no collections are shared with you instead of claiming none exist.
+- `agnes store edit-md` prints the held-for-review note whenever the edit is in automated review.
+- **Telemetry health now warns while the telemetry inbox fills up.** The
+  verdict used to look only at batches that failed processing, so it read
+  "Nothing refused" while stored batches piled up toward the 512 MiB cap,
+  at which the receiver, with store-first ingest on, refuses most requests. It now reports **Close to the
+  limit** once the inbox is half full or its oldest batch was received over
+  two minutes ago, and says how many batches wait, how much of the cap they
+  use and how long ago the oldest arrived.
+- The service-account token route no longer says a telemetry token "never expires" when it refuses `ttl_seconds`; it now says to use `expires_in_days` (`null` for no expiry). The 90-day default is unchanged.
+- `agnes telemetry enable` no longer mints a never-expiring token when no Claude Code or Codex target can be enabled.
+- **The hourly usage processor no longer loads every raw usage event into the
+  API worker.** The marketplace usage rollup rebuild now groups events by day,
+  user and item in the database and, on Postgres, streams the grouped rows
+  instead of fetching them all at once. This cuts the memory the rebuild needs
+  on instances with millions of usage events, where it could get the API
+  worker OOM-killed and leave marketplace usage counts stale.
+- **Every copy to the clipboard now says whether it worked.** "Copy link" in the Apps, Library,
+  Artifacts and Inbox menus, the settings export, the sign-on IT request and the other copy buttons
+  show "Copied" or a toast, and when the browser blocks the clipboard they say so and how to get the
+  text instead. Publishing a file says whether its link was copied.
+- Chat on Vertex AI no longer sends a first request that Vertex refuses on models that think adaptively (`claude-opus-5-5`): the broker removes the `display` and `block_binding` fields that Vertex does not accept from the request's `thinking` setting, so the turn answers on the first try instead of after a refused call and a retry.
+- A refused Library upload now shows the server's hint on whom to ask for the Editor level instead of "Upload failed: HTTP 403".
+- The Share dialog tells you to sign in again when your session has expired instead of "Try again".
+- The data app page no longer shows the owner twice for a viewer.
+- `data_app_set_data_identity` now waits as long as a rollback does, so a redeploy no longer comes back as an empty error while it is still running.
+- **Chat page timings recorded just before you leave the page reach the server.** The web
+  journey metrics an admin reads were losing every sample flushed as the tab closed or navigated
+  away, because the browser cancelled that request.
+- **The where-filter builder on Admin → Tables no longer rewrites or drops filters.** A stored
+  filter the rows cannot show exactly (an operator such as `in`, an extra key, a number value, a
+  value with surrounding spaces) now opens in raw JSON and is saved as written, instead of being
+  turned into `eq` or stripped when another row is edited. A row without a column or a value is no
+  longer left out on save: the row says what is missing, and saving is refused with
+  "Every filter needs a column and at least one value."
+- **With `agent_workflows` on, a workflow in the bin no longer stays in `GET /api/workflows` and on `/workflows`.**
+  The list now leaves out every trashed workflow, for its owner as well as for a deputy.
+- **With `agent_workflows` on, the failed-run notice counts workflows, not runs, and says nothing about a workflow in the bin.**
+  One workflow that failed twice reads "A workflow needs a look", and failed runs of a trashed workflow raise no notice.
+- **With `cant_answer_reports` off, the Improvement section no longer shows a Data requests tab.**
+  The tab, which led to the home page, appears only while the switch is on.
+- **Admin → Prompts → Workspace saves an override built from the shipped template.** Saving the
+  default workspace prompt, or a copy of it with your own additions, was refused with "Template
+  invalid: 'dict object' has no attribute 'models'".
+- **An uploaded `.xlsx` sheet keeps every row that has at least one filled cell.** A row with one
+  empty cell was dropped along with the fully blank ones; now only rows whose cells are all empty
+  are skipped.
+
+### Removed
+- **The Jinja page chrome is gone.** Every page is served by the SPA document,
+  so the six `base*.html` layouts, the Jinja rail and admin navigation
+  partials, the server-side component macros other than the three the
+  "Report a problem" dialog uses, and the scripts only the Jinja rail and
+  Jinja pages loaded (`rail_*.js`, `chat_onboarding.js`, `identity.js`,
+  `people_search.js`, `connection_repoint.js`, `enforcement_mode.js` and
+  others) are deleted. An overlay template under `plugins.template_dirs` that
+  extends a `base*.html` layout no longer renders.
+- **Client-side navigation is no longer a switch: every instance uses it.**
+  The `spa_client_navigation` rollout switch (`instance.client_navigation`)
+  and its Look & feel toggle are gone. The React app draws the rail and the
+  admin navigation everywhere, and moving between pages no longer reloads the
+  document. One server route now serves every page; whether a page is turned
+  on, who may open it and whether its record exists is decided by the API the
+  page calls, and the page shows the off, refused or not-found state itself,
+  on a direct link as well as after a click. That changes the status code
+  of a direct link: a page that is turned off, a record the caller may not
+  open and a record that does not exist used to answer 404, 403 or a
+  redirect, and now answer 200 with the page's own off, refused or
+  not-found state, so an uptime or link checker that reads the status code
+  sees 200 for those links. A signed-out visitor is still redirected to
+  sign in, and a non-admin opening an admin page still gets 403. A leftover
+  `instance.client_navigation` key in `instance.yaml` is ignored.
+
+### Internal
+- **The evaluator measures the answer card format.** A change check over cases with a `figure:` reports, per arm, how many
+  number answers carry a parseable `kpi` and `period` card whose value leads the first sentence, how many match the
+  expected figure, how many other answers wrongly get a card, and whether the pass rate held. The card lines are parsed by
+  `app/chat/answer_card.py`, which the chat does not use yet.
+- A reply origin on a forwarded chat message (`reply_origin`, registered in
+  `app/chat/reply_origins.py`) lets the gateway that owns a session build the
+  reply sink for a surface without a dedicated field; Teams is the first.
+- Behind a load balancer with gateway replicas, route `/api/teams/messages` to
+  the gateway (both shipped Caddyfiles do).
+- The `agent.create` audit record now says when an agent was created through the Agent builder (`created_via: "builder"`), so builder conversations that end in a created agent can be told apart from agents created elsewhere.
+- Every artifact now owns a stored home page row with an id derived from the artifact id, guarded by database
+  constraints and triggers, as the groundwork for page-aware comments and links. Nothing changes for users: page
+  lists, exports and the live-pages switch behave as before. Deploy this release with the web service and workers
+  stopped while the migration runs; `docs/artifacts.md` invariant ART-5.
+- **Raising the root `CLAUDE.md` size cap now needs a person's approval.** A PR that raises
+  `MAX_LINES` or `MAX_BYTES` in `tests/test_claude_md_router.py`, or otherwise changes that file, is taken
+  back out of the merge queue unless a person, not a bot, approved its current head
+  (`.github/workflows/claude-md-cap-guard.yml`).
+- **formal-models checks only the models a PR changes.** TLC reads nothing
+  outside `formal/`, so a PR that changes only code a model maps repeated
+  `main`'s result; it now runs no model check and names the models to re-read
+  in a notice and the job summary. A change to `run_tlc.sh` or the workflow
+  still checks every model, the Lean proofs build only when a Lean project
+  changes, and the weekly run checks everything.
+- Brain's report lookups read only open `knowledge_report` notifications, and the decisions page's lookup of the
+  memory items a decision retires has an index (Alembic `0496_retire_decision_index`).
+- Moved the `0464_ops_turn_outcomes` migration onto the 2026.45 head so patch 2026.45.3 can carry it; `0465_agent_exchange_approval` now joins both lines.
+- The migration-renumber workflow refuses a pull request with a symlink that `main` does not have at the same path with
+  the same target, and says which on the pull request, because preparing the renumber followed symlinks out of the
+  checkout in the job that holds the push token. Its comment and `docs/migrations.md` now say that a person's approval
+  carries over a renumber push, while an approval from Devin's verdict comes back once Devin has analysed the new head
+  clean.
+- The migration-renumber workflow pushes with a short-lived GitHub App token instead of a personal access token, set up
+  through the `migration-renumber` environment's `MIGRATION_RENUMBER_APP_CLIENT_ID` and
+  `MIGRATION_RENUMBER_APP_PRIVATE_KEY`. Only the final `git push` receives the token, from a new bare repository the pull
+  request never touched; preparing and committing the renumber run on the Actions token, and the job that runs a pull
+  request's code no longer saves a uv cache.
+- Alembic runs all pending revisions in one transaction again, so a failed
+  upgrade leaves the database where it started and the running image keeps
+  serving; the migration guide now says how a revision that changes rows of
+  a table with a deferred constraint keeps a later revision's `ALTER TABLE`
+  working.
+- The release regression can start a throwaway Agnes stack (Postgres, migrations, authenticated admin PAT) from any private-registry image with `scripts/rc/stack.sh up|swap|down` and `scripts/rc/mint_admin_pat.py`.
+- **The release regression says when its tests did not run.** A candidate cut before the
+  release regression reached its release branch (no `tests/remote/shards.yaml`) now stops S0
+  with that reason, and a run that stops before its tests posts "the tests did not run, no
+  verdict" with only the stage that stopped it, instead of a list of every later stage and
+  zero counts.
+- Release regression tooling under `scripts/rc/`: `apply_profile.py --json --check`, an instance fingerprint (`fingerprint.py`) with a compare that ignores keys a release does not know, `scan_secrets.py --redact-in-place` (covers junit attributes and CDATA), the `tests/remote/shards.yaml` shard definition with `scripts/rc/shards.py check`, and `semaphore.py verdict` which classifies a staged run into GREEN, AMBER, RED or "no verdict". The existing RC acceptance workflows keep using the old commands unchanged.
+- Release regression suite: shard-safe run ids (`gh-<run>-<attempt>-<role>-<shard>`) accepted by the purge, a seed manifest and upgrade inventory (`python -m tests.remote._seed --keep`, `python -m tests.remote._inventory`), and a `remote_fast` slice of `tests/remote`.
+- `rc-regression.yml` replaces the two RC acceptance workflows: one dispatch runs readiness, alignment of rc-qa and qa-baseline, the candidate's `tests/remote` in shards on both instances, a re-run of the failures, and posts one semaphore verdict (GREEN, AMBER, RED or no verdict) to Slack. `docs/RELEASING.md` and the `agnes-rc-regression` skill describe it; `scripts/rc/junit_tools.py` lists failed test ids and merges junit files for the re-run.
+- The `guards` test lane now also runs five cheap whole-repository checks that the impacted pull-request lane missed and the merge queue then failed on most often (the MCP foundation allowlist, the `is_user_admin` read-path ratchet, the documented server-config keys, the eval corpus fixture and the root `CLAUDE.md` size). The unused canary-set builder (`scripts/ci/canary_set.py`) is removed.
+- **Shadow recall no longer counts flakes and shared breakage as selector misses.** `scripts/ci/shadow_recall.py` drops
+  failures of a test that passed on rerun in at least two runs of the window, and failures of a test that failed as a
+  new failure under at least three pull requests that did not change its file within 24 hours (`--shared-breakage-prs`,
+  `--shared-breakage-hours`), so the coverage selector's change-level recall measures what a `selected` merge queue
+  would actually let through.
+- **Shadow recall finds a merge-queue cascade whichever entry reported first.** A failure the entry ahead (the run of
+  the base commit) also had is carried over even when that entry's results were recorded after the entry behind it.
+- **The coverage selector runs the tests that name a changed module-level name.** A test that reads a registry such as
+  `FOUNDATION_TOOL_NAMES` at run time is not attributed to it by coverage, because the module body ran at import; the
+  selector now adds every test file naming a changed top-level name (up to the usual 40-file cap), which caught the
+  gate-table guard of `tests/test_mcp_passthrough_api.py` it had missed on PR 6747.
+- The table sample (`GET /api/v2/sample/{table_id}`) and `POST /api/mcp/query-table/{table_id}` no longer carry notes and a numpy conversion branch left over from their pandas read path; responses are unchanged and a masking policy that emits a duplicate column name still fails closed with `policy_error`.
+- `@keboola/design` 17.2.0. A Bad-answer comment that failed to send can still be
+  sent again with Enter, now through the design system instead of a local patch,
+  and the chat's feedback sender rejects on a failed send instead of resolving
+  `false`. Avatars hide their generated pattern from screen readers and name the
+  user in the Gravatar image's `alt` (TEAG-1191).
+- Remove obsolete facts feature-switch wording from graph API and agent-profile documentation without changing runtime behavior or prompts.
+- The streamed-answer cost ratchet (parse amplification at most 6×, DOM churn
+  at most 1.5×) runs again, now against the React chat's `AnswerMarkdown`
+  (`web/src/features/chat/AnswerMarkdown.cost.test.tsx`), replacing the
+  deleted `web/gates/chat-stream.spec.ts`.
+- **`scripts/dev/edge_proxy.py` stands in for a network edge in front of a local Agnes.** It rewrites the
+  `Host` header, lets through only chosen path prefixes, can answer `302` to an access sign-in page unless
+  named headers are sent, and prints every request with its status, so the paths a CLI command needs can
+  be read off when testing a private instance behind a gateway.
+  Chunked request bodies (large git fetches) are forwarded, an unreachable Agnes gets a `502`, headers named
+  in `Connection` are dropped both ways, and logged URLs omit the query string.
+- **Removed the unused agent-panel and chat-starters islands.** No page mounted them
+  since the Jinja chat and home were retired; the chat's agent pane keeps the
+  same panel body.
+- **The weekly selection-recall message takes its colour from the selector pull requests use.** With
+  `PR_SELECTION=coverage` it is red when the pull-request lane (the coverage selection with hot scopes sampled, as a
+  pull request runs it) missed a real defect, or when any run with a real defect could not be evaluated. The impacted lane's numbers and misses are still listed, but they no longer turn the report red
+  for good.
+- Eight unused `--ds-*` tokens leave `design-tokens.css`; the tokens React and
+  the reader pages read stay there. The macOS parity ledger and
+  `scripts/dev/desktop_parity.py` read the React rail instead of
+  `_app_rail.html`.
+- The frontend decisions log records the end state of the SPA rewrite (D66,
+  superseding D27, D56 and D57): every page is React behind one catch-all, the
+  API is the authority, the sign-in pages stay a separate bare document, the
+  Artifacts reader host stays server-rendered, per-page metrics are server-side
+  page labels and there is no switch. `CLAUDE.md`, the web playbooks, the
+  sync-map, `docs/frontend-spa.md`, `docs/architecture.md`, the pattern
+  catalogue and the C4 model describe it.
+- Focus rings that repeated the primary colour as a literal (settings links,
+  composer buttons, starter prompts, fact-strip hints, code blocks, notice
+  and toast close buttons, the theme toggle, stack cards, admin modal inputs
+  and the artifact editor's preview mark) now read `--ds-focus-outline`, so a
+  change to the token reaches them.
+- **The company-brain evaluator can now run Test B against a real graph.** `run_eval` gains `build-company`,
+  `pin-build`, `load-build` and `score-build`. `check --kind graph` refuses an empty graph and reports each arm's
+  graph tool use, plus an extraction score beside the verdict. `scripts/bench_memory/stub_stack.sh` starts a free
+  stack for it. Paid runs still need approval. See `docs/eval/company-brain-evaluator-runbook.md`.
+- **The evaluator has a generated company for the Test B redesign.** `python -m scripts.eval.wide_company` builds about 5,000
+  messy documents and 40 tiered cases from separate truth tables, checks every case and fact against the text, and proves a
+  stack can take them, all without a model call. See `docs/eval/company-brain-evaluator-runbook.md`.
+
 ## [2026.45.0] - 2026-11-02
 
 ### Added

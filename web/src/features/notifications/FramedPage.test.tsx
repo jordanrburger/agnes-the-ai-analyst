@@ -110,6 +110,28 @@ describe('FramedPage', () => {
     expect(onChanged).toHaveBeenCalledTimes(1)
   })
 
+  it('treats a page that finds its record missing or refused as unavailable', () => {
+    const onUnavailable = vi.fn()
+    const view = render(
+      <FramedPage
+        src="about:blank"
+        title="Item"
+        onLocation={vi.fn()}
+        onEscape={vi.fn()}
+        onUnavailable={onUnavailable}
+      />,
+    )
+    const frame = view.container.querySelector('iframe')
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'agnes:embedded-unavailable' },
+        origin: window.location.origin,
+        source: frame?.contentWindow ?? null,
+      }),
+    )
+    expect(onUnavailable).toHaveBeenCalledWith(true)
+  })
+
   it('treats an error page in the frame as unavailable', () => {
     const frame = renderFrame()
     const doc = frame.contentDocument

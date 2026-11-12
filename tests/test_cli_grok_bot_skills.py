@@ -152,16 +152,22 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_SERVER", "https://agnes.example")
     (tmp_path / ".agnes" / "marketplace" / ".git").mkdir(parents=True)
     _marketplace(tmp_path / ".agnes" / "marketplace", {"data": {"query": "v1"}})
+    (tmp_path / ".agnes" / "grok-bot-skills").touch()
     return tmp_path
 
 
-def test_the_update_step_needs_the_bot_folder_and_the_server_switch(box):
+def test_the_update_step_needs_the_bot_folder_the_opt_in_and_the_server_switch(box):
     report: list[dict] = []
     store_server_features({GROK_BOT_SKILLS})
     _step_grok_bot_skills(report=report)
     assert report == []
 
     (box / "agent-data").mkdir()
+    (box / ".agnes" / "grok-bot-skills").unlink()
+    _step_grok_bot_skills(report=report)
+    assert report == [] and not (box / "agent-data" / "workflows").exists()
+
+    (box / ".agnes" / "grok-bot-skills").touch()
     store_server_features(set())
     _step_grok_bot_skills(report=report)
     assert report == [] and not (box / "agent-data" / "workflows").exists()

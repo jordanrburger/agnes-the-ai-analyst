@@ -19,6 +19,7 @@ from app.chat.agent_conversations import (
     normalize_topic_title,
     topics_enabled,
 )
+from app.chat.sources import extract_block, is_claim_source, parse_claims, strip_block
 from src.repositories.agent_conversations_pg import (
     OperationKeyConflict,
     OwnThread,
@@ -99,8 +100,21 @@ def render_with_sources(text: str, sources: list[str] | None) -> str:
         return content
     if any(len(item) > SOURCE_MAX_CHARS for item in entries):
         raise _error(422, "post_sources_invalid")
-    listing = "\n".join(f"- {_plain_source(item)}" for item in entries)
-    return f"{content}\n\n{SOURCES_HEADING}\n{listing}"
+    claims = [item.replace("`", "") for item in entries if is_claim_source(item)]
+    own_block = extract_block(content)
+    if own_block is not None:
+        content = strip_block(content).strip()
+        claims = [line for line in own_block.splitlines() if line.strip()] + claims
+    named = {claim.ref.casefold() for claim in parse_claims("\n".join(claims))}
+    others = [
+        item for item in entries if not is_claim_source(item) and item.replace("`", "").strip().casefold() not in named
+    ]
+    parts = [content]
+    if others:
+        parts.append(f"{SOURCES_HEADING}\n" + "\n".join(f"- {_plain_source(item)}" for item in others))
+    if claims:
+        parts.append("```sources\n" + "\n".join(claims) + "\n```")
+    return "\n\n".join(parts)
 
 
 def unattended_run_id(producer_id: str) -> str | None:

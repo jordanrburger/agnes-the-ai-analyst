@@ -77,4 +77,4 @@ def runtime_spec(model: str) -> Any:
         return ModelSpec("vertex", model, vertex=credentials.vertex)
     if credentials.auth_token:
         return ModelSpec("anthropic", model, auth_token=credentials.auth_token)
-    return ModelSpec("anthropic", model, api_key=credentials.api_key)
+    return ModelSpec("anthropic", model, api_key=credentials.api_key, base_url=credentials.base_url)

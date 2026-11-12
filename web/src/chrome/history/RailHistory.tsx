@@ -66,6 +66,13 @@ const INDICATOR_SHAPE: Partial<Record<Indicator, string>> = {
 }
 const EMPTY: SessionRow[] = []
 
+const SURFACE_BADGE = new Map<string, string>([
+  ['slack_dm', 'Slack'],
+  ['slack_thread', 'Slack'],
+  ['teams_dm', 'Teams'],
+  ['teams_thread', 'Teams'],
+])
+
 function storedChatsCollapsed() {
   try {
     return localStorage.getItem(CHATS_COLLAPSED_KEY) === '1'
@@ -184,9 +191,9 @@ function ChatRow({
         ) : null}
         <span className="cloud-chat-list-label">{title}</span>
         {indicator ? <StatusDot indicator={indicator} onAvatar={!!avatarKind} /> : null}
-        {s.surface === 'slack_dm' || s.surface === 'slack_thread' ? (
+        {s.surface && SURFACE_BADGE.has(s.surface) ? (
           <span className="cloud-chat-surface-badge" aria-hidden="true">
-            Slack
+            {SURFACE_BADGE.get(s.surface)}
           </span>
         ) : s.unattended ? (
           <span className="chat-origin-badge" aria-hidden="true">

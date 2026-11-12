@@ -1,6 +1,7 @@
-import { defaultStringifySearch, useRouter, useRouterState } from '@tanstack/react-router'
+import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FacetSelection } from './facets'
+import { stringifySearch } from '../searchParams'
 
 export interface ListSearch {
   q?: string
@@ -62,7 +63,7 @@ export function useUrlSearchTerm(param = 'q') {
       if (patch.q === undefined) delete next[param]
       else next[param] = patch.q
       void router.navigate({
-        href: `${pathname}${defaultStringifySearch(next)}${hash ? `#${hash}` : ''}`,
+        href: `${pathname}${stringifySearch(next)}${hash ? `#${hash}` : ''}`,
         replace: true,
         resetScroll: false,
       })
@@ -74,8 +75,8 @@ export function useUrlSearchTerm(param = 'q') {
 }
 
 export function viewHref(path: string, search: ListSearch, view: string | undefined): string {
-  return path + defaultStringifySearch({ ...search, view })
+  return path + stringifySearch({ ...search, view })
 }
 
 export const openHref = <S extends ListSearch>(path: string, search: S, id: string): string =>
-  path + defaultStringifySearch({ ...search, open: id })
+  path + stringifySearch({ ...search, open: id })

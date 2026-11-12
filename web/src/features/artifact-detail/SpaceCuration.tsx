@@ -51,8 +51,8 @@ export function SpaceCuration({
           details={{ summary: 'Technical details', body: curation.error.message }}
           actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
         >
-          Could not load space settings. You can still open, manage or remove accessible members
-          below, then retry.
+          Couldn’t load the space settings. You can still open, change or remove the artifacts you
+          can open below, then retry.
         </Note>
         {errorFallback}
       </>
@@ -185,7 +185,7 @@ function CurationDraft({
           }
           external
         >
-          Preview Home Page
+          Preview space home
         </AppLink>
       )}
       {stale && (
@@ -198,12 +198,12 @@ function CurationDraft({
             },
           ]}
         >
-          The space changed or some members are unavailable. Your draft is retained. Reload the
-          latest settings before saving.
+          The space changed, or some of its artifacts are ones you can’t open. Your draft is kept.
+          Reload the latest settings before saving.
         </Note>
       )}
       <FormGroup>
-        <Label htmlFor={`${id}-mode`}>Home Page</Label>
+        <Label htmlFor={`${id}-mode`}>Space home</Label>
         <Select
           id={`${id}-mode`}
           disabled={busy || partial}
@@ -265,33 +265,34 @@ function CurationDraft({
             Open space map on arrival
           </Switch>
           <p className="tw:m-0 tw:text-muted-foreground">
-            Readers can always open or close the map, including on a custom Home Page. Anyone who
-            can open this space can see its direct member titles in the map, including locked
-            members. This includes visitors to a public space. Content access is unchanged; children
-            of locked members stay hidden. Scripts in authored HTML can also read the navigation
-            names, roles and structure, even if their author cannot open the space. Document
-            contents and live data retain their own access rules.
+            Readers can always open or close the map, including on a space home you wrote yourself.
+            Anyone who can open this space sees the titles of the artifacts directly in it on the
+            map, including ones they can’t open. That includes visitors to a public space. Access
+            doesn’t change; what’s inside an artifact they can’t open stays hidden. Scripts in
+            authored HTML can also read the navigation names, roles and structure, even if their
+            author cannot open the space. Document contents and live data retain their own access
+            rules.
           </p>
         </>
       )}
       <p className="tw:m-0 tw:text-muted-foreground">
-        Changing the Home Page mode keeps the authored content and its version history. Set each
-        member’s order and optional group below; lower numbers appear first.
+        Changing what the space home shows keeps the content you wrote and its version history. Set
+        each artifact’s order and optional group below; lower numbers appear first.
       </p>
       {partial && (
         <Note tone="neutral">
-          Some members are unavailable. Group, order and Home Page settings cannot be saved until
-          you can access every member. You can still open, manage or remove accessible members from
-          the rows below.
+          Some artifacts in this space are ones you can’t open. Group, order and space home settings
+          can’t be saved until you can open all of them. You can still open, change or remove the
+          ones below.
         </Note>
       )}
       <EditableRows
         key={generation}
-        label="Space members"
+        label="Artifacts in this space"
         rows={baseline.members}
         rowKey={(row) => row.id}
         rowLabel={(row) =>
-          members?.data.find((member) => member.id === row.id)?.title ?? 'Unavailable artifact'
+          members?.data.find((member) => member.id === row.id)?.title ?? 'Artifact you can’t open'
         }
         describe={{
           header: 'Artifact',
@@ -306,7 +307,7 @@ function CurationDraft({
                 }
               />
             ) : (
-              'Unavailable artifact'
+              'Artifact you can’t open'
             )
           },
         }}
@@ -318,11 +319,11 @@ function CurationDraft({
             return member
               ? [
                   {
-                    label: 'Manage',
+                    label: 'Edit artifact',
                     href: spaceManageHref(member.id, spaceShareId, memberPath),
                   },
                   {
-                    label: 'Remove',
+                    label: 'Remove from space',
                     danger: true,
                     disabled: busy || dirty,
                     disabledReason: dirty ? 'Save or discard your changes first.' : undefined,
@@ -354,7 +355,7 @@ function CurationDraft({
               )
                 return `Use a whole number from 1 to ${baseline.members.length}.`
               return all.filter((row) => Number(row.order) === position).length > 1
-                ? 'Each member needs a different order.'
+                ? 'Each artifact needs a different order.'
                 : undefined
             },
           },
@@ -385,11 +386,11 @@ function CurationDraft({
           }))
         }}
         disabled={busy || partial}
-        empty="No artifacts added yet. Use Add documents, then assign a group or change the order."
+        empty="No artifacts yet. Use Add artifacts, then give each a group or change the order."
       />
       {dirty && (
         <Note tone="neutral">
-          Save or discard your changes before adding or removing documents.
+          Save or discard your changes before adding or removing artifacts.
         </Note>
       )}
       {(save.error || refresh.error) && (
@@ -398,7 +399,7 @@ function CurationDraft({
           icon="danger"
           details={{ summary: 'Technical details', body: (save.error ?? refresh.error)?.message }}
         >
-          Could not update space settings. Review the settings and try again.
+          Couldn’t save the space. Check the settings and try again.
         </Note>
       )}
       <div className="tw:flex tw:flex-wrap tw:gap-2">
@@ -413,7 +414,9 @@ function CurationDraft({
                 : stale
                   ? 'The space changed since you opened it. Reload to see the latest.'
                   : partial
-                    ? 'Waiting for every document in the space to load.'
+                    ? members
+                      ? 'You can’t save group, order or space home while some artifacts in it are ones you can’t open.'
+                      : 'Loading the artifacts in this space…'
                     : undefined
           }
           onClick={() => save.mutate()}
@@ -435,7 +438,7 @@ function CurationDraft({
       <ConfirmAction
         open={confirmReload}
         title="Discard changes and reload?"
-        body="Your unsaved group, order, navigation and Home Page changes will be replaced by the latest saved settings."
+        body="Your unsaved group, order, navigation and space home changes will be replaced by the latest saved settings."
         confirmLabel="Discard and reload"
         busy={refresh.isPending}
         error={refresh.error ? humanError(refresh.error) : undefined}

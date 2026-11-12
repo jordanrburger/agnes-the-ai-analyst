@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 PROVIDER_KINDS: tuple[str, ...] = ("anthropic", "vertex", "openai_compat", "google", "openai")
 PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 SECRET_KEYS = frozenset({"api_key", "anthropic_api_key"})
+_ENDPOINT_KINDS = frozenset({"openai_compat", "gateway"})
 _SUBPROCESSORS = {
     "anthropic": "Anthropic",
     "vertex": "Google Cloud (Vertex AI)",
@@ -41,10 +42,10 @@ def base_url_host(base_url: object) -> str:
 
 
 def provider_identity(kind: str, base_url: object = None) -> str:
-    if kind != "openai_compat":
+    if kind not in _ENDPOINT_KINDS:
         return kind
     host = base_url_host(base_url)
-    return f"openai_compat:{host}" if host else "openai_compat"
+    return f"{kind}:{host}" if host else kind
 
 
 def subprocessor_label(identity: str) -> str:

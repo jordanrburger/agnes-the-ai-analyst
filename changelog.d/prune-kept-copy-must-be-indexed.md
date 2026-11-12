@@ -1,2 +1,0 @@
-### Fixed
-- **`agnes admin sharepoint facts-prune-excluded` no longer keeps an excluded file's claims because of a copy that was never extracted.** An excluded file was left in place whenever a byte-identical copy in its collection wasn't excluded, even if that copy wasn't indexed and had never been extracted. The copy now counts only when it is indexed or its facts ledger entry is `done` (a copy being re-indexed keeps its claims), so the rest are pruned and fewer files are reported as `files_kept_for_copy`. Behind the existing `facts_exclude_paths` switch.

@@ -194,13 +194,43 @@ def test_a_finished_job_closes_its_run_with_the_report_the_run_wrote(env):
     assert row["summary"] == "Two tables changed overnight."
 
 
-def test_one_run_comes_back_as_its_card_and_only_to_its_owner(env):
+def test_one_run_comes_back_as_its_card_and_only_to_its_owner(env, monkeypatch):
+    from app import instance_config
+    from app.api.agent_runtime import run_can_cancel, run_viewer
+    from app.chat import manager
+    from app.chat.config import ChatConfig
+
     now = datetime.now(UTC)
     _conversation(env, _naive(now - timedelta(days=1)))
     _run(env, "r_one", now - timedelta(hours=2), summary="Up.", report_kind="findings", headline="Up 4%")
     client = env["client"]
     card = client.get("/api/chat/agents/helper/runs/r_one").json()
     assert card["run_id"] == "r_one" and card["headline"] == "Up 4%"
+    assert card["can_cancel"] is False
+    env["runs"].open_run(
+        id="r_live",
+        agent_id=AGENT_ID,
+        owner_user_id=TEST_USER["id"],
+        trigger_kind="schedule",
+        trigger_ref="sch_1",
+        prompt="p",
+        started_at=now,
+    )
+    settings = {"features": {"agent_run_cancel": False}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    monkeypatch.setattr(manager, "_current_manager", client.app.state.chat_manager)
+    for provider, harness in (
+        ("docker", "claude-code"),
+        ("docker", "copilot"),
+        ("kai-agent", "copilot"),
+    ):
+        client.app.state.chat_manager._config = ChatConfig(enabled=True, provider=provider, harness=harness)
+        for enabled in (False, True):
+            settings["features"]["agent_run_cancel"] = enabled
+            active = client.get("/api/chat/agents/helper/runs/r_live").json()
+            assert (active["live"], active["can_cancel"]) == (True, enabled)
+            assert run_can_cancel(env["runs"].get("r_live"), run_viewer(TEST_USER, False)) is enabled
     assert client.get("/api/chat/agents/helper/runs/nope").status_code == 404
     env["current"]["user"] = OTHER_USER
     assert client.get("/api/chat/agents/helper/runs/r_one").status_code == 404
+    assert client.get("/api/chat/agents/helper/runs/r_live").status_code == 404

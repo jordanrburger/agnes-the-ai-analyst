@@ -104,6 +104,10 @@ class ArtifactOut(ArtifactReaderUrls):
     status: str | None = None
     trashed_at: Stamp | None = None
     expires_at: Stamp | None = None
+    public_link_ends_at: Stamp | None = None
+    public_link_ended: bool | None = None
+    everyone_ends_at: Stamp | None = None
+    everyone_ended: bool | None = None
     presentation: str | None = None
     # Expiry-reminder settings (migration 0168, spec §1 Settings).
     # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an
@@ -147,6 +151,7 @@ class ArtifactOut(ArtifactReaderUrls):
     refresh_min_interval_s: int | None = None
     remote_allowed: bool | None = None
     readership_enabled: bool | None = None
+    live_cursors: bool | None = None
     share_generation: int | None = None
     data_generation: int | None = None
     public_snapshot_allowed: bool | None = None
@@ -190,6 +195,34 @@ class ArtifactCover(_Out):
     )
 
 
+class OwnershipTransferPerson(_Out):
+    id: str
+    name: str | None = None
+    email: str | None = None
+
+
+class OwnershipTransfer(_Out):
+    """One ownership offer: an owner handing an artifact to another person, effective only when that person accepts."""
+
+    id: str
+    artifact_id: str
+    artifact_title: str | None = Field(default=None, description="The artifact's title as the offer discloses it.")
+    from_user: OwnershipTransferPerson = Field(description="The owner who made the offer.")
+    to_user: OwnershipTransferPerson = Field(description="The person who would become the owner.")
+    message: str = Field(description="The owner's optional note, at most 1000 characters; empty when none.")
+    status: Literal["pending", "accepted", "declined", "cancelled", "superseded"]
+    close_reason: str | None = Field(
+        default=None,
+        description="Why a cancelled or superseded offer closed: trashed, deactivated, workflow or owner_changed.",
+    )
+    created_at: Stamp
+    decided_at: Stamp | None = None
+    target_can_open: bool = Field(
+        description="Whether the offered person can already open the artifact; when false the offer is "
+        "answered from the inbox, not from the artifact page."
+    )
+
+
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover."""
 
@@ -201,6 +234,11 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None,
         description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
     )
+    ownership_transfer: OwnershipTransfer | None = Field(
+        default=None,
+        description="The pending ownership offer, present only for the owner who made it and the person it is "
+        "offered to.",
+    )
 
 
 class ArtifactCapabilities(_Out):
@@ -211,6 +249,11 @@ class ArtifactCapabilities(_Out):
         default=True,
         description="The instance allows public links; false when artifacts.external_access is deny.",
     )
+
+
+class ArtifactSpaceRef(_Out):
+    id: str
+    title: str
 
 
 class ArtifactBestSection(_Out):
@@ -233,6 +276,11 @@ class ArtifactListItem(ArtifactDetail):
 
     owner_name: str | None = None
     owner_email: str | None = None
+    is_space: bool | None = None
+    space_member_count: int | None = None
+    space_locked_count: int | None = None
+    space_preview: list[str] | None = None
+    spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None
     open_comments: int | None = None
     opens_total: int | None = None
@@ -251,6 +299,10 @@ class ArtifactListItem(ArtifactDetail):
         description="With a search term and semantic search on: the section of the current document that matched best.",
     )
     webhook_count: int | None = None
+    head_source_type: str | None = Field(
+        default=None,
+        description="How the head version was written: 'markdown' for a document, 'html' for a page; null without one.",
+    )
     shared_directly: bool | None = None
     new_for_me: bool | None = None
     head_topics: list[str] | None = Field(
@@ -340,6 +392,12 @@ class ArtifactFacetOrigin(_Out):
     count: int
 
 
+class ArtifactFacetSpace(_Out):
+    space: str
+    title: str
+    count: int
+
+
 class ArtifactFacetLabel(_Out):
     tag: str
     count: int
@@ -353,6 +411,10 @@ class ArtifactFacetsResponse(_Out):
     made_by_my_agents: int
     origins: list[ArtifactFacetOrigin] | None = Field(
         default=None, description="Rows per origin, ignoring the origin filter; absent while confluence_import is off."
+    )
+    spaces: list[ArtifactFacetSpace] | None = Field(
+        default=None,
+        description="Rows per space the caller can read, ignoring the space filter; absent while Spaces are off.",
     )
     my_labels: list[ArtifactFacetLabel] | None = Field(
         default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
@@ -439,6 +501,15 @@ class ArtifactVersion(_Imported):
     finalized_at: Stamp | None = None
 
 
+class ArtifactNotice(_Out):
+    code: str
+    message: str
+
+
+class ArtifactCreated(ArtifactOut):
+    notices: list[ArtifactNotice] = Field(default_factory=list)
+
+
 class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
 
@@ -448,6 +519,7 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
 
     head_version: int | None = None
     head_pinned: bool = False
+    notices: list[ArtifactNotice] = Field(default_factory=list)
 
 
 class ArtifactVersionsResponse(_Out):
@@ -636,6 +708,32 @@ class ArtifactDataQuery(_Out):
             "resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`."
         ),
     )
+    over: str | None = Field(default=None, description='"fetches" for a query over the artifact\'s MCP tool fetches.')
+    complete: bool | None = Field(
+        default=None, description="False when the fetched data behind this query may be incomplete."
+    )
+    completeness: dict[str, Any] | None = Field(
+        default=None,
+        description="Your own last run: {complete, reason, fetches: {name: {complete, pages, rows, reason}}}.",
+    )
+    stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
+    run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    refusal: dict[str, Any] | None = Field(
+        default=None,
+        description="Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | "
+        "budget_exhausted, source, connect_url?}.",
+    )
+
+
+class ArtifactDataFetch(_Out):
+    name: str
+    source: str
+    tool: str
+    rows_path: str
+    columns: list[dict[str, Any]]
+    paging: dict[str, Any] | None = None
+    max_pages: int
+    missing_rows_are_empty: bool = False
 
 
 class ArtifactVerification(_Out):
@@ -690,6 +788,9 @@ class ArtifactDataResponse(_Out):
     refresh_min_interval_s: int
     can_refresh: bool
     next_allowed_at: str | None = None
+    fetches: list[ArtifactDataFetch] | None = Field(
+        default=None, description="The MCP tool fetches the queries over fetches read (viewer data mode only)."
+    )
     snapshots: dict[str, ArtifactDataSnapshot | None]
 
 
@@ -762,6 +863,10 @@ class ArtifactContentResponse(_Out):
         default=None,
         description="Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
     )
+    html_available: bool | None = Field(
+        default=None,
+        description="True when this version's HTML page can be read with representation=html instead.",
+    )
 
 
 class ArtifactErrorConnection(_Out):
@@ -791,6 +896,17 @@ class ArtifactQueryResult(_Out):
         ),
     )
     stale_seconds: int | None = None
+    complete: bool | None = Field(
+        default=None, description="Queries over MCP tool fetches: false when the fetched data may be incomplete."
+    )
+    completeness: dict[str, Any] | None = Field(
+        default=None, description="Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}."
+    )
+    stale: bool | None = Field(default=None, description="Queries over fetches: an earlier result after a failed run.")
+    run_date: str | None = Field(default=None, description="Queries over fetches: the UTC date the run resolved.")
+    refusal: dict[str, Any] | None = Field(
+        default=None, description="Queries over fetches: why no numbers are shown (kind, source)."
+    )
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = Field(
         default=None,
@@ -827,6 +943,10 @@ class ArtifactFilteredRun(_Out):
     status: str = Field(description="running, ready or failed.")
     name: str | None = None
     result_url: str | None = None
+    max_wait_s: int | None = Field(
+        default=None,
+        description="On a 202 from the POST: how long the run may stay in flight, queue wait included; poll until then.",
+    )
     mode: str | None = None
     columns: list[Any] | None = None
     rows: list[Any] | None = None
@@ -1172,6 +1292,10 @@ class DesignSystemVersionCreated(_Out):
     author_user_id: str | None = None
     created_at: Stamp | None = None
     warnings: list[dict[str, str]]
+
+
+class DesignSystemCreated(DesignSystemOut):
+    version: DesignSystemVersionCreated | None = None
 
 
 class ArtifactLinkItem(_Out):
@@ -1530,6 +1654,11 @@ class ArtifactAskContext(_Out):
 
 class ArtifactPageContext(_Out):
     settings_redesign_enabled: bool = False
+    quick_share_enabled: bool = Field(
+        default=False,
+        description="Share opens the share dialog and access requests are answered with a role "
+        "(rollout switch `artifact_quick_share`).",
+    )
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
     imported_first: bool = False

@@ -1,6 +1,7 @@
 import { ApiError } from '../../api/errors'
 import { formatAbsolute } from '../../patterns/timeFormat'
-import type { TreeNode } from '../../patterns/TreePicker'
+import { readBootstrap } from '../../bootstrap'
+import type { TreeNode, TreePick } from '../../patterns/TreePicker'
 import { ConnectionSaveError } from './snowflake'
 import type {
   SourceConnection,
@@ -384,5 +385,51 @@ export async function testSharePoint(
   return {
     tone: 'warn',
     text: `Token authenticated, but ${summary}. No grant on: ${denied.join(', ')}.${note}`,
+  }
+}
+
+export interface SpLevel {
+  trail: readonly TreeNode[]
+  folders: readonly TreeNode[]
+}
+
+export interface ParentScopeProposal {
+  parent: TreePick
+  picked: TreePick[]
+  folders: number
+}
+
+export const MIN_SCOPED_FOLDERS = 3
+
+export function parentScopeProposals(
+  levels: ReadonlyMap<string, SpLevel>,
+  scopeIds: ReadonlySet<string>,
+): ParentScopeProposal[] {
+  const out: ParentScopeProposal[] = []
+  for (const { trail, folders } of levels.values()) {
+    const parentNode = trail[trail.length - 1]
+    if (!parentNode || trail.length < 2) continue
+    if (trail.some((node) => scopeIds.has(node.id))) continue
+    const picked = folders.filter((node) => scopeIds.has(node.id))
+    if (picked.length < MIN_SCOPED_FOLDERS || picked.length * 2 < folders.length) continue
+    const parentTrail = trail.slice(0, -1)
+    out.push({
+      parent: { node: parentNode, trail: parentTrail, path: pickPath(parentTrail, parentNode) },
+      picked: picked.map((node) => ({ node, trail, path: pickPath(trail, node) })),
+      folders: folders.length,
+    })
+  }
+  return out
+}
+
+function pickPath(trail: readonly TreeNode[], node: TreeNode): string {
+  return [...trail, node].map((n) => n.name).join(' / ')
+}
+
+export function parentScopeProposalOn(): boolean {
+  try {
+    return readBootstrap().switches?.sharepoint_parent_scope_proposal === true
+  } catch {
+    return false
   }
 }

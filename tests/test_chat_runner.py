@@ -4,6 +4,7 @@ Uses asyncio.run() per the project convention (no pytest-asyncio required).
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -13,7 +14,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from app.chat.frames import ServerFrame
-
+from app.chat.types import RELAY_PROTOCOL_VERSION
 from tests.chat_fakes import _wait_until
 
 # Project root as seen from this worktree — needed so the subprocess can
@@ -55,7 +56,7 @@ def test_runner_emits_ready_then_echoes_with_fake_agent(tmp_path: Path):
 
         line = await proc.stdout.readline()
         frame = json.loads(line)
-        assert frame == {"type": "runner_ready"}
+        assert frame == {"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION, "harness": "fake"}
 
         proc.stdin.write((json.dumps({"type": "user_msg", "text": "hi"}) + "\n").encode())
         await proc.stdin.drain()
@@ -108,7 +109,11 @@ def test_tool_call_budget_emits_confirmation_required(tmp_path: Path):
         assert proc.stdin and proc.stdout
 
         line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
-        assert json.loads(line) == {"type": "runner_ready"}
+        assert json.loads(line) == {
+            "type": "runner_ready",
+            "relay_protocol_version": RELAY_PROTOCOL_VERSION,
+            "harness": "fake",
+        }
 
         proc.stdin.write((json.dumps({"type": "user_msg", "text": "__many_tools__:5"}) + "\n").encode())
         await proc.stdin.drain()
@@ -136,8 +141,8 @@ def test_tool_call_budget_emits_confirmation_required(tmp_path: Path):
     asyncio.run(_run())
 
 
-def test_install_agnes_cli_noop_without_wheel(tmp_path: Path, monkeypatch):
-    """Empty staging dir → install is a silent no-op (no pip invocation)."""
+@pytest.mark.parametrize("expected", [False, True])
+def test_install_agnes_cli_noop_without_wheel(tmp_path: Path, monkeypatch, expected):
     from app.chat import runner
 
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(tmp_path / "empty"))
@@ -145,26 +150,43 @@ def test_install_agnes_cli_noop_without_wheel(tmp_path: Path, monkeypatch):
     called = []
     monkeypatch.setattr(runner.subprocess, "run", lambda *a, **k: called.append(a))
 
-    runner._install_agnes_cli()
+    if expected:
+        with pytest.raises(RuntimeError, match="not staged"):
+            runner._install_agnes_cli(expected_wheel_sha256="a" * 64)
+    else:
+        runner._install_agnes_cli()
     assert called == []
 
 
-def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatch):
-    """With a wheel staged, pip is invoked --no-deps --break-system-packages
-    (NO --user — the console script must land in /usr/local/bin, on the agent
-    Bash tool's PATH) against the PEP 427 wheel filename."""
+@pytest.mark.parametrize("artifact", ["selected", "decoy", "mismatch", "duplicate", "symlink"])
+def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatch, artifact):
     from app.chat import runner
 
     staging = tmp_path / "agnes-cli"
     staging.mkdir()
     wheel = staging / "agnes_the_ai_analyst-0.55.25-py3-none-any.whl"
     wheel.write_bytes(b"PK\x03\x04")
+    expected = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    if artifact in {"decoy", "duplicate"}:
+        (staging / "agnes_the_ai_analyst-9.99-py3-none-any.whl").write_bytes(
+            b"different wheel" if artifact == "decoy" else wheel.read_bytes()
+        )
+    elif artifact == "mismatch":
+        wheel.write_bytes(b"same version, different content")
+    elif artifact == "symlink":
+        target = staging / "wheel-bytes"
+        target.write_bytes(wheel.read_bytes())
+        wheel.unlink()
+        wheel.symlink_to(target)
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
 
     captured = {}
+    clock_ns = [1_000_000]
+    monkeypatch.setattr(runner.time, "monotonic_ns", lambda: clock_ns[0])
 
     def _fake_run(argv, **kwargs):
+        clock_ns[0] += 7_000_000
         captured["argv"] = argv
         captured["kwargs"] = kwargs
 
@@ -175,11 +197,20 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(runner.subprocess, "run", _fake_run)
 
-    runner._install_agnes_cli()
+    diagnostics = {}
+    if artifact in {"mismatch", "duplicate", "symlink"}:
+        with pytest.raises(RuntimeError, match="staged CLI artifact"):
+            runner._install_agnes_cli(diagnostics, expected_wheel_sha256=expected)
+        assert captured == {}
+        assert diagnostics == {"wheel_wait_ms": 0}
+        return
+    runner._install_agnes_cli(diagnostics, expected_wheel_sha256=expected)
+    assert diagnostics == {"wheel_wait_ms": 0, "wheel_install_ms": 7}
 
     argv = captured["argv"]
     assert argv[:4] == [sys.executable, "-m", "pip", "install"]
     assert "--no-deps" in argv
+    assert "--force-reinstall" in argv
     assert "--no-compile" in argv
     assert "--user" not in argv  # system install → /usr/local/bin (on Bash tool PATH)
     assert "--break-system-packages" in argv
@@ -187,13 +218,14 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
     assert argv[-1].endswith("agnes_the_ai_analyst-0.55.25-py3-none-any.whl")
 
 
-def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, capsys):
-    """A pip failure is non-fatal — logged to stderr, no exception raised."""
+@pytest.mark.parametrize("expected", [False, True])
+def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, capsys, expected):
     from app.chat import runner
 
     staging = tmp_path / "agnes-cli"
     staging.mkdir()
-    (staging / "agnes_the_ai_analyst-0.55.25-py3-none-any.whl").write_bytes(b"PK\x03\x04")
+    wheel = staging / "agnes_the_ai_analyst-0.55.25-py3-none-any.whl"
+    wheel.write_bytes(b"PK\x03\x04")
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
 
@@ -202,8 +234,37 @@ def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, cap
 
     monkeypatch.setattr(runner.subprocess, "run", _boom)
 
-    runner._install_agnes_cli()  # must not raise
+    if expected:
+        with pytest.raises(RuntimeError, match="could not be installed"):
+            runner._install_agnes_cli(expected_wheel_sha256=hashlib.sha256(wheel.read_bytes()).hexdigest())
+    else:
+        runner._install_agnes_cli()
     assert "agnes CLI install failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_preinstalled_cli_activation_preserves_interpreter_flags_and_prefix(monkeypatch, active):
+    from app.chat import runner
+
+    monkeypatch.setattr(runner.sys, "prefix", "/opt/agnes-cli/venv" if active else "/usr/local")
+    monkeypatch.setattr(runner.sys, "orig_argv", ["python3", "-u", "-I", "/work/runner.py", "--session-id", "c"])
+    monkeypatch.setenv("PATH", "/usr/local/bin:/usr/bin:/bin")
+    monkeypatch.setenv("VIRTUAL_ENV", "/original-prefix")
+    calls = []
+    monkeypatch.setattr(runner.os, "execv", lambda binary, argv: calls.append((binary, argv)))
+    runner._activate_preinstalled_cli()
+    assert runner.os.environ["VIRTUAL_ENV"] == "/opt/agnes-cli/venv"
+    assert runner.os.environ["PATH"] == "/opt/agnes-cli/venv/bin:/usr/local/bin:/usr/bin:/bin"
+    assert calls == (
+        []
+        if active
+        else [
+            (
+                "/opt/agnes-cli/venv/bin/python",
+                ["/opt/agnes-cli/venv/bin/python", "-u", "-I", "/work/runner.py", "--session-id", "c"],
+            )
+        ]
+    )
 
 
 def test_per_tool_call_timeout_emits_synthetic_result(tmp_path: Path):
@@ -234,7 +295,11 @@ def test_per_tool_call_timeout_emits_synthetic_result(tmp_path: Path):
         assert proc.stdin and proc.stdout
 
         line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
-        assert json.loads(line) == {"type": "runner_ready"}
+        assert json.loads(line) == {
+            "type": "runner_ready",
+            "relay_protocol_version": RELAY_PROTOCOL_VERSION,
+            "harness": "fake",
+        }
 
         proc.stdin.write((json.dumps({"type": "user_msg", "text": "__slow_tool__"}) + "\n").encode())
         await proc.stdin.drain()
@@ -387,6 +452,20 @@ def test_ticket_push_frame_not_enqueued(monkeypatch):
         assert enqueued["text"] == "hi"
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("harness", "expected", "version"),
+    [("copilot", 4, 4), ("copilot", None, 3), ("claude-code", None, 2), ("claude-code", 4, None)],
+)
+def test_runner_ready_protocol_uses_server_selected_fast_contract(harness, expected, version):
+    from app.chat import runner
+
+    if version is None:
+        with pytest.raises(ValueError, match="Copilot"):
+            runner._relay_protocol_version(harness, expected)
+    else:
+        assert runner._relay_protocol_version(harness, expected) == version
 
 
 def test_mcp_server_rides_mcp_scope_url(monkeypatch):
@@ -568,6 +647,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         content: list
         model: str = "fake-model"
         usage: dict | None = None
+        parent_tool_use_id: str | None = None
 
     @dataclasses.dataclass
     class UserMessage:
@@ -634,6 +714,8 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
 
             async def _gen():
                 for m in script:
+                    if isinstance(m, BaseException):
+                        raise m
                     yield m
 
             return _gen()
@@ -666,7 +748,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
     return mod
 
 
-def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
+def _run_real_agent_turn(monkeypatch, mod, script, frames_in, *, tool_calls_per_turn=50):
     """Drive one _real_agent_loop pass against the fake SDK; returns
     (emitted frames, client)."""
     from app.chat import runner
@@ -679,7 +761,7 @@ def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
         for f in frames_in:
             queue.put_nowait(f)
         queue.put_nowait({"type": "_eof"})
-        await runner._real_agent_loop(queue, Path("/tmp"))
+        await runner._real_agent_loop(queue, Path("/tmp"), tool_calls_per_turn=tool_calls_per_turn)
 
     mod.ClaudeSDKClient.instances.clear()
 
@@ -750,6 +832,58 @@ def test_real_agent_loop_uses_query_not_connect_for_messages(monkeypatch):
     assert ("connect", "hi") not in client.calls
     # Exactly one connect — the eager one from __aenter__, with no prompt.
     assert client.calls.count(("connect", None)) == 1
+
+
+@pytest.mark.parametrize("tail", ["result", "raises", "raises_without_text", "dead_client"])
+def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch, tail):
+    """At the tool-call budget the turn is interrupted and read to its end,
+    whether the interrupted stream closes with a result or raises; the partial
+    answer is kept, the budget notice follows it, and a subagent's calls do
+    not spend the budget. A stream that fails because the CLI died is still a
+    crash, so the runner restarts instead of reusing a dead client."""
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    mod.ProcessError = type("ProcessError", (Exception,), {})
+    ending = {
+        "result": mod.ResultMessage(),
+        "raises": RuntimeError("interrupted by user"),
+        "raises_without_text": RuntimeError("interrupted by user"),
+        "dead_client": mod.ProcessError("CLI exited"),
+    }[tail]
+
+    def _call(n, parent=None):
+        return mod.AssistantMessage(
+            content=[mod.ToolUseBlock(id=f"t{n}", name="Read", input={})], parent_tool_use_id=parent
+        )
+
+    script = [
+        _call(1),
+        _call(2, parent="t1"),
+        _call(3, parent="t1"),
+        _call(4),
+        _call(5),
+        mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t4", content="ok")]),
+        *([] if tail == "raises_without_text" else [mod.AssistantMessage(content=[mod.TextBlock(text="partial")])]),
+        ending,
+    ]
+    if tail == "dead_client":
+        with pytest.raises(mod.ProcessError):
+            _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2)
+        return
+    emitted, client = _run_real_agent_turn(
+        monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2
+    )
+
+    assert ("interrupt", None) in client.calls
+    assert [f["tool_use_id"] for f in emitted if f["type"] == "tool_call"] == ["t1", "t2", "t3", "t4"]
+    assert any(f["type"] == "tool_result" and f.get("tool_use_id") == "t4" for f in emitted)
+    types = [f["type"] for f in emitted]
+    if tail == "raises_without_text":
+        assert "assistant_message" not in types
+    else:
+        assert types.index("assistant_message") < types.index("confirmation_required")
+        assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "partial"
+    assert types.index("confirmation_required") < types.index("done")
+    assert next(f for f in emitted if f["type"] == "confirmation_required")["budget"] == 2
 
 
 def test_real_agent_loop_awaits_interrupt_on_cancel(monkeypatch):

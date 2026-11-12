@@ -68,8 +68,12 @@ A table, metric, artifact, skill, plugin, agent, memory item or entity-list row 
 _Avoid_: Anchor, source document, record (unqualified)
 
 **Record Route**:
-How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table or a metric.
+How Claims get into the graph from Source Records with no LLM call: a sweep compares each object with what the graph holds, writes what changed and removes what is gone. It records that an artifact uses a table or a metric, that a metric is computed from a table, and, where it is turned on, that a skill or an organisational memory item mentions a table, a metric or an Organisation from the Entity List.
 _Avoid_: Record sync, graph import
+
+**Entity List**:
+A table an admin names whose rows are the Organisations the Knowledge Graph knows: one Organisation per row, kept apart by the row's id, so two with the same name stay two. Only each row's id and name are read, and the id is never shown. A mention links to a row only when its name matches exactly one row once legal forms are dropped; a name matching several rows links to none and waits for review. Everyone who may read the table sees all its Organisations, and nobody does while it carries an access policy.
+_Avoid_: Customer list, master list, entity table
 
 **Quote**:
 The verbatim text of a Document that a Claim cites as its support.
@@ -129,6 +133,10 @@ _Avoid_: Edge type, relation type, predicate
 Deciding changes to the Ontology based on what the Knowledge Graph holds, and consolidating Attribute Conflicts.
 _Avoid_: Ontology sync, ontology update
 
+**Organisation**:
+The Entity Type for a company or other body the organization deals with, such as a customer, a vendor or a partner. It is a core type, so it needs no Ontology work. Being a customer or a vendor is a Relationship, not a type, so one Organisation can be both. Written with an s, as the type is named, which keeps it apart from the organization that runs Agnes.
+_Avoid_: Company, account, client (as a type), customer (as a type)
+
 **Entity Resolution**:
 Deciding that two mentions, or two Nodes, denote the same real-world Entity.
 _Avoid_: Dedup, merging (as the name of the concept)
@@ -142,6 +150,14 @@ _Avoid_: Extraction (unqualified), facts extraction, knowledge extraction
 **Claim Extraction Pass**:
 One execution of Claim Extraction over a set of Documents.
 _Avoid_: Facts pass, run, job
+
+**Table Part**:
+One part of a long table in a Document, read by its own Claim Extraction call: a run of the table's rows, preceded by the Document's opening text and the table's header row. The Claims of every Table Part belong to the one Document.
+_Avoid_: Chunk, slice, page, batch
+
+**Coverage Manifest**:
+What one Claim Extraction of a Document left unkept: the table rows no kept Claim ties, and the amounts, ids and person names no kept Claim holds, recorded as character offsets and counts, never as text.
+_Avoid_: Coverage report, gap list, miss list
 
 **Claim Producer**:
 Anything that sends Claims to Graph Ingest: Agnes's own Claim Extraction or an external pipeline.
@@ -257,9 +273,21 @@ _Avoid_: Data source (that means a table source), source
 The part of a Connection, a drive or a folder, whose Documents Document Intake brings into exactly one Collection. One Collection can be fed by several Scopes, from one Connection or several.
 _Avoid_: Source scope, mapping
 
+**Token scope**:
+A limit on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants. An admin puts `read:data` on a token they mint; Agnes puts the App's own scope and the account's Job rights on the token of a Job run.
+_Avoid_: Permission, role, token role, grant
+
 **Permission Zone**:
 A folder inside a mirrored Scope whose source permissions differ from the Scope's, found automatically and given its own Collection so each Collection keeps one set of permissions. Permission Zones can nest; the deepest one wins.
 _Avoid_: Zone (unqualified), subtree, sub-scope
+
+**Parent Scope Proposal**:
+A suggestion to replace several subfolder Scopes with a Scope on their parent folder, covering future subfolders too. It changes no Scopes until an admin accepts it.
+_Avoid_: Auto-scope, scope merge, parent suggestion
+
+**Uncovered Folder**:
+A folder next to two or more folder Scopes of the same parent that is in no Scope itself, so no Crawl ever reads it. Typically a folder created after the Scopes were confirmed; a Scope on the parent folder would cover it.
+_Avoid_: Unscoped folder, missing folder, skipped folder
 
 **Crawl**:
 One execution of Document Intake for a Connection.
@@ -358,6 +386,10 @@ _Avoid_: Source (a Source is a data connection), provenance, creator
 A link to a Page of an Artifact from another Page, or the Home Page, of the same Artifact, seen from the Page it points to. It follows the revision readers see now, so a trashed or unpublished Page is not a source for readers.
 _Avoid_: Incoming reference, referrer
 
+**Reserved Page ID**:
+A Page id handed out for one Artifact before the Page exists, so an author can write links between new Pages first and then create each Page once with its id. Reserving creates no Page and an id that is never used needs no cleanup; it works only in the Artifact it was reserved for, and once a Page has it no second Page can take it.
+_Avoid_: Planned page (the web editor's draft page id), placeholder page, stub page
+
 **Section**:
 A part of a Markdown Artifact Page that runs from a heading to the next heading of the same or a higher level, sub-sections included; the text before the first heading is the intro section. A Section has an id that stays with it across revisions, and can be read or replaced on its own, which publishes a new full revision of the Page. A Page written in HTML has no Sections.
 _Avoid_: Block, chunk, fragment
@@ -406,6 +438,14 @@ _Avoid_: Hub, artifacts domain, share host
 One load of an Artifact's document or Page by any reader, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit. A signed-in reader's Visit names them to the owner and managers; a public-link reader's Visit is Anonymous, and no webhook delivery names anyone. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
 _Avoid_: Session, pageview, read (for this record)
 
+**Recently opened**:
+A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
+_Avoid_: History (unqualified), recents, recently viewed
+
+**Live cursors**:
+The pointers and names of signed-in readers shown to others reading the same version of the same Artifact document or Page, with a "reading now" roster in the reader menu. A reader is shown only after choosing Show my cursor, once for every Artifact; nothing about a cursor is stored. Not a Visit and not presence in chat.
+_Avoid_: Presence (in reader-facing text), whiteboard, co-browsing
+
 **Active time**:
 The seconds of a Visit while the tab was visible and the reader's last input was recent. An estimate reported by the reader's browser, so a signal rather than proof.
 _Avoid_: Reading time, time on page, dwell time
@@ -426,25 +466,37 @@ _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI
 A note a person or their assistant leaves on an Artifact: on a passage of one version or on the whole document, with replies under it and a status of Open, Addressed (in a named version) or Dismissed. The button that starts one is Comment and the one that sends it is Post.
 _Avoid_: Thread (in anything a person reads; the API keeps `thread_id`), feedback, annotation
 
+**Artifact (list kind)**:
+An Artifact people read, comment on and present, as opposed to a Space, which connects Artifacts, or an App, which they use as a tool. The Artifacts list's Kind filter offers Artifact, Space and App side by side where Spaces and Apps are listed there.
+_Avoid_: Page (retired as the name of the kind; a Page is part of an Artifact), document, doc (an uploaded file in the Library), report (as the name of the kind)
+
 **Asset**:
 An image, video, audio clip or file stored once for an Artifact and named by the SHA-256 of its bytes, so the same bytes are never stored twice for that Artifact. A page shows an Asset through its marker, `agnes-asset:` followed by the hash. An Asset nobody uses is deleted after a grace period.
 _Avoid_: Attachment, upload, media file, image (as the name of the thing in general)
 
+**Embed**:
+A link in an Artifact page that readers see as the thing it points to: a card that plays a YouTube, Vimeo, Loom or Figma file outside the page's sandbox, or a Google Sheets or Docs file shown inline. The author marks it, with `data-agnes-embed` in HTML or `{embed}` right after a Markdown link (in the web editor: "Show as embed"); an unmarked link, a marked link Agnes cannot embed, or a Google file on a page with live data or form responses stays an ordinary link.
+_Avoid_: Embed code, iframe, preview (the editor's view of an unpublished page), widget
+
 **Media conversion**:
 An Editor's explicit action on one page that moves the images, video and audio embedded in its text into Assets and publishes the result as one new version of that page, or changes nothing when there is nothing it can safely move. It is never applied on its own and never to a whole Artifact at once; the page afterwards shows each moved item through its Asset marker.
 _Avoid_: Media migration, extraction, optimize (for the action)
-
-**Page (Artifact kind)**:
-An Artifact people read, comment on and present, as opposed to an App, which they use as a tool. The Artifacts list shows the two kinds side by side where Apps are listed there.
-_Avoid_: Document, doc (an uploaded file in the Library), report (as the name of the kind)
 
 **Report action**:
 A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into a private preview of the task) and opens it in a chat: an ordinary conversation with that agent whose message box is pre-filled with the task, for the reader to read, edit and send. Nothing is sent or run until the reader sends it. Not a button the page renders itself, and never prepared by a token or an agent.
 _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not call a fixed URL), Action run (retired: a Report action no longer runs on its own)
 
 **Access request**:
-A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
+A signed-in person's request to an Artifact's owner for access, sent from a link they cannot open. The person only asks to read it and never picks a role. The owner, or an Admin, shares it as Reader, Commenter or Editor (Reader only while quick sharing is not rolled out), or declines it.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
+
+**Artifact handover**:
+An admin moving the Artifacts a person owns, usually a deactivated person, to another active owner, one Artifact at a time, with the result listed per Artifact. Sharing stays, except the new owner's own direct share, which ownership replaces. The data identity and the versions do not move or change, so live data is never switched and nothing is republished; the expiry reminder agent is cleared, agent content grants the old owner gave stop applying, and a Workflow is paused as in a Workflow Handover. Watches stay with the person who set them up. Not a ZIP export and import, and not a Workflow Handover.
+_Avoid_: Artifact migration, leaver transfer, offboarding transfer, reassignment (the command is `reassign`, the concept is the handover)
+
+**Ownership offer**:
+An Artifact owner's proposal to hand the Artifact to another person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel; on acceptance the previous owner stays an Editor. Distinct from the Admin's direct transfer, which needs no acceptance.
+_Avoid_: Transfer request, ownership request (that would be the other person asking), gift
 
 **Artifact audience**:
 Who can open an Artifact beyond its owner, read from the Artifact's own settings and reported next to its sharing state. `everyone` means every signed-in person (instance-wide access) and makes the sharing visibility `workspace` whether or not groups are also granted. `public_link` means anyone holding the link, behind its password and external-access gates; it is never workspace-wide access. With neither, the visibility comes from grants alone: `private` (none) or `shared` (groups or people). A trashed Artifact claims no audience, because only its owner and Admins can open it.
@@ -467,7 +519,7 @@ One query of an Artifact's current version that is bound to an Approved Metric o
 _Avoid_: Verified number (that is the judged state), certified number
 
 **Report**:
-An Artifact whose current version contains at least one Verifiable number. It is a kind of Page: the list's Kind filter offers it next to Page and App, and a report also counts as a Page. It does not mean its numbers are currently verified; a report starter qualifies once its bindings are published. Shown only while Metric governance is on.
+An Artifact whose current version contains at least one Verifiable number. It is a kind of Artifact: the list's Kind filter offers it next to Artifact, Space and App, and a report also counts as an Artifact. It does not mean its numbers are currently verified; a report starter qualifies once its bindings are published. Shown only while Metric governance is on.
 _Avoid_: Verified report, dashboard (as the name)
 
 **Verified calculation** (state `verified_narrowed`):
@@ -489,6 +541,14 @@ _Avoid_: Variable, prompt, input field
 **Execution scope**:
 Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.
 _Avoid_: Row scope, data slice
+
+**Artifact fetch**:
+A call an Artifact's live data makes to a read-only tool of a connected MCP source, as each reader with that reader's own sign-in, whose rows become one table that the report's queries over fetches read. Only tools an admin approved for reports may be fetched, only in a report where each reader sees their own data, and the fetched rows are never shared with another reader. "Fetch" is the short form inside Artifacts.
+_Avoid_: Connector query, tool query, MCP query, sync
+
+**Fetch completeness**:
+Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
+_Avoid_: Partial data, truncated (which means a query's row cap)
 
 **Report component**:
 A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified number* chip.
@@ -562,6 +622,10 @@ _Avoid_: Custom header, API key (Agnes does not issue it), signing secret (a dif
 A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
 _Avoid_: Subscribe, bookmark
 
+**App alert**:
+A message to the owner of a hosted app, and only the owner, that a production deploy succeeded or failed or that the app errored. The owner chooses per app which events alert and where they go: the Agnes bell, their own Telegram chat, Slack channels, signed webhooks. The same app error alerts once per cooldown. Not a Watch, which is a reader's subscription to an Artifact's changes.
+_Avoid_: App notification, deploy notification
+
 **Watch channel**:
 A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram or Slack, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
 _Avoid_: Channel (on its own), delivery target
@@ -606,6 +670,10 @@ _Avoid_: Theme, style, layout
 Artifact search that ranks by meaning: the current version of each Artifact and of each of its Pages is split into **sections** at its headings, an embedding model the admin connected compares them with the query, and the result is merged with word matching and optionally re-ranked by a second model. Each result may name its **best section**, the heading of the part that matched best and, when that part is on a Page, the Page. When the model cannot answer in time the search is **degraded**: it answers with word matching only. Only Artifacts the person can open are compared.
 _Avoid_: Vector search, AI search, smart search
 
+**Access end date**:
+The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
+_Avoid_: Valid until, expiry, expiration, revoke date
+
 ## Apps
 
 **App**:
@@ -617,16 +685,48 @@ The permission that lets a group create, deploy and change its own Apps; without
 _Avoid_: App authoring, publish apps, developer role
 
 **Collaborator**:
-A person or a group an App's owner lets change the App too: deploy it, edit its settings, secrets, files and tables, and see its logs and usage. A Collaborator can open the App without a separate share, and can share it and add other Collaborators, but cannot delete it; deleting stays with the owner and Admins. Not a Viewer, who can only open the App. Adding one to an App that reads data as its owner needs the owner's confirmation, because their code then runs with the owner's data access.
+A person or a group an App's owner lets change the App too: deploy it, edit its settings, secrets, files and tables, and see its logs and usage. A Collaborator can open the App without a separate share, and can share it and add other Collaborators, but cannot delete it; deleting stays with the owner and Admins. Not a Viewer, who can only open the App. Adding one to an App that reads data as its owner, or to a Service app, needs the owner's confirmation, because their code then runs with that data access.
 _Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
+
+**Trash (Apps)**:
+Where an App goes when its owner or an admin moves it there instead of deleting it. A trashed App is stopped, its drafts are deleted, and its source code, settings, collaborators and sharing are kept but confer nothing: only its owner and admins can see it, in the Trash view of the Apps list, and the only things they can do are Restore and Delete permanently. Its slug stays reserved, so no other App can take it, and its App tables stay in the catalog and readable. An App left in trash is deleted permanently after `data_apps.trash_retention_days` (default 30, 0 keeps it); that cleanup never deletes the App's tables. Moving to trash is offered only while its rollout switch is on.
+_Avoid_: Bin, recycle bin, archive, soft delete
 
 **App table**:
 A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name once its catalog view refresh finishes, a few moments after it is declared or changed; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
 _Avoid_: Data app table, app database, form table
 
+**Job** (of an App):
+A command an App's deployed `agnes-config/jobs.json` declares, with a schedule (an interval of at least 5 minutes, daily times, a cron expression, or by hand only) and a time limit. Each time it runs, Agnes starts a one-off container from the App's deployed code with the App's secrets, tokens made for that run only and the App's network limits. A Job of a Service app works with that account's grants; a Job of any other App runs as the App's owner. One run of a Job runs at a time. The Jobs come with the code: a deploy or a rollback replaces them with those of the version it deploys. Not a background job of the server (one unit of work in the job queue) and not an agent's scheduled run.
+_Avoid_: Cron job, task, scheduled task, worker job, background job
+
+**Job run**:
+One execution of a Job of an App, started by its schedule or by the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When the last finished Job run of a Service app's Job did not succeed, every Admin gets a Service problem notification until the Job's next good run.
+_Avoid_: Execution, build, deployment, job (alone)
+
+**Job right**:
+Something an admin lets the Jobs of the Apps bound to a Service account do beyond reading data: manage the groups it owns, or report service problems to every Admin. Agnes puts the Job rights only on the token of one Job run of a Service app, never on the App's web part or on a token an admin mints. They belong to the account, so two Apps bound to the same account get the same Job rights.
+_Avoid_: Job permission, job scope, job role
+
 **App usage**:
 The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Who opened it is recorded only while Usage tracking is on, which the owner, a Collaborator or an Admin switches on per App, and only they see it. How many times it was opened, without names, is its Open count. Not Access analytics, which is the Artifact equivalent.
 _Avoid_: Telemetry, readership, views, hits, page views
+
+**App criticality**:
+How much an App matters to the people who use it, 1 (most critical), 2 or 3 (the default). The owner or an Admin sets it in the App's settings. Autoscaling grows a more critical App sooner and lets it reach a larger size.
+_Avoid_: Priority, importance, tier, SLA
+
+**Autoscaling**:
+The agent that reviews every running App on a schedule and decides whether its size fits, reading its memory and CPU use, restarts, logs and recent opens. It moves an App one size at a time and tells the Admins what it decided. Off until an Admin turns it on in Server config.
+_Avoid_: Auto-resize, scaler, optimizer
+
+**Autoscaling mode**:
+What Autoscaling does with a decision: Dry run records it, Notify only also tells the Admins, Automatic also changes the App's size and redeploys it. New instances start in Dry run.
+_Avoid_: Autoscaling level, scale policy
+
+**App Page**:
+One page of an App, identified by the first part of its path in the App's address (`/tab-1`), counted in App usage while the instance counts every open. Not an Artifact Page, which is a page within an Artifact.
+_Avoid_: Sub-page, tab (the browser can switch tabs without the App's server seeing a page), route, screen
 
 **Open count**:
 How many times an Artifact or an App was opened and by how many different people, without names, shown in the Opens column of the Artifacts list, the Apps list and Admin › Apps. Where the instance counts every open, every item has one and everyone who can see the item sees it; otherwise only items with Access analytics or Usage tracking on have one, and only their owner, managers and Admins see it. Who opened an item is Access analytics for an Artifact and App usage for an App.
@@ -693,7 +793,7 @@ Who a memory item is kept for and delivered to: everyone, one group, one person,
 _Avoid_: Audience (the field's old name), visibility, share
 
 **Audience Hint**:
-Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: it never decides who an item reaches. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
+Who the signal pass judged a lesson to concern: `org-wide` (anyone in the organization), `team` (one team, group or project) or `personal` (only the person who taught it). It is advice for the reviewer, not a Memory Scope: on its own it never decides who an item reaches. While the `memory_team_hint_scope` switch is on, a new proposal hinted `team` is proposed for its author's one group (a group not everyone belongs to), or waits for a person to choose when the author is in several; only a person can widen it. Under automatic approval an admin chooses which hints may apply without a person; `personal` never does.
 _Avoid_: Audience (alone), audience tier, scope
 
 **Improvement Proposal**:
@@ -732,6 +832,10 @@ _Avoid_: Data gap, documentation bug, knowledge gap, Data Request (the data is n
 What an agent files when it cannot answer because something is missing: the question, what is missing and where it looked, never an answer. Each one goes to the queue for what is missing, such as a Data Request, and only its reporter and the admins see it.
 _Avoid_: IDK tool, gap report
 
+**Can't-help card**:
+The card the web chat shows under an answer the agent could not give: one sentence on why, and at most two next steps the person can send with a key, such as asking for access. It is part of the answer and files nothing; when the agent also filed a Can't-Answer Report, the answer says so.
+_Avoid_: Can't-Answer Report (that is the filed report), refusal card
+
 **Data Request**:
 A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. An admin resolves it as added, a duplicate of another request or declined, and the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket
@@ -741,8 +845,12 @@ Something people needed the organisation to have decided or written down, and it
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Memory Check**:
-A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks. A proposal's check state is *Queued*, *Checking*, *Verified*, *No clear gain* (it gained less than the required improvement; when every answer failed both with and without the change, even after its checks were drafted again once, the reason reads *checks could not show this helps*), *Failed* (a check got worse with it; that check is marked *Got worse*) or *Couldn't check*, shown beside its decision state (Waiting, Applied, Rejected) and never mixed into it. A new item whose checks the assistant already passes without it, and no better with it, is *already known*: under automatic approval it can be rejected by the policy instead of waiting for a person. A check *stopped early* ended once the proposal could no longer pass, without running its remaining attempts; it settles only on what the answers already given prove, and its page says which runs finished.
+A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse (with fair check scoring on, worse by at least the required improvement). With fair check scoring on, a neighbouring item's check counts only when it last passed cleanly with its own item, and a check whose question holds most of its answer is flagged as one that *may give away its answer*. When the proposal is applied, its checks become the item's checks. A proposal's check state is *Queued*, *Checking*, *Verified*, *No clear gain* (it gained less than the required improvement; when every answer failed both with and without the change, even after its checks were drafted again once, the reason reads *checks could not show this helps*), *Failed* (a check got worse with it; that check is marked *Got worse*) or *Couldn't check*, shown beside its decision state (Waiting, Applied, Rejected) and never mixed into it. A new item whose checks the assistant already passes without it, and no better with it, is *already known*: under automatic approval it can be rejected by the policy instead of waiting for a person. A check *stopped early* ended once the proposal could no longer pass, without running its remaining attempts; it settles only on what the answers already given prove, and its page says which runs finished.
 _Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
+
+**Memory Reach Comparison**:
+The success rate of conversations a Memory Item reached (delivered to them, returned by a search or cited) beside conversations in the same Conversation Topics that none reached. It is observational, not a measure of effect: who an item reaches isn't random, and reaching a conversation doesn't mean it was used. A Memory Check is what tests whether an item changes the answer.
+_Avoid_: Impact (for this comparison), lift, effect
 
 **Memory Re-check**:
 A memory item's own memory checks run again, on a schedule or when asked, against what agents receive today, to show the item is still true and still changes the answer. Only the item as delivered is tested, never a version without it. A check that stops passing opens an improvement proposal to update the item; a re-check never changes the item by itself, and one that errored is no verdict at all. An item addressed to one group is not re-checked, because the check runner cannot act as the group.
@@ -910,6 +1018,14 @@ _Avoid_: Subscription, license, account
 The record of each call made through a Purchased Access: who called which tool, when, and how it ended. It counts calls, not money.
 _Avoid_: Consumption, spend (call counts are not costs)
 
+**Service account**:
+An account a program uses instead of a person, such as a nightly sync or a CI job, which holds only the data-sharing grants of the groups an admin puts it in (its own group first), names an owner group answerable for it and a purpose, and authenticates only with tokens an admin mints for it; it is never an admin, never signs in, is not reached by a grant to everyone, and never holds a right that opens other people's content. An App an admin binds to one runs as it: a Service app.
+_Avoid_: Bot account, machine user, technical user, API user, robot
+
+**Service app**:
+An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data.
+_Avoid_: Bot app, system app, headless app, app account
+
 **Service Discovery**:
 Searching the x402 Catalog for paid services the Agent Wallet can pay; a listing is not an endorsement.
 _Avoid_: Marketplace, store
@@ -1006,6 +1122,10 @@ _Avoid_: OTEL key, ingest key
 Where a session in the overviews came from: a web chat, an uploaded transcript, or telemetry received over OpenTelemetry.
 _Avoid_: surface, channel
 
+**Session Transcript**:
+The record of one session that the Sessions overview shows and analyses: an uploaded transcript, a telemetry session, or the copy of a web chat made for the overview. Transcript retention deletes it; the web chat it was copied from stays in its owner's chat history.
+_Avoid_: conversation (for this record), chat log
+
 **Unassigned Session**:
 A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
 _Avoid_: anonymous session, orphan session
@@ -1027,7 +1147,7 @@ The admin view of whether session telemetry reaches the instance for one period:
 _Avoid_: telemetry monitoring, telemetry dashboard (that is the page), data loss report
 
 **Request Outcome**:
-How the receiver answered one request carrying session telemetry: accepted, refused because every slot was busy or the database did not answer, refused for size or an undecodable body, turned away for its token, or left unanswered because the client gave up (the batch was stored or not confirmed). Counted per minute, per signal.
+How the receiver answered one request carrying session telemetry: accepted, refused because every slot was busy or the database did not answer, refused for size or an undecodable body, turned away as unauthorized (no `Authorization` header, a header that is not a Bearer token, or a token the server refuses, each counted with the client that sent it), or left unanswered because the client gave up (the batch was stored or not confirmed). Counted per minute, per signal.
 _Avoid_: status code, result, response kind
 
 **Session Projection**:
@@ -1070,6 +1190,10 @@ _Avoid_: error (alone), outage, provider error (it is the provider's answer, not
 The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
 _Avoid_: Satisfaction, mood, tone
 
+**Automated Conversation**:
+A conversation that a schedule, webhook, delegation, workflow or task set going, with no person asking at the time. One a person later replied to is theirs. Session analysis shows these apart so success rates can be read without them.
+_Avoid_: bot conversation, system conversation, scheduled conversation (a schedule is only one way it starts), Session Origin (the credential behind a session, which decides Passthrough, not who asked)
+
 **Conversation Topic**:
 A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
@@ -1095,15 +1219,27 @@ A name an admin gave to part of the Conversation Taxonomy. Later regroupings kee
 _Avoid_: Locked, frozen, manual name
 
 **Unplaced conversation**:
-An analysed conversation with no Conversation Category right now: it fell outside every Topic, has not been grouped yet, or its Topic has no Category yet. Probe and test conversations are never Unplaced. It is counted on its own line, never folded into a Theme.
+An analysed conversation with no Conversation Category right now: it fell outside every Topic, has not been grouped yet, or its Topic has no Category yet. Probe and test conversations are never Unplaced. It is counted on its own line, never folded into a Theme. Unplaced describes conversations; a Topic with no Category is **Not in a Category yet**.
 _Avoid_: Uncategorised, unclassified, other, not placed, orphan, miscellaneous
+
+**Not in a Category yet**:
+A Conversation Topic that has no Conversation Category, listed in its own group in the Conversation Taxonomy. It describes the Topic; the Topic's conversations count as Unplaced until a naming pass places it.
+_Avoid_: Unplaced (for a Topic), orphan topic
 
 **Probe and test conversation**:
 A conversation that only checks the agent is there, such as a greeting or "reply with exactly…". It is recognised by a fixed rule, never sent for analysis or grouped, and counted on its own line.
 _Avoid_: Test (alone), noise, junk, spam
 
+**Correct Refusal**:
+A failed conversation in which the assistant rightly withheld what was asked: someone's private or confidential information, a credential or secret, or something an instance rule forbids. It stays failed but is left out of success and failure rates, and is counted and listed on its own. A missing source or an access the person should have had is not one; that is a capability gap.
+_Avoid_: Refusal (alone), safe failure, policy block, false failure
+
+**Failure Signature**:
+A Conversation Facet naming one of Agnes's own known errors in a conversation, such as an approval nobody could answer or a link to a host a browser cannot open, with the tools that returned it. Some file a failure report; the rest are only counted.
+_Avoid_: Error signature, error code (alone), failure cause
+
 **Topic Finding**:
-A recorded observation that a Conversation Topic or Category stands out: it fails more often than the instance as a whole (low success), keeps running into missing knowledge, or keeps having people teach the agent the same things (repeated teaching). A daily check finds it and closes it (resolved) once the condition has stayed clear for a whole window; an admin can dismiss it. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use. An **agent finding** is the same record about one named agent instead of a Topic: its conversations succeed well below the rest of the instance on the same Topics (agent low success). It records whether it qualifies for an Instruction Proposal, and never carries one person's conversations to the agent's owner.
+A recorded observation that a Conversation Topic or Category stands out: it fails more often than the instance as a whole (low success), keeps running into missing knowledge, or keeps having people teach the agent the same things (repeated teaching). A daily check finds it and closes it (resolved) once the condition has stayed clear for a whole window; an admin can dismiss it. A Category is not flagged when one of its Topics already holds the same finding with the same count. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use. An **agent finding** is the same record about one named agent instead of a Topic: its conversations succeed well below the rest of the instance on the same Topics (agent low success). It records whether it qualifies for an Instruction Proposal, and never carries one person's conversations to the agent's owner.
 _Avoid_: Alert, insight, problem topic, finding (alone, which on the Improvement page also means a semantic-layer finding)
 
 **Instruction Proposal**:
@@ -1158,6 +1294,10 @@ _Avoid_: Resolved notification, dismissed notification, closed notification
 The Notification each admin gets for one item waiting in an admin queue, such as a blocked store submission or an open issue report; an admin queue is one of the decisions waiting on the admin overview. It opens that one item, counts once on the bell, and becomes a Handled notification for every admin as soon as any admin handles the item, saying how it ended. It comes back as unread if the item re-enters the queue. Items already waiting when a queue first switched to this behaviour are not announced one by one but summarised in a single backlog Notification per queue, which shrinks as the backlog is worked through and is Handled once none remain.
 _Avoid_: Admin alert, digest, admin task, queue notification
 
+**Service problem notification**:
+The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a group it could not fill. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. The first problem of an outage is also posted once to the instance alert webhook, when one is set.
+_Avoid_: Admin alert, job alert, sync alert
+
 **Push notification**:
 A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent and one fixed line, never quotes the content, and is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
 _Avoid_: Alert, push alert, push message
@@ -1165,6 +1305,14 @@ _Avoid_: Alert, push alert, push message
 **Push device**:
 An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
 _Avoid_: Registration, device token (alone), endpoint
+
+**Google Chat app**:
+The organization's own Chat app in Google Chat, named Agnes, through which Agnes sends a person direct messages about notices and their personal artifact agent's important messages. It only sends; replies in Google Chat are not read.
+_Avoid_: Google Chat bot, Google Chat integration, Google Chat webhook (the issue-report webhook is a different thing)
+
+**Google Chat binding**:
+The pairing of one Agnes account with one Google Workspace user and the direct message the Google Chat app has with them, made by matching the Agnes email to the Workspace user. If the same email later belongs to a different Workspace user, Agnes stops sending until an admin forgets the binding.
+_Avoid_: Google Chat link, Google Chat account link (a person never links it themselves), mapping
 
 **Metric owner notification**:
 The one Notification a Metric Owner has per metric they own while something about it waits on them: proposed corrections to decide and reports of a wrong answer to resolve. It says how many, counts that many on the bell, comes back as unread only when the number grows, and becomes a Handled notification once nothing is left or the person no longer owns the metric.
@@ -1194,12 +1342,16 @@ _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
 _Avoid_: Sync mode
 
+**Owned group**:
+A Group with an owner, an admin or a service account, set when the group is created. Only the owner changes its members, its name or deletes it; another admin can only after confirming, and directory syncs never adopt or write it. Shown as "Owned by <owner>". An admin may grant it tables like any group.
+_Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
+
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
 **Admin Group**:
-The one directory group per Group Source, chosen by its own ID and never by its name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.
+The one directory group per Group Source, chosen by its own ID (for Google Workspace, its group email) and never by its display name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.
 _Avoid_: Admin mapping, admin sync group, super-admin group
 
 **Content admin**:
@@ -1249,6 +1401,10 @@ _Avoid_: Group-only policy, table-level policy
 **Row verdict**:
 What a policy preview concludes for one person or group under an Identity-only policy: sees every row, or sees none, read from that persona's exact row count over the whole table. Never derived from a sample.
 _Avoid_: Verdict (alone), access result
+
+**Linked identity**:
+The record that an Agnes account signed in through the External SSO Sign-in as one person of the identity provider (for Microsoft Entra ID: the tenant and the person's object ID). It belongs to the account, so the person's tokens and other sign-in methods carry it too.
+_Avoid_: SSO binding, external identity, Binding (unqualified)
 
 ## Administration
 
@@ -1335,12 +1491,16 @@ The destinations an MCP client may send a person to after browser sign-in. An ad
 _Avoid_: trusted clients, client-name allowlist
 
 **MCP Source**:
-One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically.
+One registered link from this instance to one external MCP server, with the credentials it signs in with and the tools it offers. An admin registers it; people reach its tools through grants, and see the same thing as a connection in the Library and under My connections. Two MCP Sources that point at the same endpoint are flagged as possible duplicates and never merged automatically. It has a **display name** people see (free text, such as Keboola CRM) and a **technical name** (`keboola_crm`) that names its extract folder, tables and tools; the technical name is made from the display name when the source is added and does not change when the source is renamed.
 _Avoid_: MCP integration, connector, data source
 
 **Per-user MCP Source**:
 An MCP Source whose tools run with each person's own credential instead of one shared credential; each person connects it under My connections. Once it has enabled tools, the admin list shows its status as *Per user*, because whether it is connected depends on the person, not on the source.
 _Avoid_: personal source, user-scoped connection
+
+**Connection access request**:
+A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it.
+_Avoid_: Access request (that one is for an Artifact), grant request, permission request
 
 **MCP Source instructions**:
 The text an MCP Source's server sends Agnes when Agnes connects, telling the model how to use that server's tools. Agnes keeps the latest text and delivers it only once an admin has approved that exact text, labelled as coming from the source, and only to people and agents who can use the source's tools. A change upstream waits for a new approval while the approved text stays in use.
@@ -1366,6 +1526,10 @@ _Avoid_: restricted chat, sandbox mode
 The passthrough tools one agent has for one person right now, each shown as available, limited or unavailable with a fixed reason code. It is computed the way a run would start for that person but starts no run, so it is a read, not a promise: a tool can change between the check and the call. A check that could not run says so and is never an empty list.
 _Avoid_: tool list, tool access, permissions
 
+**Edge Identity**:
+The person an identity-aware edge proxy in front of the MCP endpoint (for example Cloudflare Access) has signed in, carried to Agnes as a signed assertion. Agnes runs that call as the matching existing account with a short-lived credential and a read-only tool set, and never creates an account from it. It is not the Knowledge Graph's Edge.
+_Avoid_: edge auth, proxy login, bot token
+
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
 _Avoid_: Marketplace, directory, registry, store
@@ -1374,9 +1538,21 @@ _Avoid_: Marketplace, directory, registry, store
 
 The conversations a person has with Agnes on the web, in Slack or Telegram, and through the agent API.
 
+**Answer Card**:
+How a chat answer with one headline number is shown: the answer in one sentence, the number as a tile with its period and its change against a comparison, and what it is based on (the metric, the period, the filters, marking a filter Agnes chose rather than the question). The agent declares the card in its sources block; an answer without one, or with a table, a breakdown or several numbers, is shown as ordinary text. Exists only where the answer card is turned on.
+_Avoid_: KPI card, answer tile, business mode
+
+**Approval Level**:
+How much a person's agents may do without showing an approval card: *Always ask*, *Everything except critical* (what the person asks for in a live chat runs at once) or *Everything* (also what an agent does on its own and in scheduled, triggered or delegated runs). Each person sets their own, with an override per agent; on an agent shared with them, their own level counts, never the owner's. Deleting an agent, sharing with everyone and plans always ask, and spending over a wallet budget stays refused by the wallet. It is not the Action Policy, which limits which tools an agent may call at all. The compact agent panel labels the per-agent override *Asks before*.
+_Avoid_: YOLO mode, trust this chat, auto-approve setting
+
 **Chat Sandbox**:
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
+
+**Foreground Executor**:
+The execution environment handling the interactive part of a Private Conversation while separately admitted Background Runs can continue. Its readiness and verified shutdown are tracked independently of those runs.
+_Avoid_: fast agent, light agent, Chat Sandbox (which also provides shell and file work)
 
 **Reconnect Buffer**:
 What a chat keeps of the messages it recently sent, so a browser that loses its connection can catch up on what it missed when it reconnects. It holds the most recent messages only and expires a set number of hours after the chat's last message; a browser that reconnects later, or misses more than it holds, reloads the conversation instead.
@@ -1394,6 +1570,10 @@ _Avoid_: Stop reason (that is the engine's own field, one input to the end reaso
 The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
 _Avoid_: Summarization, truncation, context reset
 
+**Reasoning Effort**:
+How much a model is asked to think before answering, selected for the kind of work. A higher effort can take longer and cost more; it does not expand the agent's access or allowances.
+_Avoid_: thinking budget, intelligence level
+
 **Clear Context**:
 Sending exactly `/clear` in a conversation. The message is not given to the agent: the conversation's sandbox restarts and a "Context cleared" divider is stored in the transcript, and from then on the agent is given only the messages after the last divider. Web chat hides the messages above the divider until the person chooses Show earlier messages; nothing is deleted, and the conversation keeps its title and stays the same conversation.
 _Avoid_: New chat (that is a separate conversation), compaction (the engine shortening a conversation on its own), reset, delete history
@@ -1401,6 +1581,10 @@ _Avoid_: New chat (that is a separate conversation), compaction (the engine shor
 **PDF Conversion**:
 The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit, or that links to a resource outside itself, is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
 _Avoid_: Export, re-encoding, upload processing
+
+**Queued Turn**:
+A person's saved question waiting for its agent to start work, kept even if the person disconnects. It can be stopped before work starts; starting later still requires the person's current access and allowances.
+_Avoid_: Unsent message, Paused Turn, running answer
 
 **Paused Turn**:
 A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
@@ -1414,6 +1598,10 @@ _Avoid_: Lost answer, crashed turn, failed turn
 A person's ask that a chat answer end, recorded on the turn. It is requested until the server has proof the answer is no longer running, and only then confirmed; an answer that had already finished keeps its text and is not rewritten. The page never says "Stopped" before the proof exists.
 _Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask)
 
+**Current Answer Update**:
+A person's change to the answer their agent is currently working on, without starting a separate follow-up. Requested means receipt awaits confirmation, delivered confirms receipt, rejected confirms refusal, and unconfirmed leaves receipt unknown. Delivery does not undo work already started.
+_Avoid_: steering (the internal protocol name), follow-up (a separate turn), interruption
+
 **Run Transcript**:
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and anyone with Transcript access may read it; credential-like header values in it are hidden.
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
@@ -1425,6 +1613,14 @@ _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside 
 **Agent Topic**:
 One of several lasting conversations a person keeps with one agent next to their Agent Conversation, each with its own title, history and unread mark, for one matter such as a client or a project. The person opens it, or the agent opens it when it meets a new matter; it is private to that person. The interface lists a person's topics as "Your topics". When the matter is resolved the person marks it done (the API says closed): hidden from the list, history kept, reopenable, and the agent never posts into it. Exists only where agent topics are turned on.
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), subject, case, folder, session (a session is one chat's runtime), topic on its own (what a conversation is about, and a session-analysis cluster)
+
+**Background Run**:
+A bounded piece of work a person asks the same agent to continue while they keep talking. It belongs to that person and the conversation that started it, uses the agent's current access and allowances, and keeps working when the page closes. The person can change or stop that run; its result returns once to the originating conversation. A newer answer in the conversation has its own Stop Request.
+_Avoid_: Background agent (the same agent does the work), schedule (a repeating instruction), follow-up (a separate conversational turn)
+
+**Background Run Update**:
+A person's change to a Background Run's task. Requested means the change is recorded, delivered confirms the running task received it, rejected confirms refusal and unconfirmed leaves receipt unknown. Delivery does not prove the agent applied the change or undo work already started.
+_Avoid_: Steering (the internal transport name), replacement run, follow-up
 
 **Agent Panel**:
 The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel. Exists only where the agent panel is turned on.
@@ -1465,6 +1661,10 @@ _Avoid_: Routine, job (a job is one unit of background work), cron (that is one 
 **Schedule Proposal**:
 A change to an agent's schedules that the agent writes down for its owner after the owner asked for it in a web chat with that agent: create a schedule (its name, the cadence in the owner's local time, the time zone and the prompt), change one, pause it, resume it or delete it, shown as before and after. It does nothing by itself. The owner sees it on a card under the agent's reply (or a link to the same page) and the change happens only when the owner presses the card's button in their own browser; a proposal that is declined, replaced by a newer one for the same schedule, out of date because the schedule changed meanwhile, or left for a day is not applied. Only the agent's owner can propose, and only while typing to the agent themselves; a scheduled, triggered, delegated or Slack run cannot.
 _Avoid_: Draft schedule (a draft is an agent still being written), pending schedule, request (a request is an access request or an Agent Question), suggestion
+
+**Settings Change**:
+A change to one agent's settings asked for in a chat: its name, role, instructions, tone, greeting, knowledge, plugins, connections, where it answers, sign-ins, allowed actions, routines or what it checks with the person before acting, recorded with the values before and after. When the owner asks for it in their own live turn it is made at once and the chat shows it with an Undo; when an agent decides it on its own or a scheduled, triggered or delegated run asks for it, and always for a change that lets the agent do more, it waits on a card until the owner applies or declines it. Only the agent's owner can apply or undo one.
+_Avoid_: Proposal on its own (a Schedule Proposal changes schedules only), edit, patch, update request
 
 **Pause (agent)**:
 The owner's brake on one agent (an admin may use it only on the system agents an admin manages). While an agent is paused it starts no schedule, run or chat turn, a queued run never starts and a running run is stopped, and its sandboxes can no longer call the model. It is lifted by resuming: a schedule that came due while paused then fires once, and the runs the pause stopped stay stopped. A pause is kept even if the feature is later turned off, and a person's default agent cannot be paused. Exists only where the autonomous agent switch is on; the interface and CLI say "pause" and "resume".
@@ -1507,6 +1707,10 @@ _Avoid_: Privacy settings, permissions (those are grants), standing instructions
 Work one agent hands to another agent of the same owner to do in the background, while it carries on. The other agent does it as a task, as the owner, and its result comes back into the conversation where the work was handed off. Only the owner can start one, and work handed to an agent cannot be handed on. Exists only where agent handoffs are turned on.
 _Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
 
+**Handoff Chain**:
+The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". Each agent in it is one the person may use; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
+_Avoid_: Delegation chain, agent pipeline, workflow (a Workflow is a different thing)
+
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
 _Avoid_: Thread scope, thread permissions
@@ -1547,6 +1751,22 @@ _Avoid_: Task, ticket, assignment, action item
 A message one session's agent sends into another session of the same Collaborative Session (a Member Session into the Main Session, or into another member's Member Session). It carries which session sent it and on whose behalf; the receiving session's agent answers it once.
 _Avoid_: Mention, notification, hand-off, delegation
 
+**Teams bot**:
+The instance's own bot in Microsoft Teams, through which a person chats with Agnes in a 1:1 Teams conversation, or by @mentioning it in a channel or group chat an admin has enabled (a Teams channel grant), where everyone there reads the answers. Each instance registers it in its own Microsoft tenant (an Azure Bot with an Entra app registration) and gives Agnes the registration's app ID, tenant ID, app type and app password; Microsoft sends messages to the instance's messaging endpoint, `/api/teams/messages`. Exists only where the `teams_bot` switch is on.
+_Avoid_: Teams app (the package installed in Teams), Teams integration, Copilot, MS bot
+
+**Teams Account Link**:
+The pairing of one Microsoft Teams account (its tenant and Entra object ID) with one Agnes account, made when the person opens the one-time link the Teams bot sends them and confirms it while signed in to Agnes. An Agnes account has at most one, and linking a Teams account again moves it to whoever confirms. The Teams bot answers only a linked Teams account.
+_Avoid_: Binding (the code's word), pairing, Teams identity
+
+**Teams app password**:
+The client secret of the Teams bot's Entra app registration, which Agnes uses to sign in to Microsoft before it sends a message. It is kept only in the vault and is never shown again once saved.
+_Avoid_: Client secret (Microsoft's name, used only when pointing to the Azure portal), Teams token, bot secret
+
+**Teams app package**:
+The zip file an admin uploads to their organization's Teams app catalog so people can find and add the Teams bot in Teams: a manifest naming the bot and the 1:1 scope, and two icons. It is built and uploaded by the admin in their own tenant; Agnes does not ship one.
+_Avoid_: Teams app (on its own), manifest (it is one file of the package), bot package
+
 ## Voice
 
 Spoken conversations with an agent, from the browser or by phone.
@@ -1583,6 +1803,14 @@ _Avoid_: Hook, automation, subscription
 The conditions a trigger checks against a delivery's JSON payload before starting a run. Every condition must hold; a delivery that fails one is recorded as ignored, starts no run and does not count toward the trigger's rate limit. Works alongside the event filter, which checks only the event type.
 _Avoid_: Rule, payload match, where clause
 
+## Agent Credentials
+
+What an agent authenticates with in its own right, instead of its owner's credentials.
+
+**GitHub App** (as an agent's git credential):
+An application registered on GitHub and installed on the organization that owns the repositories, used as an agent's own git identity instead of a person's token. Not an App, which is a web app hosted in Agnes.
+_Avoid_: Bot user, machine user, GitHub integration, app (alone)
+
 ## Workflows
 
 Processes written in a declarative language, stored as Artifacts, checked before they can run and run by Agnes with the rights of one named person.
@@ -1590,6 +1818,26 @@ Processes written in a declarative language, stored as Artifacts, checked before
 **Workflow**:
 A process written in the Agnes workflow language: a goal, a trigger, bindings and steps. It is a kind of Artifact, so it has versions, sharing and comments. Agents decide freely inside a step; the shape of the process and its goal are fixed by the definition. It is not an Agent Task and not a Report action.
 _Avoid_: Flow, pipeline, automation, playbook
+
+**Instance Workflow**:
+A Workflow owned by the Agnes system identity rather than by a person; admins operate it for the whole instance. It runs as Agnes, and its only authority is to start the one service app Job Grant names, which runs with its service account's current rights. While only `agent_workflows_engine` is on, it is the only kind of Workflow anyone sees, and only admins see it.
+_Avoid_: System workflow, admin workflow, global workflow
+
+**Transient Error**:
+A workflow error whose code says its cause is temporary: the upstream or the job runner is down, the job failed or timed out, an action switch is off. An Instance Workflow keeps its schedule through it and admins get one alert per outage.
+_Avoid_: Retryable error, soft failure
+
+**Lasting Error**:
+A workflow error whose code says a person has to fix something: a revoked permission, a changed job or service account. An error without a known code counts as lasting. It pauses an Instance Workflow at once and alerts the admins.
+_Avoid_: Permanent error, hard failure, fatal error
+
+**Delay after the previous run**:
+A Workflow schedule (`after <N>m`) that starts the next run N minutes after the previous live run finished, whatever its result; at least 1 minute. It sits next to the interval and cron schedules (at least 15 minutes). A Workflow with any schedule runs one live run at a time.
+_Avoid_: Interval (that counts from activation), cooldown
+
+**Job Grant**:
+The one service app job an Instance Workflow may start, set by an admin and bound to the app's service account at that moment. Revoking it, or a change of the app's service account, stops new runs.
+_Avoid_: Job permission, job binding
 
 **Workflow Version**:
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.
@@ -1721,11 +1969,11 @@ _Avoid_: Builder agent, workflow generator
 What a person's sessions consumed and what that is worth.
 
 **Estimated Cost**:
-The dollar value of usage, priced from Agnes's price table for each model. It is an estimate, not a bill, and a subscription is not priced per token.
+The dollar value of usage, priced from Agnes's price table for each model. Recorded cost sums the prices stored with the model calls; partial cost covers only the usage measured so far and can grow after a run stops. It is an estimate, not a bill, and a subscription is not priced per token.
 _Avoid_: Spend, bill, charge
 
 **Unknown Cost**:
-The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
+The cost of usage Agnes cannot price or has not yet measured. It is shown as unknown or unavailable, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
 
 **Connector Activity**:
@@ -1757,7 +2005,7 @@ The HTTPS destination an operator configures for product events, such as a Keboo
 _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 
 **Ops Export**:
-The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on.
+The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on. It is also the transport for Product Events, as a separate opt-in (`ops_export.include_product_events`, off by default): while that is on and Product Events have no receiver endpoint, each run delivers the queued events to the table `agnes_event`. Those rows are not Ops Tables and the opt-in does not change what the Ops Tables hold.
 _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
 
 **Storage Project ID**:
@@ -1776,13 +2024,25 @@ _Avoid_: client identity (that is a coding-agent client's account id in session 
 
 The model behind each server-side AI call, and how an admin chooses it.
 
+**Model Call**:
+One request to run an AI model. A conversation turn may contain several Model Calls. Providers and SDKs can retry a request internally; where those retries are not separately observable, its record represents the request and does not claim a count of network attempts.
+_Avoid_: model turn (one turn can contain several calls)
+
+**Model Call Intent**:
+A durable record that a conversation authorized a Model Call before sending it. It remains evidence that accounting is expected even if the request fails or usage arrives late; it is not proof that the provider ran the call or charged for it.
+_Avoid_: estimated spend (an intent has no observed cost), completed call (execution may not have started)
+
 **Model Tier**:
 One of three named steps, light, standard and heavy, that an admin points at a model; a call or a Model Route can name a tier in place of a model id, so one setting moves every use of that step. Haiku, sonnet and opus are the same three names.
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Route**:
-The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider.
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence. A fixed lightweight conversation keeps the same model while answering and does not accept tier changes inside that answer.
 _Avoid_: model policy, model mapping, tier policy
+
+**Model Choice**:
+The model a person holds one of their own web conversations to, picked from the models an admin allows; the conversation then runs on it as one fixed model until the person clears it. It is distinct from automatic model choice, where the instance moves a conversation between Model Tiers by itself, and it yields to a model an agent pins.
+_Avoid_: model override, model switch, model preference, manual model
 
 **Admin-set Price**:
 The per-token price an admin gives a model the built-in price table does not know, so its calls are costed at that price instead of at the most expensive general model's. It never replaces a price the table already has.
@@ -1792,9 +2052,17 @@ _Avoid_: custom price, price override, price mapping
 An estimate of what one kind of AI work would have cost on another model, from the tokens it actually used recently, each kind of token at the other model's rate. It is labelled an estimate, never a measurement.
 _Avoid_: cost forecast, cost simulation, projection
 
+**Main Provider**:
+The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat does not use it: chat's Claude calls go to the provider the Chat area names, with the chat key.
+_Avoid_: default provider, primary provider
+
 **Named Provider**:
-An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
+
+**LLM Gateway**:
+An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to instead of Anthropic or Vertex (`chat.llm.provider: gateway`), with the gateway's own key. Saving one whose host the instance does not already use is acknowledged as a new subprocessor for customer data.
+_Avoid_: dispatcher, chat proxy, LLM proxy
 
 ## CLI
 
@@ -1827,6 +2095,14 @@ _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it),
 **Start Deadline**:
 How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
 _Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)
+
+**Disk floor**:
+The least free space the data disk must keep, as a size and as a share of the disk. A sync that would leave less than that is not started, so the disk is never filled by a sync.
+_Avoid_: Disk quota (a quota limits what one user or table may use), low-disk threshold, watermark
+
+**Waiting for disk**:
+The state of a table whose sync was held back because the data disk is below the Disk floor. It is not a failure: the table keeps its last good data, retries on its own, and no single wait is longer than an admin allows.
+_Avoid_: Disk full (the disk need not be full), disk error, blocked, paused
 
 ## Agnes Features
 

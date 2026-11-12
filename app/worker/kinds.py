@@ -425,9 +425,12 @@ def _run_data_refresh(payload: dict) -> dict | None:
     before this change.
     """
     from app.api.sync import _run_sync
+    from app.worker.claim_cancel import current_claim_lost_event
 
     result: dict = {}
-    ok = _run_sync(payload.get("tables"), payload.get("source"), result_sink=result)
+    ok = _run_sync(
+        payload.get("tables"), payload.get("source"), result_sink=result, cancel_event=current_claim_lost_event()
+    )
     if ok is False:
         # A failed job keeps no `result`, so carry the run's tally in the
         # error text — it is what /admin/sync shows in the failure banner.
@@ -1353,7 +1356,9 @@ def _toolset_for_run(payload: dict, chat_id: str) -> dict:
     from src.repositories import agents_repo
 
     try:
-        agent = agents_repo().get_by_id(payload.get("agent_id"), include_managed=True) if payload.get("agent_id") else None
+        agent = (
+            agents_repo().get_by_id(payload.get("agent_id"), include_managed=True) if payload.get("agent_id") else None
+        )
         return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(
@@ -1513,6 +1518,12 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
                 "artifact-webhook-deliver %s: disabled after %d consecutive delivery failures", webhook_id, failures
             )
         raise RuntimeError(f"artifact-webhook-deliver: POST to webhook {webhook_id} failed")
+
+
+def _run_data_app_alert_deliver(payload: dict) -> None:
+    from src.data_apps.alerts import run_deliver
+
+    run_deliver(payload)
 
 
 def _run_artifact_watch_deliver(payload: dict) -> None:
@@ -2374,7 +2385,7 @@ def _run_session_topics_assign(payload: dict) -> dict:
 def _run_corpus_chunks_embed(payload: dict) -> dict:
     from src.ingest.embedding_backfill import backfill_missing_embeddings
 
-    return backfill_missing_embeddings()
+    return backfill_missing_embeddings(after_id=(payload or {}).get("after_id") or None)
 
 
 def _run_graph_record_reconcile(payload: dict) -> dict:
@@ -2404,6 +2415,12 @@ def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
 
     return run()
+
+
+def _run_session_failure_signatures_backfill(payload: dict) -> dict:
+    from app.worker.kinds_session_failure_signatures import run
+
+    return run(payload)
 
 
 def _run_issue_triage(payload: dict) -> dict:
@@ -2653,10 +2670,34 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     return run_sharepoint_crawl_watch(payload)
 
 
+def _run_artifacts_access_ends(payload: dict) -> dict:
+    from app.worker.kinds_artifact_access_ends import run_access_ends
+
+    return run_access_ends(payload)
+
+
+def _run_service_account_token_expiry(payload: dict) -> dict:
+    from app.services.service_account_token_expiry import run_service_account_token_expiry
+
+    return run_service_account_token_expiry(payload)
+
+
+def _run_data_app_jobs_due(payload: dict) -> dict:
+    from app.services.data_app_jobs import run_data_app_jobs_due
+
+    return run_data_app_jobs_due(payload)
+
+
 def _run_agent_job_deliveries(payload: dict) -> dict:
     from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
 
     return run_agent_job_deliveries(payload)
+
+
+def _run_agent_schedule_result_post(payload: dict) -> Any:
+    from app.worker.kinds_agent_schedule_result_post import run_agent_schedule_result_post
+
+    return run_agent_schedule_result_post(payload)
 
 
 def _run_agent_run(payload: dict, claim: ClaimContext) -> Any:
@@ -2727,7 +2768,6 @@ def _run_ops_export(payload: dict) -> dict:
         days=int(days) if days else None,
         trigger=str(payload.get("trigger") or "scheduler"),
     )
-
 
 
 def _run_product_events_prune(payload: dict) -> dict:
@@ -2952,6 +2992,15 @@ def register_all_kinds() -> None:
             # Same short, bounded backoff — `artifact_webhooks.failures` (not
             # this job's attempts) is what ultimately disables a
             # permanently-dead endpoint.
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="data-app-alert-deliver",
+            handler=_run_data_app_alert_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )
     )
@@ -3277,6 +3326,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifacts-access-ends",
+            handler=_run_artifacts_access_ends,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifacts-expiry-reminders",
             handler=_run_artifacts_expiry_reminders,
             lane=LIGHT_LANE,
@@ -3434,11 +3492,39 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="service-account-token-expiry",
+            handler=_run_service_account_token_expiry,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="data-app-jobs-due",
+            handler=_run_data_app_jobs_due,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="agent-job-deliveries",
             handler=_run_agent_job_deliveries,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-schedule-result-post",
+            handler=_run_agent_schedule_result_post,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+            transient_retry_in_seconds=30,
         )
     )
     register_kind(
@@ -3845,6 +3931,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-failure-signatures-backfill",
+            handler=_run_session_failure_signatures_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

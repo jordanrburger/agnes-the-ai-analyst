@@ -44,6 +44,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
+from src.artifacts import embeds
+from src.artifacts.embeds import EmbedRef
+
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
 #: re-points tokens and nothing has to be restated.
@@ -1221,6 +1224,7 @@ def status_bar_script_tag(
     support_url: str | None,
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
+    connect_base: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -1260,6 +1264,8 @@ def status_bar_script_tag(
         attrs.append(("data-hold-message", hold_message))
     if support_url:
         attrs.append(("data-support-url", support_url))
+    if connect_base:
+        attrs.append(("data-connect-base", connect_base))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
@@ -1299,6 +1305,66 @@ def ask_helper_script_tag(origin: str) -> str:
     return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
 
 
+PREVIEW_SCHEMES = ("light", "dark")
+
+
+def preview_scheme_script_tag(scheme: str) -> str:
+    return f'<script src="/_static/preview-scheme.js"{_html_attr("data-scheme", scheme)}></script>'
+
+
+def embeds_script_tag(*, mode: str, google: bool, google_off: str, parent_origin: str, player: str) -> str:
+    return (
+        '<script src="/_static/embeds.js"'
+        f"{_html_attr('data-mode', mode)}"
+        f"{_html_attr('data-google', 'on' if google else 'off')}"
+        f"{_html_attr('data-google-off', '' if google else google_off)}"
+        f"{_html_attr('data-parent-origin', parent_origin)}"
+        f"{_html_attr('data-player', player)}"
+        "></script>"
+    )
+
+
+_PLAYER_CSS = """
+:root { color-scheme: light dark; --bar: #f6f8fb; --ink: #0d1622; --muted: #38455a; --line: #d5dbe4; --accent: #1f6feb; }
+@media (prefers-color-scheme: dark) {
+  :root { --bar: #151b24; --ink: #e8edf4; --muted: #a6b2c3; --line: #2b3441; --accent: #6ea8fe; }
+}
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bar); color: var(--ink);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px;
+  border-bottom: 1px solid var(--line); flex: none; }
+header strong { font-weight: 600; }
+header small { color: var(--muted); margin-left: 8px; }
+header a { color: var(--accent); text-decoration: none; white-space: nowrap; }
+header a:hover, header a:focus-visible { text-decoration: underline; }
+iframe { flex: 1 1 auto; width: 100%; border: 0; background: #000; }
+"""
+
+
+def embed_player_page(ref: EmbedRef) -> str:
+    provider = embeds.PROVIDERS[ref.provider]
+    src = html.escape(embeds.player_url(ref), quote=True)
+    public = html.escape(embeds.public_url(ref), quote=True)
+    name = html.escape(provider.name)
+    allow = html.escape(provider.allow, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="robots" content="noindex, nofollow">\n'
+        f"<title>{name} player</title>\n"
+        f"<style>{_PLAYER_CSS}</style>\n"
+        "</head>\n<body>\n"
+        f"<header><span><strong>{name}</strong><small>Opened from an Agnes page</small></span>"
+        f'<a href="{public}" target="_blank" rel="noopener noreferrer">Open on {name} \u2197</a></header>\n'
+        f'<iframe src="{src}" title="{name} player" allow="{allow}" allowfullscreen '
+        'referrerpolicy="strict-origin-when-cross-origin"></iframe>\n'
+        "</body>\n</html>\n"
+    )
+
+
 def read_notice_script_tag(*, named: bool = False) -> str:
     attr = ' data-named="1"' if named else ""
     return f'<script src="/_static/read-notice.js"{attr}></script>'
@@ -1321,6 +1387,52 @@ def engagement_script_tag(
         f"{_html_attr('data-report-seconds', str(int(report_seconds)))}"
         f"{_html_attr('data-idle-seconds', str(int(idle_seconds)))}"
         f"{_html_attr('data-utm', labels)}"
+        "></script>"
+    )
+
+
+def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: bool = False) -> str:
+    state = {
+        "visible": "Others reading the same page see your cursor and name.",
+        "hidden": "Others reading the same page do not see your cursor.",
+    }.get(current, "You have not chosen yet, so nobody sees your cursor.")
+    if done:
+        title = "Your cursor is shown" if current == "visible" else "Your cursor is hidden"
+        body = "<p>You can close this tab.</p>"
+    else:
+        title = "Show your cursor to others?"
+        action = html.escape("/p/" + quote(share_id, safe="") + "/presence/choice", quote=True)
+        field = f'<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">'
+        body = f"""<p>This applies to every artifact you open.</p>
+<p>{html.escape(state)}</p>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="visible">
+<button type="submit" class="btn btn-primary btn-wide">Show my cursor</button>
+</form>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="hidden">
+<button type="submit" class="btn btn-wide">Hide my cursor</button>
+</form>"""
+    return _page(
+        title,
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
+def presence_script_tag(share_id: str, *, token: str) -> str:
+    return (
+        '<script src="/_static/presence.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
         "></script>"
     )
 
@@ -1780,6 +1892,7 @@ def review_page(
     base_url: str = "",
     closed_note: str = "Comments are closed for you on this artifact.",
     comment_flow: bool = False,
+    embeds: bool = False,
     page_id: str | None = None,
     revision: int | None = None,
     head_revision: int | None = None,
@@ -1830,6 +1943,7 @@ def review_page(
         return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
 
     flow_attr = ' data-comment-flow="1"' if comment_flow else ""
+    embeds_tag = '\n<script src="/_static/review-embed.js"></script>' if embeds else ""
 
     body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
@@ -1950,7 +2064,7 @@ it</button>
 <script src="/_static/markdown-safe.js"></script>
 <script src="/_static/when.js"></script>
 <script src="/_static/review.js" data-share="{safe_id}"{flow_attr}{page_attrs}
-  data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
+  data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>{embeds_tag}
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)
 
@@ -2074,7 +2188,9 @@ def visual_diff_page(
 # ---------------------------------------------------------------------------
 
 
-def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
+def design_systems_page(
+    rows: list[dict], *, base_url: str = "", next_url: str | None = None, is_continuation: bool = False
+) -> str:
     """The host's public design-system gallery (``GET /ds``).
 
     ``rows`` is exactly what ``GET /ds?format=json`` answers with: swatches
@@ -2125,6 +2241,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         else '<p class="note">No design system is registered on this instance yet. '
         "An owner registers one with <code>POST /api/design-systems</code>.</p>"
     )
+    if not cards and is_continuation:
+        listing = '<p class="note">No more design systems. <a href="/ds">Back to the gallery</a>.</p>'
     why = "".join(
         [
             _card(
@@ -2160,7 +2278,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         f'<div class="grid">{why}</div>'
         '<h2 class="label">the gallery</h2>'
         f"{listing}"
-        '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
+        + (f'<p><a rel="next" href="{html.escape(next_url, quote=True)}">Next page</a></p>' if next_url else "")
+        + '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
         f'<a href="{html.escape(base_url.rstrip("/"), quote=True)}/llms.txt">for agents</a></footer>'
         "</main>",
     )

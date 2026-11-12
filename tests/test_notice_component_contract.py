@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests._page_refusal import closed_guard
 
 STATIC = Path(__file__).resolve().parents[1] / "app" / "web" / "static"
 CHAT_JS = STATIC / "js" / "chat.js"
@@ -48,17 +49,9 @@ def test_the_glyph_markup_is_author_controlled_never_caller_text():
     assert ".innerHTML = text" not in builder and ".innerHTML = msg" not in builder
 
 
-
-
 # ---------------------------------------------------------------------------
 # one tone decision
 # ---------------------------------------------------------------------------
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +70,6 @@ def test_the_gallery_is_dev_only(seeded_app, monkeypatch):
     client = seeded_app["client"]
     headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     monkeypatch.delenv("DEBUG", raising=False)
-    assert client.get("/_debug/error-surfaces", headers=headers).status_code == 404
+    assert closed_guard(client, "/_debug/error-surfaces", headers=headers) == "debug"
     monkeypatch.setenv("DEBUG", "1")
-    assert client.get("/_debug/error-surfaces", headers=headers).status_code == 200
+    assert closed_guard(client, "/_debug/error-surfaces", headers=headers) is None

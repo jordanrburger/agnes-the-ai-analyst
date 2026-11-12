@@ -1,35 +1,12 @@
 from __future__ import annotations
 
-import re
-
 import pytest
 
-pytestmark = pytest.mark.usefixtures("server_rail")
+from tests._page_refusal import closed_guard
 
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-def _rail(html: str) -> str:
-    return html.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-
-
-def _row(rail: str, row_id: str) -> str | None:
-    m = re.search(rf'<a\b[^>]*id="{row_id}"[^>]*>.*?</a>', rail, re.DOTALL)
-    return m.group(0) if m else None
-
-
-def _is_on(row: str) -> bool:
-    m = re.search(r'class="([^"]*)"', row)
-    assert m
-    return "on" in m.group(1).split()
-
-
-def _rail_at(seeded_app, path: str) -> str:
-    r = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=True)
-    assert r.status_code == 200, (path, r.status_code)
-    return _rail(r.text)
 
 
 @pytest.fixture
@@ -45,47 +22,6 @@ def _set(monkeypatch):
             monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
 
     return apply
-
-
-@pytest.mark.parametrize("named", [False, True])
-def test_knowledge_row_replaces_library_and_decisions(seeded_app, _set, named):
-    _set(True, named)
-    rail = _rail_at(seeded_app, "/library")
-    assert _row(rail, "nav-knowledge") is not None
-    assert _row(rail, "nav-decisions") is None
-    assert _row(rail, "nav-artefacts") is None
-    assert _row(rail, "nav-memory") is None
-
-
-@pytest.mark.parametrize("named", [False, True])
-def test_knowledge_row_is_absent_when_off(seeded_app, _set, named):
-    _set(False, named)
-    rail = _rail_at(seeded_app, "/library")
-    assert _row(rail, "nav-knowledge") is None
-    assert _row(rail, "nav-decisions") is not None
-    assert (_row(rail, "nav-memory") is not None) is named
-
-
-@pytest.mark.parametrize("named", [False, True])
-@pytest.mark.parametrize(
-    "path",
-    ["/knowledge/definitions", "/knowledge/decisions", "/knowledge/memory"],
-)
-def test_knowledge_row_lights_for_its_pages(seeded_app, _set, named, path):
-    _set(True, named)
-    r = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=True)
-    assert r.status_code == 200, path
-    rail = _rail(r.text)
-    assert _is_on(_row(rail, "nav-knowledge"))
-    assert _row(rail, "nav-artefacts") is None
-    data = _row(rail, "nav-data-packages")
-    assert data is None or not _is_on(data)
-
-
-def test_library_lights_knowledge(seeded_app, _set):
-    _set(True, False)
-    rail = _rail_at(seeded_app, "/library")
-    assert _is_on(_row(rail, "nav-knowledge"))
 
 
 def test_palette_points_decisions_at_the_knowledge_tab(seeded_app, _set):
@@ -109,7 +45,12 @@ def _request(path: str, query: str = ""):
         ("memory_named", "/memory", "q=abc", "/knowledge/memory?q=abc"),
         ("semantic_layer_tabs", "/semantic-layer", "", "/knowledge/definitions"),
         ("memory_named", "/memory", "sel=x", "/knowledge/memory?sel=x"),
-        ("memory_named", "/memory", "sel=x&entity=memory_domain&bogus=1", "/knowledge/memory?sel=x&entity=memory_domain"),
+        (
+            "memory_named",
+            "/memory",
+            "sel=x&entity=memory_domain&bogus=1",
+            "/knowledge/memory?sel=x&entity=memory_domain",
+        ),
         ("decisions_into_knowledge", "/decisions", "q=abc", "/knowledge/decisions?q=abc"),
         ("decisions_into_knowledge", "/decisions", "q=abc&from_chat=c1", "/knowledge/decisions?q=abc&from_chat=c1"),
         ("semantic_layer_tabs", "/semantic-layer", "q=abc&from_chat=c1", "/knowledge/definitions?q=abc&from_chat=c1"),
@@ -153,10 +94,8 @@ def test_redirects_are_inert_when_off(monkeypatch, key):
 
 def test_knowledge_is_not_reachable_when_off(seeded_app, _set):
     _set(False, False)
-    r = seeded_app["client"].get(
-        "/knowledge/definitions", headers=_auth(seeded_app["admin_token"]), follow_redirects=False
-    )
-    assert r.status_code == 404
+    headers = _auth(seeded_app["admin_token"])
+    assert closed_guard(seeded_app["client"], "/knowledge/definitions", headers=headers) == "knowledge"
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,8 @@ const TRAILERS: readonly RegExp[] = [
   /```sources[ \t]*\r?\n/i,
   /```next_actions[ \t]*\r?\n/i,
   /```run_report[ \t]*\r?\n/i,
+  /```setup_choices[ \t]*\r?\n/i,
+  /```settings_change[ \t]*\r?\n/i,
 ]
 
 const stripFence = (markdown: string, open: RegExp): string => {

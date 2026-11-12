@@ -83,6 +83,12 @@ def _gate_data_apps() -> bool:
     return data_apps_nav_enabled()
 
 
+def _gate_claude_enterprise_analytics() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("claude_enterprise_analytics"))
+
+
 def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
@@ -145,6 +151,36 @@ def _gate_voice_calls() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("voice_calls")) and _gate_agent_profiles()
+
+
+def _gate_agent_chat_setup() -> bool:
+    from src.agent_chat_setup.switch import enabled
+
+    return enabled() and _gate_agent_profiles() and _gate_agent_conversations()
+
+
+def _gate_plain_approval_cards() -> bool:
+    from app.chat.approval_plain import enabled
+
+    return enabled()
+
+
+def _gate_quick_choices() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("quick_choices"))
+
+
+def _gate_approval_levels() -> bool:
+    from app.chat.approval_level import enabled
+
+    return enabled()
+
+
+def _gate_chat_artifact_sharing() -> bool:
+    from app.chat.share_request import enabled
+
+    return enabled()
 
 
 def _gate_push_notifications() -> bool:
@@ -288,9 +324,15 @@ def _gate_desktop_app_download() -> bool:
 
 
 def _gate_agent_workflows() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from src.workflows import exposure
 
-    return get_agent_workflows_enabled() and _gate_artifacts()
+    return exposure.visible() and _gate_artifacts()
+
+
+def _gate_agent_workflows_engine() -> bool:
+    from src.workflows import exposure
+
+    return exposure.instance_ops_on() and _gate_artifacts()
 
 
 def _gate_workflow_data_reads() -> bool:
@@ -353,6 +395,18 @@ def _gate_company_decisions() -> bool:
     return company_decisions_available()
 
 
+def _gate_copilot_background_runs() -> bool:
+    from app.chat.copilot_background_runs import enabled
+
+    return enabled()
+
+
+def _gate_service_accounts_v2() -> bool:
+    from src.service_accounts import service_accounts_v2_enabled
+
+    return service_accounts_v2_enabled()
+
+
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
@@ -368,19 +422,68 @@ def _gate_semantic_drafter_access() -> bool:
     return bool(switch_value("semantic_drafter_access"))
 
 
+def _gate_data_app_autoscaling() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_autoscaling"))
+
+
+def _gate_disk_guard() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("disk_guard"))
+
+
 def _gate_grok_bot_skills() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("grok_bot_skills"))
 
 
+def _gate_mcp_edge_identity() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("mcp_edge_identity"))
+
+
+def _gate_artifact_live_cursors() -> bool:
+    from app.artifacts.presence import switch_on
+
+    return switch_on()
+
+
+def _gate_artifact_recently_opened() -> bool:
+    from src.artifacts.recent_opens import enabled
+
+    return _gate_artifacts() and enabled()
+
+
+def _gate_google_chat_notifications() -> bool:
+    from src.google_chat.secrets import enabled
+
+    return enabled()
+
+
+def _gate_teams_bot() -> bool:
+    from services.teams_bot.config import teams_enabled
+
+    return teams_enabled()
+
+
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "teams_bot": _gate_teams_bot,
+    "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
+    "data_app_autoscaling": _gate_data_app_autoscaling,
+    "disk_guard": _gate_disk_guard,
     "artifacts": _gate_artifacts,
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
+    "artifact_live_cursors": _gate_artifact_live_cursors,
+    "artifact_recently_opened": _gate_artifact_recently_opened,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
+    "claude_enterprise_analytics": _gate_claude_enterprise_analytics,
     "issue_reports": _gate_issue_reports,
     "issue_triage": _gate_issue_triage,
     "issue_participants": _gate_issue_participants,
@@ -390,6 +493,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agnes_features": _gate_agnes_features,
     "desktop_app_download": _gate_desktop_app_download,
     "agent_workflows": _gate_agent_workflows,
+    "agent_workflows_engine": _gate_agent_workflows_engine,
     "workflow_data_reads": _gate_workflow_data_reads,
     "workflow_web_reads": _gate_workflow_web_reads,
     "metric_governance": _gate_metric_governance,
@@ -411,9 +515,15 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agent_instruction_history": _gate_agent_instruction_history,
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
+    "agent_chat_setup": _gate_agent_chat_setup,
+    "approval_levels": _gate_approval_levels,
+    "chat_artifact_sharing": _gate_chat_artifact_sharing,
+    "plain_approval_cards": _gate_plain_approval_cards,
+    "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
+    "copilot_conversation_background_runs": _gate_copilot_background_runs,
     "product_events": _gate_product_events,
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,
@@ -424,6 +534,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agent_exchanges": _gate_agent_exchanges,
     "agent_handoffs": _gate_agent_handoffs,
     "grok_bot_skills": _gate_grok_bot_skills,
+    "mcp_edge_identity": _gate_mcp_edge_identity,
+    "service_accounts_v2": _gate_service_accounts_v2,
 }
 
 

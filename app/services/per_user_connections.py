@@ -86,7 +86,7 @@ def _catalog_fields(
     offered: bool,
 ) -> dict[str, Any]:
     from app.services.connection_popularity import source_catalog_entry, source_key
-    from src.mcp_catalog import catalog_family, family_member_label, readable_source_name
+    from src.mcp_catalog import catalog_family, family_member_label, source_display_name
 
     entry = source_catalog_entry(src)
     slug = entry["slug"] if entry else None
@@ -106,7 +106,7 @@ def _catalog_fields(
         can_do = list(access["tools"])
     key = source_key(src)
     return {
-        "display_name": entry["name"] if entry else readable_source_name(src["name"]),
+        "display_name": source_display_name(src, entry),
         "summary": (entry.get("summary") or entry["description"]) if entry else "",
         "category": entry["category"] if entry else "Other",
         "catalog_slug": slug,

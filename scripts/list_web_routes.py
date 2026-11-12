@@ -50,12 +50,21 @@ DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
 WEB_MODULE_PREFIX = "app.web."
 
 
+def _listed_pages(app: Any) -> set[str]:
+    from app.web.spa import SPA_ROUTES, server_path, spa_catch_all
+
+    if not any(getattr(route, "endpoint", None) is spa_catch_all for route in app.routes):
+        return set()
+    return {server_path(route.path) for route in SPA_ROUTES if route.spa}
+
+
 def html_page_paths(app: Any) -> list[str]:
-    """Sorted paths of parameter-free GET routes rendering HTML under ``app.web.*``."""
+    """Sorted paths of parameter-free GET routes rendering HTML under ``app.web.*``, and of the
+    listed pages the shell catch-all serves."""
     from fastapi.responses import HTMLResponse
     from fastapi.routing import APIRoute
 
-    paths: set[str] = set()
+    paths: set[str] = {path for path in _listed_pages(app) if "{" not in path}
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
@@ -80,7 +89,7 @@ def html_param_page_paths(app: Any) -> list[str]:
     from fastapi.responses import HTMLResponse
     from fastapi.routing import APIRoute
 
-    paths: set[str] = set()
+    paths: set[str] = {path for path in _listed_pages(app) if "{" in path}
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue

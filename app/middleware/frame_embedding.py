@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from app.observability.metrics import path_template_of
+
 EMBED_PARAM = "embedded"
 EMBED_VALUE = "1"
 
@@ -46,8 +48,7 @@ def embed_requested(query_string: str | bytes) -> bool:
 def page_for_scope(scope: Any) -> EmbeddablePage | None:
     if scope.get("method") not in ("GET", "HEAD"):
         return None
-    route = scope.get("route")
-    page = _BY_ROUTE.get(getattr(route, "path", None) or "")
+    page = _BY_ROUTE.get(path_template_of(scope))
     if page is None or not page.pattern.match(scope.get("path", "")):
         return None
     return page

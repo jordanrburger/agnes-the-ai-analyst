@@ -160,7 +160,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         "divider_before": "Manage",
         "href": "/admin/users",
         "tabs": [
-            {"label": "People", "href": "/admin/users", "match": ["/admin/users"]},
+            {"label": "People", "href": "/admin/users", "match": ["/admin/users", "/admin/service-accounts"]},
             # Groups USED to be the middle tab here. It moved to Access (below),
             # because a group is not a kind of person — it is the unit a grant is
             # written against, and every reason to create one ("Finance should
@@ -168,6 +168,11 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # also left the instance with two lists of the same objects: this
             # table and the selector Access's editor already had.
             {"label": "Tokens", "href": "/admin/tokens", "match": ["/admin/tokens"]},
+            {
+                "label": "Artifact handover",
+                "href": "/admin/artifact-handover",
+                "match": ["/admin/artifact-handover"],
+            },
         ],
     },
     {

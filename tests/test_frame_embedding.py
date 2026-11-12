@@ -16,6 +16,8 @@ from app.middleware.frame_embedding import (
     pane_patterns,
 )
 from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.web.spa import SPA_ROUTES
+from tests._page_refusal import refused_with
 
 REPO = Path(__file__).resolve().parent.parent
 REVIEW_DOC = REPO / "docs" / "embedded-pages.md"
@@ -61,8 +63,6 @@ def test_review_keys_are_unique():
     assert len(routes) == len(set(routes))
 
 
-
-
 @pytest.mark.parametrize("page", EMBEDDABLE_PAGES, ids=lambda p: p.route)
 def test_embeddable_page_is_a_get_html_route_of_the_app(page, shared_app):
     matches = [
@@ -70,7 +70,8 @@ def test_embeddable_page_is_a_get_html_route_of_the_app(page, shared_app):
         for r in shared_app.routes
         if getattr(r, "path", None) == page.route and "GET" in (getattr(r, "methods", None) or ())
     ]
-    assert matches, f"{page.route} is not a GET route of the app"
+    listed = any(route.spa and route.path == page.route for route in SPA_ROUTES)
+    assert listed or matches, f"{page.route} is not a page of the app"
     assert all(getattr(r, "response_class", None) is HTMLResponse for r in matches)
 
 
@@ -235,11 +236,10 @@ def test_real_page_outside_the_list_ignores_the_flag(seeded_app):
     assert 'class="rail' in response.text
 
 
-def test_a_missing_page_in_the_pane_says_so_to_the_inbox(seeded_app):
-    client = seeded_app["client"]
-    response = client.get(
-        "/marketplace/flea/does-not-exist?embedded=1",
-        headers={**_auth(seeded_app["admin_token"]), "Accept": "text/html"},
-    )
-    assert response.status_code == 404
-    assert '<meta name="agnes-page-error" content="404">' in response.text
+def test_a_missing_page_in_the_pane_is_framed_and_refused(seeded_app):
+    client, auth = seeded_app["client"], _auth(seeded_app["admin_token"])
+    response = client.get("/marketplace/flea/does-not-exist?embedded=1", headers={**auth, "Accept": "text/html"})
+    assert response.status_code == 200
+    assert response.headers["content-security-policy"] == SELF_CSP
+    assert 'data-embedded="pane"' in response.text
+    assert refused_with(client, "/marketplace/flea/does-not-exist", headers=auth) == 404

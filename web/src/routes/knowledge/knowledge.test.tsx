@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -119,6 +119,25 @@ describe('Knowledge', () => {
     expect(screen.getByText('Monthly Recurring Revenue')).toBeInTheDocument()
     expect(screen.queryByText('Churn')).not.toBeInTheDocument()
     expect(screen.queryByText('Sales reporting')).not.toBeInTheDocument()
+  })
+
+  it('runs a digits-only search typed into the address on the all-knowledge page', async () => {
+    mount('/knowledge/all?q=2025')
+    expect(await screen.findByRole('searchbox', { name: 'Search everything' })).toHaveValue('2025')
+    expect(screen.queryByText('Something went wrong!')).not.toBeInTheDocument()
+  })
+
+  it('runs a digits-only search typed into the address on a tab page', async () => {
+    mount('/knowledge/definitions?q=2025')
+    expect(await screen.findByRole('searchbox', { name: 'Search definitions' })).toHaveValue('2025')
+    const nothing = await waitFor(() => {
+      const state = document.querySelector('[data-state-kind]:not([data-state-kind="loading"])')
+      expect(state).not.toBeNull()
+      return state as HTMLElement
+    })
+    expect(screen.queryByText('Annual Recurring Revenue')).not.toBeInTheDocument()
+    fireEvent.click(within(nothing).getByRole('button', { name: 'Clear search' }))
+    expect(await screen.findByText('Annual Recurring Revenue')).toBeInTheDocument()
   })
 
   it('shows the Brain sidebar without Home or Semantic models', async () => {

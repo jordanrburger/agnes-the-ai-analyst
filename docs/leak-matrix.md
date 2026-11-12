@@ -54,7 +54,7 @@ no venv, only `src/sql_ident.py`).
 
 ## Source parity for anchored claims
 
-A graph claim can cite a Source Record (an artifact, a table, a metric, a skill or a memory item) instead
+A graph claim can cite a Source Record (an artifact, a table, a metric, a skill, a memory item or an Entity List row) instead
 of a Document. On every read the source's own access rule decides, so a persona who
 cannot read the source must not reach a subject evidenced only by it. Declare the
 source on the subject:
@@ -74,6 +74,8 @@ fact_subjects:
     source: {kind: skill, id: "flea/<store item id>"}
   - id: <another>
     source: {kind: memory, id: <memory item id>}
+  - id: <an organisation from the Entity List, mentioned by no skill or memory item>
+    source: {kind: organisation, id: <list table id>, name: <its query name>}
 ```
 
 For each persona the sweep reads the source directly (`GET /api/artifacts/{id}`,
@@ -82,6 +84,10 @@ For each persona the sweep reads the source directly (`GET /api/artifacts/{id}`,
 `GET /api/memory/received`) and compares the answer with
 `GET /api/graph/{id}/claims`. A source refused with anything but a 404 on the
 subject is a `LEAK`; a readable source whose subject 404s is `WRONGLY_DENIED`.
+An organisation's source is the whole Entity List table: it counts as readable only when the query answers
+200 with no `row_scope`, because the graph shows the list's organisations only to someone who may read the
+whole table, and to nobody while it carries an access policy. Run it before and after attaching a policy to
+the list table: the second run proves the organisations went dark at once, before any sweep.
 `GET /api/memory/received` refuses an agent's or a service account's credential, so such a persona reports a `GAP` for memory.
 A plugin's detail route lets an admin through without a grant and the graph does not, so an ungranted admin
 reports `WRONGLY_DENIED` on a plugin skill: run this check as a non-admin.

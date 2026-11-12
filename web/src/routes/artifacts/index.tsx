@@ -47,8 +47,10 @@ function ArtifactsFiltersRoute() {
       isAdmin={bootstrap.user.is_admin}
       instanceName={bootstrap.instance.name}
       instanceSettings={bootstrap.artifacts}
+      appTrash={bootstrap.switches?.data_app_trash === true}
       newArtifactRequest={newRequest}
       canChat={bootstrap.user.can_chat !== false}
+      agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
       onSearch={(next, options) =>
         navigate({
           search: nextSearch(next),

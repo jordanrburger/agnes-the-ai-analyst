@@ -4780,6 +4780,23 @@ async def _restore_version_locked(
             },
         )
     _require_stable_content_kind(_entity_dir(entity_id) / "plugin", source_dir)
+    if entity["type"] == "plugin":
+        try:
+            manifest = json.loads((source_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = {}
+        baked_name = manifest.get("name") if isinstance(manifest, dict) else None
+        if isinstance(baked_name, str) and len(baked_name) > 64:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "plugin_name_too_long",
+                    "message": (
+                        "This stored version's plugin name exceeds the 64-character limit. "
+                        "Restore a different version or re-upload the bundle with a shorter plugin name."
+                    ),
+                },
+            )
 
     # Copy source → new version dir, run guardrails, swap live.
     # Derive from max(version_history.n) so deferred-promotion blocked

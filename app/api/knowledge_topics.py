@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, require_person_credential
 from src.knowledge_topics import Area, Decision, Definition, Memory, build_topics, for_viewer
+from src.semantic.metric_names import metric_reader_name
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ def _definitions(user: dict, conn: duckdb.DuckDBPyConnection | None) -> tuple[li
             Definition(
                 key=key,
                 kind="metric",
-                name=m.get("display_name") or m.get("name") or m["id"],
+                name=metric_reader_name(m),
                 synonyms=tuple(
                     dict.fromkeys(
                         s.replace("_", " ")

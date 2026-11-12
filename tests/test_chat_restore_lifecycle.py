@@ -836,19 +836,6 @@ class TestTicketReportsTurnInFlight:
         assert r.json()["turn_in_flight"] is False
 
 
-class TestWsRouteThreadsTheIdempotencyKey:
-    def test_ws_stream_reads_client_msg_id_and_caps_it(self):
-        src = Path("app/api/chat.py").read_text(encoding="utf-8")
-        assert 'raw_cmid = frame.get("client_msg_id")' in src
-        assert "raw_cmid[:128]" in src
-        # Owner + co-drive sockets both hand the id to the ONE shared delivery
-        # helper (TEAG-126, Devin Review on #2701), which threads it into the
-        # manager call.
-        assert src.count("await _deliver_user_msg(") == 2, "owner + co-drive sockets both"
-        helper = src[src.index("async def _deliver_user_msg(") : src.index("async def ws_stream(")]
-        assert "client_msg_id=client_msg_id" in helper
-
-
 # ---------------------------------------------------------------------------
 # (3) + (4) client restore contract — static-source guards
 # ---------------------------------------------------------------------------
@@ -867,3 +854,75 @@ def _slice(js: str, start_marker: str, end_marker: str) -> str:
     the fix is to re-point the marker, not to change what is asserted."""
     start = js.index(start_marker)
     return js[start : js.index(end_marker, start)]
+
+
+@pytest.mark.parametrize("stop_mode", ["cancel", "shutdown"])
+def test_workspace_preparation_keeps_same_user_serialized_until_owned_writes_settle(tmp_path, stop_mode):
+    import threading
+
+    from app.chat.workspace_preparation import WorkspacePreparation
+
+    async def run():
+        preparations = WorkspacePreparation()
+        entered = asyncio.Event()
+        release = threading.Event()
+        order = []
+        loop = asyncio.get_running_loop()
+
+        def first_write():
+            (tmp_path / "first.txt").write_text("started")
+            order.append("first-started")
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(10)
+            (tmp_path / "first.txt").write_text("finished")
+            order.append("first-finished")
+
+        def second_write():
+            order.append("second")
+            (tmp_path / "second.txt").write_text("finished")
+            return "second"
+
+        def other_write():
+            order.append("other")
+            (tmp_path / "other.txt").write_text("finished")
+            return "other"
+
+        first = asyncio.create_task(preparations.run("Owner@example.com", first_write, offload=True))
+        second = None
+        closing = None
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            second = asyncio.create_task(preparations.run("owner@example.com", second_write, offload=False))
+            assert await preparations.run("other@example.com", other_write, offload=True) == "other"
+            assert order == ["first-started", "other"]
+            assert not second.done()
+            if stop_mode == "cancel":
+                first.cancel()
+                await asyncio.sleep(0)
+                first.cancel()
+                await asyncio.sleep(0)
+                assert not first.done() and not second.done()
+            else:
+                closing = asyncio.create_task(preparations.close())
+                await asyncio.sleep(0)
+                assert not closing.done()
+            assert (tmp_path / "first.txt").read_text() == "started"
+            assert not (tmp_path / "second.txt").exists()
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            if closing is None:
+                assert await second == "second"
+                assert order == ["first-started", "other", "first-finished", "second"]
+            else:
+                await closing
+                with pytest.raises(asyncio.CancelledError):
+                    await second
+                assert order == ["first-started", "other", "first-finished"]
+            assert (tmp_path / "first.txt").read_text() == "finished"
+        finally:
+            release.set()
+            await preparations.close()
+            await asyncio.gather(first, *([second] if second is not None else []), return_exceptions=True)
+
+    asyncio.run(run())

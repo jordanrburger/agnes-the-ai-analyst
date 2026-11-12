@@ -260,6 +260,10 @@ class WorkingCopyPublished(BaseModel):
     share_id: str | None = None
     head_version: int | None = None
     pinned: bool
+    notices: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="Things the author should know about this publish, such as an embedded Google file readers only see as a link (embeds_google_hidden).",
+    )
 
 
 class WorkingCopyPreview(BaseModel):
@@ -434,14 +438,23 @@ def delete_working_copy(
     return Response(status_code=204)
 
 
+def _guard_first_publish(request: Request, user: Any, row: dict, working_copy_id: str) -> None:
+    from app.auth.critical_actions import require_person_ok_to_publish
+
+    if row.get("artifact_id") is None and row.get("page_id") is None:
+        require_person_ok_to_publish(request, user, None, resource=f"working_copy:{working_copy_id}")
+
+
 @router.post("/{working_copy_id}/publish", response_model=WorkingCopyPublished)
 def publish_working_copy(
     working_copy_id: str,
     body: WorkingCopyPublish,
+    request: Request,
     who: tuple[Any, str] = Depends(_person),
     svc: WorkingCopies = Depends(_wc),
 ) -> dict:
     user, user_id = who
+    _guard_first_publish(request, user, _run(lambda: svc.get(user, user_id, working_copy_id)), working_copy_id)
     result = _run(
         lambda: svc.publish(
             user,

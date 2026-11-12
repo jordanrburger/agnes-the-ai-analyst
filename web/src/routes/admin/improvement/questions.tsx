@@ -12,6 +12,7 @@ import {
   improvementTabs,
   REVIEW_GUIDE_MENU,
   QUESTIONS_PATH,
+  curatorRoutingOn,
   topicFindingsOn,
 } from '../../../features/improvement/paths'
 import {
@@ -19,6 +20,8 @@ import {
   questionSearchText,
   questionColumns,
   QUESTION_VIEWS,
+  ROUTED_QUESTION_VIEWS,
+  inQuestionView,
   questionActions,
   type QuestionView,
 } from '../../../features/improvement/question-columns'
@@ -32,6 +35,7 @@ import {
 import type { OpenQuestion, OpenQuestionWording } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'
+import { pluralize } from '../../../patterns/pluralize'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
@@ -50,7 +54,7 @@ function validateSearch(raw: Record<string, unknown>): QuestionSearch {
 }
 
 function viewSearch(raw: Record<string, unknown>): { view?: QuestionView } {
-  const view = QUESTION_VIEWS.find((v) => v.id === raw.view)?.id
+  const view = ROUTED_QUESTION_VIEWS.find((v) => v.id === raw.view)?.id
   return view && view !== 'open' ? { view } : {}
 }
 
@@ -68,7 +72,10 @@ function QuestionsRoute() {
   const routed = Route.useSearch()
   const search = useMemo(() => validateSearch(routed), [routed])
   const readOnly = !(bootstrap.user.is_admin && bootstrap.user.can_read_transcripts)
-  const view = readOnly ? 'open' : (search.view ?? 'open')
+  const routing = curatorRoutingOn(bootstrap)
+  const views = routing ? ROUTED_QUESTION_VIEWS : QUESTION_VIEWS
+  const requested = search.view ?? 'open'
+  const view = readOnly || !views.some((v) => v.id === requested) ? 'open' : requested
   const update = useCallback(
     (patch: ListSearch) =>
       void navigate({
@@ -168,6 +175,18 @@ function QuestionsRoute() {
     },
     onError: (e: Error) => toast('Could not set the domain: ' + humanError(e), 'error'),
   })
+  const confirmDomains = useMutation({
+    mutationFn: (ids: string[]) => client.confirmQuestionDomains(ids),
+    onSuccess: (confirmed) => {
+      setSelected(new Set())
+      toast(
+        `Confirmed ${pluralize(confirmed, 'suggested domain')}. Their curators see these questions now.`,
+        'success',
+      )
+      return refresh()
+    },
+    onError: (e: Error) => toast('Could not confirm the domains: ' + humanError(e), 'error'),
+  })
   const reopen = useMutation({
     mutationFn: (id: string) => client.reopenQuestion(id),
     onSuccess: () => {
@@ -178,9 +197,10 @@ function QuestionsRoute() {
   })
 
   const all = questions.data
-  const rows = all?.filter((row) => row.status === view)
+  const rows = all?.filter((row) => inQuestionView(row, view, routing))
   const opened = all?.find((row) => row.wordings.some((v) => v.question_id === search.open))
   const chosen = (rows ?? []).filter((row) => selected.has(row.question_id))
+  const suggested = chosen.filter((row) => row.domain_suggested)
 
   return (
     <IndexPage
@@ -193,10 +213,10 @@ function QuestionsRoute() {
       views={
         readOnly ? undefined : (
           <ViewTabs
-            views={QUESTION_VIEWS.map((v) => ({
+            views={views.map((v) => ({
               id: v.id,
               label: v.label,
-              count: all?.filter((row) => row.status === v.id).length,
+              count: all?.filter((row) => inQuestionView(row, v.id, routing)).length,
               href: viewHref(QUESTIONS_PATH, search, v.id === 'open' ? undefined : v.id),
             }))}
             activeId={view}
@@ -259,7 +279,9 @@ function QuestionsRoute() {
             ? 'No open question in the domains you curate. Questions appear here when conversations run into something undecided in these domains.'
             : view === 'open'
               ? 'No open question right now.'
-              : 'None yet.',
+              : view === 'not_question'
+                ? 'Every open entry asks something. Entries that only state something is missing land here.'
+                : 'None yet.',
           failed: questions.error ? 'Failed to load: ' + questions.error.message : undefined,
         },
       }}
@@ -288,7 +310,7 @@ function QuestionsRoute() {
         <BulkBar
           count={chosen.length}
           label="Actions for selected questions"
-          busy={merge.isPending}
+          busy={merge.isPending || confirmDomains.isPending}
           onClear={() => setSelected(new Set())}
           actions={[
             {
@@ -297,6 +319,16 @@ function QuestionsRoute() {
               disabledReason: 'Select at least two questions to merge.',
               onClick: () => merge.mutate(chosen.map((row) => row.question_id)),
             },
+            ...(routing
+              ? [
+                  {
+                    label: 'Confirm suggested domains',
+                    disabled: suggested.length === 0,
+                    disabledReason: 'None of the selected questions has a suggested domain.',
+                    onClick: () => confirmDomains.mutate(suggested.map((row) => row.question_id)),
+                  },
+                ]
+              : []),
           ]}
         />
       ) : null}

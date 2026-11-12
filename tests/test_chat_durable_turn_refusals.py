@@ -49,6 +49,7 @@ def test_ws_stream_closes_1013_with_the_reason_the_client_retries_on(
     monkeypatch.setattr(mgr, "send_user_message", refuse)
     with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ticket["ws_url"]) as ws:
         assert ws.receive_json()["type"] == "ready"
+        assert ws.receive_json() == {"type": "ready", "steering_supported": False}
         ws.send_json({"type": "user_msg", "text": "hello"})
         ws.receive_json()
     assert excinfo.value.code == 1013

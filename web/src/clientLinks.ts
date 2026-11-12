@@ -1,5 +1,5 @@
 import type { Bootstrap } from './bootstrap'
-import { clientNavigation, leavesShell } from './routePattern'
+import { leavesShell } from './routePattern'
 
 interface History {
   push: (href: string) => void
@@ -29,11 +29,7 @@ export function routeLinkClick(
   const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null
   if (!(anchor instanceof HTMLAnchorElement)) return
   const href = clientHref(anchor, window.location)
-  if (
-    href === null ||
-    leavesShell(bootstrap.routes, bootstrap.route, href, embedded, clientNavigation(bootstrap))
-  )
-    return
+  if (href === null || leavesShell(bootstrap.routes, bootstrap.route, href, embedded)) return
   event.preventDefault()
   history.push(href)
 }

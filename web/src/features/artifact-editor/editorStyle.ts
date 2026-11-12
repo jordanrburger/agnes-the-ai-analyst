@@ -11,7 +11,9 @@ const BORDER = '1px solid var(--ds-border)'
 
 export const SLIDE_BREAK_STYLE =
   'display:flex;align-items:center;gap:8px;margin:12px 0;user-select:none;color:var(--ds-text-muted);font-size:12px'
-export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-primary)'
+export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-accent)'
+export const EMBED_CHIP_STYLE =
+  'display:inline-block;margin-left:.25rem;padding:0 .375rem;border-radius:var(--ds-radius-pill);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.6875rem;font-weight:600;line-height:1.4;vertical-align:middle;user-select:none'
 
 const TIGHT_PARENTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader'])
 
@@ -48,7 +50,7 @@ function nodeStyle(
       return `margin:0 0 .75rem;padding:.75rem 1rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);color:var(--ds-text-primary);border:${BORDER};font-family:${MONO};font-size:.875rem;overflow-x:auto;white-space:pre`
     case 'horizontalRule':
       return mode === 'slides'
-        ? 'border:0;border-top:2px dashed var(--ds-primary);margin:.5rem 0 1.5rem'
+        ? 'border:0;border-top:2px dashed var(--ds-accent);margin:.5rem 0 1.5rem'
         : 'border:0;border-top:1px solid var(--ds-border);margin:1.5rem 0'
     case 'table':
       return 'overflow-x:auto;margin:0 0 .75rem;font-size:.95em'

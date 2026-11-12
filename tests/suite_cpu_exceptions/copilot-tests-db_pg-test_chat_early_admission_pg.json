@@ -1,0 +1,4 @@
+{
+  "file": "tests/db_pg/test_chat_early_admission_pg.py",
+  "exception": "new_feature"
+}

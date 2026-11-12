@@ -373,6 +373,42 @@ describe('AreaConnections', () => {
     expect(screen.getByText(/the chat engine secret on the server/)).toBeInTheDocument()
   })
 
+  it('runs chat through the LLM gateway and stores the key it needs there', async () => {
+    const gateway = (keySet: boolean) =>
+      readiness(
+        {
+          llm_provider: 'gateway',
+          secrets: {
+            anthropic_api_key: { set: false, required: false },
+            chat_llm_gateway_switch: { set: true, required: true },
+            chat_gateway_base_url: { set: true, required: true },
+            chat_gateway_api_key: { set: keySet, required: true },
+          },
+          missing: keySet ? [] : ['chat_gateway_api_key'],
+        },
+        { set: false, required: false },
+      )
+    const saveChatGatewayKey = vi.fn().mockResolvedValue(undefined)
+    const saveChatKey = vi.fn()
+    const testChatKey = vi
+      .fn()
+      .mockResolvedValue({ ok: true, text: 'Chat can reach your LLM gateway.' })
+    const c = client({
+      chatReadiness: vi.fn().mockResolvedValueOnce(gateway(false)).mockResolvedValue(gateway(true)),
+      saveChatGatewayKey,
+      saveChatKey,
+      testChatKey,
+    })
+    renderIn(
+      <AreaConnections api={{} as never} data={settings('keboola')} area="chat" client={c} />,
+    )
+    await userEvent.type(await screen.findByLabelText('LLM gateway key'), 'gateway-secret')
+    await userEvent.click(screen.getByRole('button', { name: /Save key/ }))
+    await waitFor(() => expect(saveChatGatewayKey).toHaveBeenCalledWith('gateway-secret'))
+    expect(saveChatKey).not.toHaveBeenCalled()
+    await waitFor(() => expect(testChatKey).toHaveBeenCalledWith(true))
+  })
+
   it('says a new chat key waits for a restart', async () => {
     const c = client({
       chatReadiness: vi

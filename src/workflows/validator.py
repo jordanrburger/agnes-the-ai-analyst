@@ -31,6 +31,7 @@ from src.workflows.dsl import (
     MAX_NESTING_DEPTH,
     MAX_REWORK_REPEATS,
     MAX_SCHEDULE_MINUTES,
+    MIN_AFTER_MINUTES,
     MAX_STEPS,
     MIN_SCHEDULE_MINUTES,
     NAME_PATTERN,
@@ -47,6 +48,8 @@ from src.workflows.expressions import (
     references_in,
 )
 from src.workflows.profiles import check_step_profile, widening
+from src.workflows.schedule import After, Cron, Interval
+from src.workflows.schedule import parse as parse_schedule
 from src.workflows.shorthand import ShorthandError, compile_shorthand
 
 _NAME = re.compile(NAME_PATTERN)
@@ -59,8 +62,6 @@ PHONE_CONTRACT = "phone.call"
 PHONE_MAX_QUESTIONS = 5
 PHONE_MAX_QUESTION_CHARS = 300
 PHONE_MAX_BRIEF_CHARS = 2000
-_SCHEDULE_INTERVAL = re.compile(r"^every (\d+)([mh])$")
-_SCHEDULE_CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
 _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
 _BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 
@@ -151,6 +152,7 @@ class ValidationContext:
     resolve_agent_profile: Callable[..., dict[str, Any] | None] | None = None
     owner_user_id: str | None = None
     artifact_id: str | None = None
+    instance_only: bool = False
 
 
 @dataclass
@@ -340,26 +342,44 @@ class _Walk:
             return {"manual": True}
         if "schedule" in raw:
             text = raw["schedule"].strip()
-            interval = _SCHEDULE_INTERVAL.match(text)
-            cron = _SCHEDULE_CRON.match(text)
-            if interval is not None:
-                minutes = int(interval.group(1)) * (60 if interval.group(2) == "h" else 1)
-                if minutes < MIN_SCHEDULE_MINUTES:
+            parsed = parse_schedule(text)
+            if isinstance(parsed, After):
+                if parsed.minutes < MIN_AFTER_MINUTES:
+                    self.error(
+                        "invalid_schedule",
+                        "trigger.schedule",
+                        f"a delay after the previous run is at least {MIN_AFTER_MINUTES} minute",
+                    )
+                elif parsed.minutes > MAX_SCHEDULE_MINUTES:
+                    self.error(
+                        "invalid_schedule",
+                        "trigger.schedule",
+                        f"a delay after the previous run is at most {MAX_SCHEDULE_MINUTES // (24 * 60)} days",
+                    )
+                if not (self.definition.get("budget") or {}).get("minutes"):
+                    self.error(
+                        "time_limit_required",
+                        "budget.minutes",
+                        "a workflow that runs after the previous run needs a time limit in budget.minutes, "
+                        "so a run that hangs cannot hold back every later run",
+                    )
+            elif isinstance(parsed, Interval):
+                if parsed.minutes < MIN_SCHEDULE_MINUTES:
                     self.error(
                         "invalid_schedule",
                         "trigger.schedule",
                         f"a schedule runs at most every {MIN_SCHEDULE_MINUTES} minutes",
                     )
-                elif minutes > MAX_SCHEDULE_MINUTES:
+                elif parsed.minutes > MAX_SCHEDULE_MINUTES:
                     self.error(
                         "invalid_schedule",
                         "trigger.schedule",
                         f"a schedule runs at least every {MAX_SCHEDULE_MINUTES // (24 * 60)} days",
                     )
-            elif cron is not None:
+            elif isinstance(parsed, Cron):
                 from src.scheduler import _parse_cron_fields
 
-                fields = _parse_cron_fields(cron.group(1))
+                fields = _parse_cron_fields(parsed.expression)
                 if fields is None:
                     self.error("invalid_schedule", "trigger.schedule", f"{text!r} is not a valid cron expression")
                 elif _min_cron_gap(fields) < MIN_SCHEDULE_MINUTES:
@@ -372,7 +392,8 @@ class _Walk:
                 self.error(
                     "invalid_schedule",
                     "trigger.schedule",
-                    "a schedule is 'every <N>m', 'every <N>h' or 'cron <minute hour day month weekday>'",
+                    "a schedule is 'every <N>m', 'every <N>h', 'after <N>m', 'after <N>h' "
+                    "or 'cron <minute hour day month weekday>'",
                 )
             return {"schedule": text}
         if "webhook" in raw:
@@ -1699,6 +1720,11 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
                 f"{name!r} may submit the form and is also a person approver: a submitter does not approve their own submission",
             )
     walk.check_web_writes()
+    if ctx.instance_only:
+        from src.workflows import instance_definition
+
+        for path, message in instance_definition.issues(raw):
+            walk.error(instance_definition.CODE, path, message)
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
     for tool in walk.used_contracts:

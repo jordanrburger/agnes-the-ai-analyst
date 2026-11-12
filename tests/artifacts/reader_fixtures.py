@@ -106,6 +106,9 @@ class FakeRepo:
     def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         return None
 
+    def has_read_grant(self, artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
+        return False
+
     def user_level(self, artifact_id: str, user_id: str) -> str | None:
         return None
 

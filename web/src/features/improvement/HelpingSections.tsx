@@ -7,8 +7,9 @@ import {
   levelRowKey,
   levelRows,
   levelSearchText,
+  WorseWithItemsNote,
 } from './impact-parts'
-import { NODE_COLUMNS, slice } from './loop-columns'
+import { COMPARED_NODE_COLUMNS, NODE_COLUMNS, slice } from './loop-columns'
 import { HELPING_ANCHOR } from './paths'
 import type { Impact } from './types'
 
@@ -40,6 +41,7 @@ export function HelpingSections({
           results: ([data]) =>
             data ? (
               <>
+                <WorseWithItemsNote impact={data} />
                 <ImpactBasisNote impact={data} fixShown={fixShown} />
                 <FactStrip label="Is it helping" facts={impactFacts(data, days)} />
               </>
@@ -58,7 +60,7 @@ export function HelpingSections({
           searchText: levelSearchText,
         }}
         body={{
-          columns: NODE_COLUMNS,
+          columns: impact.data?.honest_numbers ? COMPARED_NODE_COLUMNS : NODE_COLUMNS,
           rowKey: levelRowKey,
           groups: levelGroups,
           messages: {

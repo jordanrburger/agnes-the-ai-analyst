@@ -34,6 +34,7 @@ export interface SplitViewProps {
   empty?: ReactNode
   framed?: boolean
   paneKey?: string
+  listWidth?: 'narrow'
 }
 
 function bottomInsets(el: HTMLElement): number {
@@ -85,6 +86,7 @@ export function SplitView({
   resizableAside = false,
   framed = false,
   paneKey,
+  listWidth,
 }: SplitViewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const paneRef = useRef<HTMLDivElement>(null)
@@ -125,6 +127,7 @@ export function SplitView({
       style={size}
       data-aside-open={asideShown ? '' : undefined}
       data-wide={asideShown && wide ? '' : undefined}
+      data-list-width={listWidth}
     >
       {narrow ? (
         <div className="split-view__column split-view__column--only">{pane ?? list}</div>

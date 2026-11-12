@@ -74,21 +74,12 @@
        that `AgnesIdentity` already failed in, so a fast endpoint blanked the
        table either way. They moved to `_shared_globals.html`, included from
        <head>; see that file for the full story. #}
-    <!-- window.AgnesPeopleSearch — the one "find an account by name or
-         email" client lookup, so the group drawer's People field and the
-         group detail pane's "add someone" search can never drift onto two
-         different endpoints again. See app/web/static/js/people_search.js. -->
-    <script src="{{ static_url('js/people_search.js') }}" defer></script>
     <!-- Fast `[data-tip]` tooltip (v113). Shared because the trust markers are
          icon-only, so the tooltip IS their label, and the native `title` delay
          (600ms+, OS-controlled) is far too slow for that. Delegated on document,
          so cloned markup (the Library's grid cards are built from its table rows)
          needs no re-wiring. Styling: `.ds-tip` in components.css. -->
     <script src="{{ static_url('js/components/tooltip.js') }}" defer></script>
-    {# Dismissal for any `connect_banner(dismiss_key=…)` on the page. Loaded
-       app-wide because the macro is, and it binds nothing when no card on the
-       page carries a key. #}
-    <script src="{{ static_url('js/connect_banner.js') }}" defer></script>
     <!-- Edge cue for `.data-table-wrap`: sets is-cue-left / is-cue-right so a
          table cut mid-column says so AT the cut, rather than only through a
          scrollbar sitting under its last row. Global because the wrap is —
@@ -110,12 +101,6 @@
          base.html page that never includes it). See
          app/web/static/js/issue_report.js. -->
     <script src="{{ static_url('js/issue_report.js') }}" defer></script>
-    <!-- Shared confirm-and-retry for the connection-repoint 409. Loaded here,
-         not per page, because all four surfaces that write a data_source
-         connection need it and only one of them owns a dialog. Depends on
-         modal.js above (falls back to window.confirm if it is absent). -->
-    <script src="{{ static_url('js/connection_repoint.js') }}"></script>
-    <script src="{{ static_url('js/enforcement_mode.js') }}"></script>
     <script>
       // v54 global undo-toast — surfaced by admin delete handlers. The
       // toast carries an Undo button that POSTs to a restore URL, so

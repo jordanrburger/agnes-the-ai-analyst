@@ -170,6 +170,9 @@ async def google_callback(request: Request):
         if not email:
             return RedirectResponse(url=login_error_url("no_email", request.session.get("login_next")))
 
+        if user_info.get("email_verified") is not True:
+            return RedirectResponse(url=login_error_url("google_email_unverified", request.session.get("login_next")))
+
         # Domain check
         allowed = get_allowed_domains()
         if allowed:
@@ -178,12 +181,20 @@ async def google_callback(request: Request):
             domain = email.split("@")[-1].lower()
             if domain not in allowed:
                 return RedirectResponse(url=login_error_url("domain_not_allowed", request.session.get("login_next")))
+            if str(user_info.get("hd") or "").lower() not in allowed:
+                return RedirectResponse(url=login_error_url("domain_not_allowed", request.session.get("login_next")))
 
         # Find or create user, sync Workspace group memberships into
         # user_group_members.
         from src.db import get_system_db
-        from src.repositories import use_pg
-        from app.auth.group_sync import apply_user_groups
+        from src.repositories import use_pg, users_repo
+        from app.auth.group_sync import apply_user_groups, fetch_group_answer, sign_in_refusal
+
+        answer = await run_in_threadpool(fetch_group_answer, email)
+        if users_repo().get_by_email_ci(email.strip()) is None:
+            refusal = sign_in_refusal(answer, None)
+            if refusal:
+                return RedirectResponse(url=login_error_url(refusal, request.session.get("login_next")))
 
         # On Postgres the system state lives in PG; opening the system DuckDB
         # here would create a stale ``state/system.duckdb`` (and is a hard error
@@ -204,16 +215,10 @@ async def google_callback(request: Request):
             # refreshes use the same logic. Fail-soft: ``apply_user_groups``
             # never raises; on transient API failure it returns
             # ``soft_failed=True`` and preserves the previous snapshot.
-            sync_result = apply_user_groups(user["id"], email, conn, google_sign_in=True)
-
-            # Login gate: ``denied=True`` means the prefix filter is configured
-            # and the Admin SDK returned a non-empty fetch that contained zero
-            # groups matching the prefix — i.e. the user is signed into Google
-            # but is not a member of any group permitted to use this Agnes
-            # instance. ``soft_failed`` (empty fetch / API error) does NOT
-            # trigger the gate, so transient outages can't lock users out.
-            if sync_result.denied:
-                return RedirectResponse(url=login_error_url("not_in_allowed_group", request.session.get("login_next")))
+            apply_user_groups(user["id"], email, conn, google_sign_in=True, answer=answer)
+            refusal = sign_in_refusal(answer, user["id"])
+            if refusal:
+                return RedirectResponse(url=login_error_url(refusal, request.session.get("login_next")))
         finally:
             if conn is not None:
                 conn.close()

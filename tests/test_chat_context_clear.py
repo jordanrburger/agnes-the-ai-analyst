@@ -226,6 +226,50 @@ def test_a_failed_respawn_during_clear_leaves_the_history_intact(manager: ChatMa
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("attached", [False, True], ids=["parked", "live"])
+def test_clear_preserves_a_native_executor_until_retirement_is_verified(manager: ChatManager, attached):
+    from types import SimpleNamespace
+
+    async def _run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._repo.append_message(session_id=session.id, role="user", content="Keep this context")
+        attachment = None
+        manager._provider.destroy = AsyncMock()
+        manager._provider.retire_sandbox = AsyncMock()
+        if attached:
+            ws = FakeWS()
+            attachment = asyncio.create_task(manager.attach(session.id, ws))
+            assert await _wait_until(
+                lambda: session.id in manager._live and any(e.sink is ws for e in manager._live[session.id].sinks)
+            )
+        else:
+            manager._repo.set_sandbox_ref(session.id, sandbox_id="agnes-chatsbx-retained", runner_pid=47)
+        manager._repo._conn.execute("UPDATE chat_sessions SET relay_protocol_version = 4 WHERE id = ?", [session.id])
+        original = manager._repo.get_session(session.id)
+        with (
+            patch("app.chat.manager.chat_turns_repo", return_value=SimpleNamespace(get_owner=lambda _: None)),
+            pytest.raises(ContextClearRefused) as refused,
+        ):
+            await manager.clear_context(session.id, sender_email="u@x")
+        assert refused.value.code == "restart_failed"
+        retained = manager._repo.get_session(session.id)
+        assert (retained.sandbox_id, retained.runner_pid, retained.relay_protocol_version) == (
+            original.sandbox_id,
+            original.runner_pid,
+            4,
+        )
+        assert [(row.role, row.content) for row in manager._repo.list_messages(session.id)] == [
+            ("user", "Keep this context")
+        ]
+        manager._provider.destroy.assert_not_called()
+        manager._provider.retire_sandbox.assert_not_called()
+        if attachment is not None:
+            assert session.id in manager._live
+            await attachment
+
+    asyncio.run(_run())
+
+
 def test_a_topic_turn_never_merges_follow_ups(manager: ChatManager):
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)

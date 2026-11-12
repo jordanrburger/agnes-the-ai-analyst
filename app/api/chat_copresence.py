@@ -206,6 +206,11 @@ def invite(
     # closed — so a case-variant invite would look like it worked and then 403
     # the invitee on every single operation.
     invitee_email = inv_row["email"]
+    if inv_user_id == user["id"]:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invitee_is_you", "message": "You can't invite yourself to your own chat."},
+        )
     if not can_access(inv_user_id, ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(403, "invitee lacks chat access")
     session_audience.mark_shared(session_id, user["id"])
@@ -266,7 +271,9 @@ def join_ticket(
     session_audience.refuse_if_private(session_id, user["id"])
     from app.api.chat import _issue_ticket
 
-    ticket = _issue_ticket(session_id, user["email"])
+    from app.auth.critical_actions import is_person_credential
+
+    ticket = _issue_ticket(session_id, user["email"], by_person=is_person_credential(request, user))
     from app.chat.audit import write_audit
 
     write_audit(

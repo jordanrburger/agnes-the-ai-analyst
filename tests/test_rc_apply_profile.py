@@ -329,6 +329,9 @@ def test_a_live_write_exits_in_sync(tmp_path):
     ("body", "message"),
     [
         ({"extra": 1}, "unknown top-level key"),
+        ({"fingerprint_sections": False}, "distinct section names"),
+        ({"fingerprint_sections": [" data_apps "]}, "distinct section names"),
+        ({"fingerprint_sections": ["data_apps", "data_apps"]}, "distinct section names"),
         ({"settings": {"chat": 1}}, "must be section.key"),
         ({"settings": {"chat.enabled": True}, "switches": {"chat": {"path": "chat.enabled", "value": True}}}, "twice"),
         ({"settings": {"chat.llm": "x", "chat.llm.provider": "vertex"}}, "parent of another path"),

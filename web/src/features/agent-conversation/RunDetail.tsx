@@ -81,6 +81,15 @@ export function RunDetail({
       {transcriptOpen ? 'Hide transcript' : 'Show transcript'}
     </ButtonInline>
   )
+  const chat =
+    run.session_id && !run.content_withheld
+      ? `/chat?session=${encodeURIComponent(run.session_id)}`
+      : null
+  const continueInChat = chat ? (
+    <ButtonInline variant="link" asChild>
+      <AppLink href={chat}>Continue in chat</AppLink>
+    </ButtonInline>
+  ) : null
   const headline = card.data?.headline ?? reported.headline
   const findings = card.data?.body ?? card.data?.summary ?? null
   const files = card.data?.files ?? []
@@ -177,6 +186,7 @@ export function RunDetail({
               Run again
             </ButtonInline>
           ) : null}
+          {continueInChat}
           {transcriptToggle}
         </div>
       ) : failed ? (
@@ -218,10 +228,16 @@ export function RunDetail({
       ) : null}
       {facts ? (
         failed ? null : (
-          <div className="agent-panel-run__fixes">{transcriptToggle}</div>
+          <div className="agent-panel-run__fixes">
+            {continueInChat}
+            {transcriptToggle}
+          </div>
         )
       ) : (
-        <h4 className="agent-panel-run__heading">Transcript</h4>
+        <>
+          {continueInChat ? <div className="agent-panel-run__fixes">{continueInChat}</div> : null}
+          <h4 className="agent-panel-run__heading">Transcript</h4>
+        </>
       )}
       {facts && !transcriptOpen ? null : run.content_withheld ? (
         <p className="run-transcript__notice">Its conversation is private to whoever ran it.</p>

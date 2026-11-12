@@ -148,3 +148,44 @@ def _node(node_id: str, value: str, quote: str = "") -> dict[str, Any]:
 )
 def test_scorer_reads_this_fixtures_facts(row: dict[str, Any], found: bool) -> None:
     assert score_extraction([COST_FACT], [row])["facts_found"] == int(found)
+
+
+@pytest.mark.parametrize(
+    ("form", "attribute", "value", "found"),
+    [
+        ("Tier 3", "tier", 3, True),
+        ("Tier 3", "tier", "Tier 3", True),
+        ("Tier 3", "tier", 2, False),
+        ("Tier 3", "tier", 33, False),
+        ("Tier 3", "priority", 3, False),
+        ("Q3 2024", "tier", 3, False),
+        ("$3,000", "tier", 3, False),
+        ("3 days", "tier", 3, False),
+    ],
+)
+def test_a_bare_number_matches_only_its_own_attribute_and_one_word_and_that_number(
+    form: str, attribute: str, value: Any, found: bool
+) -> None:
+    fact = {
+        "id": "tier|supplier:ash-textiles",
+        "relation": "tier",
+        "subject": "supplier:ash-textiles",
+        "subject_name": "Ash Textiles",
+        "subject_aliases": ["Ash Textiles"],
+        "object": f"value:{form}",
+        "object_name": form,
+        "object_aliases": [],
+        "doc": "d1",
+        "docs": ["d1"],
+        "period": None,
+        "qualifier": None,
+        "value": form,
+        "value_forms": [form],
+    }
+    node = {
+        "id": "supplier:ash-textiles",
+        "type": "supplier",
+        "attrs": {attribute: value},
+        "evidence": [{"quote": "q"}],
+    }
+    assert score_extraction([fact], [{"doc_id": "d1", "nodes": [node]}])["facts_found"] == int(found)

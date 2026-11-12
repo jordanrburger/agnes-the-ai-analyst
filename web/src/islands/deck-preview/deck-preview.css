@@ -76,6 +76,7 @@
   background: var(--ds-surface);
   color: var(--ds-text-secondary);
   font-size: var(--fs-10, 0.625rem);
+  line-height: var(--lhr-10);
   font-weight: var(--fw-600, 600);
   letter-spacing: 0.04em;
 }
@@ -89,7 +90,7 @@
   margin: 0;
   font-size: var(--fs-14, 0.875rem);
   font-weight: var(--fw-600, 600);
-  line-height: 1.3;
+  line-height: var(--lhr-14, 1.3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -98,7 +99,7 @@
 [data-agnes-island='deck-preview'] .deck-pane__meta {
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 0.75rem);
-  line-height: 1.3;
+  line-height: var(--lhr-12, 1.3);
   font-variant-numeric: tabular-nums;
 }
 /* The deck switcher: the title itself, with a chevron, so it reads as "this
@@ -167,8 +168,8 @@
   background: var(--ds-state-hover);
 }
 [data-agnes-island='deck-preview'] .deck-pane__button--primary {
-  border-color: var(--ds-primary);
-  background: var(--ds-primary);
+  border-color: var(--ds-action);
+  background: var(--ds-action);
   color: var(--ds-text-inverse);
 }
 [data-agnes-island='deck-preview'] .deck-pane__button--primary:hover {
@@ -293,6 +294,7 @@
   margin: 0;
   color: var(--ds-text-secondary);
   font-size: var(--fs-13, 0.8125rem);
+  line-height: var(--lhr-13);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -340,8 +342,8 @@
  * same blue line, so a focused slide and the current one both looked
  * selected. */
 [data-agnes-island='deck-preview'] .deck-pane__thumb[aria-current='true'] {
-  border-color: var(--ds-primary);
-  box-shadow: 0 0 0 2px var(--ds-primary);
+  border-color: var(--ds-accent);
+  box-shadow: 0 0 0 2px var(--ds-accent);
 }
 [data-agnes-island='deck-preview'] .deck-pane__thumb:focus-visible {
   outline: 2px solid var(--ds-text-primary);
@@ -364,13 +366,13 @@
   color: var(--ds-text-secondary);
   font-size: var(--fs-10, 0.625rem);
   font-weight: var(--fw-600, 600);
-  line-height: 1.4;
+  line-height: var(--lhr-10, 1.4);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 [data-agnes-island='deck-preview'] .deck-pane__thumb[aria-current='true'] .deck-pane__thumb-n {
-  border-color: var(--ds-primary);
-  background: var(--ds-primary);
+  border-color: var(--ds-accent);
+  background: var(--ds-action);
   color: var(--ds-text-inverse);
 }
 /* The end of a capped deck: where the reader runs out of slides, say how
@@ -387,7 +389,7 @@
   border-radius: 0.5rem;
   color: var(--ds-text-secondary);
   font-size: var(--fs-11, 0.6875rem);
-  line-height: 1.3;
+  line-height: var(--lhr-11, 1.3);
   text-align: center;
   text-decoration: none;
 }
@@ -397,6 +399,7 @@
 [data-agnes-island='deck-preview'] .deck-pane__more strong {
   color: var(--ds-text-primary);
   font-size: var(--fs-13, 0.8125rem);
+  line-height: var(--lhr-13);
 }
 
 /* ── rendering / failed ──────────────────────────────────────────────────
@@ -432,6 +435,7 @@
   margin: 0;
   color: var(--ds-text-primary);
   font-size: var(--fs-15, 0.9375rem);
+  line-height: var(--lhr-15);
   font-weight: var(--fw-600, 600);
 }
 [data-agnes-island='deck-preview'] .deck-pane__state-text {
@@ -439,7 +443,7 @@
   margin: 0;
   color: var(--ds-text-muted);
   font-size: var(--fs-13, 0.8125rem);
-  line-height: 1.45;
+  line-height: var(--lhr-13, 1.45);
 }
 [data-agnes-island='deck-preview'] .deck-pane__state-actions {
   display: flex;
@@ -453,7 +457,7 @@
   height: 1.5rem;
   border-radius: 50%;
   border: 2px solid var(--ds-border);
-  border-top-color: var(--ds-primary);
+  border-top-color: var(--ds-accent);
   animation: deck-pane-spin 0.8s linear infinite;
 }
 @keyframes deck-pane-spin {

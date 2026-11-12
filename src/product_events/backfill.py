@@ -304,6 +304,40 @@ def chat_feedback_builder(conn: Connection, start: datetime, end: datetime) -> I
         }
 
 
+def agents_created_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
+    rows = _rows(
+        conn,
+        """
+        SELECT a.id, COALESCE(c.params ->> 'slug', a.slug) AS slug, a.created_at, u.email, u.kind,
+               c.params ->> 'created_via' AS created_via
+        FROM agents a
+        LEFT JOIN LATERAL (
+            SELECT user_id, params FROM audit_log
+            WHERE action = 'agent.create' AND resource = 'agent:' || a.id
+            ORDER BY timestamp, id LIMIT 1
+        ) c ON TRUE
+        LEFT JOIN users u ON u.id = COALESCE(c.user_id, a.owner_user_id)
+        WHERE NOT a.is_default AND a.status IS DISTINCT FROM 'scratch'
+          AND NOT EXISTS (SELECT 1 FROM personal_agents p WHERE p.agent_id = a.id)
+          AND a.created_at >= :start AND a.created_at < :end
+        ORDER BY a.created_at, a.id
+        """,
+        start=start,
+        end=end,
+    )
+    for row in rows:
+        yield {
+            "event": "agent.created",
+            "occurred_at": row["created_at"],
+            "object_id": row["id"],
+            "agent_slug": row["slug"],
+            "client_kind": "web",
+            "source_ref": ("agent", row["id"]),
+            "attrs": {"origin": row["created_via"]},
+            **_person(row["email"], row["kind"]),
+        }
+
+
 def artifacts_created_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
     rows = _rows(
         conn,
@@ -667,6 +701,7 @@ BUILDERS: tuple[Builder, ...] = (
     artifact_shares_builder,
     artifact_comments_builder,
     artifact_reads_builder,
+    agents_created_builder,
     agent_runs_builder,
     sessions_builder,
     mcp_tool_calls_builder,

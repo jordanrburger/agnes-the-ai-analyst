@@ -26,7 +26,9 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
   },
   memory_review: {
     fields: ['memory_review'],
-    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/admin/improvement'),
+    applies: (b, pathname) =>
+      b.user.id !== null &&
+      (pathname.startsWith('/admin/improvement') || pathname === '/admin/session-analysis'),
     load: async (api) => ({ memory_review: await data(api.GET('/api/page-data/memory-review')) }),
   },
   artifacts: {
@@ -45,6 +47,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'voice',
       'chat_stream_block_sealing',
       'chat_merge_follow_ups',
+      'chat_quick_choices',
     ],
     applies: (_b, _pathname, entry) => entry?.guard === 'chat',
     load: async (api) => {
@@ -60,6 +63,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         voice: chat.voice,
         chat_stream_block_sealing: chat.stream_block_sealing,
         chat_merge_follow_ups: chat.merge_follow_ups,
+        chat_quick_choices: chat.quick_choices,
       }
     },
   },

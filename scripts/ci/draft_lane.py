@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from pathlib import Path
 
-from scripts.ci.ci_scope import DURATIONS, IMPACTED, MAIN_SUITE, PG_SUITE, SAMPLE, suite_groups
-from scripts.dev.impacted_tests import smoke_tests
+from scripts.ci.ci_scope import FULL, IMPACTED, SAMPLE
 
-NARROWABLE = (IMPACTED, SAMPLE)
+NARROWABLE = (FULL, IMPACTED, SAMPLE)
 
 
 def parse(text: str) -> tuple[dict[str, str], list[str]]:
@@ -25,36 +22,32 @@ def parse(text: str) -> tuple[dict[str, str], list[str]]:
     return values, notes
 
 
-def narrow(repo_dir: Path, values: dict[str, str], main_shards: int, pg_shards: int) -> dict[str, str]:
+def narrow(values: dict[str, str]) -> dict[str, str]:
     if values.get("scope") not in NARROWABLE:
         return values
-    tests = smoke_tests(repo_dir)
-    durations = json.loads((repo_dir / DURATIONS).read_text())
     narrowed = dict(values)
-    narrowed["tests"] = " ".join(tests)
-    narrowed["main_groups"] = json.dumps(
-        suite_groups(repo_dir, MAIN_SUITE, tests, durations, main_shards), separators=(",", ":")
-    )
-    narrowed["pg_groups"] = json.dumps(
-        suite_groups(repo_dir, PG_SUITE, tests, durations, pg_shards), separators=(",", ":")
-    )
+    narrowed["tests"] = ""
+    narrowed["main_groups"] = "[]"
+    narrowed["pg_groups"] = "[]"
+    narrowed["web"] = "false"
     narrowed["light"] = "true"
     return narrowed
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Narrow a pull request CI scope to the light lane a draft runs.")
-    parser.add_argument("--main-shards", type=int, required=True)
-    parser.add_argument("--pg-shards", type=int, required=True)
-    args = parser.parse_args(argv)
+    parser.parse_args(argv)
     values, notes = parse(sys.stdin.read())
-    narrowed = narrow(Path.cwd(), values, args.main_shards, args.pg_shards)
+    narrowed = narrow(values)
     for key, value in narrowed.items():
         print(f"{key}={value}")
     for note in notes:
         print(note)
     if narrowed is not values:
-        print("# draft pull request: the smoke set only; ready for review runs the full pull-request lane")
+        print(
+            "# draft pull request: lint and the guards lane only, no test shards and no web checks; "
+            "ready for review runs the full pull-request lane"
+        )
     return 0
 
 

@@ -599,15 +599,46 @@ def test_a_failed_narrowing_withholds_the_callers_rules(workdir, seeded_app, mon
     assert (_rules(mgr, "admin@test.com") / "km_ki_a.md").exists(), "the user's own workspace is untouched"
 
 
-def test_the_spawn_path_still_calls_the_narrowing_seam():
-    """A source guard, because the two behaviour tests above drive the method
-    directly: dropping its one call site in `_spawn_live` would leave them
-    green while every scoped agent silently read the caller-wide set again."""
-    import inspect
+def test_the_spawn_path_withholds_caller_wide_memory_before_the_provider_reads_it(workdir, seeded_app):
+    import asyncio
+    from types import SimpleNamespace
 
+    from app.chat.config import ChatConfig
     from app.chat.manager import ChatManager
+    from app.chat.types import Surface
+    from src.repositories import agents_repo
 
-    body = inspect.getsource(ChatManager._spawn_live)
-    assert "_narrow_session_memory_rules(" in body, (
-        "_spawn_live must still narrow a scoped agent's corporate memory before _spawn_runner uploads the workdir"
+    agent_id = "spawn-memory-scoped"
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="analyst1",
+        name="Scoped memory",
+        slug="spawn-memory-scoped",
+        memory_mode="selected",
     )
+    workspace = workdir["build"](native_session_context=False)
+    session = workspace._repo.create_session(user_email="analyst@test.com", surface=Surface.WEB, agent_id=agent_id)
+    workspace.ensure_user_workdir(session.user_email)
+    directory = workspace.prepare_session_dir(session.user_email, session.id)
+    assert (directory / ".claude" / "rules" / "km_ki_a.md").read_text() == "rule A\n"
+    observed = []
+
+    class SpawnBoundaryReached(Exception):
+        pass
+
+    async def spawn(*, workdir, env, argv, **kwargs):
+        assert env["AGNES_SESSION_ID"] == session.id
+        assert not (workdir / ".claude").is_symlink()
+        observed.append({path.name: path.read_text() for path in (workdir / ".claude" / "rules").glob("km_*.md")})
+        raise SpawnBoundaryReached
+
+    manager = ChatManager(
+        provider=SimpleNamespace(spawn=spawn, provides_own_credentials=False),
+        workdir_mgr=workspace,
+        repo=workspace._repo,
+        config=ChatConfig(enabled=True, provider="docker"),
+    )
+    with pytest.raises(SpawnBoundaryReached):
+        asyncio.run(manager._spawn_live(session))
+    assert observed == [{}]
+    assert (_rules(workspace, session.user_email) / "km_ki_a.md").read_text() == "rule A\n"

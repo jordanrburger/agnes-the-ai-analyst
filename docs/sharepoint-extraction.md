@@ -1054,7 +1054,167 @@ are still pending and whether a pass is currently chasing them ("N pending
 · continuing" vs. "N pending · not running") — the second phrase is the
 one that means an operator should intervene.
 
+### Long tables in parts
+
+One call per document caps a document's facts at what fits in one reply
+(16,000 output tokens). A price list of a few hundred rows needs more than
+that, so the reply is cut off or the model stops early, and most rows
+produce no facts. The `extraction_facts_table_parts` switch (off by
+default) reads such a table in parts:
+
+- A markdown table with more than `extraction.facts.table_part_rows` rows
+  (default 50), or more than `extraction.facts.table_part_chars` characters
+  of rows (default 10000), is cut into table parts, each a run of rows. Text before the table
+  goes with the first table part and text after it with the last.
+- Every table part after the first starts with the document's opening text (what
+  comes before its first table, up to 1,500 characters) and then the table's
+  header row and separator, all copied from the document, so each call knows
+  whose table it is and what the columns are. The metadata row says which part
+  it is (`"part": "2 of 5"`). The system prompt is the same block for every call,
+  so the prompt cache can serve it; on Haiku 5.5 each part read about 1,800
+  system-prompt tokens from the cache.
+- Each part is checked against the whole document's text, so a quote of a
+  row or of the header passes the verbatim gate in any part.
+- The facts of all parts are merged under the one document. A node that
+  several parts name comes back once, by its id, with the evidence of every
+  part; an edge is merged the same way by its endpoints and type.
+- Each part has its own response-cache entry and its own corrective retry. A
+  reply cut off at the output limit is counted per part
+  (`facts_replies_truncated`).
+- A table part whose rows yield no fact is a failure the reply doesn't
+  announce: no truncation, no failed quote, just no facts. A part counts as
+  empty when none of its facts quotes text that is in one of its own rows
+  and nowhere else in the part. A name the opening text, the header or the
+  text after the table also carries doesn't count as row evidence, and only
+  facts that pass the quote check count. Each part is judged on its own
+  facts, never on another part's, and on its final facts, after any
+  corrective retry, so a part that retry fills is not reported empty. An empty part is
+  read once more, with a note that its rows are data, as an ordinary sync
+  call in either transport. If it is still empty, the run report counts it
+  in `table_parts_empty`, the document's state entry lists it under
+  `empty_parts`, and the pass logs the document and the part. It is not a
+  failed quote, because a table nothing in the ontology covers (a rota, a
+  lookup list) is empty for a good reason, and the document still counts
+  as done. The retry costs at most one extra call per part. The retry follows `extraction.facts.retry_mode`: `off` turns it off
+  too. The retry's reply has its own response-cache entry, next to each
+  part's.
+- The document is done only when every part's call succeeded. A part that
+  fails fails the document (sync transport, where the parts that did answer
+  stay in the response cache for the next pass) or sends the whole document
+  back for another batch attempt (batch transport).
+
+- The run report counts `docs_in_parts` and `document_parts`; the usage and
+  cost cover every part, and `documents` still counts the document once.
+  Each part's `llm_calls` row carries the document's id.
+
+Both keys are read on every pass. A table split by ingest's chunk windows is
+still found, because the split works on lines. A document whose one table
+yields more than 5,000 claims is still refused by the ingest claim cap.
+
+### Relationships stated by table rows
+
+A table states facts row by row, but a row puts two names side by side
+without a sentence between them, so the prompt's co-occurrence rule (two
+names together state no relationship) made the model emit the entities of a
+row and drop the relationship between them. A spec sheet with a
+`| Product | Material |` table came back as product and material nodes with
+no edge. The `extraction_facts_table_relationships` switch (off by default,
+`extraction.facts.table_relationships_enabled`) adds one rule to the system
+prompt, after the extraction rules and before the ontology:
+
+- The model reads every table to its last row. Without the rule it skipped
+  some tables entirely: in Test B, 9 of 1,300 spec sheets came back with
+  the product and no material at all. Every cell naming an entity of an
+  ontology entity type yields that node, in every row.
+- When a row names an entity of a relationship type's source type and, in
+  another cell, one of its target type, and the column headers fit that
+  relationship, the row states it: the model emits the edge for every such
+  row, and one edge per entity when a cell names several.
+- The rule names no column and no type. It points at the ontology's own
+  `relationship types:` list, where every type is rendered as
+  `name: source -> target`, so it applies to whatever an instance's ontology
+  relates: a deal and its client, an engagement and its people, a contract
+  and its supplier.
+- The quote is the row, verbatim, from its first cell's text through the
+  last cell the edge needs, `|` separators as they appear (the leading `|` is
+  trimmed before the quote check). Over 240 characters, the quote is the span
+  from one endpoint's cell to the other's. The verbatim gate is unchanged.
+- The relationship type is the one whose name and description say what the
+  header says. A header naming a former, proposed, alternative, competing or
+  compared value states a relationship only when the ontology has a type for
+  exactly that; the model never falls back to the closest type.
+
+The rule is part of the system prompt, so it applies with an admin prompt
+override too, and switching it changes the prompt fingerprint: new and
+changed documents get it, and documents already done are read again only by
+a run an admin starts. The switch is read on every pass.
+
+### Coverage manifest
+
+Nothing used to record what a document said that extraction didn't keep. A
+fact the model never emitted, or one the quote check dropped, left no trace:
+`facts_quotes_dropped` counts refused quotes, but not which row or sentence
+lost its fact, and a fact the model withdrew on its corrective retry was
+counted nowhere. The `extraction_facts_coverage_manifest` switch (off by
+default, `extraction.facts.coverage_manifest_enabled`, read for every
+document) records a coverage manifest for each document a pass extracts.
+
+The manifest is computed in `connectors/sharepoint/facts_coverage.py` from
+three inputs: the text the model was sent (the document's chunks joined, cut
+to what the pass sent), and the document's final kept nodes and edges. It is
+computed once both transports have finished every retry and part, at the
+point where the document is handed to ingest. It needs no model call and no
+ontology, so it costs nothing and runs the same way on-prem.
+
+- The text is cut into units: markdown table rows, table headers, headings
+  and sentences. Each kept quote is located in the text, and a unit is
+  *quoted* when a kept quote overlaps it.
+- **`table_row`**: a table row no kept fact *ties*, meaning no edge, and no
+  node with an attribute beyond its name, quotes the row and names two of
+  its cells. A row quoted only by a node still counts.
+- **`amount`**: a currency amount, a percentage, "x out of y" or a number
+  with a unit that matches no kept attribute value.
+- **`id`**: an id-like code (`P-0110`, `IR-2021-0186`) that is the slug or
+  value of no kept claim.
+- **`person`**: an initial or reversed name form ("C. Eriksen", "Kovac,
+  Stefan") in no kept name or quote. Western name forms only.
+- Per table it records rows, rows quoted, rows tied, column count and a
+  layout fingerprint: a hash of the column count and the normalised header.
+- For a document read in [table parts](#long-tables-in-parts) it also records
+  each part's rows and rows tied. A part none of whose rows is tied is
+  counted in `coverage_parts_untied`. Every part counted in
+  `table_parts_empty` (no fact quotes its rows) is also untied. A part whose
+  rows are quoted only by nodes is untied but not empty.
+
+The manifest is stored in the Postgres-only `extraction_coverage` table,
+keyed by connection, document, content hash and job. Storing a document's
+manifest deletes its older ones in the same transaction, so the table holds
+one row per connection and document, however often it is re-extracted. It
+holds counts and,
+for each flag, its kind and character offsets (the flagged span and its
+unit) only, never copied text, so a restricted document's content can't
+leak through it. The repository refuses a flag with any other field. A read
+of one document's manifest goes through the same document access rule as
+its files (`ReadScope.readable_files`): a caller who can't read the document
+gets nothing. The row has an empty `second_pass` column for a later targeted
+second pass over the flagged units.
+
+The run report gains `coverage_docs`, `coverage_docs_flagged`,
+`coverage_rows_untied`, `coverage_parts_untied`, `coverage_flags_by_kind`
+and `coverage_failures`. They are `null` when the switch was off for the
+whole pass. A manifest that can't be computed or stored is logged and
+counted in `coverage_failures`; it never fails or holds up the document. The admin extraction
+page shows documents flagged and rows untied beside the facts count.
+
+On Test B (5,000 synthetic documents), the four kinds flag 1,768 units in
+828 documents, about 1% of the text, and cover 97.8% of the missing facts
+the cases need, at about 83% precision against an incomplete truth file.
+On a real corpus, tables that merge cells, have no header or spill across
+pages will tie rows less well. The manifest finds only what is missing,
+never a wrong value.
+
 ### Parallel passes (TCRD-296 gap #67)
+
 
 A facts pass used to take ONE advisory lock per CONNECTION — fine for
 several small connections, but a live incident merged seven parallel
@@ -1323,6 +1483,31 @@ facts-extraction pass — chained or standalone — holds the connection's
 facts-pass lock, since that pass upserts the whole ledger payload on its
 own schedule.
 
+**Concurrent batches share exact-key Entities.** Creating a previously
+unknown natural-key alias takes a transaction-scoped lock and repeats the
+lookup after acquiring it. Concurrent batches therefore reuse the Node
+created for that key; an existing alias needs no creation lock. Each
+`ingest_batch` Relationship transaction resolves its two endpoints in sorted
+identifier order, then restores the original direction, so reciprocal
+Relationships between new endpoints do not acquire those locks in reverse
+order. This does not merge existing duplicates or match spelling variants.
+The ordering guarantee covers this ingestion path, not every multi-alias
+writer in the graph.
+
+**Starting fact extraction from a date.** Fact extraction reads every
+pending document of a connection, oldest first: a document never extracted
+counts as pending as well as one that changed. So turning extraction on for
+a connection with a large indexed backlog reads that backlog before it
+reaches new documents. With the `facts_extract_since` switch on, `agnes
+admin sharepoint facts-config <connection_id> --extract-since 2026-11-10`
+keeps documents last changed in SharePoint before that date out of every
+pass, the crawl's chained pass, a streamed pass and a manual one alike.
+They are counted as `docs_skipped_before_since` in the pass report, are not
+counted as pending, and get no entry in the facts ledger. A document with
+no known change date is held back too. A trial run on named documents
+still reads them. `--clear-extract-since` removes the date, and the held-back
+documents are pending again on the next pass.
+
 **Keeping folders out of the fact graph.** Some folders hold documents
 that are not the organization's own, such as a diligence data room, whose
 customer lists and contracts would otherwise turn into clients, people and
@@ -1455,6 +1640,28 @@ type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
 in the pass report. The extraction prompt already asks for this; the check
 makes it hold when the model ignores it.
 
+## Parent folder suggestion
+
+One scope per subfolder never reaches a subfolder created later; a scope on
+the parent folder does, since a folder scope crawls its whole subtree and
+the remainder shard picks up anything created after planning. With the
+`sharepoint_parent_scope_proposal` rollout switch on, Agnes suggests the
+parent when three or more, and at least half, of its subfolders are scopes
+and neither the parent nor any folder above it is a scope:
+
+- The connect flow's Scope step adds a note per such parent, from the
+  folders the tree has loaded, with **Use … instead** (confirms the
+  parent, anonymized when any of the subfolder scopes was, then removes the
+  subfolder scopes) and **Not now**.
+- `POST …/scopes/bulk` returns `parent_scope_proposals` for the parents of
+  the paths it created or skipped, and `agnes admin sharepoint scope
+  bulk-add` prints each as a suggestion line.
+
+Nothing is confirmed automatically. Nested scopes are not deduplicated by
+the shard planner, so a parent added next to its subfolder scopes crawls
+those subfolders twice until the subfolder scopes are removed; the connect
+flow's swap removes them, and the CLI suggestion says to.
+
 ## Verifying completeness
 
 "Did we really get everything?" is a live Graph Search count compared
@@ -1488,6 +1695,15 @@ crawl is active still answers, just labeled `provisional: true` — a
 snapshot mid-crawl, not a settled number. `agnes admin sharepoint
 completeness <connection_id> [--min-modified YYYY-MM-DD] [--refresh]
 [--json]` is the same check from a terminal.
+
+**Uncovered folders.** The crawler, the delta walk and webhooks only
+see items inside a confirmed scope. A connection confirmed as many folder
+scopes under one parent (one scope per customer folder, say) never crawls a
+folder created next to them later. The report lists such folders as
+`uncovered_folders`: for each parent that holds two or more folder scopes and
+is not inside a scope itself, every child folder that is not a scope. Add the
+ones you want as scopes; exclude paths do not help, because they only apply
+to fact extraction, not to the crawl.
 
 Answers on both app-state backends (crawl state, `corpus_files` and the job
 queue are all backend-agnostic — unlike run history above, this does NOT

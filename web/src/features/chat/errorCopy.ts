@@ -47,11 +47,13 @@ export const readOnlyCopy = (kind: string | null | undefined): string =>
   SESSION_READ_ONLY_COPY
 
 export const RECONNECT_FAILED_COPY =
-  'Could not get back to this conversation. Send your message again, or reload the page.'
+  'Could not get back to this conversation. Your saved messages are still available — reload the page to reconnect.'
 
 export const QUIESCE_COPY: Readonly<Record<string, string>> = {
   chat_turn_quiescing: 'Finishing the interrupted answer…',
   chat_owned_elsewhere: 'Reconnecting to the server that runs this conversation…',
+  takeover_deferred: 'Reconnecting to the server that runs this conversation…',
+  server_upgrading: 'Connection interrupted. Reconnecting…',
 }
 
 export interface ErrorCopyOptions {
@@ -195,6 +197,10 @@ export const ARTIFACT_START_FALLBACK =
 
 export const artifactStartMessage = (brand: string, code: string, message: string): string => {
   if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (code === 'artifact_chat_disabled') {
+    return `Ask ${brand} is turned off for this artifact. Someone who can edit the artifact can turn it on in its settings, under “Ask ${brand}”.`
+  }
+  if (/^(artifact|companion)_/.test(code)) return ARTIFACT_START_FALLBACK
   if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
   return ARTIFACT_START_FALLBACK
 }

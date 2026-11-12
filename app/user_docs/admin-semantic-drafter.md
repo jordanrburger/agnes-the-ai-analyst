@@ -23,7 +23,9 @@ group. A table outside those packages is skipped, and its drafts never start.
 - `agnes admin semantic coverage tables` marks the same tables.
 
 Internal usage tables (`agnes_sessions` and the other `agnes_*` tables) are
-never drafted and are not listed.
+never drafted and are not listed. Neither is a table with an access policy:
+the drafter reads sample values to write a model everyone sees, and those
+values could be ones some people cannot see. Write the model for such a table by hand.
 
 ## Let the drafter read a table
 

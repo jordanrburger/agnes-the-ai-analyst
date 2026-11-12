@@ -2,9 +2,6 @@
 # they are and the EXPECT convention). Advisory, NOT a required check: a red
 # run means a model and the code it maps have drifted apart, or a change broke
 # a promised invariant — read the trace (VERBOSE=1 formal/run_tlc.sh <cfg>).
-#
-# PRs run only when formal/ or a file a model maps changes; the larger
-# *__slow configs run on the weekly schedule.
 name: formal-models
 
 on:
@@ -12,6 +9,7 @@ on:
     paths:
       - "formal/**"
       - ".github/workflows/formal-models.yml"
+      - "scripts/ci/formal_scope.py"
       - "app/coordination/leases.py"
       - "app/coordination/memory.py"
       - "app/coordination/redis_backend.py"
@@ -83,19 +81,41 @@ jobs:
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     outputs:
       dirs: ${{ steps.list.outputs.dirs }}
+      lean: ${{ steps.list.outputs.lean }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          filter: blob:none
+          persist-credentials: false
 
-      - name: List the spec dirs
+      - name: Choose the models the change can affect
         id: list
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          dirs="$(find formal -mindepth 2 -maxdepth 2 -name '*.cfg' -printf '%h\n' | sort -u | jq -R . | jq -sc .)"
-          echo "dirs=$dirs" >> "$GITHUB_OUTPUT"
-          echo "$dirs"
+          scope="$RUNNER_TEMP/scope.txt"
+          range=()
+          [ "$EVENT" = pull_request ] && range=("$PR_BASE" "$PR_HEAD")
+          if ! python3 -m scripts.ci.formal_scope --event "$EVENT" "${range[@]}" > "$scope"; then
+            echo "::warning title=formal-models::could not choose the models for this change; checking every model"
+            dirs="$(find formal -mindepth 2 -maxdepth 2 -name '*.cfg' -printf '%h\n' | sort -u | jq -R . | jq -sc .)"
+            printf 'dirs=%s\nlean=true\n# reason: the selection failed\n' "$dirs" > "$scope"
+          fi
+          cat "$scope"
+          grep -v '^#' "$scope" >> "$GITHUB_OUTPUT"
+          sed -n 's/^# remind: \(.*\)$/::notice title=formal-models::\1; re-read that model if the change alters what it describes/p' "$scope"
+          {
+            echo "### formal-models"
+            sed -n 's/^dirs=\(.*\)$/- Models checked: \1/p; s/^lean=\(.*\)$/- Lean proofs built: \1/p; s/^# reason: \(.*\)$/- \1/p; s/^# remind: \(.*\)$/- Re-read: \1/p' "$scope"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   tlc:
     name: tlc (${{ matrix.spec }})
     needs: specs
+    if: needs.specs.outputs.dirs != '[]'
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && github.event_name != 'schedule' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
     timeout-minutes: ${{ github.event_name == 'schedule' && 300 || 30 }}
     strategy:
@@ -131,6 +151,8 @@ jobs:
         run: formal/run_tlc.sh "$SPEC_DIR"
 
   lean:
+    needs: specs
+    if: needs.specs.outputs.lean == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

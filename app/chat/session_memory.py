@@ -34,7 +34,7 @@ from src.memory_rules import (
 
 logger = logging.getLogger(__name__)
 
-PRIVATE_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "slack_dm"})
+PRIVATE_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "slack_dm", "teams_dm"})
 
 
 @dataclass(frozen=True)

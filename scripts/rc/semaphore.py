@@ -35,6 +35,7 @@ REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
 REASON_KNOWN_PASSES_ON_BASELINE = "a known issue, but it passes on the baseline"
 REASON_OUTSIDE_KNOWN_ISSUE = "fails outside its known issue; the baseline failed only the known way"
+REASON_KNOWN_WAY_ON_RERUN = "failed outside its known issue once, failed only the known way on the re-run"
 NO_BASELINE_VERDICT = (
     "Without a baseline the run can be no better than AMBER, and the last green digest stays where it was."
 )
@@ -121,6 +122,10 @@ class Baseline:
         return sorted(path for path in self.changed if is_shared_test_code(path))
 
 
+def _intermittent(known: dict[str, Any], node_id: str) -> bool:
+    return bool(getattr(known.get(node_id), "intermittent", False))
+
+
 def test_file(node_id: str) -> str:
     return TESTS_PREFIX + node_id.split("::", 1)[0]
 
@@ -197,10 +202,10 @@ def classify(
             and test_file(case.node_id) not in baseline.changed
             and not baseline.shared_changes
         )
-        if comparable and outcome == "passed":
+        if comparable and outcome == "passed" and not _intermittent(known, case.node_id):
             verdict.failures.append(Failure(case.node_id, label, CLASS_REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE))
             continue
-        baseline_word = summ.baseline_label(outcome) if outcomes else "no baseline"
+        baseline_word = summ.baseline_label(outcome, _intermittent(known, case.node_id)) if outcomes else "no baseline"
         verdict.known_failing.append((case.node_id, label, baseline_word))
     verdict.known_passing = [(case.node_id, entry.label) for case, entry in summary.known_passing]
     if verdict.of(CLASS_REGRESSION) or verdict.unfinished:
@@ -480,6 +485,10 @@ READINESS = "s0/readiness.json"
 COMPARE = "s1/compare.json"
 UPGRADE_RECORD = "s2/upgrade.json"
 UPGRADE_NOT_ENABLED_NOTE = "The upgrade check is not enabled in this run: no upgrade verdict."
+BASELINE_UNFINISHED_NOTE = (
+    "Only the baseline left a shard unfinished: the candidate's failures were classified by the baseline re-runs, "
+    "any known issue in that shard could not be checked against the baseline, so the run is at most AMBER."
+)
 PREV_NODES = "prev_release_nodes.txt"
 L2_CULPRITS = "l2-culprits.json"
 RERUN_DIR = "s4/rerun"
@@ -617,33 +626,35 @@ def _read_s2(stages_dir: Path, unfinished: list[tuple[str, str]]) -> list[Findin
     return findings
 
 
+def shard_problem(directory: Path) -> tuple[str | None, list[Any]]:
+    try:
+        outcome = _read_json(directory / OUTCOME)
+    except summ.InputError as exc:
+        return str(exc), []
+    problem = shard_unfinished(outcome)
+    if problem is None and not (directory / JUNIT).is_file():
+        problem = "the junit report is missing"
+    if problem is not None:
+        return problem, []
+    try:
+        parsed = summ.parse_junit(directory / JUNIT)
+    except summ.InputError as exc:
+        return f"the junit report is unreadable ({exc})", []
+    if not parsed:
+        return "the junit report holds no tests", []
+    if all(case.outcome == "skipped" for case in parsed):
+        return "every test was skipped", []
+    return None, parsed
+
+
 def _read_instance_shards(
     stages_dir: Path, instance: str, shards: Sequence[str], unfinished: list[tuple[str, str]]
 ) -> list[Any]:
     cases: list[Any] = []
     for shard in shards:
-        directory = stages_dir / SUITE_DIR / instance / shard
-        try:
-            outcome = _read_json(directory / OUTCOME)
-        except summ.InputError as exc:
-            unfinished.append((S3, f"{instance}/{shard}: {exc}"))
-            continue
-        problem = shard_unfinished(outcome)
-        if problem is None and not (directory / JUNIT).is_file():
-            problem = "the junit report is missing"
+        problem, parsed = shard_problem(stages_dir / SUITE_DIR / instance / shard)
         if problem is not None:
             unfinished.append((S3, f"{instance}/{shard}: {problem}"))
-            continue
-        try:
-            parsed = summ.parse_junit(directory / JUNIT)
-        except summ.InputError as exc:
-            unfinished.append((S3, f"{instance}/{shard}: the junit report is unreadable ({exc})"))
-            continue
-        if not parsed:
-            unfinished.append((S3, f"{instance}/{shard}: the junit report holds no tests"))
-            continue
-        if all(case.outcome == "skipped" for case in parsed):
-            unfinished.append((S3, f"{instance}/{shard}: every test was skipped"))
             continue
         cases.extend(parsed)
     return cases
@@ -652,16 +663,14 @@ def _read_instance_shards(
 def _read_reruns(stages_dir: Path, unfinished: list[tuple[str, str]]) -> dict[str, dict[str, list[str]]]:
     reruns: dict[str, dict[str, list[str]]] = {}
     for instance in INSTANCES:
-        path = stages_dir / RERUN_DIR / instance / JUNIT
-        if not path.is_file():
-            unfinished.append((S4, f"{instance}: no re-run report for the failures of the candidate"))
-            reruns[instance] = {}
-            continue
-        try:
-            reruns[instance] = summ.outcomes_by_node(summ.parse_junit(path))
-        except summ.InputError as exc:
-            unfinished.append((S4, f"{instance}: the re-run report is unreadable ({exc})"))
-            reruns[instance] = {}
+        paths = sorted((stages_dir / RERUN_DIR / instance).glob(f"*/{JUNIT}"))
+        cases = []
+        for path in paths:
+            try:
+                cases.extend(summ.parse_junit(path))
+            except summ.InputError as exc:
+                unfinished.append((S4, f"{instance}/{path.parent.name}: the re-run report is unreadable ({exc})"))
+        reruns[instance] = summ.outcomes_by_node(cases)
     return reruns
 
 
@@ -680,14 +689,18 @@ def _classify_failure(
     baseline = [*([baseline_first[nid]] if nid in baseline_first else []), *reruns["baseline"].get(nid, [])]
     ran = [outcome for outcome in baseline if outcome in summ.BASELINE_RAN]
     baseline_passed = bool(ran) and all(outcome == "passed" for outcome in ran)
+    if nid in known and candidate_runs and all(outcome == "xfailed" for outcome in candidate_runs):
+        if baseline_passed and not _intermittent(known, nid):
+            return REGRESSION, REASON_KNOWN_PASSES_ON_BASELINE
+        return FLAKY, REASON_KNOWN_WAY_ON_RERUN
+    if ran and not baseline_passed and nid in known and "failed" not in baseline:
+        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     if nid not in prev_nodes and not baseline_passed:
         return NEW_COVERAGE, "the test is not in the previous release"
     if not ran:
         return NEW_COVERAGE, "not run on the baseline"
     if baseline_passed:
         return REGRESSION, ""
-    if nid in known and all(outcome in ("xfailed", "skipped") for outcome in baseline):
-        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
     return PRE_EXISTING, ""
 
 
@@ -719,7 +732,11 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
         notes = [*notes, UPGRADE_NOT_ENABLED_NOTE]
     prev_nodes = _read_prev_nodes(stages_dir, unfinished)
     candidate_cases = _read_instance_shards(stages_dir, "candidate", expected_shards, unfinished)
-    baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, unfinished)
+    baseline_unfinished: list[tuple[str, str]] = []
+    baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, baseline_unfinished)
+    if unfinished:
+        unfinished += baseline_unfinished
+    baseline_steps = [f"{stage}: {detail}" for stage, detail in baseline_unfinished]
     summary = summ.summarize(candidate_cases, known)
     counts = {
         "regression": 0,
@@ -735,17 +752,30 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
     reruns: dict[str, dict[str, list[str]]] = {"candidate": {}, "baseline": {}}
     if summary.new_failures and not unfinished:
         reruns = _read_reruns(stages_dir, unfinished)
+        if unfinished:
+            final = _no_verdict(unfinished, counts, notes)
+            final.unfinished += baseline_steps
+            return final
     if unfinished:
         return _no_verdict(unfinished, counts, notes)
     culprits = _read_json(stages_dir / L2_CULPRITS) or {}
     baseline_first = summ.baseline_outcomes(baseline_cases)
     raw: list[tuple[str, Any, str]] = []
     for case in summary.new_failures:
-        if not reruns["candidate"].get(case.node_id):
+        missing = [
+            instance
+            for instance in INSTANCES
+            if not reruns[instance].get(case.node_id)
+            and not (instance == "baseline" and baseline_first.get(case.node_id) == "failed")
+        ]
+        if missing:
             return FinalVerdict(
                 NO_VERDICT,
                 stage_unfinished=S4,
-                unfinished=[f"{S4}: the re-run report has no result for {summ.clean(case.node_id)}"],
+                unfinished=[
+                    f"{S4}: the {missing[0]} re-run report has no result for {summ.clean(case.node_id)}",
+                    *baseline_steps,
+                ],
                 counts=counts,
                 notes=notes,
             )
@@ -755,7 +785,7 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
         raw.append((cls, case, reason))
     known_failing: list[tuple[str, str]] = []
     for case, label in summary.known_failing:
-        if baseline_first.get(case.node_id) == "passed":
+        if baseline_first.get(case.node_id) == "passed" and not _intermittent(known, case.node_id):
             raw.append((REGRESSION, case, REASON_KNOWN_PASSES_ON_BASELINE))
         else:
             known_failing.append((case.node_id, label))
@@ -769,16 +799,17 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
     classes = {finding.cls for finding in findings}
     if classes & {REGRESSION, UPGRADE}:
         colour = RED
-    elif classes & {PRE_EXISTING, NEW_COVERAGE, KNOWN_NOW_PASSING}:
+    elif classes & {PRE_EXISTING, NEW_COVERAGE, KNOWN_NOW_PASSING} or baseline_unfinished:
         colour = AMBER
     else:
         colour = GREEN
     return FinalVerdict(
         colour,
+        unfinished=baseline_steps,
         counts=counts,
         findings=findings,
         known_failing=known_failing,
-        notes=notes,
+        notes=[*notes, BASELINE_UNFINISHED_NOTE] if baseline_steps else notes,
     )
 
 
@@ -989,10 +1020,29 @@ def verdict_main(argv: Sequence[str]) -> int:
     return EXIT_OK
 
 
+def shard_finished_main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="semaphore.py shard-finished",
+        description=(
+            "Exit 0 when the S3 shard directory (outcome.json + junit.xml) finished the way the verdict accepts it, "
+            "1 with the reason on stdout when it did not."
+        ),
+    )
+    parser.add_argument("shard_dir", type=Path)
+    args = parser.parse_args(argv)
+    problem, _ = shard_problem(args.shard_dir)
+    if problem is None:
+        return EXIT_OK
+    print(summ.scanner.redact(problem))
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ["verdict"]:
         return verdict_main(arguments[1:])
+    if arguments[:1] == ["shard-finished"]:
+        return shard_finished_main(arguments[1:])
     parser = argparse.ArgumentParser(
         description=(
             "Colour the RC acceptance run RED, AMBER or GREEN from the tests artifact, known_issues.yaml and "

@@ -173,7 +173,7 @@ code is not precedent
 | Render an authored template | Jinja2 `SandboxedEnvironment` | a plain `Environment` |
 | Client IP of a request | `trusted_client_ip` (`app/auth/client_ip.py`) | the leftmost `X-Forwarded-For` entry |
 | Send a credential to an ATTACH host | `is_attach_host_allowed` (`src/orchestrator_security.py`) first | an unchecked host |
-| Write a parquet something else reads | `atomic_publish`, or the `atomic_publish_temp_path` + `atomic_publish_finalize` pair for a staged write (`src/parquet_publish.py`) | `pq.write_table`, `to_parquet` or `COPY … TO` onto the destination path |
+| Write a parquet something else reads | `atomic_publish`, or `claim_publish_temp` + `atomic_publish_finalize` (and `discard_publish_temp` on failure) for a staged write (`src/parquet_publish.py`) | `pq.write_table`, `to_parquet` or `COPY … TO` onto the destination path |
 | Object storage | `object_store()` (`src/object_store.py`, S3-compatible) | a native GCS, AWS or Azure client |
 | A setting | `get_value(...)` (`app/instance_config.py`) inside the function, declared in `app/api/admin.py` `_KNOWN_FIELDS` | `os.environ`, a module-level constant, an `lru_cache` |
 | A secret | `system_secrets_repo().get("<feature>/<name>")` + a write-only admin endpoint | an environment variable, Secret Manager, `instance.yaml` |

@@ -33,6 +33,7 @@ import {
   type PageContext,
 } from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
+import { AccessBody } from './AccessBody'
 import { AccessSection } from './AccessSection'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
@@ -61,7 +62,9 @@ import {
 } from './model'
 import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
 import { ReachCard } from './ReachCard'
+import { useRecordOpen } from './recentlyOpened'
 import { SharingEditor } from './SharingEditor'
+import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { SharingSummary } from './SharingSummary'
 import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
@@ -71,6 +74,8 @@ import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
 import { TransferSection } from './TransferSection'
+import { OfferBanner } from '../ownership-transfer/OfferBanner'
+import { OwnerTransferControl } from '../ownership-transfer/OwnerTransferControl'
 import { VersionsSection } from './VersionsSection'
 import { WatchSection } from './WatchSection'
 import { WebhooksSection } from './WebhooksSection'
@@ -203,6 +208,7 @@ export function useArtifactDetailPage(
   search: ArtifactDetailSearch,
   brand: string,
   instanceName: string,
+  agentProfiles: boolean,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -217,6 +223,10 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
+  const navigationKey = useRouterState({
+    select: (state) => state.location.state.__TSR_key ?? state.location.href,
+  })
+  useRecordOpen(artifactId, navigationKey, page.isSuccess, client.opened)
   const panelMode = page.data?.context.data_panel
     ? dataModeOf(page.data.context.data_panel)
     : 'none'
@@ -311,10 +321,12 @@ export function useArtifactDetailPage(
     artifactId,
     redesigned,
     Boolean(page.data?.context.is_owner),
+    agentProfiles,
   )
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
+  const [shareOpen, setShareOpen] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [commentRulesDirty, setCommentRulesDirty] = useState(false)
   const [dataDirty, setDataDirty] = useState(false)
@@ -358,6 +370,24 @@ export function useArtifactDetailPage(
     window.addEventListener('hashchange', reveal)
     return () => window.removeEventListener('hashchange', reveal)
   }, [redesigned, artifactId, navigate, locationHash, manager])
+  const quickShare = Boolean(page.data?.context.quick_share_enabled)
+  useEffect(() => {
+    if (locationHash !== 'share' || !page.data) return
+    if (quickShare && owner && page.data.artifact.status !== 'trashed') {
+      setShareOpen(true)
+      void navigate({
+        href: `${window.location.pathname}${window.location.search}`,
+        replace: true,
+        resetScroll: false,
+      })
+    } else
+      void navigate({
+        href: `${window.location.pathname}${window.location.search}#pd-access`,
+        replace: true,
+        resetScroll: false,
+        hashScrollIntoView: true,
+      })
+  }, [locationHash, quickShare, owner, page.data, navigate])
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
 
   const showDecision = (id: string) => {
@@ -503,6 +533,10 @@ export function useArtifactDetailPage(
         />
       ) : null
       if (artifact.status === 'trashed') return viewTabs
+      const offerBanner =
+        !context.is_owner && artifact.ownership_transfer?.status === 'pending' ? (
+          <OfferBanner api={api} artifactId={artifactId} offer={artifact.ownership_transfer} />
+        ) : null
       const expires = artifact.expires_at ? Date.parse(artifact.expires_at) : NaN
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
@@ -542,6 +576,7 @@ export function useArtifactDetailPage(
       if (!context.knowledge_spaces_enabled || !context.space_reader_enabled)
         return (
           <>
+            {offerBanner}
             {urgentNotes}
             {viewTabs}
           </>
@@ -549,6 +584,7 @@ export function useArtifactDetailPage(
       if (contextPending)
         return (
           <>
+            {offerBanner}
             {urgentNotes}
             <StateView state="loading" message="Loading space navigation" />
             {viewTabs}
@@ -556,12 +592,14 @@ export function useArtifactDetailPage(
         )
       return (
         <>
+          {offerBanner}
           <SpaceContext
             client={client}
             artifactId={artifactId}
             spaceShareId={activePath.at(-1)}
             spacePath={activePath}
             isSpace={context.is_space}
+            canManage={abilities(artifact, context).manage}
             readerUrl={artifact.url}
             notes={items}
           />
@@ -610,14 +648,21 @@ export function useArtifactDetailPage(
             Reopen as draft to edit
           </Button>
         ) : undefined
+      const headerShare = !editAction && context.quick_share_enabled && can.owner && !can.trashed
       const menu: OverflowMenuItem[] = [
         ...links.map((link) => ({
           label: `Copy ${link.label} link`,
           onSelect: () => void copyArtifactLink(link.url),
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
-        ...(can.owner && !can.trashed
-          ? [{ label: 'Share…', onSelect: () => openSection('pd-access') }]
+        ...(can.owner && !can.trashed && !headerShare
+          ? [
+              {
+                label: 'Share…',
+                onSelect: () =>
+                  context.quick_share_enabled ? setShareOpen(true) : openSection('pd-access'),
+              },
+            ]
           : []),
         ...(context.settings_redesign_enabled && can.manage && !can.trashed
           ? [{ label: 'Settings…', onSelect: () => openSection('lifecycle') }]
@@ -729,7 +774,11 @@ export function useArtifactDetailPage(
         ) : undefined,
         secondaryAction:
           editAction ??
-          (artifact.url && !contextPending ? (
+          (headerShare ? (
+            <Button variant="secondary" onClick={() => setShareOpen(true)}>
+              Share
+            </Button>
+          ) : artifact.url && !contextPending ? (
             <Button
               variant="secondary"
               onClick={() => void copyArtifactLink(openUrl ?? artifact.url ?? '')}
@@ -937,6 +986,7 @@ export function useArtifactDetailPage(
                             client={client}
                             apiClient={api}
                             artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                            agentProfiles={agentProfiles}
                           />
                         </div>
                       </div>
@@ -1003,6 +1053,7 @@ export function useArtifactDetailPage(
                   <SpaceSection
                     client={client}
                     artifactId={artifactId}
+                    spaceTitle={artifact.title || 'this space'}
                     enabled={context.is_space}
                     spaceShareId={artifact.share_id}
                     ancestorPath={activePath}
@@ -1051,26 +1102,42 @@ export function useArtifactDetailPage(
           title: inlineSharing ? 'Sharing' : 'People & access',
           meta: inlineSharing ? undefined : accessMeta(artifact, context),
           collapsible: 'open' as const,
-          body: inlineSharing ? (
-            <SharingEditor
-              sharing={sharing}
-              ownerLabel={context.owner_label}
-              brand={instanceName}
-              summaryInEditor
-            />
-          ) : (
-            <AccessSection
-              api={api}
-              client={client}
-              artifact={artifact}
-              groups={context.shared_groups ?? []}
-              people={context.shared_people ?? []}
-              peopleCount={context.shared_people_count}
-              ownerLabel={context.owner_label}
-              brand={instanceName}
-              publicLinks={context.public_links}
-              canShare={can.owner && !can.trashed}
-              canEditRules={can.manage && !can.trashed && !redesigned}
+          body: (
+            <AccessBody
+              inlineSharing={Boolean(inlineSharing)}
+              editor={
+                <SharingEditor
+                  sharing={sharing}
+                  ownerLabel={context.owner_label}
+                  brand={instanceName}
+                  summaryInEditor
+                />
+              }
+              classic={
+                <AccessSection
+                  api={api}
+                  client={client}
+                  artifact={artifact}
+                  groups={context.shared_groups ?? []}
+                  people={context.shared_people ?? []}
+                  peopleCount={context.shared_people_count}
+                  ownerLabel={context.owner_label}
+                  brand={instanceName}
+                  publicLinks={context.public_links}
+                  canShare={can.owner && !can.trashed}
+                  canEditRules={can.manage && !can.trashed && !redesigned}
+                  onShare={context.quick_share_enabled ? () => setShareOpen(true) : undefined}
+                />
+              }
+              transfer={
+                <OwnerTransferControl
+                  api={api}
+                  artifactId={artifactId}
+                  ownerId={artifact.owner_user_id}
+                  offer={context.is_owner ? artifact.ownership_transfer : null}
+                  canOffer={context.is_owner && !can.trashed}
+                />
+              }
             />
           ),
         },
@@ -1263,6 +1330,7 @@ export function useArtifactDetailPage(
                     client={client}
                     artifactId={artifactId}
                     requests={requests.data ?? []}
+                    quickShare={context.quick_share_enabled}
                   />
                 ),
               },
@@ -1303,6 +1371,7 @@ export function useArtifactDetailPage(
                     apiClient={api}
                     finalEventsEnabled={Boolean(context.settings_redesign_enabled)}
                     artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                    agentProfiles={agentProfiles}
                     trashed={can.trashed}
                   />
                 ),
@@ -1321,6 +1390,7 @@ export function useArtifactDetailPage(
                       client={client}
                       apiClient={api}
                       artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                      agentProfiles={agentProfiles}
                       canManage={can.manage}
                     />
                   ),
@@ -1333,7 +1403,13 @@ export function useArtifactDetailPage(
                 title: 'Transfer ownership (Admin)',
                 meta: 'admin only',
                 collapsible: 'closed' as const,
-                body: <TransferSection client={client} artifactId={artifactId} />,
+                body: (
+                  <TransferSection
+                    client={client}
+                    artifactId={artifactId}
+                    dataMode={context.data_panel ? dataModeOf(context.data_panel) : null}
+                  />
+                ),
               },
             ]
           : []),
@@ -1498,6 +1574,18 @@ export function useArtifactDetailPage(
             error={problem}
             onCancel={() => setPrompt(null)}
             onConfirm={(value) => password.mutate(value)}
+          />
+        )}
+        {page.data.context.quick_share_enabled && (
+          <ArtifactShareDialog
+            open={shareOpen}
+            client={client}
+            artifact={page.data.artifact}
+            context={page.data.context}
+            brand={instanceName}
+            requests={requests.data ?? []}
+            onClose={() => setShareOpen(false)}
+            onMoreOptions={() => openSection('pd-access')}
           />
         )}
         {compare && versions.data && (

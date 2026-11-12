@@ -1,3 +1,0 @@
-### Changed
-
-- **The Apps page of the Activity center and the usage period now follow the `open_counts` switch.** The separate `app_opens_telemetry` switch is gone: one switch, **Count opens of artifacts and apps** in Server config, now counts the opens, shows them to everyone who can see the item, adds the Apps page at `/admin/app-usage` and lets `days` of `GET /api/admin/data-apps/usage`, `agnes admin apps usage` and the MCP tool `admin_data_apps_usage` limit the counts to a period. With it off the page is hidden and `days` is ignored. An instance that had turned on only `app_opens_telemetry` shows no Apps page until it turns on `open_counts`.

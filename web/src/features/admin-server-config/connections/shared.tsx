@@ -29,6 +29,14 @@ export interface ConnectionModule {
   render: (ctx: ConnectionContext) => ReactNode
 }
 
+export interface CardOverrides {
+  title?: string
+  about?: string
+  facts?: { label: string; value: ReactNode }[]
+  actions?: ReactNode
+  footer?: ReactNode
+}
+
 export const valueOf = (data: SettingsResponse, key: string): unknown =>
   data.settings.find((s) => s.key === key)?.value ?? null
 
@@ -133,7 +141,11 @@ export function TrackedConnectionCard({
   config,
   adminKeys = false,
   ...given
-}: ConnectionCardProps & { ready: boolean; config?: string; adminKeys?: boolean }) {
+}: Omit<ConnectionCardProps, 'outdated'> & {
+  ready: boolean
+  config?: string
+  adminKeys?: boolean
+}) {
   const canEdit = useContext(EditContext)
   const props = canEdit ? given : { ...given, ...readOnlyView(given, adminKeys) }
   const { results, record } = useContext(TestsContext)
@@ -183,6 +195,7 @@ export function TrackedConnectionCard({
             ? `${checked(staleFailure)}. Test again to check.`
             : props.statusNote
       }
+      outdated={!current}
       onTested={(result) => {
         record(props.id, result, settings)
         props.onTested?.(result)

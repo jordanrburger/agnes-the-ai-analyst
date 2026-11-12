@@ -299,11 +299,14 @@ def test_a_source_connected_on_the_data_sources_page_counts_as_connected(seeded_
 
 def test_slack_connected_shows_in_integrations(seeded_app, quiet, monkeypatch):
     monkeypatch.setattr("app.api.server_config_overview._slack_connected", lambda: True)
-    assert _overview(seeded_app)["areas"]["integrations"] == {"status": "ok", "summary": "Slack connected, Email relay set up"}
+    assert _overview(seeded_app)["areas"]["integrations"] == {
+        "status": "ok",
+        "summary": "Slack connected, Email relay set up",
+    }
 
 
 def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
-    assert _overview(seeded_app)["areas"]["privacy"]["summary"] == "Conversations kept forever"
+    assert _overview(seeded_app)["areas"]["privacy"]["status"] == "off"
     assert "retention_forever" not in _attention(_overview(seeded_app))
     real = __import__("app.instance_config", fromlist=["get_value"]).get_value
 
@@ -311,7 +314,9 @@ def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
         return 30 if keys == ("retention", "session_transcripts_days") else real(*keys, default=default)
 
     monkeypatch.setattr("app.instance_config.get_value", fake)
-    assert _overview(seeded_app)["areas"]["privacy"] == {"status": "ok", "summary": "Conversations kept 30 days"}
+    privacy = _overview(seeded_app)["areas"]["privacy"]
+    assert privacy["status"] == "ok"
+    assert "30 days" in privacy["summary"]
 
 
 def test_setup_has_six_steps_and_a_default_spend_limit_is_not_done(seeded_app, quiet):
@@ -548,6 +553,45 @@ def test_history_formats_config_diffs_with_layout_labels(seeded_app):
     assert entries[0]["at"]
 
 
+@pytest.mark.parametrize(
+    ("path", "before", "after", "expected"),
+    [
+        pytest.param(
+            "agent_conversations.max_open_topics_per_agent",
+            None,
+            2147483648,
+            "not set → 2147483648",
+            id="TEAG-918-large-integer",
+        ),
+        pytest.param(
+            "memory.rules_budget_tokens",
+            0,
+            1500000000000,
+            "0 tokens → 1500000000000 tokens",
+            id="TEAG-918-legacy-budget",
+        ),
+        pytest.param("agent_conversations.max_open_topics_per_agent", 20, None, "20 → not set", id="ordinary-and-null"),
+        pytest.param(
+            "memory.rules_share_organisation",
+            0.1234567890123456,
+            0.0000001,
+            "0.1234567890123456 → 0.0000001",
+            id="fraction-precision",
+        ),
+        pytest.param("memory.rules_budget_tokens", None, 0, "not set → 0 tokens", id="default-budget"),
+        pytest.param(
+            "data_apps.host_memory_reserve_bytes", None, 322122547, "not set → 0.3 GiB", id="scaled-matches-editor"
+        ),
+        pytest.param(
+            "data_apps.host_memory_reserve_bytes", None, 67108864, "not set → 0.063 GiB", id="scaled-halfway-rounds-up"
+        ),
+    ],
+)
+def test_history_retains_saved_numeric_precision(seeded_app, path, before, after, expected):
+    _log("instance_config.update", _diff((path, before, after)))
+    assert _history(seeded_app)[0]["items"] == [f"{FIELDS[path]['label']}: {expected}"]
+
+
 def test_history_card_actions_use_fixed_phrases(seeded_app):
     _log("slack.secret.set", {})
     _log("chat.secrets.update", {"changed": ["anthropic_api_key"]})
@@ -774,3 +818,156 @@ def test_a_chat_key_does_not_stand_in_for_a_gateway_ai_key(seeded_app, quiet, mo
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-only")
     assert "ai_key_missing" in _attention(_overview(seeded_app))
 
+
+def _signals(**overrides):
+    from app.api.server_config_ai_providers import ProviderSignals
+
+    base = {
+        "routing": False,
+        "chat_on": False,
+        "main_key": False,
+        "chat_key": False,
+        "chat_keyless": False,
+        "named_keys": {},
+    }
+    return ProviderSignals(**{**base, **overrides})
+
+
+_ROUTER = {"provider": "openai_compat", "base_url": "https://llm.example.com/v1", "models": ["open-large"]}
+_COPILOT_CHAT = {
+    "harness": "copilot",
+    "copilot": {"conversation": {"model": "open-large"}, "work": {"model": "claude-sonnet-5-5"}},
+}
+
+
+@pytest.mark.parametrize(
+    ("config", "signals", "expected"),
+    [
+        pytest.param({}, {}, [("main", "anthropic", "missing", ["Agnes's own AI calls"])], id="defaults"),
+        pytest.param(
+            {"ai": {"provider": "vertex", "providers": {"router": _ROUTER}}},
+            {"main_key": True},
+            [("main", "vertex", "not_needed", ["Agnes's own AI calls"])],
+            id="named-providers-hidden-while-routing-off",
+        ),
+        pytest.param(
+            {
+                "ai": {
+                    "providers": {"router": _ROUTER},
+                    "tiers": {"heavy": "open-large", "light": "claude-haiku-4-5"},
+                    "routes": {"session_analysis": "heavy", "knowledge_digest": "claude-sonnet-5-5"},
+                    "cascades": {"session_analysis": "open-large"},
+                    "fallbacks": {"knowledge_digest": "open-large, claude-haiku-4-5"},
+                }
+            },
+            {"routing": True, "main_key": True, "named_keys": {"router": False}},
+            [
+                (
+                    "main",
+                    "anthropic",
+                    "stored",
+                    [
+                        "Agnes's own AI calls",
+                        "Model tier: light",
+                        "Model route: knowledge_digest",
+                        "Model fallback: knowledge_digest",
+                    ],
+                ),
+                (
+                    "named:router",
+                    "openai_compat",
+                    "missing",
+                    [
+                        "Model tier: heavy",
+                        "Model route: session_analysis",
+                        "Model cascade: session_analysis",
+                        "Model fallback: knowledge_digest",
+                    ],
+                ),
+            ],
+            id="tiers-routes-cascades-and-fallbacks-go-to-the-provider-serving-their-model",
+        ),
+        pytest.param(
+            {"ai": {"providers": {"router": _ROUTER}}, "chat": {"llm": {"provider": "vertex"}, **_COPILOT_CHAT}},
+            {"routing": True, "copilot_switch": True, "chat_on": True, "engine": "copilot", "chat_keyless": True},
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "unknown", ["Model for chat"]),
+                ("chat", "vertex", "not_needed", ["Chat's Claude calls", "Model for agent runs"]),
+            ],
+            id="chat-row-and-copilot-models",
+        ),
+        pytest.param(
+            {"ai": {"providers": {"router": _ROUTER}}, "chat": _COPILOT_CHAT},
+            {"routing": True, "chat_on": True, "engine": "copilot", "chat_key": True, "named_keys": {"router": True}},
+            [
+                ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
+                ("named:router", "openai_compat", "stored", ["Model for chat"]),
+                ("chat", "anthropic", "stored", ["Chat's Claude calls", "Model for agent runs"]),
+            ],
+            id="a-chat-setting-counts-for-its-provider-while-copilot-on-named-providers-is-off",
+        ),
+    ],
+)
+def test_ai_provider_rows_say_what_uses_each_provider(config, signals, expected):
+    from app.api.server_config_ai_providers import ai_provider_rows
+
+    rows = ai_provider_rows(config, _signals(**signals))
+    assert [(r.id, r.kind, r.key, [u.label for u in r.uses]) for r in rows] == expected
+
+
+_CLAUDE = [("claude-haiku-5-5", None), ("claude-sonnet-5-5", None), ("claude-opus-5-5", None)]
+_ON = {"routing": True, "copilot_switch": True, "runtime": True, "chat_on": True, "engine": "copilot"}
+_MIXED = {
+    "router": _ROUTER,
+    "oai": {"provider": "openai", "models": ["gpt-5-mini"]},
+    "gem": {"provider": "google", "models": ["gemini-flash"]},
+    "twin": {"provider": "openai_compat", "base_url": "https://two.example.com/v1", "models": ["open-large"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("engine", "providers", "switches", "expected"),
+    [
+        pytest.param("kai-agent", {"router": _ROUTER}, {}, None, id="kai-agent-sets-no-models"),
+        pytest.param("claude-code", {"router": _ROUTER}, {}, None, id="claude-code-sets-no-models"),
+        pytest.param("copilot", {}, {}, _CLAUDE, id="copilot-claude-only"),
+        pytest.param("copilot", {"router": _ROUTER}, {}, [*_CLAUDE, ("open-large", None)], id="all-switches-on"),
+        pytest.param(
+            "copilot",
+            {"router": _ROUTER},
+            {"copilot_switch": False, "routing": False},
+            [*_CLAUDE, ("open-large", "providers_off")],
+            id="named-model-needs-both-switches",
+        ),
+        pytest.param(
+            "copilot",
+            {"router": _ROUTER},
+            {"routing": False},
+            [*_CLAUDE, ("open-large", "providers_off")],
+            id="named-model-needs-routing",
+        ),
+        pytest.param(
+            "copilot",
+            {"oai": _MIXED["oai"], "router": _ROUTER},
+            {"runtime": False},
+            [*_CLAUDE, ("gpt-5-mini", "runtime_off"), ("open-large", None)],
+            id="openai-model-needs-the-runtime",
+        ),
+        pytest.param(
+            "copilot",
+            _MIXED,
+            {},
+            [*_CLAUDE, ("gemini-flash", "provider_kind"), ("gpt-5-mini", None), ("open-large", "listed_twice")],
+            id="unservable-models-say-why",
+        ),
+    ],
+)
+def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expected):
+    from app.api.server_config_ai_providers import chat_models
+
+    config = {"ai": {"providers": providers}, "chat": {"provider": "docker", "harness": engine}}
+    chat = chat_models(config, _signals(**{**_ON, "engine": engine, **switches}))
+    assert chat.sets_models is (expected is not None)
+    assert [(o.id, o.blocked) for o in chat.options] == (expected or [])
+    assert all((o.unavailable is None) is (o.blocked is None) for o in chat.options)

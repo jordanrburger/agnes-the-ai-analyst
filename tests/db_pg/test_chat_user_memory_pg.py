@@ -114,7 +114,7 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
     from src.repositories import memory_notes_repo
     from tests._notebook import note, reader_of
 
-    kai_mod, um, agent = memory_world.kai, memory_world.um, memory_world.agent
+    _kai_mod, um, agent = memory_world.kai, memory_world.um, memory_world.agent
     conversation, bearer = memory_world.conversation, memory_world.bearer
 
     first = conversation()
@@ -206,7 +206,7 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
     from src.repositories import agents_repo
     from tests._notebook import add_note, note
 
-    kai_mod, um = memory_world.kai, memory_world.um
+    _kai_mod, um = memory_world.kai, memory_world.um
     agents_repo().update(memory_world.agent["id"], memory_write_mode="auto")
     set_personal_mode("u1", "auto")
     agent = agents_repo().get_or_create_default("u1")

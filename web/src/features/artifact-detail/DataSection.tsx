@@ -268,7 +268,11 @@ export function DataSection({
                 {status.text}
               </span>
             )}
-            <DataQueries mode={manifest.data.mode} queries={manifest.data.queries} />
+            <DataQueries
+              mode={manifest.data.mode}
+              queries={manifest.data.queries}
+              fetches={manifest.data.fetches ?? []}
+            />
           </>
         )
       )}

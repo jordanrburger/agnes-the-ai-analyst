@@ -298,6 +298,24 @@ def _evidence_counts(conn: Connection, node_id: str, *, excluding_edges: Sequenc
     )
 
 
+def _refuse_merging_away_a_listed_organisation(conn: Connection, merged_id: str) -> None:
+    from src.source_anchors import source_node_key
+
+    listed = conn.execute(
+        sa.text(
+            "SELECT EXISTS (SELECT 1 FROM node_aliases "
+            "WHERE fact_id = :id AND type = 'organisation' AND starts_with(natural_key, :listed))"
+        ),
+        {"id": merged_id, "listed": source_node_key("organisation", "")},
+    ).scalar()
+    if listed:
+        raise MergeRefused(
+            "listed_organisation",
+            f"Node {merged_id} is a row of the Entity List, and each row stays its own Organisation. Merge other "
+            "Nodes into it, or correct the list.",
+        )
+
+
 def _check_node_corrections(
     canonical: dict[str, Any] | None, merged: dict[str, Any] | None, canonical_id: str, merged_id: str
 ) -> None:
@@ -399,6 +417,7 @@ class GraphMergePgRepository:
                 "type_mismatch",
                 f"merge_nodes requires matching types, got {nodes[canonical_id]!r} vs {nodes[merged_id]!r}",
             )
+        _refuse_merging_away_a_listed_organisation(conn, merged_id)
 
         collections = evidence_collections(conn, [canonical_id, merged_id])
         canonical_collections = collections.get(canonical_id, frozenset())

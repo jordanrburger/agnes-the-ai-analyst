@@ -90,6 +90,7 @@ class TestRegisterAllKinds:
         "data-app-tables-rebuild",
         "webhook-deliver",
         "artifact-webhook-deliver",
+        "data-app-alert-deliver",
         "artifact-mention-deliver",
         "artifact-watch-deliver",
         "artifact-watch-relay",
@@ -123,6 +124,7 @@ class TestRegisterAllKinds:
         "personal-agent-digest",
         "personal-agent-deliver",
         "artifacts-expiry-reminders",
+        "artifacts-access-ends",
         "certified-queries-check",
         "artifacts-usage-telemetry-flush",
         "artifacts-usage-daily",
@@ -136,6 +138,8 @@ class TestRegisterAllKinds:
         "knowledge-repository-relabel-sweep",
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
+        "service-account-token-expiry",
+        "data-app-jobs-due",
         "sharepoint-origin-classify",
         "sp-acl-walk",
         "sp-membership-refresh",
@@ -148,6 +152,7 @@ class TestRegisterAllKinds:
         "sp-membership-part",
         "wallet-catalog-sync",
         "agent-job-deliveries",
+        "agent-schedule-result-post",
         "agent-job-sweep",
         "voice-call-post",
         "workflow-phone-call-result",
@@ -320,7 +325,9 @@ class TestDataRefreshHandler:
         calls = []
         monkeypatch.setattr(
             "app.api.sync._run_sync",
-            lambda tables=None, source_type_filter=None, result_sink=None: calls.append((tables, source_type_filter)),
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: calls.append(
+                (tables, source_type_filter)
+            ),
         )
 
         JOB_KINDS["data-refresh"].handler({"tables": ["orders"], "source": "keboola"})
@@ -342,7 +349,7 @@ class TestDataRefreshHandler:
         register_all_kinds()
         monkeypatch.setattr(
             "app.api.sync._run_sync",
-            lambda tables=None, source_type_filter=None, result_sink=None: False,
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: False,
         )
 
         with pytest.raises(RuntimeError):
@@ -365,7 +372,7 @@ class TestDataRefreshHandler:
             "synced_tables": [],
         }
 
-        def _fake_run_sync(tables=None, source_type_filter=None, result_sink=None):
+        def _fake_run_sync(tables=None, source_type_filter=None, result_sink=None, cancel_event=None):
             if result_sink is not None:
                 result_sink.update(fake_summary)
             return True
@@ -388,7 +395,7 @@ class TestDataRefreshHandler:
         register_all_kinds()
         monkeypatch.setattr(
             "app.api.sync._run_sync",
-            lambda tables=None, source_type_filter=None, result_sink=None: None,
+            lambda tables=None, source_type_filter=None, result_sink=None, cancel_event=None: None,
         )
 
         result = JOB_KINDS["data-refresh"].handler({})
