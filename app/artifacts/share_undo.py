@@ -66,7 +66,7 @@ def share_undo(
             {
                 "id": "everyone",
                 "name": shareable_groups.get("everyone", "Everyone"),
-                "before": _group_level(after, "everyone"),
+                "before": _group_level(before, "everyone"),
                 "after": _group_level(after, "everyone"),
                 "ends_before": _group_end(before, "everyone"),
                 "ends_after": _group_end(after, "everyone"),

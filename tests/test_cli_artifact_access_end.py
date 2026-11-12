@@ -191,3 +191,19 @@ def test_share_show_says_when_the_everyone_access_ended(monkeypatch):
     assert result.exit_code == 0, result.output
     assert "Every signed-in user can open this artifact." not in result.output
     assert "The Everyone access ended on 2026-01-0" in result.output
+
+
+def test_share_end_only_sends_the_generation_and_reports_a_conflict(monkeypatch):
+    state = {**BARE_STATE, "group_ids": ["g1"], "share_generation": 9}
+    sent: list[dict] = []
+
+    def fake_put(path, json=None, **kw):
+        sent.append(json)
+        return _resp(409, {"detail": "share_changed_since"})
+
+    _everyone_api(monkeypatch, state, NO_EVERYONE_COLUMN)
+    monkeypatch.setattr("cli.commands.artifact.api_put", fake_put)
+    result = CliRunner().invoke(app, ["artifact", "share", "art1", "--group", "g1", "--no-end"])
+    assert result.exit_code == 1
+    assert "changed meanwhile" in result.output
+    assert sent[0]["expected_share_generation"] == 9

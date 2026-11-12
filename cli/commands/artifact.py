@@ -1976,7 +1976,12 @@ def share(
                 entry["ends_at"] = end_iso
             body["users"].append(entry)
 
+    if end_given and level is None and state.get("share_generation") is not None:
+        body["expected_share_generation"] = state["share_generation"]
     resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
+    if resp.status_code == 409 and _detail_code(resp) == "share_changed_since":
+        typer.echo("The artifact's sharing changed meanwhile, so nothing was written. Run the command again.", err=True)
+        raise typer.Exit(1)
     if resp.status_code not in (200, 202):
         _fail(resp, ref=artifact_id)
     result = resp.json()
@@ -1991,6 +1996,14 @@ def share(
     for person in result.get("users") or []:
         if person.get("ends_at"):
             typer.echo(f"  {person.get('email')}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
+
+
+def _detail_code(resp) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    return detail if isinstance(detail, str) else None
 
 
 def _end_everyone_audience(artifact_id: str, end_iso: str | None, with_people: bool, as_json: bool) -> None:

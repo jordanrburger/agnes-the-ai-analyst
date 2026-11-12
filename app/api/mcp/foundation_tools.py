@@ -2686,6 +2686,8 @@ def _with_share_undo(
     group_id: str | None,
     users: list[str] | None,
     available: list[dict],
+    *,
+    with_everyone: bool = False,
 ) -> dict:
     from app.artifacts.share_undo import share_undo
     from app.chat.share_request import enabled
@@ -2694,8 +2696,19 @@ def _with_share_undo(
         return after
     names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
     groups = [group_id] if group_id and group_id != "everyone" else []
-    undo = share_undo(artifact_id, before, after, groups, users or [], names, everyone=group_id == "everyone")
+    undo = share_undo(
+        artifact_id, before, after, groups, users or [], names, everyone=with_everyone and group_id == "everyone"
+    )
     return {**after, "undo": undo}
+
+
+def _share_changed_since(r: httpx.Response) -> bool:
+    if r.status_code != 409:
+        return False
+    try:
+        return r.json().get("detail") == "share_changed_since"
+    except (ValueError, AttributeError):
+        return False
 
 
 def _access_end_arg(name: str, value: str | None) -> tuple[bool, str | None]:
@@ -15017,7 +15030,9 @@ def register_foundation_tools(
                     f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
                 )
                 _raise_for_status_with_detail(ar)
-                return _with_share_undo(artifact_id, state, ar.json(), resolved_group, None, available)
+                return _with_share_undo(
+                    artifact_id, state, ar.json(), resolved_group, None, available, with_everyone=True
+                )
             body: dict[str, Any] = {}
             if resolved_group is not None:
                 group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved_group]))
@@ -15050,15 +15065,21 @@ def register_foundation_tools(
                     }
                     for key, email in existing.items()
                 ]
+            if end_only and state.get("share_generation") is not None:
+                body["expected_share_generation"] = state["share_generation"]
             r = await c.put(
                 f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}",
                 json=body,
                 headers=headers_fn(),
                 timeout=30,
             )
+            if _share_changed_since(r):
+                raise ValueError(
+                    "the artifact's sharing changed while this call ran, so nothing was written: call artifact_share again"
+                )
             _raise_for_status_with_detail(r)
             result = r.json()
-        return _with_share_undo(artifact_id, state, result, resolved_group, users, available)
+        return _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
 
     # -----------------------------------------------------------------
     # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see

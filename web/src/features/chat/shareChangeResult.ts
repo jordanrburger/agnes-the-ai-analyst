@@ -114,7 +114,7 @@ export const revertShares = (state: ShareState, change: ShareChange): SetShares 
   const drifted =
     change.groups.some(
       (g) =>
-        (levelChanged(g) && groupLevel(state, g.key) !== g.after) ||
+        groupLevel(state, g.key) !== g.after ||
         (endChanged(g) && !sameEnd(groupEnd(state, g.key), g.endsAfter)),
     ) ||
     change.users.some(

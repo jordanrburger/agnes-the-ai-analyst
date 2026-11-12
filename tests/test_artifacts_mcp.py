@@ -307,6 +307,42 @@ class TestArtifactShareTool:
         ]
         assert undo["users"][0]["ends_before"] == old and undo["users"][0]["ends_after"] == new
 
+    def test_undo_of_a_new_everyone_share_with_an_end_removes_the_share(self):
+        mod = _import_mod()
+        groups = [{"id": "everyone", "name": "Everyone", "is_everyone": True}]
+        before = {"visibility": "private", "group_ids": [], "levels": {}, "users": [], "group_ends": {}}
+        after = {
+            **before,
+            "visibility": "instance",
+            "group_ids": ["everyone"],
+            "group_ends": {"everyone": {"ends_at": "2026-12-31T00:00:00+00:00", "ended": False}},
+        }
+        with (
+            patch("app.api.mcp_http._current_token") as tv,
+            patch("httpx.AsyncClient") as MC,
+            patch("app.chat.share_request.enabled", return_value=True),
+        ):
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(groups), _mock_resp(before)])
+            client.put = AsyncMock(return_value=_mock_resp(after))
+            result = _run(mod.artifact_share("pub1", "everyone", level="read", ends_at="2026-12-31T00:00:00+00:00"))
+        everyone = result["undo"]["groups"][0]
+        assert (everyone["id"], everyone["before"], everyone["after"]) == ("everyone", None, "read")
+
+    def test_end_only_write_carries_the_generation_it_read_and_a_conflict_writes_nothing(self):
+        mod = _import_mod()
+        groups = [{"id": "grp_1", "name": "Analysts", "is_everyone": False}]
+        state = {"visibility": "shared", "group_ids": ["grp_1"], "levels": {}, "users": [], "share_generation": 4}
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            client = MC.return_value.__aenter__.return_value
+            client.get = AsyncMock(side_effect=[_mock_resp({}, status=404), _mock_resp(groups), _mock_resp(state)])
+            client.put = AsyncMock(return_value=_mock_resp({"detail": "share_changed_since"}, status=409))
+            with pytest.raises(ValueError, match="changed while this call ran"):
+                _run(mod.artifact_share("pub1", "grp_1", ends_at="none"))
+        assert client.put.call_args[1]["json"]["expected_share_generation"] == 4
+
     def test_read_level_clears_finer_level(self):
         mod = _import_mod()
         groups = [{"id": "grp_1", "name": "Analysts", "is_everyone": False}]
