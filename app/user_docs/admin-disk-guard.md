@@ -36,6 +36,25 @@ tables have synced again the notice is marked as handled. {{ brand }} also
 records two entries in the audit log: when a table starts waiting and when a
 table that was waiting syncs again.
 
+## Where to see the disk and the waiting tables
+
+- The health check lists the data disk: free space, total size, the floor and
+  how many tables are waiting. It reads **warning** below twice the floor or
+  while a table waits, and **error** below the floor. It shows the disk whether
+  or not the switch is on. `agnes diagnose` and `agnes diagnose system` print
+  that line and suggest freeing space or raising the disk, and `agnes doctor`
+  reports the same free space and floor.
+- `agnes admin list-tables` shows a waiting table as skipped with the reason
+  and the line **waiting for disk until** the time of its next try. The same
+  time is `last_sync_wait_until` in `agnes admin list-tables --json`.
+- A data refresh that held tables back lists them in the job result:
+  `agnes admin jobs show <job id>` prints them as **waiting for disk**, and the
+  agent tools `admin_jobs_list` and `admin_job_get` return the same list in
+  `payload.result.waiting_for_disk`.
+
+Analysts and the catalog see no disk figures: a waiting table keeps serving the
+data it has.
+
 ## Settings
 
 In **Server config**, switch on **Hold syncs back while the disk is low**, then

@@ -16192,6 +16192,8 @@ def list_registry(
         no sync_state row exists yet.
       - `last_sync_error`: the persisted error/skip-reason string when
         `last_sync_status` is 'error' or 'skipped'; None otherwise.
+      - `last_sync_wait_until`: ISO time a table held back by the disk
+        guard is next retried; None for every other row.
       - `last_sync`: full ISO timestamp of the last successful sync, or
         None if never synced. (`last_sync_display` below is the
         pre-existing truncated "YYYY-MM-DD HH:MM" form, kept for backward
@@ -16381,6 +16383,7 @@ def _read_registry():
     # equalled that name. `sync_state_row_for_registry_row` keeps the same
     # two-step lookup but refuses a hit the row's own `key_kind`
     # contradicts; a legacy `'unknown'` row still matches either way.
+    from src import disk_guard
     from src.sync_state_key import sync_state_row_for_registry_row
 
     state_by_key: dict[str, dict[str, Any]] = {}
@@ -16415,6 +16418,8 @@ def _read_registry():
 
         t["last_sync_status"] = status or "pending"
         t["last_sync_error"] = error if (status in ("error", "skipped") and error) else None
+        wait_until = state.get("wait_until") if state and disk_guard.is_waiting(state) else None
+        t["last_sync_wait_until"] = wait_until.isoformat() if hasattr(wait_until, "isoformat") else wait_until
         t["last_sync"] = ls.isoformat() if hasattr(ls, "isoformat") else ls
         t["last_sync_display"] = str(ls)[:16] if ls else None  # "YYYY-MM-DD HH:MM"
         t["rows"] = state.get("rows") if state else None

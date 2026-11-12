@@ -22,6 +22,19 @@ ALERT_LISTED_TABLES = 10
 class DiskSnapshot:
     total_bytes: int
     free_bytes: int
+    used_bytes: int = 0
+
+
+@dataclass(frozen=True)
+class DiskReading:
+    total_bytes: int
+    used_bytes: int
+    free_bytes: int
+    floor_bytes: int
+
+    @property
+    def status(self) -> str:
+        return grade(self.free_bytes, self.floor_bytes)
 
 
 @dataclass(frozen=True)
@@ -45,7 +58,7 @@ def snapshot(path: str | os.PathLike[str]) -> DiskSnapshot | None:
         usage = shutil.disk_usage(path)
     except OSError:
         return None
-    return DiskSnapshot(total_bytes=usage.total, free_bytes=usage.free)
+    return DiskSnapshot(total_bytes=usage.total, free_bytes=usage.free, used_bytes=usage.used)
 
 
 def floor_bytes(total_bytes: int, floor_gib: float, floor_pct: float) -> int:
@@ -54,6 +67,27 @@ def floor_bytes(total_bytes: int, floor_gib: float, floor_pct: float) -> int:
 
 def decide(free_bytes: int, floor: int) -> bool:
     return free_bytes >= floor
+
+
+def grade(free_bytes: int, floor: int) -> str:
+    if free_bytes < floor:
+        return "error"
+    if free_bytes < 2 * floor:
+        return "warning"
+    return "ok"
+
+
+def reading(path: str | os.PathLike[str]) -> DiskReading | None:
+    snap = snapshot(path)
+    if snap is None:
+        return None
+    floor = floor_bytes(snap.total_bytes, disk_guard_config.floor_gib(), disk_guard_config.floor_pct())
+    return DiskReading(
+        total_bytes=snap.total_bytes,
+        used_bytes=snap.used_bytes,
+        free_bytes=snap.free_bytes,
+        floor_bytes=floor,
+    )
 
 
 def next_wait(step: int, backoff_minutes: Iterable[int], max_wait_minutes: int) -> int:
@@ -100,6 +134,12 @@ def is_waiting(state_row: dict[str, Any] | None) -> bool:
 
 def waiting_keys(state_rows: Iterable[dict[str, Any]]) -> set[str]:
     return {row["table_id"] for row in state_rows if is_waiting(row)}
+
+
+def waiting_count(state_rows: Iterable[dict[str, Any]]) -> int:
+    if not enabled():
+        return 0
+    return len(waiting_keys(state_rows))
 
 
 def wait_pending(state_row: dict[str, Any] | None, now: datetime) -> bool:
