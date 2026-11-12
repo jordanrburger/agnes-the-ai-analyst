@@ -128016,17 +128016,6 @@
             ],
             "title": "Access Policy Note"
           },
-          "access_policy_required_identity": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Access Policy Required Identity"
-          },
           "access_policy_sql": {
             "anyOf": [
               {
@@ -136751,18 +136740,6 @@
             ],
             "title": "Access Policy Note"
           },
-          "access_policy_required_identity": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.",
-            "title": "Access Policy Required Identity"
-          },
           "access_policy_sql": {
             "anyOf": [
               {
@@ -137929,7 +137906,7 @@
                 "type": "null"
               }
             ],
-            "description": "With by=identity: the linked identity, e.g. entra_oidc:<tenant>.",
+            "description": "With by=identity: the linked identity, <provider type>:<the SSO provider's tenant or issuer>.",
             "title": "Identity"
           },
           "values": {

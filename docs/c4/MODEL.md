@@ -24,6 +24,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `bigquery` Google BigQuery — Remote views, materialized SQL and passthrough reads under a scan cap
   - → `databricks` Databricks — Warehouse materialization and per-query remote execution
   - → `snowflake` Snowflake — Remote rows and materialized SQL
+  - → `claudeAnalytics` Claude Enterprise Analytics API — Per-user token usage and engagement
   - → `jira` Atlassian Jira — Fetches issues, SLA fields and organizations
   - → `sharepoint` Microsoft SharePoint — Delta crawl, permissions and change subscriptions
   - → `entra` Microsoft Entra ID — Signs users in; group sync; app-only Graph tokens
@@ -2660,6 +2661,18 @@ Connects through DuckDB's snowflake community extension to ATTACH accounts for r
   - ← `apiInstanceAdmin` Instance admin and operations — Discovery and extract init on register [in-process]
   - ← `wkOrchestrator` SyncOrchestrator — attach_snowflake, the ADBC driver and the connection token on replay [in-process]
 
+##### Claude Enterprise connector — `wkClaudeEnterprise`
+
+*Component · Python, httpx*
+
+Pulls daily per-user token usage and engagement from the Claude Enterprise Analytics API on the sync schedule, re-pulls a trailing window because figures are revised, and materializes both to parquet. Reads the key from the connection vault slot; never ingests prompt content.
+
+- Uses:
+  - → `claudeAnalytics` Claude Enterprise Analytics API — Reads daily per-user usage and engagement [HTTPS REST]
+  - → `extracts` Extracts tree — data/\*.parquet and extract.duckdb views [File]
+  - → `appState` App state — Connection secrets and table_registry [SQL]
+  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish and connection resolution [in-process]
+
 ##### SyncOrchestrator — `wkOrchestrator`
 
 *Component · Python, DuckDB*
@@ -2710,6 +2723,7 @@ Helpers every writer of the extract.duckdb contract uses: atomic parquet publish
   - ← `wkBigQuery` BigQuery connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
   - ← `wkDatabricks` Databricks connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
   - ← `wkSnowflake` Snowflake connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
+  - ← `wkClaudeEnterprise` Claude Enterprise connector — Atomic publish and connection resolution [in-process]
   - ← `wkOrchestrator` SyncOrchestrator — Gates \_remote_attach replay on registered remote rows [in-process]
 
 ##### Data profiler — `wkProfiler`
@@ -3421,6 +3435,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
   - ← `wkSnowflake` Snowflake connector — Connection secrets and table_registry [SQL]
+  - ← `wkClaudeEnterprise` Claude Enterprise connector — Connection secrets and table_registry [SQL]
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
@@ -3461,6 +3476,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkBigQuery` BigQuery connector — extract.duckdb remote views and materialized data/\*.parquet [File]
   - ← `wkDatabricks` Databricks connector — data/\*.parquet and extract.duckdb remote views [File]
   - ← `wkSnowflake` Snowflake connector — data/\*.parquet and extract.duckdb views [File]
+  - ← `wkClaudeEnterprise` Claude Enterprise connector — data/\*.parquet and extract.duckdb views [File]
   - ← `wkOrchestrator` SyncOrchestrator — Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]
   - ← `wkExtractContract` Extract contract and remote-attach gate — Publishes parquet atomically; removes orphaned \_remote_attach rows [File]
   - ← `wkProfiler` Data profiler — read_parquet over data/\*.parquet [DuckDB]
@@ -3912,6 +3928,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Google BigQuery** — `bigquery`: Remote views through the DuckDB BigQuery extension, materialized SQL and per-user passthrough reads, under a dry-run scan cap. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiRemoteEngines`, `apiSourceAccess`, `wkBigQuery`, `wkOrchestrator`.
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
+- **Claude Enterprise Analytics API** — `claudeAnalytics`: Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content. Linked to: `agnes`, `wkClaudeEnterprise`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
 - **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.

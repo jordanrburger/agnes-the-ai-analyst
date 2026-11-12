@@ -4227,7 +4227,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Disk guard: a table sync waits (shown as waiting for disk) instead of failing when the data disk is "
             "below the disk floor, and retries by itself. Its settings are the disk_guard section. Only the "
             "Keboola table sync and the materialized sync are held back so far; the free space is compared "
-            "with the floor, not with the size of the table."
+            "with the floor and with an estimate of the disk each table needs."
         ),
     ),
     Switch(
@@ -5718,12 +5718,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A table's access rule can require a linked identity (entra_oidc:<tenant GUID>): an admin sets it "
-            "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
-            "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
-            "already stored is always enforced, also with the switch off. A rule may also compare CURRENT_TIMESTAMP "
-            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule nobody renewed "
-            "returns 0 rows after its bound; off, saving such a rule is refused. Read on every request."
+            "A table's access rule may compare CURRENT_TIMESTAMP with a zoned instant "
+            "(CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule nobody renewed returns 0 rows after its "
+            "bound. Off, saving such a rule is refused; a rule already stored keeps working. Read on every request."
         ),
     ),
     Switch(
@@ -5896,6 +5893,27 @@ SWITCHES: tuple[Switch, ...] = (
             "`GET /api/admin/server-config/overview` adds `ai_providers`. The forms save through the same "
             "`POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do not "
             "change. Off: the AI area as before and `ai_providers` is null. Read on every request."
+        ),
+    ),
+    Switch(
+        name="claude_enterprise_analytics",
+        purpose="rollout",
+        issue=7288,
+        introduced="2026-11-12",
+        config_keys=("features", "claude_enterprise_analytics"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
+            "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
+            "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
+            "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
+            "created and its tables cannot be registered, the connection key test says the feature is off, and "
+            "Add source does not offer it. Read on every request."
         ),
     ),
 )

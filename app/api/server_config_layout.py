@@ -3780,10 +3780,8 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
-        "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
-        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
-        "in force.",
+        "help": "Lets a row rule stop granting rows at a fixed time. Off, no new time limit can be set, "
+        "and a rule already saved keeps working.",
         "control": "toggle",
     },
     "features.owned_groups": {
@@ -5869,6 +5867,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
         "instead of its owner's.",
+        "control": "toggle",
+    },
+    "features.claude_enterprise_analytics": {
+        "label": "Claude Enterprise usage sync",
+        "area": "data",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Tables from a Claude Enterprise connection refresh on the sync schedule with per-user token usage "
+        "and engagement. Off: they are skipped and keep what they hold.",
         "control": "toggle",
     },
     "features.service_accounts_v2": {

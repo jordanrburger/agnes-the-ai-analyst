@@ -27,7 +27,6 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
-from app.api.access_policy_http import required_identity_write
 from app.api.admin_registry_models import RegistryListResponse
 from app.api.server_config_overview import (
     ConnectionTestRecord,
@@ -14263,7 +14262,15 @@ def update_server_config(
 # Source types accepted by /api/admin/register-table. Anything else is
 # rejected with 422 — keeps a typo'd source_type from silently landing in
 # table_registry (where it would later confuse the orchestrator scan).
-_VALID_SOURCE_TYPES: tuple[str, ...] = ("keboola", "bigquery", "jira", "local", "databricks", "snowflake")
+_VALID_SOURCE_TYPES: tuple[str, ...] = (
+    "keboola",
+    "bigquery",
+    "jira",
+    "local",
+    "databricks",
+    "snowflake",
+    "claude_enterprise",
+)
 _VALID_QUERY_MODES: tuple[str, ...] = ("local", "remote", "materialized")
 
 # Explicit allowlist of audit-payload keys whose values must be masked
@@ -14600,6 +14607,17 @@ class RegisterTableRequest(BaseModel):
                 "parquet) or 'remote' (per-query execution on the SQL warehouse); "
                 f"got '{self.query_mode}'"
             )
+        if self.source_type == "claude_enterprise":
+            from connectors.claude_enterprise.extractor import SOURCE_TABLES
+
+            if self.query_mode != "materialized":
+                raise ValueError("source_type='claude_enterprise' supports only query_mode='materialized'")
+            if not (self.sync_schedule or "").strip():
+                self.sync_schedule = "daily 05:00"
+            if self.source_table not in SOURCE_TABLES:
+                raise ValueError(
+                    f"source_type='claude_enterprise' needs source_table to be one of {list(SOURCE_TABLES)}"
+                )
         # BigQuery materialized auto-generates a full-table-dump SQL from
         # `bucket`+`source_table` when source_query is omitted (see
         # `register_table` BQ branch). Keboola materialized: a NULL
@@ -14611,7 +14629,7 @@ class RegisterTableRequest(BaseModel):
         if (
             self.query_mode == "materialized"
             and not sq
-            and self.source_type not in ("bigquery", "keboola", "databricks", "snowflake")
+            and self.source_type not in ("bigquery", "keboola", "databricks", "snowflake", "claude_enterprise")
         ):
             raise ValueError(
                 f"query_mode='materialized' for source_type='{self.source_type}' requires a non-empty source_query"
@@ -15801,6 +15819,18 @@ def _source_type_has_real_configuration(source_type: str | None) -> bool:
     return bool(get_value("data_source", source_type, default=None))
 
 
+def _require_claude_enterprise_enabled(source_type: str | None) -> None:
+    if source_type != "claude_enterprise":
+        return
+    from app.switches import switch_value
+
+    if not switch_value("claude_enterprise_analytics"):
+        raise HTTPException(
+            status_code=422,
+            detail="claude_enterprise_analytics_disabled: switch on Claude Enterprise usage sync first",
+        )
+
+
 def _validate_source_type_configured(source_type: str | None) -> None:
     """Refuse register-table requests whose ``source_type`` isn't actually
     configured on this instance.
@@ -15951,15 +15981,6 @@ class UpdateTableRequest(BaseModel):
     # register() — see the strip-tuple comment in update_table below.
     access_policy_sql: str | None = None
     access_policy_note: str | None = None
-    access_policy_required_identity: str | None = Field(
-        default=None,
-        description=(
-            "Linked identity the table's access rule requires of every non-admin reader, as "
-            "'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant "
-            "gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules "
-            "switch to set; null clears it. Postgres app-state only."
-        ),
-    )
     policy_mapping: bool | None = None
     # v79 — see RegisterTableRequest.connection_id. PUT lets an admin pin (or
     # re-pin) an already-registered row to a named connection — including
@@ -16011,15 +16032,6 @@ class UpdateTableRequest(BaseModel):
             "such an edit answers 409 enforcement_mode_would_widen, naming the tables."
         ),
     )
-
-    @field_validator("access_policy_required_identity", mode="before")
-    @classmethod
-    def _normalize_required_identity(cls, v):
-        from src.policy_required_identity import normalize_required_identity
-
-        if v is None or not str(v).strip():
-            return None
-        return normalize_required_identity(v)
 
     @field_validator("access_policy_sql", mode="before")
     @classmethod
@@ -17218,6 +17230,7 @@ def register_table(
     # Keboola URL/token (or BQ project) to ATTACH against. Surfaces the
     # misconfig at registration time so the operator sees the gap before
     # they wonder why `agnes catalog` is missing the table.
+    _require_claude_enterprise_enabled(request.source_type)
     _validate_source_type_configured(request.source_type)
 
     # v79 — validate connection_id FK (+ source_type coherence) before any
@@ -17683,6 +17696,7 @@ def register_table_precheck(
     ``register_table`` (see comment on that route). ``Depends(...)`` works
     identically in sync handlers.
     """
+    _require_claude_enterprise_enabled(request.source_type)
     if not request.name or not request.name.strip():
         raise HTTPException(status_code=422, detail="Table name cannot be empty")
 
@@ -18947,7 +18961,7 @@ def update_table(
                     # BQ, Keboola and Snowflake all allow null/empty source_query —
                     # the server generates it from bucket+source_table. All other
                     # source types require an explicit source_query; raise 422.
-                    if merged.get("source_type") not in ("bigquery", "keboola", "snowflake"):
+                    if merged.get("source_type") not in ("bigquery", "keboola", "snowflake", "claude_enterprise"):
                         raise HTTPException(
                             status_code=422,
                             detail=(
@@ -19036,6 +19050,28 @@ def update_table(
                 _validate_snowflake_register_payload(synthetic)
                 merged["query_mode"] = synthetic.query_mode
                 merged["source_query"] = synthetic.source_query
+
+            if merged.get("source_type") == "claude_enterprise":
+                if existing.get("source_type") != "claude_enterprise":
+                    _require_claude_enterprise_enabled("claude_enterprise")
+                try:
+                    synthetic = RegisterTableRequest(
+                        name=merged.get("name") or table_id,
+                        bucket=merged.get("bucket"),
+                        source_table=merged.get("source_table"),
+                        source_type="claude_enterprise",
+                        query_mode=merged.get("query_mode") or "materialized",
+                        description=merged.get("description"),
+                        folder=merged.get("folder"),
+                        sync_strategy=merged.get("sync_strategy") or "full_refresh",
+                        sync_schedule=merged.get("sync_schedule"),
+                        server_only=bool(merged.get("server_only") or False),
+                        connection_id=merged.get("connection_id"),
+                    )
+                except ValidationError as e:
+                    raise HTTPException(status_code=422, detail=str(e)) from e
+                merged["query_mode"] = synthetic.query_mode
+                merged["sync_schedule"] = synthetic.sync_schedule
 
             if merged.get("source_type") == "bigquery":
                 # Reuse the register-time validator. It mutates the request to
@@ -19262,7 +19298,6 @@ def update_table(
                 "access_policy_note",
                 "access_policy_updated_at",
                 "access_policy_updated_by",
-                "access_policy_required_identity",
                 "policy_mapping",
                 # semantic-phase5 wave 1/2 — system-managed auto-draft dedup
                 # bookkeeping, not a human-editable PUT field. register() doesn't
@@ -19320,14 +19355,10 @@ def update_table(
             # folds ``None`` and ``""`` together so a cleared note reads as
             # cleared on both sides, while a genuine clear (a real body ->
             # ``None``) still counts as a change.
-            _final_required_identity, _required_identity_written = required_identity_write(
-                existing, updates, _final_access_policy_sql
-            )
-            _policy_text_written = ("access_policy_sql" in updates or "access_policy_note" in updates) and (
+            _policy_body_written = ("access_policy_sql" in updates or "access_policy_note" in updates) and (
                 _norm_policy_text(_final_access_policy_sql) != _norm_policy_text(existing.get("access_policy_sql"))
                 or _norm_policy_text(_final_access_policy_note) != _norm_policy_text(existing.get("access_policy_note"))
             )
-            _policy_body_written = _policy_text_written or _required_identity_written
             _final_policy_mapping = bool(
                 updates["policy_mapping"] if "policy_mapping" in updates else existing.get("policy_mapping")
             )
@@ -19378,7 +19409,6 @@ def update_table(
                     sql=_final_access_policy_sql,
                     note=_final_access_policy_note,
                     updated_by=user.get("email"),
-                    **({"required_identity": _final_required_identity} if _required_identity_written else {}),
                 )
             if _policy_mapping_flipped:
                 repo.set_policy_mapping(table_id, _final_policy_mapping)
@@ -19395,7 +19425,7 @@ def update_table(
             # below: ``audit_log.params`` redacts ``access_policy_sql`` (content
             # never enters the trail), so the trail records THAT a policy changed
             # but never what it was — and restoring needs the body.
-            if _policy_text_written or _policy_mapping_flipped:
+            if _policy_body_written or _policy_mapping_flipped:
                 # Snapshot the row as PERSISTED, re-read after the setters,
                 # rather than the computed finals: a mapping-only flip leaves
                 # the body untouched, so its "final" body is whatever is
@@ -19452,7 +19482,6 @@ def update_table(
                 {
                     "access_policy_sql": _final_access_policy_sql,
                     "access_policy_note": _final_access_policy_note,
-                    "access_policy_required_identity": _final_required_identity,
                 }
             ),
         )
@@ -20376,19 +20405,6 @@ def preview_table_policy(
             raise HTTPException(status_code=404, detail=f"user_not_found: no such user {request.as_user!r}")
         persona_user_id, persona_user_email = target["id"], target["email"]
         persona_groups = user_group_members_repo().list_group_names_for_user(persona_user_id)
-        _required_identity = row.get("access_policy_required_identity")
-        if _required_identity:
-            from src.policy_required_identity import user_has_required_identity
-
-            if not user_has_required_identity(persona_user_id, _required_identity):
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"policy_preview_persona_refused: {request.as_user!r} has no linked identity "
-                        f"{_required_identity}, which this table's rule requires; their live reads answer "
-                        "403 policy_requires_linked_identity"
-                    ),
-                )
     else:
         persona_user_id, persona_user_email = None, None
         persona_groups = list(request.as_groups)
