@@ -182,6 +182,25 @@ def test_other_runner_errors_are_not_retried(wired):
     assert sleeps == []
 
 
+def test_a_runner_left_running_by_a_restart_is_ended_and_the_session_started_again(wired):
+    provider, client, _, _, tmp = wired
+    exists = {"left": 1}
+    real_up = client.session_up
+
+    def up(name, session_id, cmd, env=None, cwd=None):
+        if exists["left"]:
+            exists["left"] -= 1
+            raise ComputersRunnerError(409, "session_exists")
+        return real_up(name, session_id, cmd, env, cwd)
+
+    client.session_up = up
+    client.status = {"state": "exited", "exit_code": -9, "pid": None}
+    handle = asyncio.run(_spawn(provider, tmp))
+    assert handle is not None
+    signals = [call for call in client.calls if call[0] == "signal"]
+    assert signals == [("signal", "agnes-c-1", signals[0][2], "KILL")]
+
+
 def test_a_stopped_computer_is_started_first(wired, monkeypatch):
     provider, _, _, _, tmp = wired
     started = []

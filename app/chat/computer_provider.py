@@ -37,6 +37,9 @@ STREAM_UNAVAILABLE_ATTEMPTS = 60
 NOT_READY = "computer_not_ready"
 NOT_READY_BACKOFF = (2.0, 4.0, 8.0, 15.0)
 NOT_READY_BUDGET = 120.0
+SESSION_EXISTS = "session_exists"
+ORPHAN_EXIT_POLLS = 20
+ORPHAN_EXIT_POLL_SECONDS = 0.25
 
 
 def boot_dir_for(session_id: str) -> str:
@@ -380,10 +383,15 @@ class ComputerSandboxProvider:
         client = self._client
         waited = 0.0
         attempt = 0
+        orphan_cleared = False
         while True:
             try:
                 return await asyncio.to_thread(client.session_up, name, session_id, argv, env, cwd)
             except ComputersRunnerError as exc:
+                if exc.status_code == 409 and exc.detail == SESSION_EXISTS and not orphan_cleared:
+                    orphan_cleared = True
+                    await self._end_orphan(name, session_id)
+                    continue
                 if exc.status_code != 503 or exc.detail != NOT_READY:
                     raise _runner_error(exc) from exc
                 delay = NOT_READY_BACKOFF[min(attempt, len(NOT_READY_BACKOFF) - 1)]
@@ -392,6 +400,23 @@ class ComputerSandboxProvider:
                 await self._sleep(delay)
                 waited += delay
                 attempt += 1
+
+    async def _end_orphan(self, name: str, session_id: str) -> None:
+        logger.info(
+            "computer %s: ending the runner left behind by session %s before starting it again", name, session_id
+        )
+        try:
+            await asyncio.to_thread(self._client.session_signal, name, session_id, "KILL")
+        except ComputersRunnerError:
+            return
+        for _ in range(ORPHAN_EXIT_POLLS):
+            try:
+                status = await asyncio.to_thread(self._client.session_status, name, session_id)
+            except ComputersRunnerError:
+                return
+            if status.get("state") != "running":
+                return
+            await self._sleep(ORPHAN_EXIT_POLL_SECONDS)
 
     async def spawn(
         self,
