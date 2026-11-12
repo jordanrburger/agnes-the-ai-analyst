@@ -1,0 +1,612 @@
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+SANDBOX_LABEL = "agnes.kai-sandbox"
+SANDBOX_ID_LABEL = "agnes.kai-sandbox.id"
+SPARE_PREFIX = "agnes-kaisbx-spare-"
+KAI_WORKSPACE = "/home/kai/workspace"
+APP_WORK_DIR = "work"
+SOURCES = "sources.json"
+PLAN = "unavailable-sources.json"
+CHAT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+class Refused(RuntimeError):
+    pass
+
+
+class Unverified(Exception):
+    pass
+
+
+def app_root():
+    return Path(__file__).resolve().parents[3]
+
+
+def importer():
+    return app_root() / "scripts/ops/prepare_chat_runtime.py"
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def stamp():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dt%H%M%Sz")
+
+
+def run(args, *, binary=False):
+    result = subprocess.run(args, check=False, capture_output=True, text=not binary)
+    if result.returncode:
+        raise Refused("Command failed: " + " ".join(args[:3]))
+    return result.stdout
+
+
+def write_json(path, value, *, owner=None, mode=0o640):
+    descriptor, temporary = tempfile.mkstemp(prefix=".kai-migration-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(value, stream, indent=1, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, mode)
+        if owner:
+            os.chown(temporary, *owner)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def kai_state():
+    names = run(["docker", "ps", "-a", "--filter", "label=" + SANDBOX_LABEL + "=1", "--format", "{{.Names}}"]).split()
+    names = sorted(name for name in names if not name.startswith(SPARE_PREFIX))
+    if not names:
+        return []
+    rows = json.loads(run(["docker", "inspect", *names]))
+    return [
+        {
+            "container": row["Name"].lstrip("/"),
+            "id": row["Id"],
+            "sandbox_id": (row["Config"].get("Labels") or {}).get(SANDBOX_ID_LABEL, ""),
+            "status": row["State"]["Status"],
+            "started_at": row["State"].get("StartedAt"),
+            "finished_at": row["State"].get("FinishedAt"),
+        }
+        for row in sorted(rows, key=lambda row: row["Name"])
+    ]
+
+
+def container_env(name):
+    rows = json.loads(run(["docker", "inspect", name]))
+    if len(rows) != 1:
+        raise Refused("Expected exactly one container named " + name)
+    return dict(item.split("=", 1) for item in rows[0]["Config"].get("Env") or [] if "=" in item)
+
+
+def kai_sandbox_map(container):
+    env = container_env(container)
+    output = run(
+        [
+            "docker",
+            "exec",
+            container,
+            "psql",
+            "-U",
+            env["POSTGRES_USER"],
+            "-d",
+            env["POSTGRES_DB"],
+            "-At",
+            "-F",
+            " ",
+            "-c",
+            "SELECT sandbox_id, id FROM chat WHERE sandbox_id IS NOT NULL",
+        ]
+    )
+    result = {}
+    for line in output.splitlines():
+        sandbox_id, engine_chat_id = line.split(" ", 1)
+        if result.get(sandbox_id, engine_chat_id) != engine_chat_id:
+            raise Refused("A Kai sandbox is bound to more than one engine chat")
+        result[sandbox_id] = engine_chat_id
+    return result
+
+
+def app_owner(container):
+    return int(run(["docker", "exec", container, "id", "-u"])), int(run(["docker", "exec", container, "id", "-g"]))
+
+
+def background_inventory_from(container):
+    return json.loads(
+        run(
+            [
+                "docker",
+                "exec",
+                container,
+                "python",
+                "scripts/ops/prepare_chat_runtime.py",
+                "--background",
+                "--inventory",
+            ]
+        )
+    )
+
+
+def reroot(stream, target):
+    with tarfile.open(fileobj=stream, mode="r|") as source, tarfile.open(target, mode="w") as archive:
+        count = 0
+        for member in source:
+            name = member.name.rstrip("/")
+            if name == "workspace":
+                continue
+            if not name.startswith("workspace/"):
+                raise Refused("Unexpected entry outside the Kai workspace")
+            member.name = name[len("workspace/") :]
+            if member.islnk() and member.linkname.startswith("workspace/"):
+                member.linkname = member.linkname[len("workspace/") :]
+            archive.addfile(member, source.extractfile(member) if member.isreg() else None)
+            count += 1
+    return count
+
+
+def export_sandbox(container, target):
+    process = subprocess.Popen(
+        ["docker", "cp", container + ":" + KAI_WORKSPACE, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    )
+    try:
+        count = reroot(process.stdout, target)
+    except tarfile.TarError:
+        count = None
+    finally:
+        process.stdout.close()
+        returncode = process.wait()
+    if returncode or count is None:
+        raise Refused("The Kai workspace could not be copied out of the sandbox")
+    return count
+
+
+def export(args):
+    if os.geteuid():
+        raise Refused("Export requires root")
+    root = args.root
+    owner = app_owner(args.app_container)
+    raw = root / "raw"
+    for directory, mode in ((root, 0o750), (root / "archives", 0o750)):
+        directory.mkdir(mode=mode, exist_ok=True)
+        os.chown(directory, *owner)
+    raw.mkdir(mode=0o700, exist_ok=True)
+    for name in (SOURCES, PLAN):
+        if (root / name).exists():
+            os.replace(root / name, raw / (name + ".superseded-" + stamp()))
+    capture_id = socket.gethostname().split(".")[0].lower() + "-" + stamp()
+    state = kai_state()
+    write_json(raw / ("kai-state-" + capture_id + ".json"), state, mode=0o600)
+    if any(row["status"] != "exited" for row in state):
+        raise Refused("A Kai sandbox is not Exited: let the Kai gateway stop it, then rerun")
+    inventory = background_inventory_from(args.app_container)
+    by_engine = {row["engine_chat_id"]: row["chat_id"] for row in inventory}
+    sandboxes = kai_sandbox_map(args.kai_db_container)
+    write_json(raw / ("inventory-" + capture_id + ".json"), inventory, mode=0o600)
+    archives = root / "archives" / capture_id
+    archives.mkdir(mode=0o750)
+    os.chown(archives, *owner)
+    real, blocked, unmapped, report = {}, [], [], []
+    for row in state:
+        engine_chat_id = sandboxes.get(row["sandbox_id"])
+        chat_id = by_engine.get(engine_chat_id)
+        if not chat_id:
+            unmapped.append(row["container"])
+            continue
+        if not CHAT_ID.fullmatch(chat_id) or chat_id in real or chat_id in blocked:
+            raise Refused("Unexpected or duplicate conversation identity for " + row["container"])
+        target = archives / (chat_id + ".tar")
+        try:
+            files = export_sandbox(row["container"], target)
+        except (Refused, OSError, tarfile.TarError) as error:
+            target.unlink(missing_ok=True)
+            blocked.append(chat_id)
+            report.append({"chat_id": chat_id, "container": row["container"], "ok": False, "error": str(error)})
+            continue
+        os.chown(target, *owner)
+        os.chmod(target, 0o640)
+        real[chat_id] = engine_chat_id
+        report.append({"chat_id": chat_id, "container": row["container"], "ok": True, "entries": files})
+    if kai_state() != state:
+        raise Refused("A Kai sandbox changed during the export: rerun")
+    if unmapped:
+        raise Refused(str(len(unmapped)) + " Kai sandboxes map to no pending conversation: " + " ".join(unmapped))
+    empty = root / "empty.tar"
+    if not empty.exists():
+        with tarfile.open(empty, mode="w"):
+            pass
+        os.chown(empty, *owner)
+        os.chmod(empty, 0o640)
+    write_json(
+        root / SOURCES,
+        {"capture_id": capture_id, "complete": True, "real": real, "blocked": blocked},
+        owner=owner,
+    )
+    for entry in report:
+        print(json.dumps(entry))
+    print(json.dumps({"capture_id": capture_id, "real": len(real), "blocked": len(blocked)}))
+
+
+def check(args):
+    capture_id = load_sources(args.root)["capture_id"]
+    captured = json.loads((args.root / "raw" / ("kai-state-" + capture_id + ".json")).read_text())
+    if kai_state() != captured:
+        raise Refused("Kai sandboxes changed since capture " + capture_id)
+    print(json.dumps({"kai_unchanged": True, "capture_id": capture_id, "containers": len(captured)}))
+
+
+def load_sources(root):
+    path = root / SOURCES
+    if not path.is_file():
+        raise Refused("No sources.json: run the export first")
+    sources = json.loads(path.read_text())
+    if sources.get("complete") is not True:
+        raise Refused("sources.json is not a complete capture: rerun the export")
+    return sources
+
+
+def application():
+    sys.path.insert(0, str(app_root()))
+    from app.chat.persistence import ChatRepository
+    from src.repositories import use_pg
+
+    if not use_pg():
+        raise Refused("Background migration requires Postgres persistence")
+    repo = ChatRepository(None)
+    if repo._sessions_pg is None:
+        raise Refused("Postgres chat persistence could not be initialized")
+    return repo
+
+
+def background_inventory():
+    result = subprocess.run(
+        [sys.executable, str(importer()), "--background", "--inventory"],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=app_root(),
+    )
+    if result.returncode:
+        raise Refused("Background inventory failed: " + result.stderr.strip()[-300:])
+    return {row["chat_id"]: row for row in json.loads(result.stdout)}
+
+
+def in_scope(repo, days, pending):
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
+    sessions = [repo.get_session(chat_id) for chat_id in pending]
+    recent = [
+        session
+        for session in sessions
+        if session is not None and session.last_message_at is not None and session.last_message_at >= cutoff
+    ]
+    return [session.id for session in sorted(recent, key=lambda session: session.last_message_at, reverse=True)]
+
+
+def linked(path, data):
+    while path != data and data in path.parents:
+        if path.is_symlink():
+            return True
+        path = path.parent
+    return False
+
+
+def host_user_files(repo, chat_id):
+    from app.chat.runtime_workspace import managed_roots, workspace_dir
+    from app.chat.workdir import _safe_email_dir
+    from app.utils import get_data_dir
+
+    session = repo.get_session(chat_id)
+    if session is None:
+        raise Unverified("conversation no longer exists")
+
+    def fail(error):
+        raise Unverified("host workspace cannot be read: " + str(error))
+
+    try:
+        data = get_data_dir()
+        if data.is_symlink() or not data.is_dir():
+            raise Unverified("data root is a symbolic link or not a directory")
+        candidates = [data / kind / chat_id for kind in ("ephemeral_sessions", "channel_sessions", "action_sessions")]
+        candidates.append(data / "users" / _safe_email_dir(session.user_email) / "sessions" / chat_id)
+        if any(linked(path, data) for path in candidates):
+            raise Unverified("host workspace path contains a symbolic link")
+        root = workspace_dir(session)
+        if root.is_symlink():
+            raise Unverified("host workspace is a symbolic link")
+        if not root.exists():
+            return 0
+        if not root.is_dir():
+            raise Unverified("host workspace is not a directory")
+        count = 0
+        for name in os.listdir(root):
+            if name in managed_roots():
+                continue
+            path = root / name
+            if path.is_symlink() or not path.is_dir():
+                count += 1
+                continue
+            if name == APP_WORK_DIR and not os.listdir(path):
+                continue
+            count += 1
+            for _directory, directories, files in os.walk(path, onerror=fail):
+                count += len(files) + len(directories)
+        return count
+    except Unverified:
+        raise
+    except (OSError, ValueError) as error:
+        raise Unverified("host workspace cannot be verified: " + str(error)) from error
+
+
+def plan(args):
+    sources = load_sources(args.root)
+    repo = application()
+    rows = background_inventory()
+    pending = {chat_id for chat_id, row in rows.items() if not row.get("prepared")}
+    entries, unverified = [], []
+    for chat_id in in_scope(repo, args.days, pending):
+        if chat_id in sources["real"] or chat_id in sources["blocked"]:
+            continue
+        try:
+            files = host_user_files(repo, chat_id)
+        except Unverified as error:
+            unverified.append({"chat_id": chat_id, "reason": str(error)})
+            continue
+        entries.append(
+            {
+                "chat_id": chat_id,
+                "engine_chat_id": rows[chat_id]["engine_chat_id"],
+                "source_kind": "retained_local",
+                "evidence": {
+                    "kai_sandbox_container": "absent in the complete capture " + sources["capture_id"],
+                    "kai_snapshot_store": "none (the local Kai sandbox gateway keeps no snapshots)",
+                    "host_user_files": files,
+                    "checked_at": now(),
+                },
+            }
+        )
+    document = {
+        "reason": "source_not_found",
+        "capture_id": sources["capture_id"],
+        "scope_days": args.days,
+        "accepted": False,
+        "accepted_by": None,
+        "acceptance_reference": None,
+        "entries_sha256": None,
+        "entries": entries,
+        "unverified": unverified,
+    }
+    write_json(args.root / PLAN, document)
+    print(
+        json.dumps(
+            {
+                "capture_id": sources["capture_id"],
+                "planned_empty": len(entries),
+                "with_host_user_files": sum(1 for entry in entries if entry["evidence"]["host_user_files"]),
+                "unverified": len(unverified),
+            }
+        )
+    )
+
+
+def approve(args):
+    sources = load_sources(args.root)
+    path = args.root / PLAN
+    document = json.loads(path.read_text())
+    if document.get("capture_id") != sources["capture_id"]:
+        raise Refused("The plan belongs to another capture: rerun plan")
+    if document.get("accepted") is True:
+        raise Refused("The plan is already accepted: rerun plan to change it")
+    if document["unverified"] or any(entry["evidence"]["host_user_files"] for entry in document["entries"]):
+        raise Refused("Only a plan without unverified chats and without host user files can be accepted")
+    if not args.accepted_by.strip() or not args.reference.strip():
+        raise Refused("Acceptance requires an operator and a reference")
+    document.update(
+        accepted=True,
+        accepted_by=args.accepted_by.strip(),
+        acceptance_reference=args.reference.strip(),
+        accepted_at=now(),
+        entries_sha256=digest(document["entries"]),
+    )
+    write_json(path, document)
+    print(json.dumps({"accepted": True, "capture_id": document["capture_id"], "entries": len(document["entries"])}))
+
+
+def accepted_plan(root, sources):
+    document = json.loads((root / PLAN).read_text())
+    if (
+        document.get("accepted") is not True
+        or not str(document.get("accepted_by") or "").strip()
+        or not str(document.get("acceptance_reference") or "").strip()
+        or document.get("capture_id") != sources["capture_id"]
+        or document.get("entries_sha256") != digest(document.get("entries"))
+    ):
+        raise Refused("The unavailable-source plan is not accepted for this capture or changed after acceptance")
+    return document
+
+
+def classify(repo, chat_id, sources, document, archives, empty):
+    from app.chat.runtime_handoff import engine_chat_key
+
+    real = sources["real"]
+    accepted = {
+        entry["chat_id"]: entry["engine_chat_id"]
+        for entry in document["entries"]
+        if entry["evidence"]["host_user_files"] == 0
+    }
+    current = engine_chat_key(chat_id)
+    if chat_id in sources["blocked"]:
+        return "blocked", None, "source sandbox exists but was not exported"
+    if chat_id in real:
+        archive = archives / (chat_id + ".tar")
+        if archive.is_file() and real[chat_id] == current:
+            return "real", archive, None
+        return "blocked", None, "exported archive is missing or belongs to an earlier runtime period"
+    if chat_id in accepted:
+        if accepted[chat_id] != current:
+            return "blocked", None, "the conversation changed runtime period since the exception was accepted"
+        try:
+            if host_user_files(repo, chat_id) == 0:
+                return "empty", empty, None
+            return "blocked", None, "host workspace has user files"
+        except Unverified as error:
+            return "blocked", None, str(error)
+    return "blocked", None, "no exported archive and no accepted unavailable-source entry"
+
+
+def import_one(chat_id, source):
+    return subprocess.run(
+        [
+            sys.executable,
+            str(importer()),
+            "--background",
+            "--chat-id",
+            chat_id,
+            "--archive",
+            str(source),
+            "--source-quiesced",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=app_root(),
+    )
+
+
+def migrate(args):
+    sources = load_sources(args.root)
+    document = accepted_plan(args.root, sources)
+    repo = application()
+    archives = args.root / "archives" / sources["capture_id"]
+    empty = args.root / "empty.tar"
+    pending = {chat_id for chat_id, row in background_inventory().items() if not row.get("prepared")}
+    scope = in_scope(repo, args.days, pending)
+    rows = []
+    if args.sample:
+        seen = set()
+        for chat_id in scope:
+            decision = classify(repo, chat_id, sources, document, archives, empty)
+            if decision[0] in ("real", "empty") and decision[0] not in seen:
+                seen.add(decision[0])
+                rows.append((chat_id, decision))
+            if seen == {"real", "empty"}:
+                break
+        missing = sorted({"real", "empty"} - seen)
+        if missing:
+            print(json.dumps({"sample_kinds_unavailable": missing}))
+    else:
+        rows = [(chat_id, classify(repo, chat_id, sources, document, archives, empty)) for chat_id in scope]
+    run_id = now()
+    summary = {
+        "run_id": run_id,
+        "in_scope": len(scope),
+        "attempted": 0,
+        "real": 0,
+        "empty": 0,
+        "blocked": 0,
+        "refused": 0,
+    }
+    report = []
+    with (args.root / "results.jsonl").open("a") as log:
+
+        def record(entry):
+            entry = {"at": now(), "run_id": run_id, "capture_id": sources["capture_id"], **entry}
+            log.write(json.dumps(entry) + "\n")
+            log.flush()
+            os.fsync(log.fileno())
+            report.append(entry)
+
+        importable = []
+        for chat_id, (kind, source, reason) in rows:
+            if kind == "blocked":
+                summary["blocked"] += 1
+                record({"chat_id": chat_id, "kind": kind, "ok": False, "error": reason})
+            else:
+                importable.append((chat_id, kind, source))
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futures = [
+                (chat_id, kind, pool.submit(import_one, chat_id, source)) for chat_id, kind, source in importable
+            ]
+            for chat_id, kind, future in futures:
+                summary["attempted"] += 1
+                result = future.result()
+                ok = result.returncode == 0
+                summary[kind if ok else "refused"] += 1
+                entry = {
+                    "chat_id": chat_id,
+                    "kind": kind,
+                    "ok": ok,
+                    "error": None if ok else (result.stderr.strip()[-300:] or "importer failed without a message"),
+                }
+                if kind == "empty":
+                    entry.update(
+                        source_kind="retained_local",
+                        accepted_by=document["accepted_by"],
+                        acceptance_reference=document["acceptance_reference"],
+                    )
+                record(entry)
+    for entry in report:
+        if args.sample or not entry["ok"]:
+            print(json.dumps(entry))
+    print(json.dumps(summary))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Move Kai conversations from a local Kai sandbox gateway to the native runtime in the background"
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    exporter = commands.add_parser("export", help="On the host, as root: archive every stopped Kai sandbox")
+    exporter.add_argument("--app-container", required=True)
+    exporter.add_argument("--kai-db-container", required=True)
+    commands.add_parser("check", help="On the host: refuse if any Kai sandbox changed since the export")
+    planner = commands.add_parser(
+        "plan", help="In the application: list in-scope chats without a sandbox, with evidence"
+    )
+    planner.add_argument("--days", type=int, required=True)
+    approver = commands.add_parser("approve", help="In the application: accept the planned empty workspaces")
+    approver.add_argument("--accepted-by", required=True)
+    approver.add_argument("--reference", required=True)
+    migrator = commands.add_parser("migrate", help="In the application: import in-scope chats, newest first")
+    migrator.add_argument("--days", type=int, required=True)
+    migrator.add_argument("--sample", action="store_true")
+    migrator.add_argument("--workers", type=int, choices=range(1, 9), default=1, metavar="1-8")
+    for command in commands.choices.values():
+        command.add_argument("--root", type=Path, required=True)
+    args = parser.parse_args(argv)
+    if not args.root.is_absolute():
+        parser.error("--root must be an absolute path")
+    if getattr(args, "days", 1) < 1:
+        parser.error("--days must be positive")
+    handlers = {"export": export, "check": check, "plan": plan, "approve": approve, "migrate": migrate}
+    try:
+        handlers[args.command](args)
+    except (Refused, OSError, ValueError, KeyError, json.JSONDecodeError) as error:
+        print(json.dumps({"ok": False, "error_type": type(error).__name__, "reason": str(error)}), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

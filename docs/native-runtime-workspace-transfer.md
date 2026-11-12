@@ -141,6 +141,50 @@ background retry deliberately does not overwrite it. The original stopped
 bulk-import procedure remains available, but must not be used to import into a
 running native instance because it installs files immediately.
 
+## Batch background migration from a local Kai sandbox gateway
+
+Where Kai sandboxes run as local Docker containers under apps-runner's Kai
+sandbox gateway, `scripts/ops/native_runtime/kai_background_migration.py`
+drives the background import above for a whole instance. It changes nothing
+about the importer's checks; each conversation still goes through
+`prepare_chat_runtime.py --background`. It does not stop the instance, back up
+databases or change the host's upgrade mode: backups and pausing releases stay
+with the deployment's own procedure.
+
+Every command takes `--root`, an absolute directory on the shared data volume
+that the application user can read (the same path on the host and in the
+container). After the provider switch, once the Kai gateway has stopped every
+Kai sandbox:
+
+1. On the host, as root, with the script copied out of the application image:
+   `export --root <dir> --app-container <api or gateway container>
+   --kai-db-container <Kai Postgres container>`. It refuses unless every Kai
+   sandbox (warm spares excluded) is Exited and maps through the Kai database
+   to a pending conversation, archives `/home/kai/workspace` of each, and
+   writes `sources.json` with a new capture ID. A sandbox it cannot copy is
+   recorded as blocked and is never imported empty. A rerun sets the previous
+   `sources.json` and plan aside.
+2. In the application container: `plan --root <dir> --days <N>` lists every
+   pending conversation with a message in the last N days that has no archive,
+   with per-conversation evidence (no sandbox in the capture, number of user
+   entries in its host workspace). A conversation with host user files needs a
+   real archive of that directory (`workspace_export.py`, then a single
+   background import); rerun `plan` afterwards.
+3. `approve --root <dir> --accepted-by <operator> --reference <decision>`
+   accepts the empty workspaces. It refuses a plan with unverified
+   conversations or host user files, and binds the acceptance to the capture
+   and the listed entries; an edited plan is refused.
+4. `migrate --root <dir> --days <N> [--sample] [--workers 1-8]` imports newest
+   first: a conversation with an archive from it, an accepted one with an empty
+   workspace after rechecking its host directory, and nothing else. Each
+   result, including the acceptance, is appended to `results.jsonl`.
+   `--sample` imports one of each kind. A rerun skips prepared conversations.
+5. On the host, `check --root <dir>` before and after each `migrate` refuses if
+   any Kai sandbox changed since the capture.
+
+Completion is the background inventory listing no unprepared conversation in
+scope, not the summary line.
+
 ## Data contract and recovery
 
 Imports reject traversal paths, duplicate entries, user symlinks/hardlinks,
