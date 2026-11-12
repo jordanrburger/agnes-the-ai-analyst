@@ -4410,8 +4410,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Live cursors on artifact documents: signed-in readers of the same document version see each other's "
             "pointer and name, and the reader menu shows who is reading now. Each reader chooses once whether "
             "they are shown; an artifact's Editors can turn it off per artifact. Off: no cursor script, the "
-            "presence endpoints answer 404 and open sockets close within 30 seconds. Live, read per page load "
-            "and per re-check."
+            "presence endpoints answer 404 and open sockets close at the next re-check, at most 75 seconds later. "
+            "Live, read per page load and per re-check."
         ),
     ),
     Switch(
