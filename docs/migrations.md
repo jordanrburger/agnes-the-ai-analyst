@@ -153,8 +153,8 @@ docker run --rm \
 > and are unaffected.
 
 For rollback discipline: every Alembic revision in this repo has a
-real `downgrade()` body, validated by `test_full_chain_roundtrip` and
-`test_pairwise_roundtrip` on every PR. To roll a database back, stop every app
+real `downgrade()` body, validated by `test_full_chain_roundtrip` on every PR and by
+`test_pairwise_roundtrip` on every PR that changes a migration. To roll a database back, stop every app
 process and use the helper, which takes the schema to the exact revision set of
 a release (run it from the image you are leaving, so it knows every applied
 revision):
