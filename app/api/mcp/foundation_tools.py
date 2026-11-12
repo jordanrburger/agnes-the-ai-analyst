@@ -10633,7 +10633,9 @@ def register_foundation_tools(
 
         Returns ``{"jobs": [{"id", "kind", "status", "priority", "attempts",
         "max_attempts", "payload", "created_at", "started_at", "finished_at",
-        "error", ...}, ...]}``. Mirrors ``GET /api/jobs`` and
+        "error", ...}, ...]}``. A finished ``data-refresh`` job lists the
+        tables a low data disk held back in ``payload.result.waiting_for_disk``
+        (when the disk guard is on). Mirrors ``GET /api/jobs`` and
         ``agnes admin jobs list``.
 
         Requires an admin PAT.
@@ -10655,6 +10657,9 @@ def register_foundation_tools(
         Args:
             job_id: The job id (from ``admin_jobs_list`` or the id returned by
                     ``admin_job_enqueue``).
+
+        A finished ``data-refresh`` job lists the tables a low data disk held
+        back in ``payload.result.waiting_for_disk`` (when the disk guard is on).
 
         Mirrors ``GET /api/jobs/{job_id}`` and ``agnes admin jobs show``.
         Requires an admin PAT. 404 if the job doesn't exist.
