@@ -4443,8 +4443,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The Artifacts grid shows each card as its stored cover image, or a generated placeholder when it has "
-            "none, and loads no live preview. "
+            "The Artifacts grid shows each card as its stored cover image, or without one a page sheet with its "
+            "title and summary (the generated cover image in the classic look), and loads no live preview. "
+            "On by default since 2026-11-11. "
             "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
         ),
     ),
