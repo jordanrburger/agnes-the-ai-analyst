@@ -80,8 +80,22 @@ def open_dir(name, dir_fd=None):
     return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
 
 
+def open_path(path):
+    path = Path(path)
+    if not path.is_absolute():
+        raise Refused("Expected an absolute path")
+    descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    for part in path.parts[1:]:
+        try:
+            child = open_dir(part, descriptor)
+        finally:
+            os.close(descriptor)
+        descriptor = child
+    return descriptor
+
+
 def open_root_owned(name, dir_fd=None):
-    descriptor = open_dir(name, dir_fd)
+    descriptor = open_path(name) if dir_fd is None else open_dir(name, dir_fd)
     if os.fstat(descriptor).st_uid != 0:
         os.close(descriptor)
         raise Refused("Expected a directory owned by root: " + str(name))
@@ -265,7 +279,7 @@ def export(args):
     if os.geteuid():
         raise Refused("Export requires root")
     uid, gid = app_owner(args.app_container)
-    parent = open_dir(str(args.root.parent))
+    parent = open_path(args.root.parent)
     try:
         root = ensure_dir(parent, args.root.name, 0o750, 0, gid)
     finally:
@@ -666,51 +680,58 @@ def migrate(args):
         "failed": 0,
     }
     report = []
-    with (args.root / RESULTS).open("a") as log, ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = {
-            pool.submit(attempt, repo, chat_id, sources, document, archives, empty): chat_id for chat_id in selected
-        }
-        for future in as_completed(futures):
-            chat_id = futures[future]
-            try:
-                kind, ok, error = future.result()
-            except Exception as failure:
-                kind, ok, error = "failed", False, type(failure).__name__ + ": " + str(failure)
-            if kind in ("blocked", "failed"):
-                summary[kind] += 1
-            else:
-                summary["attempted"] += 1
-                summary[kind if ok else "refused"] += 1
-            entry = {
-                "at": now(),
-                "run_id": run_id,
-                "capture_id": sources["capture_id"],
-                "chat_id": chat_id,
-                "kind": kind,
-                "ok": ok,
-                "error": error,
+    log_failure = None
+    log = (args.root / RESULTS).open("a")
+    try:
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futures = {
+                pool.submit(attempt, repo, chat_id, sources, document, archives, empty): chat_id for chat_id in selected
             }
-            if kind == "empty":
-                entry.update(
-                    source_kind="retained_local",
-                    accepted_by=document["accepted_by"],
-                    acceptance_reference=document["acceptance_reference"],
-                )
-            try:
-                log.write(json.dumps(entry) + "\n")
-                log.flush()
-                os.fsync(log.fileno())
-            except OSError as failure:
-                pool.shutdown(wait=False, cancel_futures=True)
-                unrecorded = sorted(
-                    {futures[item] for item in futures if not item.done() or item is future}
-                    - {row["chat_id"] for row in report}
-                )
-                raise Refused(
-                    "The result log failed; check these conversations in the background inventory: "
-                    + " ".join(unrecorded)
-                ) from failure
-            report.append(entry)
+            for future in as_completed(futures):
+                chat_id = futures[future]
+                try:
+                    kind, ok, error = future.result()
+                except Exception as failure:
+                    kind, ok, error = "failed", False, type(failure).__name__ + ": " + str(failure)
+                if kind in ("blocked", "failed"):
+                    summary[kind] += 1
+                else:
+                    summary["attempted"] += 1
+                    summary[kind if ok else "refused"] += 1
+                entry = {
+                    "at": now(),
+                    "run_id": run_id,
+                    "capture_id": sources["capture_id"],
+                    "chat_id": chat_id,
+                    "kind": kind,
+                    "ok": ok,
+                    "error": error,
+                }
+                if kind == "empty":
+                    entry.update(
+                        source_kind="retained_local",
+                        accepted_by=document["accepted_by"],
+                        acceptance_reference=document["acceptance_reference"],
+                    )
+                try:
+                    log.write(json.dumps(entry) + "\n")
+                    log.flush()
+                    os.fsync(log.fileno())
+                except OSError as failure:
+                    log_failure = failure
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    break
+                report.append(entry)
+    finally:
+        try:
+            log.close()
+        except OSError as failure:
+            log_failure = log_failure or failure
+    if log_failure is not None:
+        unrecorded = sorted(set(selected) - {row["chat_id"] for row in report})
+        raise Refused(
+            "The result log failed; check these conversations in the background inventory: " + " ".join(unrecorded)
+        ) from log_failure
     for entry in report:
         if args.sample or not entry["ok"]:
             print(json.dumps(entry))
