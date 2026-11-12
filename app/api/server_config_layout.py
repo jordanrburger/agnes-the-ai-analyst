@@ -5163,6 +5163,15 @@ FIELDS: dict[str, _Field] = {
         "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
         "control": "toggle",
     },
+    "features.ai_settings_redesign": {
+        "label": "Show AI providers as one list",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Shows every AI provider of this instance, including chat's, as one list with forms to add and edit "
+        "them, instead of separate fields and a JSON block. Nothing about how AI calls run changes. Off by default.",
+        "control": "toggle",
+    },
     "features.llm_model_routing_enabled": {
         "label": "Route AI calls by task",
         "area": "ai",
