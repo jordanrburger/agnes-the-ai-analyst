@@ -6322,7 +6322,10 @@ can return the author's own source instead of a converted one.
 edit was made against). `queries` on `POST …/versions`: omitted or `null`
 keeps the base version's bundle (carried forward unchanged, re-serialized
 canonically); `[]` removes it; a list replaces it — the same rule as
-`agnes artifact update` and MCP `artifact_update`. `design_system` on
+`agnes artifact update` and MCP `artifact_update`. On `POST` and `POST
+…/versions` (and in the CLI file and the MCP tools), `queries` may also be
+the object `{"schema": 1, "fetches": [...], "queries": [...]}`, the form a
+bundle with MCP tool fetches needs (`artifact_mcp_live_data`). `design_system` on
 `POST …/versions`: omitted keeps the base version's design system (not the
 head's), `null` removes it (the document is unchanged), a
 `<id-or-slug>@<n>` value replaces it; every accepted reference is stored as

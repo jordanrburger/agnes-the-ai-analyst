@@ -403,6 +403,12 @@ def _version_suffix(ctx: _Ctx, name: str) -> None:
 # "Also sets" fallback skips exactly those.
 
 
+def _access_end(value: Any) -> str | None:
+    if value is None or (isinstance(value, str) and value.strip().lower() == "none"):
+        return "No end date"
+    return _str(value)
+
+
 def _share(ctx: _Ctx) -> None:
     _resolve(ctx)
     raw_group = ctx.get("group_id")
@@ -412,24 +418,41 @@ def _share(ctx: _Ctx) -> None:
         everyone = True
     people = _list(ctx.get("users"))
     level = ctx.get("level")
-    role = "Reader" if level is None else _pick(_ROLE, level)
-    ctx.strong("share")
-    ctx.text(" ")
-    ctx.target()
+    end_only = level is None and ctx.has("ends_at")
+    role = None if end_only else "Reader" if level is None else _pick(_ROLE, level)
     who = []
     if group:
         who.append("everyone signed in" if everyone else group)
     if people:
         who.append(people[0] if len(people) == 1 else f"{len(people)} people")
-    if who:
-        ctx.text(" with " + " and ".join(who))
-    if role:
-        ctx.text(f" as {role}")
+    if end_only:
+        ctx.strong("set when access")
+        ctx.text(" to ")
+        ctx.target()
+        ctx.text(" ends")
+        if who:
+            ctx.text(" for " + " and ".join(who))
+    else:
+        ctx.strong("share")
+        ctx.text(" ")
+        ctx.target()
+        if who:
+            ctx.text(" with " + " and ".join(who))
+        if role:
+            ctx.text(f" as {role}")
     ctx.fact("Group", "Everyone signed in" if everyone else group)
     ctx.fact("People", _names(people) if people else None)
-    ctx.fact("Role", _pick(_ROLE_MEANING, role) if role else _raw(level))
-    if everyone:
+    if not end_only:
+        ctx.fact("Role", _pick(_ROLE_MEANING, role) if role else _raw(level))
+    elif people or (group and not everyone):
+        ctx.note("People or groups named who cannot open it yet get Reader access.")
+    if ctx.has("ends_at"):
+        ends_at = ctx.get("ends_at")
+        ctx.fact("Access ends", _access_end(ends_at) or _raw(ends_at))
+    if everyone and not end_only:
         ctx.warn("Everyone signed in will be able to open it.")
+    elif everyone and _access_end(ctx.args.get("ends_at")) == "No end date":
+        ctx.warn("Everyone signed in keeps access with no end date.")
     if not group and not people:
         ctx.refuse("it names nobody to share with")
 
@@ -592,6 +615,8 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
         lambda v: _pick({"off": "Off", "available": "Available", "start": "Opens straight into presentation"}, v),
     ),
     ("expires_at", "Valid until", lambda v: "No date" if v == "none" else _str(v)),
+    ("everyone_ends_at", "Access for Everyone ends", _access_end),
+    ("public_link_ends_at", "Public link works until", _access_end),
     (
         "expiry_reminder_days",
         "Expiry reminder",

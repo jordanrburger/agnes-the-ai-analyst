@@ -582,6 +582,52 @@ html.agnes-presenting .pubstatus-badge {
     updateBadge();
   });
 
+  var connectBase = script.getAttribute("data-connect-base") || "";
+  var fetchBar = null;
+  function renderFetchNotice(freshness) {
+    var queries = (freshness && freshness.queries) || [];
+    var notes = [];
+    var connect = null;
+    function note(text) { if (notes.indexOf(text) < 0) { notes.push(text); } }
+    for (var i = 0; i < queries.length; i++) {
+      var q = queries[i];
+      if (!q || q.over !== "fetches") { continue; }
+      var refusal = q.refusal || null;
+      var source = refusal && typeof refusal.source === "string" && refusal.source ? refusal.source : "the source";
+      if (refusal && refusal.kind === "needs_connection") {
+        note("Connect " + source + " to see these numbers.");
+        if (!connect && typeof refusal.source_id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(refusal.source_id)) {
+          connect = { id: refusal.source_id, source: source };
+        }
+      } else if (refusal && (refusal.kind === "forbidden" || refusal.kind === "unavailable")) {
+        note("No access to " + source + " for these numbers.");
+      } else if (refusal && refusal.kind === "budget_exhausted") {
+        note("Daily limit reached for these numbers.");
+      } else if (q.completeness && q.completeness.complete === false && !q.last_error) {
+        note("Numbers may be incomplete.");
+      }
+    }
+    if (!notes.length) {
+      if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; }
+      return;
+    }
+    if (!fetchBar) {
+      fetchBar = el("div", "pubstatus-bar pubstatus-bar--held");
+      fetchBar.setAttribute("role", "status");
+      stack.insertBefore(fetchBar, collapsibleGroup);
+    }
+    fetchBar.textContent = "";
+    fetchBar.appendChild(el("span", null, notes.join(" ")));
+    if (connect && connectBase) {
+      var link = el("a", null, "Connect " + connect.source);
+      link.href = connectBase + encodeURIComponent(connect.id);
+      link.target = "_blank";
+      link.rel = "noopener";
+      fetchBar.appendChild(el("span", null, " "));
+      fetchBar.appendChild(link);
+    }
+  }
+
   /* `agnes-artifact.js`'s tag is appended AFTER this one (`_tail`'s order),
      so `window.Agnes` does not exist yet when this script first runs; poll
      for it rather than assuming it never arrives, and give up after 10s so a
@@ -591,6 +637,7 @@ html.agnes-presenting .pubstatus-badge {
       window.Agnes.onData(function (freshness) {
         var held = freshness && freshness.held;
         renderHeld(held ? held.state : null, held ? held.message : null);
+        renderFetchNotice(freshness);
       });
       return;
     }

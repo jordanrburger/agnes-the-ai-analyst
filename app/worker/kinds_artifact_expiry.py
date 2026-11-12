@@ -154,7 +154,7 @@ def _headline(title: str, phase: str, date: str) -> str:
     return f"“{title}” {verb} {date}"
 
 
-def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
+def _send_people(recipients: list[dict], headline: str, link: str, label: str = "Review expiry") -> list[str]:
     """Email and chat to each recipient; returns the channels that failed
     for anyone (``email``, ``chat``). A missing address or an unlinked chat
     is not a failure — and neither is SMTP simply not being configured on
@@ -167,8 +167,8 @@ def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
     from app.auth._common import smtp_configured
     from src.artifacts import share_notify
 
-    text = f"{headline}\nReview expiry: {link}"
-    body = f'<p>{html.escape(headline)}</p><p><a href="{html.escape(link)}">Review expiry</a></p>'
+    text = f"{headline}\n{label}: {link}"
+    body = f'<p>{html.escape(headline)}</p><p><a href="{html.escape(link)}">{html.escape(label)}</a></p>'
     email_available = smtp_configured()
     email_failed = chat_failed = False
     for user in recipients:

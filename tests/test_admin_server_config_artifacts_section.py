@@ -66,6 +66,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "code_review",
         "status_bars",
         "expiry_reminders",
+        "access_end_reminder_hours",
         "usage_telemetry",
         "chat",
         "download_mode",
