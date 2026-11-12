@@ -25,7 +25,12 @@ from connectors.snowflake.attach import (
 from src.duckdb_conn import _open_duckdb
 from src.identifier_validation import validate_identifier
 from src.orchestrator_security import is_attach_host_allowed
-from src.parquet_publish import atomic_publish_finalize, atomic_publish_temp_path
+from src.parquet_publish import (
+    atomic_publish_finalize,
+    atomic_publish_temp_path,
+    claim_publish_temp,
+    discard_publish_temp,
+)
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -220,6 +225,7 @@ def materialize_query(
 
     conn: Optional[duckdb.DuckDBPyConnection] = None
     try:
+        claim_publish_temp(parquet_path)
         if tmp_path.exists():
             tmp_path.unlink()
 
@@ -253,7 +259,7 @@ def materialize_query(
         # without this every failure strands one more file. Only ever this
         # process's own temp — never a glob — so a concurrent writer's
         # in-flight publish is untouched.
-        tmp_path.unlink(missing_ok=True)
+        discard_publish_temp(tmp_path)
         raise
     finally:
         if conn:
@@ -268,18 +274,21 @@ def materialize_query(
             pass
         lock.release()
 
-    if not tmp_path.exists():
-        raise RuntimeError(f"snowflake materialize produced no parquet for {table_id}")
+    try:
+        if not tmp_path.exists():
+            raise RuntimeError(f"snowflake materialize produced no parquet for {table_id}")
 
-    if max_bytes is not None and max_bytes > 0 and tmp_path.stat().st_size > max_bytes:
-        size = tmp_path.stat().st_size
-        tmp_path.unlink()
-        raise MaterializeBudgetError(
-            f"Snowflake result for table {table_id!r} exceeded the {max_bytes:,}-byte materialize cap",
-            table_id=table_id,
-            current=size,
-            limit=max_bytes,
-        )
+        if max_bytes is not None and max_bytes > 0 and tmp_path.stat().st_size > max_bytes:
+            size = tmp_path.stat().st_size
+            raise MaterializeBudgetError(
+                f"Snowflake result for table {table_id!r} exceeded the {max_bytes:,}-byte materialize cap",
+                table_id=table_id,
+                current=size,
+                limit=max_bytes,
+            )
+    except BaseException:
+        discard_publish_temp(tmp_path)
+        raise
 
     atomic_publish_finalize(tmp_path, parquet_path)
 

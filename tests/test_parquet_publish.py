@@ -238,3 +238,60 @@ def test_a_signal_during_the_commit_still_cleans_up(tmp_path, monkeypatch):
         with pub.atomic_publish(dest) as tmp:
             tmp.write_bytes(FOOTERLESS)
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+_HOLDING_WRITER = """
+import sys, time
+from src.parquet_publish import atomic_publish
+with atomic_publish(sys.argv[1]) as tmp:
+    tmp.write_bytes(b"PAR1")
+    print(tmp, flush=True)
+    time.sleep(600)
+"""
+
+
+def _start_holding_writer(dest: Path):
+    import subprocess
+    import sys
+
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _HOLDING_WRITER, str(dest)], stdout=subprocess.PIPE, text=True, env=env
+    )
+    return proc, Path(proc.stdout.readline().strip())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="owner locks are POSIX-only")
+def test_sweep_removes_a_killed_writers_temp_and_keeps_a_live_one(tmp_path):
+    import signal
+
+    data = tmp_path / "extracts" / "keboola" / "data"
+    (data / "events").mkdir(parents=True)
+    killed, killed_tmp = _start_holding_writer(data / "orders.parquet")
+    live, live_tmp = _start_holding_writer(data / "events" / "part-1.parquet")
+    try:
+        os.kill(killed.pid, signal.SIGKILL)
+        killed.wait()
+        legacy = data / "old.parquet.4242.tmp"
+        legacy.write_bytes(FOOTERLESS)
+        os.utime(legacy, (0, 0))
+
+        assert pub.sweep_orphaned_publish_temps(tmp_path / "extracts", legacy_max_age_seconds=3600) == 2
+
+        assert not killed_tmp.exists() and not Path(f"{killed_tmp}.lock").exists()
+        assert not legacy.exists()
+        assert live_tmp.exists() and Path(f"{live_tmp}.lock").exists()
+    finally:
+        for proc in (killed, live):
+            proc.kill()
+            proc.wait()
+
+
+def test_a_finished_publish_leaves_no_owner_lock(tmp_path):
+    dest = tmp_path / "t.parquet"
+    with pub.atomic_publish(dest) as tmp:
+        tmp.write_bytes(FOOTERLESS)
+    with pytest.raises(OSError):
+        with pub.atomic_publish(dest) as tmp:
+            _boom(tmp)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["t.parquet"]

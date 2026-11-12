@@ -18,7 +18,12 @@ from typing import Any, Dict, List, Optional
 import duckdb
 
 from connectors.bigquery.auth import BQMetadataAuthError, get_metadata_token
-from src.parquet_publish import atomic_publish_finalize, atomic_publish_temp_path
+from src.parquet_publish import (
+    atomic_publish_finalize,
+    atomic_publish_temp_path,
+    claim_publish_temp,
+    discard_publish_temp,
+)
 from src.sql_ident import quote_ident
 
 
@@ -1038,6 +1043,7 @@ def materialize_query(
         if file_lock is None:
             raise MaterializeInFlightError(table_id, layer="file")
         try:
+            claim_publish_temp(parquet_path)
             # Build the wrapped SQL once — both the cost guardrail dry-run and
             # the COPY operate on `sql` (the inner BQ SQL); only the COPY needs
             # the DuckDB-side bigquery_query() envelope.
@@ -1183,6 +1189,7 @@ def materialize_query(
                 "source_bases": source_bases.record(),
             }
         finally:
+            discard_publish_temp(tmp_path)
             try:
                 file_lock.close()  # releases flock
             except Exception:

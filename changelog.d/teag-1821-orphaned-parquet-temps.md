@@ -1,0 +1,2 @@
+### Fixed
+- **A sync now removes the parquet temp files that a killed extraction left behind.** Every parquet publish holds an owner lock beside its `<table>.parquet.<pid>.tmp` file from creation until it is published or discarded, and the start of each sync removes the temp files under `extracts/` whose owner lock is free. A temp file whose writer still runs is kept, also when that writer runs in another container. Temp files left by older releases, which have no owner lock, are removed once they are older than `AGNES_SCRATCH_MAX_AGE_SEC`.
