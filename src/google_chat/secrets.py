@@ -111,14 +111,15 @@ def stored_key() -> StoredKey | None:
     return StoredKey(info=info, fingerprint=fingerprint(text))
 
 
-def key_status() -> tuple[bool, bool, str | None]:
+def key_status() -> tuple[bool, bool, str | None, str | None]:
     try:
         key = stored_key()
     except UnreadableServiceAccountKey:
-        return True, False, None
+        return True, False, None, None
     except Exception:
         logger.warning("vault lookup for the Google Chat service account key failed", exc_info=True)
-        return False, False, None
+        return False, False, None, None
     if key is None:
-        return False, False, None
-    return True, True, key.client_email
+        return False, False, None, None
+    key_id = key.info.get("private_key_id")
+    return True, True, key.client_email, str(key_id) if isinstance(key_id, str) and key_id else None

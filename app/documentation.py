@@ -452,6 +452,12 @@ def _gate_artifact_live_cursors() -> bool:
     return switch_on()
 
 
+def _gate_artifact_recently_opened() -> bool:
+    from src.artifacts.recent_opens import enabled
+
+    return _gate_artifacts() and enabled()
+
+
 def _gate_google_chat_notifications() -> bool:
     from src.google_chat.secrets import enabled
 
@@ -474,6 +480,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "artifact_live_cursors": _gate_artifact_live_cursors,
+    "artifact_recently_opened": _gate_artifact_recently_opened,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "claude_enterprise_analytics": _gate_claude_enterprise_analytics,
