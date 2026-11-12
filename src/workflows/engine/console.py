@@ -7,8 +7,8 @@ from typing import Any
 
 from src.repositories.workflow_runs_pg import STATUS_GROUP_SQL
 from src.workflows.engine.jobs import latest_slot, next_slot, schedule_anchor
-from src.workflows.schedule import is_after
 from src.workflows.field_origins import console_origins
+from src.workflows.schedule import is_after
 
 logger = logging.getLogger(__name__)
 
