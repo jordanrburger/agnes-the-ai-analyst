@@ -7,13 +7,14 @@ import hashlib
 import json
 import os
 import re
+import signal
 import socket
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 SANDBOX_LABEL = "agnes.kai-sandbox"
@@ -632,6 +633,7 @@ def import_one(chat_id, source, expected_engine_key):
         capture_output=True,
         text=True,
         cwd=app_root(),
+        start_new_session=True,
     )
     return result.returncode == 0, result.stderr.strip()[-300:] or "importer failed without a message"
 
@@ -697,54 +699,68 @@ def migrate(args):
                 log.write("\n")
                 log.flush()
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futures = {
-                pool.submit(attempt, repo, chat_id, sources, document, archives, empty): chat_id for chat_id in selected
-            }
-            pending = as_completed(futures)
-            while True:
-                try:
-                    future = next(pending)
-                except StopIteration:
-                    break
-                except KeyboardInterrupt:
-                    interrupted = True
-                    pool.shutdown(wait=False, cancel_futures=True)
-                    pending = as_completed([item for item in futures if not item.cancelled() and not item.done()])
-                    continue
-                chat_id = futures[future]
-                try:
-                    kind, ok, error = future.result()
-                except Exception as failure:
-                    kind, ok, error = "failed", False, type(failure).__name__ + ": " + str(failure)
-                if kind in ("blocked", "failed"):
-                    summary[kind] += 1
-                else:
-                    summary["attempted"] += 1
-                    summary[kind if ok else "refused"] += 1
-                entry = {
-                    "at": now(),
-                    "run_id": run_id,
-                    "capture_id": sources["capture_id"],
-                    "chat_id": chat_id,
-                    "kind": kind,
-                    "ok": ok,
-                    "error": error,
-                }
-                if kind == "empty":
-                    entry.update(
-                        source_kind="retained_local",
-                        accepted_by=document["accepted_by"],
-                        acceptance_reference=document["acceptance_reference"],
-                    )
-                try:
-                    log.write(json.dumps(entry) + "\n")
-                    log.flush()
-                    os.fsync(log.fileno())
-                except OSError as failure:
-                    log_failure = failure
-                    pool.shutdown(wait=False, cancel_futures=True)
-                    break
-                report.append(entry)
+
+            def request_stop(_signum, _frame):
+                nonlocal interrupted
+                interrupted = True
+
+            previous_handler = signal.signal(signal.SIGINT, request_stop)
+            try:
+                futures = {}
+                for chat_id in selected:
+                    if interrupted:
+                        break
+                    try:
+                        futures[pool.submit(attempt, repo, chat_id, sources, document, archives, empty)] = chat_id
+                    except RuntimeError:
+                        break
+                pending = set(futures)
+                cancelled = False
+                while pending and log_failure is None:
+                    if interrupted and not cancelled:
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        cancelled = True
+                        pending = {future for future in pending if not future.cancelled()}
+                    done, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        if future.cancelled():
+                            continue
+                        chat_id = futures[future]
+                        try:
+                            kind, ok, error = future.result()
+                        except Exception as failure:
+                            kind, ok, error = "failed", False, type(failure).__name__ + ": " + str(failure)
+                        if kind in ("blocked", "failed"):
+                            summary[kind] += 1
+                        else:
+                            summary["attempted"] += 1
+                            summary[kind if ok else "refused"] += 1
+                        entry = {
+                            "at": now(),
+                            "run_id": run_id,
+                            "capture_id": sources["capture_id"],
+                            "chat_id": chat_id,
+                            "kind": kind,
+                            "ok": ok,
+                            "error": error,
+                        }
+                        if kind == "empty":
+                            entry.update(
+                                source_kind="retained_local",
+                                accepted_by=document["accepted_by"],
+                                acceptance_reference=document["acceptance_reference"],
+                            )
+                        try:
+                            log.write(json.dumps(entry) + "\n")
+                            log.flush()
+                            os.fsync(log.fileno())
+                        except OSError as failure:
+                            log_failure = failure
+                            pool.shutdown(wait=False, cancel_futures=True)
+                            break
+                        report.append(entry)
+            finally:
+                signal.signal(signal.SIGINT, previous_handler)
     finally:
         try:
             log.close()
@@ -753,7 +769,7 @@ def migrate(args):
     unrecorded = sorted(set(selected) - {row["chat_id"] for row in report})
     if interrupted and log_failure is None:
         print(json.dumps({**summary, "interrupted": True, "not_started": len(unrecorded)}))
-        raise Refused("Interrupted: running imports were recorded, queued ones were not started; rerun to continue")
+        raise Refused("Interrupted: started imports were recorded, queued ones were not started; rerun to continue")
     if log_failure is not None:
         raise Refused(
             "The result log failed; check these conversations in the background inventory: " + " ".join(unrecorded)

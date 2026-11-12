@@ -205,8 +205,9 @@ Kai sandbox:
    accepted. Nothing changes that period for a conversation awaiting import
    while this procedure runs: Kai no longer serves it and native chat refuses
    it. If the result log cannot be written, queued imports are cancelled and
-   the conversations without a record are listed. An interruption (Ctrl-C)
-   cancels queued imports, records the running ones and stops; rerun to
+   the conversations without a record are listed. An interruption (Ctrl-C;
+   run `docker exec` with `-it` so it reaches the tool) cancels queued
+   imports, lets the running ones finish, records them and stops; rerun to
    continue. One run at a time holds the result log. Each
    result, including the acceptance, is appended to `state/results.jsonl`.
    `--sample` imports one of each kind. A rerun skips prepared conversations.
