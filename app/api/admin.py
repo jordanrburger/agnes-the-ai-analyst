@@ -2003,7 +2003,7 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
-_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync", "mcp", "voice", "access_policies")
+_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync", "mcp", "voice", "access_policies", "features")
 _MAX_SETTING_STRING_CHARS = 500_000
 _MAX_SETTING_NESTING = 12
 

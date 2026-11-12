@@ -531,8 +531,8 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
-For API patches, unknown top-level keys in `mcp`, `voice`, `access_policies`,
-`memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
+For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
+`access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
 The response names the unknown keys and the known settings. You can still
 remove a previously saved unknown key by sending `null`.
 `corporate_memory_v2.auto_audience_hints` accepts only a list of `org-wide`
