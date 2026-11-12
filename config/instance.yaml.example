@@ -2618,6 +2618,10 @@ studio:
 #     default_days: 14                # lead time (1-365) for artifacts that keep the default
 #     enforce: false                  # true = every artifact uses default_days; owners
 #                                      # cannot change or turn off the lead time
+#   access_end_reminder_hours: 72     # hours before an access end date (docs/artifacts.md →
+#                                      # "Access end dates") the artifact's owner is reminded,
+#                                      # once per date; 0 = off. Editable in /admin/server-config,
+#                                      # read per run (no restart)
 #   usage_telemetry:
 #     # Workspace usage telemetry: how artifacts are used, sent as OTLP/HTTP
 #     # JSON logs to one collector (docs/artifacts.md → "Workspace usage
