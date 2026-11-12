@@ -124,6 +124,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link > .agent-mark--n
 .chat-origin-badge {
     flex: 0 0 auto;
     font-size: var(--fs-10, 10px);
+    line-height: var(--lhr-10);
     font-weight: var(--fw-600, 600);
     letter-spacing: 0.02em;
     padding: 1px 6px;

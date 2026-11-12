@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import {
@@ -10,16 +11,17 @@ import {
   type Fact,
 } from '../../patterns'
 import type { SessionTranscript } from './api'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function fmtSeconds(s: number | null | undefined): string | null {
   if (s == null) return null
   if (s < 60) return `${Math.round(s)}s`
   if (s < 3600) return `${Math.round(s / 60)}m`
-  return `${(s / 3600).toFixed(1)}h`
+  return `${formatNumber(s / 3600, { digits: 1, fixed: true })}h`
 }
 
 function fmtCount(n: number | null | undefined): string | null {
-  return n == null ? null : n.toLocaleString()
+  return n == null ? null : formatNumber(n)
 }
 
 function downloadHref(d: SessionTranscript): string {
@@ -34,9 +36,9 @@ export function transcriptHeader(d: SessionTranscript): DetailHeader {
     back: { href: '/admin/sessions', label: 'Analyst sessions' },
     secondaryAction: (
       <Button asChild variant="secondary">
-        <a href={downloadHref(d)} download>
+        <AppLink href={downloadHref(d)} download>
           Download .jsonl
-        </a>
+        </AppLink>
       </Button>
     ),
   }
@@ -105,7 +107,7 @@ export function transcriptAside(d: SessionTranscript): DetailSection[] {
       title: 'Session',
       actions: activity ? (
         <Button asChild size="small" variant="secondary">
-          <a href={activity}>Activity timeline</a>
+          <AppLink href={activity}>Activity timeline</AppLink>
         </Button>
       ) : undefined,
       body: <FactList facts={summaryFacts(d)} />,

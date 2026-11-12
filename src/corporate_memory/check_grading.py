@@ -95,6 +95,33 @@ def _avoids(
     ]
 
 
+def tools_text(calls: Sequence[ToolCall]) -> str:
+    from src.corporate_memory.check_judge import MAX_TOOL_ARGS_CHARS, MAX_TOOL_LINES
+
+    return "\n".join(
+        f"- {bare_tool_name(call.name)} {_args_text(call)[:MAX_TOOL_ARGS_CHARS]}" for call in calls[:MAX_TOOL_LINES]
+    )
+
+
+def _meets(
+    expect: CheckExpect,
+    *,
+    question: str,
+    answer: str,
+    tool_calls: Sequence[ToolCall],
+    judge: Judge | None,
+    session_id: str | None,
+) -> list[tuple[str, bool]]:
+    if not expect.rubric:
+        return []
+    grader = _require(judge)
+    tools = tools_text(tool_calls)
+    return [
+        (c, grader.meets(question=question, criterion=c, answer=answer, tools=tools, session_id=session_id))
+        for c in expect.rubric
+    ]
+
+
 def _literal_report(expect: CheckExpect, text: str) -> dict[str, list[str]]:
     return {
         "must_contain_found": [lit for lit in expect.must_contain if normalise_text(lit) in text],
@@ -123,6 +150,9 @@ def grade_attempt(
         ),
         "tables": [(t, _table_touched(t, tool_calls)) for t in expect.tables],
         "metrics": [(m, _metric_looked_up(m, tool_calls)) for m in expect.metrics],
+        "rubric": _meets(
+            expect, question=question, answer=answer, tool_calls=tool_calls, judge=judge, session_id=session_id
+        ),
     }
     matched = {key: [v for v, ok in pairs if ok] for key, pairs in checks.items()}
     missed = {key: [v for v, ok in pairs if not ok] for key, pairs in checks.items()}

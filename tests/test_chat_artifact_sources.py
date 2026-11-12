@@ -138,6 +138,9 @@ def test_only_the_agnes_and_kai_host_servers_can_name_an_artifact_tool():
     assert [u.role for u in artifact_uses([_tool("mcp__host__artifact_read", {"artifact_id": "art1"}, ok)])] == [
         ROLE_READ
     ]
+    foundation = _tool("mcp__agnes-foundation__artifact_read", {"artifact_id": "art1"}, ok)
+    assert [u.role for u in artifact_uses([foundation])] == [ROLE_READ]
+    assert artifact_uses([_tool("mcp__agnes-foundation__src.artifact_read", {"artifact_id": "art1"}, ok)]) == []
 
 
 def test_a_metadata_read_is_not_a_use():
@@ -153,9 +156,9 @@ def test_a_metadata_read_is_not_a_use():
 
 def test_the_accepted_servers_are_the_approval_seams_constants():
     from app.chat import artifact_sources as mod
-    from app.chat.tool_approvals import AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER
+    from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER
 
-    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER})
+    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER})
 
 
 def test_a_failed_call_is_not_a_source():
@@ -252,6 +255,11 @@ def test_a_cli_write_takes_no_outcome_from_stdout():
         ArtifactUse(ref="art2", role=ROLE_NEW_VERSION),
         ArtifactUse(ref="art1", role=ROLE_COMMENTED),
     ]
+
+
+def test_a_cli_read_of_the_html_page_counts_whatever_the_option_order():
+    html_first = _tool("Bash", {"command": "agnes artifact read --html shr_1 --version 4"}, "page")
+    assert artifact_uses([html_first]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=4)]
 
 
 def test_a_cli_read_takes_its_version_from_the_clis_own_header_only():

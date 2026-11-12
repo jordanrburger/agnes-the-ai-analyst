@@ -21,14 +21,6 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_the_builder_page_still_renders(seeded_app):
-    """`/agents` (the page, not the API) is untouched — it now calls v1
-    exclusively client-side."""
-    resp = seeded_app["client"].get("/agents/build", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "ag-list-view" in resp.text or "ag-builder-view" in resp.text
-
-
 def test_builder_operations_work_through_v1_end_to_end(seeded_app):
     """A TestClient walk of the exact v1 endpoints `agents.html` now calls,
     in the order the page calls them: create (with a placeholder name, since

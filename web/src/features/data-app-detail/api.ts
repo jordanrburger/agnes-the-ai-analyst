@@ -10,6 +10,10 @@ import type {
   DataAppDetail,
   DataAppFilePutResult,
   DataAppFilesList,
+  DataAppJobRun,
+  DataAppJobRunDetail,
+  DataAppJobRunsList,
+  DataAppJobsList,
   DataAppLogs,
   DataAppPatchPayload,
   DataAppPatchResult,
@@ -23,6 +27,8 @@ import type {
   DataAppUsage,
   QueryCostPeriod,
 } from './types'
+import { sessionFetch } from '../../api/sessionExpiry'
+import type { ServiceAccount } from '../admin-users/types'
 
 interface LooseGet {
   GET: (
@@ -41,7 +47,7 @@ async function readBody(response: Response): Promise<unknown> {
 
 async function putRawFile(slug: string, path: string, file: File): Promise<DataAppFilePutResult> {
   const url = `/api/data-apps/${encodeURIComponent(slug)}/files/${encodeURIComponent(path)}`
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'PUT',
     credentials: 'include',
     headers: { 'Content-Type': file.type || 'application/octet-stream' },
@@ -114,6 +120,8 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     get: (slug: string): Promise<DataAppDetail> =>
       unwrap(api.GET('/api/data-apps/{slug}', { params: { path: { slug } } })),
+    serviceAccounts: (): Promise<ServiceAccount[]> =>
+      unwrap(api.GET('/api/admin/service-accounts')),
     patch: (slug: string, payload: DataAppPatchPayload): Promise<DataAppPatchResult> =>
       unwrap(
         api.PATCH('/api/data-apps/{slug}', {
@@ -161,6 +169,10 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug }, query: { delete_tables: deleteTables } },
         }),
       ),
+    trash: (slug: string) =>
+      unwrap(api.POST('/api/data-apps/{slug}/trash', { params: { path: { slug } } })),
+    restore: (slug: string) =>
+      unwrap(api.POST('/api/data-apps/{slug}/restore', { params: { path: { slug } } })),
     removeDraft: (parentSlug: string, draftSlug: string): Promise<void> =>
       unwrap(
         api.DELETE('/api/data-apps/{slug}/drafts/{draft_slug}', {
@@ -237,6 +249,24 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     files: (slug: string): Promise<DataAppFilesList> =>
       unwrap(api.GET('/api/data-apps/{slug}/files', { params: { path: { slug } } })),
+    jobs: (slug: string): Promise<DataAppJobsList> =>
+      unwrap(api.GET('/api/data-apps/{slug}/jobs', { params: { path: { slug } } })),
+    runJob: (slug: string, name: string): Promise<DataAppJobRun> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/jobs/{name}/runs', { params: { path: { slug, name } } }),
+      ),
+    jobRuns: (slug: string, name: string): Promise<DataAppJobRunsList> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/jobs/{name}/runs', {
+          params: { path: { slug, name }, query: { limit: 50 } },
+        }),
+      ),
+    jobRun: (slug: string, name: string, runId: string): Promise<DataAppJobRunDetail> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/jobs/{name}/runs/{run_id}', {
+          params: { path: { slug, name, run_id: runId } },
+        }),
+      ),
     putFile: (slug: string, path: string, file: File): Promise<DataAppFilePutResult> =>
       putRawFile(slug, path, file),
     deleteFile: (slug: string, path: string): Promise<void> =>

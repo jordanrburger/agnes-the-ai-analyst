@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
 
@@ -18,7 +18,7 @@ from src.workflows.actions.common import (
     verify_destinations,
 )
 from src.workflows.actions.errors import ActionBlocked, ActionRefused
-from src.workflows.actions.mcp import NotSent, as_list, call_connected_tool, first_value, text_of
+from src.workflows.actions.mcp import NotSent, call_connected_tool, first_value, strict_list, text_of
 from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, StepContext
 
 LINEAR_LIST_ISSUES = "list_issues"
@@ -70,6 +70,10 @@ def _plan(ctx: StepContext) -> tuple[EffectPlan, dict[str, Any]]:
     return build_plan(ctx, contract, content=content, destination=destination), source
 
 
+class UnrecognisedReply(Exception):
+    pass
+
+
 def _reply_error(reply: Any) -> str:
     return (reply.error_text or "the connected source reported an error")[:300]
 
@@ -93,11 +97,35 @@ class _Base:
         subject = reauthorize(plan, ctx, self.authorize(plan, ctx))
         return source, subject
 
+    def _recheck(self, ctx: StepContext, plan: EffectPlan, subject: str, attempt: AttemptRef) -> Callable[[], None]:
+        def check() -> None:
+            from src.workflows import approvals
+
+            try:
+                _, current = self._prepare(ctx, plan)
+                if current != subject:
+                    raise ActionBlocked(
+                        "the credential subject changed since the action was planned", code="plan_changed"
+                    )
+                problem = approvals.approver_problem(ctx, attempt.invocation_id, plan)
+                if problem:
+                    raise ActionBlocked(problem, code="approver_unavailable")
+            except ActionBlocked:
+                raise
+            except ActionRefused as exc:
+                raise ActionBlocked(exc.message, code=exc.code) from None
+            except Exception as exc:  # noqa: BLE001
+                raise ActionBlocked(f"the action could not be rechecked: {type(exc).__name__}") from None
+
+        return check
+
 
 class LinearReadIssues(_Base):
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
             source, subject = self._prepare(ctx, plan)
+        except ActionBlocked:
+            raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
@@ -105,18 +133,30 @@ class LinearReadIssues(_Base):
         if "since" in content:
             arguments["updatedAt"] = content["since"]
         try:
-            reply = call_connected_tool(source, LINEAR_LIST_ISSUES, arguments, subject_user_id=subject)
+            reply = call_connected_tool(
+                source,
+                LINEAR_LIST_ISSUES,
+                arguments,
+                subject_user_id=subject,
+                recheck=self._recheck(ctx, plan, subject, attempt),
+            )
         except NotSent as exc:
             return SendResult("rejected", error=str(exc))
         if reply.is_error:
             return SendResult("rejected", error=_reply_error(reply), response_digest=reply.digest)
-        return SendResult("accepted", output={"issues": normalize_issues(reply.data)}, response_digest=reply.digest)
+        try:
+            issues = normalize_issues(reply.data)
+        except UnrecognisedReply as exc:
+            return SendResult("rejected", error=str(exc), response_digest=reply.digest)
+        return SendResult("accepted", output={"issues": issues}, response_digest=reply.digest)
 
 
 class LinearReadComments(_Base):
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
             source, subject = self._prepare(ctx, plan)
+        except ActionBlocked:
+            raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
@@ -126,7 +166,8 @@ class LinearReadComments(_Base):
         comments: list[dict[str, Any]] = []
         digests: list[str] = []
         try:
-            issues = call_connected_tool(source, LINEAR_LIST_ISSUES, listing, subject_user_id=subject)
+            recheck = self._recheck(ctx, plan, subject, attempt)
+            issues = call_connected_tool(source, LINEAR_LIST_ISSUES, listing, subject_user_id=subject, recheck=recheck)
             digests.append(issues.digest)
             if issues.is_error:
                 return SendResult("rejected", error=_reply_error(issues), response_digest=issues.digest)
@@ -136,6 +177,7 @@ class LinearReadComments(_Base):
                     LINEAR_LIST_COMMENTS,
                     {"issueId": issue["id"], "limit": MAX_COMMENTS_PER_ISSUE},
                     subject_user_id=subject,
+                    recheck=recheck,
                 )
                 digests.append(reply.digest)
                 if reply.is_error:
@@ -145,6 +187,8 @@ class LinearReadComments(_Base):
                     break
         except NotSent as exc:
             return SendResult("rejected", error=str(exc))
+        except UnrecognisedReply as exc:
+            return SendResult("rejected", error=str(exc), response_digest=digest_of(digests))
         return SendResult("accepted", output={"comments": comments[:MAX_COMMENTS]}, response_digest=digest_of(digests))
 
 
@@ -152,22 +196,35 @@ class LinearCreateComment(_Base):
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
             source, subject = self._prepare(ctx, plan)
+        except ActionBlocked:
+            raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
         arguments = {"issueId": content["issue"], "body": content["body"]}
-        return _write(source, subject, LINEAR_CREATE_COMMENT, arguments, linear_envelope)
+        return _write(
+            source,
+            subject,
+            LINEAR_CREATE_COMMENT,
+            arguments,
+            linear_envelope,
+            self._recheck(ctx, plan, subject, attempt),
+        )
 
 
 class SlackPostMessage(_Base):
     def send(self, ctx: StepContext, plan: EffectPlan, attempt: AttemptRef) -> SendResult:
         try:
             source, subject = self._prepare(ctx, plan)
+        except ActionBlocked:
+            raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
         arguments = {"channel_id": content["channel"], "message": content["text"]}
-        return _write(source, subject, SLACK_POST_MESSAGE, arguments, slack_envelope)
+        return _write(
+            source, subject, SLACK_POST_MESSAGE, arguments, slack_envelope, self._recheck(ctx, plan, subject, attempt)
+        )
 
 
 def slack_envelope(data: Any) -> tuple[str, str | None, str | None]:
@@ -207,9 +264,10 @@ def _write(
     tool: str,
     arguments: dict[str, Any],
     envelope: Any,
+    recheck: Callable[[], None],
 ) -> SendResult:
     try:
-        reply = call_connected_tool(source, tool, arguments, subject_user_id=subject)
+        reply = call_connected_tool(source, tool, arguments, subject_user_id=subject, recheck=recheck)
     except NotSent as exc:
         return SendResult("rejected", error=str(exc))
     if reply.is_error:
@@ -228,7 +286,10 @@ def _write(
 
 def normalize_issues(data: Any) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
-    for item in as_list(data, "issues"):
+    items = strict_list(data, "issues")
+    if items is None:
+        raise UnrecognisedReply("the Linear reply was not a list of issues")
+    for item in items:
         identifier = first_value(item, "id")
         title = first_value(item, "title")
         if identifier is None or title is None:
@@ -244,16 +305,23 @@ def normalize_issues(data: Any) -> list[dict[str, Any]]:
         if revision is not None:
             entry["revision"] = str(revision)
         issues.append(entry)
+    if items and not issues:
+        raise UnrecognisedReply("none of the issues in the Linear reply could be read")
     return issues
 
 
 def normalize_comments(data: Any, issue_id: str, since: Any) -> list[dict[str, Any]]:
     comments: list[dict[str, Any]] = []
-    for item in as_list(data, "comments"):
+    items = strict_list(data, "comments")
+    if items is None:
+        raise UnrecognisedReply("the Linear reply was not a list of comments")
+    readable = 0
+    for item in items:
         identifier = first_value(item, "id")
         body = first_value(item, "body", "text")
         if identifier is None or body is None:
             continue
+        readable += 1
         revision = first_value(item, "updatedAt", "updated_at", "createdAt", "created_at", "revision")
         if since and revision is not None and str(revision) < str(since):
             continue
@@ -267,6 +335,8 @@ def normalize_comments(data: Any, issue_id: str, since: Any) -> list[dict[str, A
         if revision is not None:
             entry["revision"] = str(revision)
         comments.append(entry)
+    if items and not readable:
+        raise UnrecognisedReply("none of the comments in the Linear reply could be read")
     return comments
 
 

@@ -688,7 +688,7 @@ class TestFleetFacts:
         assert out["facts_pass_running"] is False
         # Every OTHER field still matches the run-keyed empty shape.
         for key, value in _EMPTY_FLEET_FACTS.items():
-            if key in ("facts_pending_documents", "facts_pass_running"):
+            if key in ("facts_pending_documents", "facts_older_version_documents", "facts_pass_running"):
                 continue
             assert out[key] == value
 

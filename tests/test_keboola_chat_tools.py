@@ -9,7 +9,6 @@ truncated toolset — 33 tools instead of 37, no semantic-layer tools.
 
 from __future__ import annotations
 
-from tests import _ds_page_source
 
 import re
 
@@ -992,20 +991,6 @@ class TestDeletingTheConnectionStaysRetryable(TestChatToolsEndpoint):
         # The connection must still be there, so the admin can simply retry.
         assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).status_code == 200
         assert c.delete(f"{BASE}/{conn_id}", headers=_auth(token)).status_code == 204
-
-
-def test_the_admin_page_renders_a_structured_error_detail():
-    """A FastAPI `detail` is a string on some paths and an object on others.
-
-    Pasting it into a template literal renders "[object Object]" and throws
-    away the one thing the admin needs — which is what the chat-tools toast
-    did with the partial-teardown report. (Devin Review on this PR.)
-    """
-
-    src = _ds_page_source.page_source()
-    assert "function detailMessage(" in src
-    assert "still_present" in src, "the partial-teardown list is never shown"
-    assert 'showToast("Failed: " + (body.detail' not in src, "the chat-tools toast still stringifies an object"
 
 
 class TestTheStoredStackUrlIsValidatedOnTheWayIn:

@@ -15,6 +15,7 @@ import {
   WatchOut,
 } from '../../../features/catalog-package-detail/sections'
 import type { DataPackageDetail } from '../../../features/catalog-package-detail/types'
+import { humanError } from '../../../api/errorMessages'
 
 type PackageDetailSearch = { from?: string; source?: string }
 
@@ -70,7 +71,7 @@ function CatalogPackageDetailRoute() {
       toast('Downloaded locally', 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Failed to download locally: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Failed to download locally: ' + humanError(e), 'error'),
   })
 
   const unsubscribe = useMutation({
@@ -79,7 +80,7 @@ function CatalogPackageDetailRoute() {
       toast('Local copy removed', 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Failed to remove local copy: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Failed to remove local copy: ' + humanError(e), 'error'),
   })
 
   return (

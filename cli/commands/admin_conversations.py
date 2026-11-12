@@ -90,7 +90,7 @@ def export_conversations(
     cursor: str | None = None
     try:
         if out and not as_json:
-            sink = out.open("w")
+            sink = out.open("w", encoding="utf-8")
         while True:
             page_params = dict(params)
             if cursor:
@@ -134,7 +134,7 @@ def export_conversations(
     if as_json:
         payload = json.dumps(collected, indent=2, default=str)
         if out:
-            out.write_text(payload)
+            out.write_text(payload, encoding="utf-8")
         else:
             typer.echo(payload)
 

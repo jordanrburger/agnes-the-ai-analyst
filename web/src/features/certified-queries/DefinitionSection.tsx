@@ -1,9 +1,17 @@
-import { AppLink, CodeBlock, FactList, Timestamp, type Fact } from '../../patterns'
+import {
+  AppLink,
+  CodeBlock,
+  FactList,
+  Timestamp,
+  type Fact,
+  useSectionSubheadingTag,
+} from '../../patterns'
 import { metricPath } from '../metrics/url'
 import { declarationsOf, describeDeclaration } from './state'
 import type { CertifiedQueryDetail } from './types'
 
 export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
+  const Subheading = useSectionSubheadingTag()
   const params = declarationsOf(row.parameters)
   const facts: Fact[] = [
     { label: 'Question', value: row.question },
@@ -22,9 +30,9 @@ export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <FactList facts={facts} />
-      <h4>SQL</h4>
+      <Subheading className="tw:text-sm section-subheading">SQL</Subheading>
       <CodeBlock code={row.sql} label="SQL of the certified query" />
-      <h4>Parameters</h4>
+      <Subheading className="tw:text-sm section-subheading">Parameters</Subheading>
       {params.length === 0 ? (
         <p>This query takes no parameters.</p>
       ) : (

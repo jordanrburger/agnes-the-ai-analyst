@@ -73,7 +73,6 @@ def test_migrator_raises_with_redacted_url() -> None:
     """When the migrator constructs the alembic-timeout message, the
     URL is masked at the raise site too — defence in depth."""
     from scripts import db_state_migrator
-    from app.api.db_state import _redact_urls_in_text
 
     target_url = "postgresql+psycopg://agnes:s3cret@host/agnes"
     # Format the message the way alembic_upgrade_head does on timeout.

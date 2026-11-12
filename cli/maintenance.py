@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -13,6 +14,9 @@ WAIT_BUDGET_S = 120.0
 MIN_RETRY_S = 5.0
 MAX_RETRY_S = 30.0
 DEFAULT_RETRY_S = 15.0
+BLIP_BACKOFFS_S = (0.3, 1.0, 3.0)
+BLIP_WINDOW_S = 5.0
+BLIP_ERRORS = (httpx.ConnectError, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 
 UPGRADING_MESSAGE = "The Agnes server is upgrading or restarting. Try again in a minute."
 OUTCOME_UNKNOWN_NOTE = (
@@ -23,11 +27,22 @@ WAITING_NOTICE = "Agnes server is upgrading — waiting for it to come back (up 
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
 _wait_enabled = True
+_blip_retries = False
 
 
 def disable_wait() -> None:
     global _wait_enabled
     _wait_enabled = False
+
+
+@contextlib.contextmanager
+def blip_retries() -> Iterator[None]:
+    global _blip_retries
+    previous, _blip_retries = _blip_retries, True
+    try:
+        yield
+    finally:
+        _blip_retries = previous
 
 
 def _header(resp: Any, name: str) -> str | None:
@@ -95,9 +110,28 @@ def _should_wait(resp: Any) -> bool:
     return is_maintenance_response(resp) and has_upgrade_marker(resp)
 
 
+def _send_through_blips(method: str, send: Callable[[float | None], Any], *, wait: bool) -> Any:
+    global _blip_retries
+    if not (_blip_retries and wait and _wait_enabled and is_retryable(method)):
+        return send(None)
+    started = _clock()
+    try:
+        for backoff in BLIP_BACKOFFS_S:
+            try:
+                return send(None)
+            except BLIP_ERRORS:
+                if _clock() - started + backoff > BLIP_WINDOW_S:
+                    raise
+            _sleep(backoff)
+        return send(None)
+    except BLIP_ERRORS:
+        _blip_retries = False
+        raise
+
+
 def send_with_maintenance_wait(method: str, send: Callable[[float | None], Any], *, wait: bool = True) -> Any:
     deadline = _clock() + WAIT_BUDGET_S
-    resp = send(None)
+    resp = _send_through_blips(method, send, wait=wait)
     if not wait or not _wait_enabled or not is_retryable(method) or not _should_wait(resp):
         return resp
     sys.stderr.write(WAITING_NOTICE + "\n")
@@ -114,7 +148,7 @@ def send_with_maintenance_wait(method: str, send: Callable[[float | None], Any],
             return last_maintenance
         try:
             resp = send(remaining)
-        except (httpx.ConnectError, httpx.TimeoutException):
+        except (*BLIP_ERRORS, httpx.TimeoutException):
             delay = MIN_RETRY_S
             continue
         if not _should_wait(resp):

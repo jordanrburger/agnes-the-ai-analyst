@@ -28,12 +28,13 @@ import logging
 import os
 import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from itertools import pairwise
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 logger = logging.getLogger(__name__)
 
 # Pattern: "every 15m", "every 2h"
-INTERVAL_PATTERN = re.compile(r"^every (\d+)([mh])$")
+INTERVAL_PATTERN = re.compile(r"^every (\d{1,9})([mh])$")
 
 # Pattern: "daily 05:00", "daily 17:30", "daily 07:00,13:00,18:00"
 DAILY_PATTERN = re.compile(r"^daily ([\d:,]+)$")
@@ -697,6 +698,43 @@ def is_valid_schedule(schedule: str | None) -> bool:
     return False
 
 
+def shortest_gap_minutes(schedule: str | None) -> int | None:
+    if schedule is None or not is_valid_schedule(schedule):
+        return None
+    interval = parse_interval_minutes(schedule)
+    if interval is not None:
+        return interval
+    daily = DAILY_PATTERN.match(schedule)
+    if daily:
+        times = _parse_daily_times(daily.group(1))
+    else:
+        cron = CRON_PATTERN.match(schedule)
+        fields = _parse_cron_fields(cron.group(1)) if cron else None
+        if fields is None:
+            return None
+        times = _cron_day_times(fields)
+    minutes = sorted({hour * 60 + minute for hour, minute in times})
+    if not minutes:
+        return None
+    gaps = [later - earlier for earlier, later in pairwise(minutes)]
+    if daily or _cron_runs_on_consecutive_days(fields):
+        gaps.append(minutes[0] + 24 * 60 - minutes[-1])
+    return min(gaps) if gaps else None
+
+
+def _cron_runs_on_consecutive_days(fields: list[set[int]]) -> bool:
+    for year in range(2000, 2400):
+        for month in sorted(fields[3]):
+            for day_of_month in sorted(fields[2]):
+                try:
+                    day = date(year, month, day_of_month)
+                except ValueError:
+                    continue
+                if _cron_date_matches(day, fields) and _cron_date_matches(day + timedelta(days=1), fields):
+                    return True
+    return False
+
+
 def next_due_at(
     schedule: str | None,
     last_sync_iso: str | None,
@@ -828,10 +866,12 @@ def filter_due_tables(
     check is unavailable. Either way a ``datetime`` may be naive and is then
     treated as UTC.
     """
+    from src import disk_guard
     from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
     if now is None:
         now = datetime.now(UTC)
+    wait_gate = disk_guard.enabled() and getattr(sync_state_repo, "get_table_state", None) is not None
     out: list[dict] = []
     for tc in table_configs:
         # B1: sync_state.table_id is the registry `id` when a matching
@@ -849,6 +889,15 @@ def filter_due_tables(
         # filter to "always sync" and defeating the schedule.
         name = tc.get("name") or tc.get("id")
         table_id = tc.get("id") or name
+        fetched_state = (
+            fetch_sync_state_row_for_registry_row(tc, sync_state_repo.get_table_state) if wait_gate else None
+        )
+        if wait_gate and disk_guard.wait_pending(fetched_state, now):
+            logger.info("Table %s skipped: waiting for disk, retry not due yet", table_id)
+            continue
+        if wait_gate and disk_guard.is_waiting(fetched_state):
+            out.append(tc)
+            continue
         schedule = tc.get("sync_schedule")
         if not schedule:
             out.append(tc)
@@ -873,7 +922,7 @@ def filter_due_tables(
         # and refuses only a hit the row's own provenance contradicts.
         _get_state = getattr(sync_state_repo, "get_table_state", None)
         if _get_state is not None:
-            state = fetch_sync_state_row_for_registry_row(tc, _get_state)
+            state = fetched_state if wait_gate else fetch_sync_state_row_for_registry_row(tc, _get_state)
             last_sync = (state or {}).get("last_sync")
         else:
             # Older duck-typed stand-in: timestamps only, no provenance.
@@ -896,6 +945,7 @@ def filter_due_tables(
                 last_sync_iso,
             )
     return out
+
 
 _DAY_NAMES = (
     "Sunday",
@@ -980,10 +1030,7 @@ def describe_schedule(schedule: str | None, tz: str | None = None) -> str:
             return f"Weekends at {at} {zone_label}"
         days = dow.split(",")
         if all(d.isdigit() and 0 <= int(d) <= 6 for d in days):
-            names = [
-                _DAY_NAMES[int(d)] + "s"
-                for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)
-            ]
+            names = [_DAY_NAMES[int(d)] + "s" for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)]
             return f"{_and_join(names)} at {at} {zone_label}"
         return raw
     if dom.isdigit() and dow == "*":

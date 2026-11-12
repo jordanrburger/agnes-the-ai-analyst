@@ -68,7 +68,7 @@ def _line(transition: str) -> str:
 def _inbox(env, who: str = "analyst") -> list[dict]:
     r = env["c"].get("/api/notifications", headers=env[who])
     assert r.status_code == 200, r.text
-    return [i for i in r.json()["items"] if i["kind"] == "issue_support_reply"]
+    return [i for i in r.json()["items"] if i["kind"] in ("issue_support_reply", "issue_awaiting_reply")]
 
 
 @PG_ONLY
@@ -88,12 +88,42 @@ def test_a_support_reply_lands_in_the_reporters_inbox(env):
 
 
 @PG_ONLY
+def test_a_participant_gets_what_the_reporter_gets(env, monkeypatch):
+    from app import switches
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_participants" or real(name))
+    users_repo().create(id="colleague1", email="colleague@test.com", name="Colleague")
+    colleague = {"Authorization": f"Bearer {create_access_token('colleague1', 'colleague@test.com')}"}
+    report = env["report"]
+    r = env["c"].post(
+        f"/api/issues/{report['id']}/participants", json={"email": "colleague@test.com"}, headers=env["analyst"]
+    )
+    assert r.status_code == 200, r.text
+    assert _push(env, comments=[_comment("100")], status="resolved").status_code == 200
+
+    items = env["c"].get("/api/notifications", headers=colleague).json()["items"]
+    shared = [i for i in items if i["kind"] == "issue_participant"]
+    assert {i["body"] for i in shared} == {f"You were added to this report · #{report['number']}", _line("resolved")}
+    assert {i["url"] for i in shared} == {f"/me/issues?scope=shared&report={report['id']}"}
+    assert {i["reason"] for i in shared} == {"You take part in this report"}
+    assert [i["body"] for i in _inbox(env)] == [_line("resolved")]
+
+
+@PG_ONLY
 def test_waiting_for_the_reporter_says_so(env):
     assert _push(env, comments=[_comment("100")], status="awaiting_customer").status_code == 200
 
     [item] = _inbox(env)
     assert item["title"] == "Tables render raw"
-    assert item["body"] == "Support is waiting for you · EXT-1"
+    assert item["body"] == "Waiting for your reply · EXT-1"
+    assert (item["kind"], item["needs_you"]) == ("issue_awaiting_reply", True)
+
+    assert _push(env, comments=[], status="open", updated_at=T1).status_code == 200
+    [item] = _inbox(env)
+    assert (item["needs_you"], item["resolution"]) == (False, "No longer waiting")
 
 
 @PG_ONLY
@@ -126,10 +156,20 @@ def test_a_silent_resolution_tells_the_reporter_once_and_a_reopen_tells_nobody(e
 
 
 @PG_ONLY
-def test_a_reply_that_resolves_and_closes_the_report_is_one_replies_closed_item(env):
+@pytest.mark.parametrize("follow_up", [False, True])
+def test_a_reply_that_resolves_and_closes_the_report_is_one_replies_closed_item(env, monkeypatch, follow_up):
+    from app import switches
+    from app.services.issue_reply_notify import FOLLOW_UP_EVENT
+    from src.notification_wording import row_body
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: follow_up if name == "issue_reply_follow_up" else real(name)
+    )
     assert _push(env, comments=[_comment("100")], status="resolved", replies_closed=True).status_code == 200
 
-    assert [i["body"] for i in _inbox(env)] == [_line("replies_closed")]
+    closed = row_body(FOLLOW_UP_EVENT, "EXT-1") if follow_up else _line("replies_closed")
+    assert [i["body"] for i in _inbox(env)] == [closed]
 
 
 @PG_ONLY
@@ -188,7 +228,7 @@ def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_stored_status(env
     assert _push_changes(env, [first, second]).status_code == 200
 
     [item] = _inbox(env)
-    assert item["body"].startswith("Support is waiting for you")
+    assert item["body"].startswith("Waiting for your reply")
 
 
 def _report(**over) -> dict:

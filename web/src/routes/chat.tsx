@@ -1,10 +1,20 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
+import { StateView } from '../patterns'
+import { chatApi } from '../features/chat/api'
+import { useWorkflowSession } from '../features/chat/useWorkflowSession'
 import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
+import { StreamSealingContext } from '../features/chat/streamSealing'
+import { useOpenChatEvent } from '../features/chat/useOpenChatEvent'
 
-type ChatSearch = DiscussSearch & { preview?: string; channel?: string; channel_thread?: string }
+type ChatSearch = DiscussSearch & {
+  preview?: string
+  channel?: string
+  channel_thread?: string
+  workflow?: string
+}
 
 const KEYS: readonly (keyof ChatSearch)[] = [
   'session',
@@ -20,6 +30,7 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'preview',
   'channel',
   'channel_thread',
+  'workflow',
 ]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
@@ -37,17 +48,32 @@ const withoutKeys = (search: ChatSearch, drop: readonly string[]): ChatSearch =>
 
 export const Route = createFileRoute('/chat')({
   validateSearch,
-  component: ChatRoute,
+  component: SealedChatRoute,
 })
+
+function SealedChatRoute() {
+  const { bootstrap } = Route.useRouteContext()
+  return (
+    <StreamSealingContext.Provider value={bootstrap.chat_stream_block_sealing !== false}>
+      <ChatRoute />
+    </StreamSealingContext.Provider>
+  )
+}
 
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const framed = embedded === true || bootstrap.framed === true
   const search = Route.useSearch()
-  const { session, agent, preview, channel, channel_thread: thread } = search
-  const paneAgent = framed && agent ? { agent } : {}
+  const { session, agent, preview, channel, channel_thread: thread, workflow } = search
+  const paneAgent = {
+    ...(framed && agent ? { agent } : {}),
+    ...(workflow ? { workflow } : {}),
+  }
+  const client = useMemo(() => chatApi(api), [api])
+  const designer = useWorkflowSession(client, workflow)
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
+  const agentProfiles = bootstrap.flags?.guards.agent_profiles !== false
   const onThreadChange = useCallback(
     (id: string | null) => {
       if ((id ?? undefined) === thread) return
@@ -58,6 +84,7 @@ function ChatRoute() {
     },
     [channel, thread, navigate],
   )
+  useOpenChatEvent((id) => void navigate({ search: { session: id, ...paneAgent } }))
   if (channel || thread) {
     return (
       <ChannelScreen
@@ -66,21 +93,35 @@ function ChatRoute() {
         threadId={thread ?? null}
         viewerEmail={user.email ?? undefined}
         brand={instance.brand_short ?? instance.brand}
+        agentPanel={bootstrap.flags?.guards.agent_panel === true}
+        channelsOn={bootstrap.flags?.guards.chat_channels !== false}
         onThreadChange={onThreadChange}
         onLeave={() => void navigate({ search: {} })}
       />
     )
   }
+  if (workflow && designer.status !== 'ready') {
+    return designer.status === 'refused' ? (
+      <StateView state="blocked" message={designer.message} />
+    ) : (
+      <StateView state="loading" message="Opening the designer chat…" />
+    )
+  }
   return (
     <ChatPage
       api={api}
-      chatId={session ?? null}
+      workflow={workflow}
+      chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
       brand={instance.brand_short ?? instance.brand}
       branded={instance.has_logo ?? false}
+      brandMark={bootstrap.nav?.brand.logo_mark ?? null}
       landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={framed ? (agent ?? null) : null}
-      agentConversations={bootstrap.agent_conversations === true}
+      agentProfiles={agentProfiles}
+      agentConversations={bootstrap.agent_conversations === true && agentProfiles}
+      conversationPrewarm={bootstrap.switches?.copilot_conversation_prewarm === true}
+      backgroundRuns={bootstrap.switches?.copilot_conversation_background_runs === true}
       link={search}
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
       publicLinks={bootstrap.artifacts?.public_links ?? true}
@@ -89,10 +130,14 @@ function ChatRoute() {
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
       pinToHome={bootstrap.chat_pin_to_home === true}
+      sendWhileAnswering={bootstrap.chat_merge_follow_ups === true}
       voice={bootstrap.voice}
+      agentPanel={bootstrap.flags?.guards.agent_panel === true}
+      agentFirstPrompts={bootstrap.switches?.agent_first_prompts === true}
+      quickChoices={bootstrap.chat_quick_choices === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
-      onClearLink={() => void navigate({ search: {}, replace: true })}
+      onClearLink={() => void navigate({ search: workflow ? { workflow } : {}, replace: true })}
       onClearQuestion={() =>
         void navigate({ search: (prev) => withoutKeys(prev, ['q']), replace: true })
       }

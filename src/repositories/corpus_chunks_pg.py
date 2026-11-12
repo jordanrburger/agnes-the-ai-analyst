@@ -79,6 +79,10 @@ _MAX_FTS_TERMS = 8
 logger = logging.getLogger(__name__)
 
 
+class PartialCandidates(list):
+    partial = True
+
+
 def _without_stop_words(terms: list[str]) -> list[str]:
     from src.ingest.retrieval import _QUERY_STOP_TOKENS
 
@@ -600,17 +604,18 @@ class CorpusChunksPgRepository:
             terms = _without_stop_words(terms)
             if not terms:
                 return out
-            out.extend(
-                self._any_term_candidates_within_budget(
-                    conn,
-                    scope,
-                    terms,
-                    limit=limit - len(out),
-                    rank_cap=rank_cap,
-                    exclude_ids=[str(r["id"]) for r in out],
-                    path_prefix=path_prefix,
-                )
+            top_up = self._any_term_candidates_within_budget(
+                conn,
+                scope,
+                terms,
+                limit=limit - len(out),
+                rank_cap=rank_cap,
+                exclude_ids=[str(r["id"]) for r in out],
+                path_prefix=path_prefix,
             )
+            if top_up is None:
+                return PartialCandidates(out)
+            out.extend(top_up)
         return out
 
     def _any_term_candidates_within_budget(
@@ -623,7 +628,7 @@ class CorpusChunksPgRepository:
         rank_cap: int,
         exclude_ids: list[str],
         path_prefix: str | None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, Any]] | None:
         started = time.monotonic()
         try:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ANY_TERM_TIMEOUT_MS}"))
@@ -637,18 +642,21 @@ class CorpusChunksPgRepository:
                 path_prefix=path_prefix,
             )
         except sa.exc.OperationalError as exc:
-            if not exceeded_statement_bound(exc) or not exclude_ids:
+            if not exceeded_statement_bound(exc):
                 raise
             conn.rollback()
             logger.warning(
-                "any-term top-up timed out after %.1fs (terms=%d); returning the all-terms rows",
+                "any-term top-up timed out after %.1fs (terms=%d); returning %d all-terms rows as partial",
                 time.monotonic() - started,
                 len(terms),
+                len(exclude_ids),
             )
-            return []
+            return None
 
     @staticmethod
-    def _path_prefix_clause(scope: ReadScope, path_prefix: str | None, *, alias: str) -> tuple[str, dict[str, Any]]:
+    def _path_prefix_clause(
+        scope: ReadScope, path_prefix: str | None, *, alias: str, column: str | None = None
+    ) -> tuple[str, dict[str, Any]]:
         """``(extra WHERE fragment, params)`` narrowing a chunk query to files
         under ``path_prefix`` — ``("", {})`` when no prefix is given.
 
@@ -672,7 +680,7 @@ class CorpusChunksPgRepository:
         prefix = (path_prefix or "").strip()
         if not prefix:
             return "", {}
-        col = f"{alias}.file_id" if alias else "file_id"
+        col = column or (f"{alias}.file_id" if alias else "file_id")
         escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         files = scope.readable_files("pf")
         clause = f"AND {col} IN (SELECT id FROM {files.text} WHERE path LIKE :path_prefix ESCAPE '\\')"
@@ -851,14 +859,21 @@ class CorpusChunksPgRepository:
             key = f"t{i}"
             clauses.append(f"cf.filename ILIKE :{key}")
             params[key] = f"%{term}%"
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", column="cf.id")
         params.update(scope_params)
+        matched_terms = " + ".join(f"CAST({clause} AS INTEGER)" for clause in clauses)
         sql = (
-            f"SELECT {_SELECT_CC_NO_EMBED} "
-            f"FROM {readable_files.text} JOIN {readable_chunks.text} ON cc.file_id = cf.id "
+            "WITH name_files AS ("
+            f"SELECT cf.id AS file_id, ({matched_terms}) AS matched "
+            f"FROM {readable_files.text} "
             "WHERE (" + " OR ".join(clauses) + ") "
+            "AND EXISTS (SELECT 1 FROM corpus_chunks x WHERE x.file_id = cf.id) "
             f"{scope_sql} "
-            "ORDER BY cc.file_id, cc.ordinal LIMIT :limit"
+            "ORDER BY matched DESC, cf.id LIMIT :limit"
+            ") "
+            f"SELECT {_SELECT_CC_NO_EMBED} "
+            f"FROM name_files nf JOIN {readable_chunks.text} ON cc.file_id = nf.file_id "
+            "ORDER BY nf.matched DESC, cc.file_id, cc.ordinal LIMIT :limit"
         )
         with self._engine.connect() as conn:
             scope.tune_search_connection(conn)

@@ -108,7 +108,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from connectors.sharepoint import graph_client
+from connectors.sharepoint import fork_guard, graph_client, process_tree
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -135,7 +135,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
-from connectors.sharepoint.source_link import item_source_url, sync_source_url
+from connectors.sharepoint.source_link import item_modified_at, item_source_url, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -3353,31 +3353,6 @@ def resolve_crawl_schedule(connection: Optional[Dict[str, Any]] = None) -> Tuple
     return CRAWL_SCHEDULE_INSTANCE, "default"
 
 
-def _item_modified_at(item: Dict[str, Any]) -> Optional[datetime]:
-    """This item's last-modified timestamp for the ``min_modified`` gate —
-    Graph's own ``lastModifiedDateTime`` first, the ``fileSystemInfo``
-    mirror (present when the tenant's sync client stamped a local mtime)
-    second. ``None`` when neither is present or parseable — the gate below
-    treats that as "keep it": an item whose age cannot be determined must
-    never be silently dropped.
-
-    Graph writes ``...Z``; normalized to ``...+00:00`` the same way
-    :func:`connectors.sharepoint.subscriptions._parse_iso` does, so both
-    modules read the identical timestamp shape identically.
-    """
-    raw = item.get("lastModifiedDateTime") or (item.get("fileSystemInfo") or {}).get("lastModifiedDateTime")
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    text = raw.strip()
-    if text.endswith(("Z", "z")):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
-
-
 async def _zone_routes_for_scope(
     transport: GraphTransport, connection: Dict[str, Any], scope: Dict[str, Any]
 ) -> Dict[str, List[Tuple[str, str]]]:
@@ -3522,6 +3497,7 @@ class _Ingestor:
         source_sha256: str,
         image_count: int = 0,
         source_url: str | None = None,
+        modified_at: datetime | None = None,
     ) -> Tuple[str, bool]:
         """Store + upsert + (re)ingest one converted document.
 
@@ -3574,7 +3550,7 @@ class _Ingestor:
             sources_repo=self._sources_repo,
             sp_origin="sharepoint",
         )
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url)
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
         if needs_processing:
             from src.ingest.runner import ingest_file
 
@@ -3611,11 +3587,12 @@ class _Ingestor:
         path: str,
         filename: str,
         source_url: str | None = None,
+        modified_at: datetime | None = None,
     ) -> bool:
         file_id = self._sources_repo.resolve(collection_id, stable_id)
         if not file_id:
             return False
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url)
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
         from src.repositories import corpus_files_repo
 
         repo = corpus_files_repo()
@@ -3647,7 +3624,7 @@ class _Ingestor:
         so a document deleted at the source leaves nothing behind that a
         hand delete would have cleaned up.
         """
-        from app.api.collections import _purge_file_row, _sweep_facts_orphans_after_delete
+        from app.api.collections import _purge_file_row_with_event, _sweep_facts_orphans_after_delete
         from src.repositories import corpus_files_repo
 
         file_id = self._sources_repo.resolve(collection_id, stable_id)
@@ -3656,7 +3633,7 @@ class _Ingestor:
         row = corpus_files_repo().get(file_id)
         if row is None:
             return False
-        _purge_file_row(collection_id, row)
+        _purge_file_row_with_event(collection_id, row, source_stable_id=stable_id)
         _sweep_facts_orphans_after_delete(trigger="sharepoint_crawl_delete")
         return True
 
@@ -3955,30 +3932,7 @@ def _own_vsize_bytes() -> int:
 
 
 def _child_rss_bytes(pid: Optional[int]) -> Optional[int]:
-    """``pid``'s current resident-set size (``VmRSS``), in bytes, read from
-    ``/proc/<pid>/status`` — the PARENT-side counterpart to
-    :func:`_peak_rss_bytes` (which only ever reads its OWN
-    ``/proc/self/status``, from inside the process being measured). Used
-    by :meth:`_ConvertProcessPool._await_reply` to watch a CHILD's live RSS
-    while a conversion is in flight — see :data:`_DEFAULT_CONVERT_CHILD_MAX_RSS_MB`.
-
-    Returns ``None`` — never raises — on any failure: an absent/vanished
-    ``pid``, no ``/proc`` at all (notably macOS, where this repo's own
-    tests run), or a malformed line. A platform without ``/proc``, or a
-    child that exited between the pool's own liveness check and this read,
-    can therefore only turn one poll of the RSS watchdog into a no-op,
-    never a broken crawl.
-    """
-    if not pid:
-        return None
-    try:
-        with open(f"/proc/{pid}/status") as f:
-            for line in f:
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1]) * 1024  # kB -> bytes
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
+    return process_tree.group_rss_bytes(pid) if pid else None
 
 
 def _effective_memory_limit_bytes(limit_bytes: int) -> int:
@@ -4143,13 +4097,15 @@ def _retire_process(proc: Any, *, grace_s: float = 5.0) -> None:
     join again. Never returns with a live process it was asked to retire,
     and never leaves a zombie: both joins reap.
     """
-    if proc is None or not proc.is_alive():
+    if proc is None:
         return
-    proc.terminate()
-    proc.join(timeout=grace_s)
     if proc.is_alive():
-        proc.kill()
+        process_tree.terminate_group(proc)
         proc.join(timeout=grace_s)
+    if proc.is_alive():
+        process_tree.kill_group(proc)
+        proc.join(timeout=grace_s)
+    process_tree.kill_leftover_group(proc)
 
 
 def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_output_bytes: int = 0) -> None:
@@ -4180,6 +4136,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
     ``markdown`` ever touching a :class:`_ConvertOutcome`, so it never
     crosses ``conn.send`` at all.
     """
+    process_tree.isolate_conversion_process()
     _reset_inherited_signal_handlers()
     _disable_core_dumps()
     _install_memory_limit(memory_limit_bytes)
@@ -4197,6 +4154,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
         return max(0, _peak_rss_bytes() - start_peak)
 
     while True:
+        process_tree.kill_own_group_leftovers()
         try:
             task = conn.recv()
         except (EOFError, OSError):
@@ -4205,7 +4163,8 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
             return
         tmp_path_str, mime, source_path = task
         try:
-            converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
+            with process_tree.converting():
+                converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
             image_count = int(getattr(converted, "image_count", 0) or 0)
@@ -4486,7 +4445,7 @@ class _ConvertProcessPool:
             daemon=True,
             name=f"sp-convert-{slot}",
         )
-        proc.start()
+        fork_guard.start_process(proc)
         child_conn.close()  # the parent only ever uses its own end
         self._procs[slot] = proc
         self._conns[slot] = parent_conn
@@ -4500,7 +4459,7 @@ class _ConvertProcessPool:
             daemon=True,
             name=f"sp-convert-{slot}-spare",
         )
-        proc.start()
+        fork_guard.start_process(proc)
         child_conn.close()
         self._spare_procs[slot].append(proc)
         self._spare_conns[slot].append(parent_conn)
@@ -4541,14 +4500,18 @@ class _ConvertProcessPool:
         conn = self._conns[slot]
         if proc is None or conn is None or not proc.is_alive():
             detail = self._exit_detail(proc)
-            self._swap_in_spare(slot)  # best-effort recovery for the NEXT file
-            raise _ConvertCrashed(detail)
+            process_tree.kill_leftover_group(proc)
+            if not self._swap_in_spare(slot):
+                raise _ConvertCrashed(detail)
+            proc, conn = self._procs[slot], self._conns[slot]
         effective_timeout_s = self._timeout_s if timeout_s is None else max(0.0, timeout_s)
         try:
+            baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
             conn.send((str(tmp_path), mime, source_path))
-            reply = self._await_reply(slot, proc, conn, effective_timeout_s)
+            reply = self._await_reply(slot, proc, conn, effective_timeout_s, baseline)
         except (EOFError, OSError):
             detail = self._exit_detail(proc)
+            process_tree.kill_leftover_group(proc)
             self._swap_in_spare(slot)
             raise _ConvertCrashed(detail) from None
         self._doc_counts[slot] += 1
@@ -4558,7 +4521,9 @@ class _ConvertProcessPool:
             self._swap_in_spare(slot)
         return reply.outcome
 
-    def _await_reply(self, slot: int, proc: Any, conn: Connection, timeout_s: float) -> "_ConvertReply":
+    def _await_reply(
+        self, slot: int, proc: Any, conn: Connection, timeout_s: float, baseline: Optional[int]
+    ) -> "_ConvertReply":
         """Block for slot ``slot``'s reply, honoring BOTH the per-item time
         bound (``timeout_s`` — THIS call's own, not necessarily the pool's
         ``self._timeout_s``; see :meth:`convert`'s docstring) and the
@@ -4581,16 +4546,6 @@ class _ConvertProcessPool:
         if timeout_s <= 0 and self._max_rss_bytes <= 0:
             return conn.recv()
         deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
-        # The watchdog bounds how much THIS conversion grows the child, never
-        # the child's absolute RSS. A forked child's ``VmRSS`` starts out as
-        # every copy-on-write page it shares with the parent — on a crawl
-        # parent that has grown for hours that alone is 9-15 GB, so an
-        # absolute ceiling killed every child at its first poll (live
-        # finding, 2026-09: ~2 200 documents failed in 15 minutes, first by
-        # the guard, then by the slots it had left dead). The baseline is the
-        # first reading of this call; ``None`` (no ``/proc``, child already
-        # gone) disarms the guard for this call exactly like a failed poll.
-        baseline = _child_rss_bytes(getattr(proc, "pid", None)) if self._max_rss_bytes > 0 else None
         while True:
             wait_for = _RSS_WATCHDOG_POLL_INTERVAL_S
             if deadline is not None:
@@ -4603,7 +4558,9 @@ class _ConvertProcessPool:
                 # tell the caller this was a TIMEOUT, not a crash.
                 self._reclaim_timed_out_slot(slot)
                 raise _ConvertTimedOut(timeout_s)
-            if self._max_rss_bytes > 0 and baseline is not None:
+            if self._max_rss_bytes > 0 and baseline is None:
+                baseline = _child_rss_bytes(getattr(proc, "pid", None))
+            elif self._max_rss_bytes > 0:
                 rss_bytes = _child_rss_bytes(getattr(proc, "pid", None))
                 growth = rss_bytes - baseline if rss_bytes is not None else None
                 if growth is not None and growth >= self._max_rss_bytes:
@@ -4651,8 +4608,9 @@ class _ConvertProcessPool:
         """
         proc = self._procs[slot]
         if proc is not None and proc.is_alive():
-            proc.kill()
+            process_tree.kill_group(proc)
             proc.join(timeout=5)
+        process_tree.kill_leftover_group(proc)
         self._swap_in_spare(slot)
 
     def _swap_in_spare(self, slot: int) -> bool:
@@ -5487,7 +5445,7 @@ async def _process_item(
         # `ctags`/the delta cursor beyond the delta page itself simply
         # having been walked; a later run only re-offers it if it changes
         # again, exactly the same as any other item this crawl never saw.
-        modified_at = _item_modified_at(item)
+        modified_at = item_modified_at(item)
         if modified_at is None:
             stats.add(age_unknown=1)
         else:
@@ -5510,7 +5468,7 @@ async def _process_item(
         own_ctag = ctags.get(stable_id)
         seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
         already = bool(ctag) and seen_ctag == ctag and not force_reprocess
-    if already and not own_ctag:
+    if already:
         already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
     if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
         already = ctx.stored_ctag_matches(collection_id, stable_id, ctag)
@@ -5544,6 +5502,7 @@ async def _process_item(
                     path=rename_path,
                     filename=rename_filename,
                     source_url=item_source_url(item, anonymize=ctx.anonymize),
+                    modified_at=item_modified_at(item),
                 )
                 if rename_path is not None
                 else False
@@ -5789,6 +5748,7 @@ async def _process_item(
                 source_sha256=prepared.source_sha256,
                 image_count=prepared.image_count,
                 source_url=item_source_url(item, anonymize=ctx.anonymize),
+                modified_at=item_modified_at(item),
             )
         except Exception as exc:  # noqa: BLE001 — one file's ingest, not the run
             status_code = getattr(exc, "status_code", None)
@@ -7093,7 +7053,7 @@ def _detector_usage(detector: Any) -> Dict[str, Any]:
     ``{}`` means "no tokens were spent" — the regex tier, or no anonymize
     scope in the run — which the UI keeps distinct from a computed $0.00.
     When tokens WERE spent, ``estimated_cost_usd`` is priced through
-    ``src.llm_pricing.cost_usd`` — the one place a token count becomes USD
+    ``src.llm_pricing`` — the one place a token count becomes USD
     (mirroring ``connectors.sharepoint.facts_extraction._Report.render``'s
     own pricing of its stage, the same field name and rounding). Never
     raises: usage is observability, not a gate."""
@@ -7107,10 +7067,10 @@ def _detector_usage(detector: Any) -> Dict[str, Any]:
     model = getattr(llm, "model", None)
     if model:
         out["model"] = str(model)
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         out["estimated_cost_usd"] = round(
-            cost_usd(
+            aggregate_cost_usd(
                 model=str(model),
                 input_tokens=int(usage.get("input_tokens") or 0),
                 output_tokens=int(usage.get("output_tokens") or 0),
@@ -7178,13 +7138,6 @@ def _facts_stream_every() -> int:
         return max(0, int(raw))
     except (TypeError, ValueError):
         return 0
-
-
-#: The job kind both the manual "run facts extraction now" trigger
-#: (``app/api/admin_sharepoint.py::trigger_facts_extraction``) and this
-#: module's streamed passes enqueue — one constant so a rename of either
-#: side cannot drift them apart.
-_FACTS_EXTRACTION_JOB_KIND = "sharepoint-facts-extraction"
 
 
 def _enqueue_streamed_facts_pass(connection_id: str) -> None:
@@ -7314,15 +7267,9 @@ def _standalone_facts_pass_in_flight(connection_id: str) -> bool:
     ``jobs_repo().list(kind=..., status=...)`` in Python instead — cheap,
     since one instance's total row count for this job kind is small.
     """
-    from src.repositories import jobs_repo
+    from connectors.sharepoint.facts_pass_limits import facts_jobs_in_flight
 
-    repo = jobs_repo()
-    for status in ("queued", "running"):
-        for job in repo.list(kind=_FACTS_EXTRACTION_JOB_KIND, status=status, limit=200):
-            payload = job.get("payload_json") or {}
-            if isinstance(payload, dict) and str(payload.get("connection_id")) == str(connection_id):
-                return True
-    return False
+    return bool(facts_jobs_in_flight(connection_id))
 
 
 def maybe_run_facts_extraction(
@@ -7369,6 +7316,9 @@ def maybe_run_facts_extraction(
             "sharepoint crawl: connection %s — standalone pass in flight — skipping chained pass",
             connection_id,
         )
+        from connectors.sharepoint.facts_pass_limits import note_pass_skipped
+
+        note_pass_skipped(connection_id)
         return None
 
     from connectors.sharepoint.facts_extraction import maybe_run_after_crawl

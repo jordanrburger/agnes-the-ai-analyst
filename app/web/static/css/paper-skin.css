@@ -30,7 +30,7 @@
 [data-theme="paper"] body {
     font-family: var(--ds-font);
     font-size: var(--fs-15, 15px);
-    line-height: 1.55;
+    line-height: var(--lhr-15, 1.55);
     -webkit-font-smoothing: antialiased;
     background: var(--ds-bg);
     color: var(--ds-text-primary);
@@ -67,8 +67,8 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary {
-    background: var(--ds-primary);
-    border-color: var(--ds-primary);
+    background: var(--ds-action);
+    border-color: var(--ds-action);
     color: var(--ds-primary-ink);
 }
 
@@ -80,12 +80,12 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary {
     background: var(--ds-primary-tint);
     border-color: transparent;
-    color: var(--ds-primary);
+    color: var(--ds-action);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover {
-    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
-    color: var(--ds-primary-dark, var(--ds-primary));
+    background: color-mix(in srgb, var(--ds-action) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-action));
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost {
@@ -122,7 +122,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input:focus-visible:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:focus-visible:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:focus-visible:where(:not(.tailwindcss-preflight *)) {
-    border-color: var(--ds-primary);
+    border-color: var(--ds-accent);
 }
 
 /* Custom dropdown (#1055) claims controls paired via
@@ -258,8 +258,7 @@
    stays emerald.) Scoped to the connect banner's CTA rather than the whole
    `.cbn` container, so the knowledge-surface fill the container paints
    (style-custom.css) resolves --ds-primary to the app sky. */
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta,
-[data-theme="paper"] .aic-flow {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta {
     --ds-primary: var(--ds-agnes);
     --ds-primary-dark: #065f46;
     --ds-primary-light: #ecfdf5;
@@ -474,6 +473,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     display: block;
     margin-right: auto;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -543,6 +543,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__label {
     margin: 0;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -552,6 +553,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__hint {
     margin: 0;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
 }
 
@@ -572,6 +574,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     border-top: 1px solid var(--ds-border-light);
     border-radius: 0;
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
 }
 
 /* Shared label column. Each block already carries a heading in its first
@@ -591,6 +594,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     grid-row: 1;
     margin: 0;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -619,6 +623,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     flex: 0 0 calc(var(--manage-label-col) - 16px);
     margin-right: 16px;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -682,6 +687,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.blocked > h3 {
     margin: 0 0 6px;
     font-size: var(--fs-14, 14px);
+    line-height: var(--lhr-14);
     font-weight: var(--fw-600, 600);
     letter-spacing: 0;
     text-transform: none;

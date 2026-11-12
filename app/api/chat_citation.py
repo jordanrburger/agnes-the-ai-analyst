@@ -260,8 +260,8 @@ def _declaring(user: dict, conn: duckdb.DuckDBPyConnection) -> DeclaringModels:
 
 
 def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-    from app.api.metrics import _first_inaccessible_table, plain_description
-    from src.rbac import get_accessible_tables, table_not_in_stack_message
+    from app.api.metrics import _first_inaccessible_table, metric_not_shared_message, plain_description
+    from src.rbac import get_accessible_tables
     from src.repositories import metric_repo
 
     out = _blank("metric", ref)
@@ -274,11 +274,8 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
 
     accessible_ids = get_accessible_tables(user, conn)
     allowed = None if accessible_ids is None else set(accessible_ids)
-    denial_id = _first_inaccessible_table(metric, allowed)
-    if denial_id is not None:
-        # The same 403, with the same sentence, that `GET /api/metrics/{id}`
-        # raises — one rule, stated once.
-        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
+    if _first_inaccessible_table(metric, allowed) is not None:
+        raise HTTPException(status_code=403, detail=metric_not_shared_message(ref))
 
     out["href"] = metric_link(
         str(metric.get("id") or ref), str(metric.get("name") or metric.get("display_name") or ref)
@@ -489,9 +486,12 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
     parent_packages, allowed = table_parent_packages_and_access(ref, user, conn)
     packages = [p["name"] for p in parent_packages]
     if not allowed:
+        from src.table_retirement import retired_refusal
+
         raise HTTPException(
             status_code=403,
-            detail=(
+            detail=retired_refusal(ref, user, conn)
+            or (
                 f"'{ref}' is not in a data package you have access to. "
                 "Ask an admin to share it with one of your groups."
             ),

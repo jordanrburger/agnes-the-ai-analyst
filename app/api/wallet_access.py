@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Path, Query, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api import wallet_purchases
@@ -26,6 +26,7 @@ from app.api.wallet_access_models import (
 from app.api.wallet_caller import WalletCaller, resolve_wallet_caller
 from app.api.wallet_purchases import PurchaseQuoteView, WalletError
 from app.auth.access import WALLET_READ_IDS, has_resource_access, require_wallet_spending_enabled
+from app.auth.critical_actions import ASK_IN_WEB_UI, SHARE_WITH_EVERYONE, require_person_ok
 from app.auth.dependencies import get_current_user
 from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
@@ -34,7 +35,14 @@ from src.repositories import RequiresPostgresBackend, wallet_access_repo
 from src.wallet.access import BuyAccessRequest, access_view, access_views, buy_access
 from src.wallet.access_adapters import adapter_for
 from src.wallet.access_executor import AccessCallResult, execute
-from src.wallet.access_policy import is_manager, parse_sharing, reachable_accesses, set_sharing, within_reach
+from src.wallet.access_policy import (
+    SharingSpec,
+    is_manager,
+    parse_sharing,
+    reachable_accesses,
+    set_sharing,
+    within_reach,
+)
 from src.wallet.chain import ChainUnavailable
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import MerchantUnreachable, PurchaseQuote
@@ -146,7 +154,9 @@ _BUY_RESPONSES: dict[int | str, dict[str, Any]] = {
 async def create_access(
     body: BuyAccessBody,
     response: Response,
+    http_request: Request,
     caller: WalletCaller = Depends(resolve_wallet_caller),
+    user: dict = Depends(get_current_user),
 ):
     """Buy a Purchased Access for the calling agent from a reviewed Access Adapter (release one: `apify`),
     paid from the Agent Wallet under the agent's Spending Mandate. The credential goes to the vault and is
@@ -168,6 +178,10 @@ async def create_access(
         quote_only=body.quote_only,
     )
     resource = f"agent:{caller.agent_id}"
+    if not body.quote_only and await asyncio.to_thread(_buys_for_everyone, body.sharing):
+        await asyncio.to_thread(
+            require_person_ok, http_request, user, what=SHARE_WITH_EVERYONE, resource=resource, hint=_WIDEN_IN_WEB_UI
+        )
     base = {"adapter": body.adapter, "amount_usd": body.amount_usd, "renew_access_id": body.renew_access_id}
     try:
         outcome = await buy_access(caller, request, service=wallet_purchases.wallet_service())
@@ -257,7 +271,9 @@ async def get_access(access_id: AccessIdPath, caller: WalletCaller = Depends(res
 async def put_access_sharing(
     access_id: AccessIdPath,
     body: SharingBody,
+    request: Request,
     caller: WalletCaller = Depends(resolve_wallet_caller),
+    user: dict = Depends(get_current_user),
 ):
     """Replace who may call a Purchased Access: `self` (the owner pair only), `everyone`, and
     `group:<id>` for groups the Funding User belongs to. Only a manager may change it: the buying agent
@@ -275,6 +291,10 @@ async def put_access_sharing(
     except ValueError:
         return _error(422, Refusal.invalid_sharing.value, "sharing values are self, everyone or group:<id>")
     params = {"access_id": access_id, "everyone": spec.everyone, "group_ids": sorted(spec.group_ids)}
+    if await asyncio.to_thread(_widens_to_everyone, spec, access):
+        await asyncio.to_thread(
+            require_person_ok, request, user, what=SHARE_WITH_EVERYONE, resource=resource, hint=_WIDEN_IN_WEB_UI
+        )
     try:
         await asyncio.to_thread(set_sharing, access_id, spec, caller)
     except WalletRefused as exc:
@@ -282,6 +302,27 @@ async def put_access_sharing(
         return _error(_refusal_status(exc.code), exc.code.value, exc.detail or None)
     await _audit(caller, "wallet.access.share", resource, params)
     return await asyncio.to_thread(access_view, access_id, caller)
+
+
+_WIDEN_IN_WEB_UI = f"Share it with yourself or a group instead. {ASK_IN_WEB_UI}"
+
+
+def _widens_to_everyone(spec: SharingSpec, access: dict) -> bool:
+    from src.grant_scopes import carrier_group_id
+
+    carrier = carrier_group_id()
+    current = set(access.get("group_ids") or [])
+    if access.get("share_everyone") or (carrier and carrier in current):
+        return False
+    return spec.everyone or (carrier is not None and carrier in spec.group_ids)
+
+
+def _buys_for_everyone(sharing: list[str]) -> bool:
+    try:
+        spec = parse_sharing(sharing)
+    except ValueError:
+        return False
+    return _widens_to_everyone(spec, {})
 
 
 def _finance_reader(user: dict) -> bool:

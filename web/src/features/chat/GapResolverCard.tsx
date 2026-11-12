@@ -46,7 +46,8 @@ export const GapResolverCard = ({
         <Button
           className="tw:self-start"
           size="small"
-          disabled={adding || picked.size === 0}
+          disabled={adding}
+          disabledReason={picked.size === 0 ? 'Pick at least one source.' : undefined}
           onClick={() => {
             setAdding(true)
             void onAdd(candidates.filter((c) => picked.has(c.id))).then((added) => {

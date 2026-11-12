@@ -33,7 +33,9 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.super_admin import super_admin_status
 from app.instance_config import local_md_max_bytes
 from app.secrets_vault import vault_key_configured
-from src.db import SCHEMA_VERSION, get_system_db
+from src import disk_guard
+from src.db import SCHEMA_VERSION, _get_data_dir, get_system_db
+from src.health_literals import STATUS_NEUTRAL_CHECKS
 from src.repositories import (
     sync_state_repo,
     users_repo,
@@ -201,28 +203,6 @@ def _cached_db_schema() -> dict:
     return result
 
 
-def _check_data_disk() -> dict | None:
-    from app.services.server_resources import collect_disk
-    from app.switches import switch_value
-
-    if not switch_value("admin_server_resources"):
-        return None
-    disk = collect_disk()
-    data = disk["data"]
-    if data is None:
-        return {"status": "unknown", "detail": "data disk usage could not be read"}
-    free_pct = f"{data['free_ratio'] * 100:.1f}%" if data["free_ratio"] is not None else "?"
-    detail = f"{free_pct} of the data disk is free ({data['free_bytes'] // 2**30} GiB)"
-    if disk["status"] in ("warning", "critical"):
-        detail += ": ask whoever runs Agnes to grow the data disk"
-    return {
-        "status": "ok" if disk["status"] == "ok" else "warning",
-        "detail": detail,
-        "free_bytes": data["free_bytes"],
-        "free_ratio": data["free_ratio"],
-    }
-
-
 def _check_artifacts_store() -> dict | None:
     from app.instance_config import artifacts_config
 
@@ -232,6 +212,41 @@ def _check_artifacts_store() -> dict | None:
 
     probe = cached_probe_store()
     return {"status": "ok" if probe["ok"] else "warning", **probe}
+
+
+def _check_disk(all_states: list[dict] | None) -> dict:
+    waiting = disk_guard.waiting_count(all_states or [])
+    try:
+        reading = disk_guard.reading(_get_data_dir())
+    except Exception:
+        logger.exception("disk check could not read the data disk")
+        reading = None
+    if reading is None:
+        return {
+            "status": "unknown",
+            "free_bytes": None,
+            "total_bytes": None,
+            "floor_bytes": None,
+            "waiting_tables": waiting,
+            "detail": "disk usage could not be read",
+        }
+    status = reading.status
+    detail = (
+        f"{disk_guard.gib_str(reading.free_bytes)} free of {disk_guard.gib_str(reading.total_bytes)}, "
+        f"floor {disk_guard.gib_str(reading.floor_bytes)}"
+    )
+    if waiting:
+        detail += f"; {waiting} table(s) waiting for disk"
+        if status == "ok":
+            status = "warning"
+    return {
+        "status": status,
+        "free_bytes": reading.free_bytes,
+        "total_bytes": reading.total_bytes,
+        "floor_bytes": reading.floor_bytes,
+        "waiting_tables": waiting,
+        "detail": detail,
+    }
 
 
 def health_summary() -> dict:
@@ -312,6 +327,7 @@ async def health_check_detailed(
         checks["db_schema"] = dict(await asyncio.to_thread(_cached_db_schema))
 
     # Sync state summary
+    all_states = None
     try:
         repo = sync_state_repo()
         all_states = repo.get_all_states()
@@ -346,10 +362,6 @@ async def health_check_detailed(
     except Exception as e:
         checks["users"] = {"status": "error", "detail": str(e)}
 
-    disk_check = await asyncio.to_thread(_check_data_disk)
-    if disk_check is not None:
-        checks["data_disk"] = disk_check
-
     # BigQuery billing-project sanity check (USER_PROJECT_DENIED footgun).
     bq_cfg = _check_bq_billing_project()
     if bq_cfg is not None:
@@ -358,6 +370,9 @@ async def health_check_detailed(
     artifacts_check = await asyncio.to_thread(_check_artifacts_store)
     if artifacts_check is not None:
         checks["artifacts_store"] = artifacts_check
+
+    if disk_guard.enabled():
+        checks["disk"] = await asyncio.to_thread(_check_disk, all_states)
 
     # Per-check audience tagging (issue #345 B): which checks does an
     # analyst care about vs. which are operator-only? An analyst seeing
@@ -371,6 +386,7 @@ async def health_check_detailed(
         "data": "operator",  # stale tables — admin scheduler
         "users": "operator",  # admin-side ops only
         "bq_config": "operator",  # cluster-level config
+        "disk": "operator",
     }
     for name, check in checks.items():
         check.setdefault("audience", _AUDIENCE.get(name, "operator"))
@@ -391,7 +407,7 @@ async def health_check_detailed(
             return "unhealthy"
         return status
 
-    overall = _apply_schema_escalation(_aggregate(checks.values()))
+    overall = _apply_schema_escalation(_aggregate(c for name, c in checks.items() if name not in STATUS_NEUTRAL_CHECKS))
     overall_analyst = _aggregate(c for c in checks.values() if c.get("audience") == "analyst")
     # db_schema is audience=operator, so it never escalates the analyst
     # headline — that's the intent.

@@ -220,3 +220,21 @@ def register_passthrough_tools(mcp_instance) -> List[str]:
             file=sys.stderr,
         )
     return registered
+
+
+def add_source_instructions(mcp_instance) -> bool:
+    try:
+        payload = api_get_json("/api/mcp/passthrough/instructions")
+    except V2ClientError as exc:
+        logger.info("MCP Source instructions unavailable: %s", exc)
+        return False
+    except Exception as exc:
+        logger.warning("MCP Source instructions failed: %s", exc)
+        print(f"[agnes mcp] MCP Source instructions unavailable: {exc}", file=sys.stderr)
+        return False
+    block = payload.get("instructions") if isinstance(payload, dict) else None
+    if not isinstance(block, str) or not block.strip():
+        return False
+    server = mcp_instance._lowlevel_server
+    server.instructions = f"{server.instructions}\n\n{block}" if server.instructions else block
+    return True

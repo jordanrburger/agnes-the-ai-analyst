@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import {
-  AppLink,
   ChartTile,
   KpiTiles,
   StateView,
@@ -14,6 +13,7 @@ import {
 import { dataAppDetailApi } from './api'
 import { QUERY_COST_QUERY_KEY } from './keys'
 import type { DataAppDetail, DataAppQueryCost, QueryCostPeriod } from './types'
+import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 
 const PERIODS: readonly TimeRangeOption<QueryCostPeriod>[] = [
   { value: 'today', label: 'Today' },
@@ -23,61 +23,50 @@ const PERIODS: readonly TimeRangeOption<QueryCostPeriod>[] = [
   { value: 'last_90_days', label: 'Last 90 days' },
 ]
 
-const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
-
-function bytesLabel(n: number): string {
-  let value = n
-  let unit = 0
-  while (value >= 1024 && unit < UNITS.length - 1) {
-    value /= 1024
-    unit += 1
-  }
-  return `${unit === 0 ? value : value.toFixed(value >= 100 ? 0 : 1)} ${UNITS[unit]}`
+function durationLabel(ms: number): string {
+  if (ms > 0 && ms < 50) return `${Math.round(ms)} ms`
+  const seconds = ms / 1000
+  if (seconds < 60)
+    return `${formatNumber(seconds, { digits: seconds < 10 ? 1 : 0, fixed: true })} s`
+  if (seconds < 3600) return `${formatNumber(seconds / 60, { digits: 1, fixed: true })} min`
+  return `${formatNumber(seconds / 3600, { digits: 1, fixed: true })} h`
 }
 
-function dollars(n: number): string {
-  if (n === 0) return '$0.00'
-  return n < 0.01 ? '< $0.01' : `$${n.toFixed(2)}`
-}
-
-const SETTINGS_HREF = '/admin/server-config/server'
-
-function QueryCostReport({ cost, isAdmin }: { cost: DataAppQueryCost; isAdmin: boolean }) {
+function QueryCostReport({ cost }: { cost: DataAppQueryCost }) {
   const { summary } = cost
+  const billed = summary.bytes_billed > 0
   const tiles: KpiTile[] = [
     {
-      label: 'Estimated spend',
-      value: dollars(summary.spend_usd),
-      footnote: (
-        <>
-          {bytesLabel(summary.bytes_billed)} billed at ${cost.usd_per_tib} per TiB
-          {isAdmin && (
-            <>
-              {' '}
-              <AppLink href={SETTINGS_HREF}>Change the price per TiB</AppLink>
-            </>
-          )}
-        </>
-      ),
+      label: 'Query time',
+      value: durationLabel(summary.duration_ms),
+      footnote: 'Total time the queries ran',
     },
     {
       label: 'Queries',
       value: summary.queries,
       footnote: summary.failed > 0 ? `${summary.failed} failed` : 'None failed',
     },
-    { label: 'Data scanned', value: bytesLabel(summary.bytes_scanned) },
+    { label: 'Data scanned', value: formatBytes(summary.bytes_scanned) },
   ]
+  if (billed) {
+    tiles.push({
+      label: 'Data billed',
+      value: formatBytes(summary.bytes_billed),
+      footnote: 'What the source charged for',
+    })
+  }
   const people = cost.by_user.map((person) => ({
     name: person.name.split(' ')[0],
-    spend: person.spend_usd,
+    value: person.duration_ms / 1000,
   }))
   const ownerMode = cost.data_identity === 'owner'
+  const title = 'Query time by person'
   return (
     <>
-      <KpiTiles label="Query cost summary" tiles={tiles} columns={3} />
+      <KpiTiles label="Query cost summary" tiles={tiles} columns={billed ? 4 : 3} />
       <ChartTile
-        title="Spend by person"
-        label={`Spend by person: ${PERIODS.find((option) => option.value === cost.period)?.label ?? cost.period}`}
+        title={title}
+        label={`${title}: ${PERIODS.find((option) => option.value === cost.period)?.label ?? cost.period}`}
         description={
           ownerMode
             ? 'This app reads data as its owner, so its queries are counted under the owner. Queries from before it was switched may still show the people who ran them. Switch the data identity to viewer to split by the person using the app.'
@@ -86,8 +75,8 @@ function QueryCostReport({ cost, isAdmin }: { cost: DataAppQueryCost; isAdmin: b
         kind="bar"
         data={people}
         xKey="name"
-        series={[{ dataKey: 'spend', name: 'Estimated spend (USD)' }]}
-        valueFormatter={dollars}
+        series={[{ dataKey: 'value', name: 'Query time (seconds)' }]}
+        valueFormatter={(n) => durationLabel(n * 1000)}
         height={200}
         empty="No queries in this period."
       />
@@ -95,15 +84,7 @@ function QueryCostReport({ cost, isAdmin }: { cost: DataAppQueryCost; isAdmin: b
   )
 }
 
-export function QueryCostSection({
-  api,
-  app,
-  isAdmin,
-}: {
-  api: ApiClient
-  app: DataAppDetail
-  isAdmin: boolean
-}) {
+export function QueryCostSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const [period, setPeriod] = useState<QueryCostPeriod>('last_7_days')
   const cost = useQuery({
@@ -117,7 +98,7 @@ export function QueryCostSection({
   ) : cost.isError ? (
     <StateView state="failed" message={humanError(cost.error)} />
   ) : (
-    <QueryCostReport cost={cost.data} isAdmin={isAdmin} />
+    <QueryCostReport cost={cost.data} />
   )
 
   return (

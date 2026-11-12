@@ -70,8 +70,11 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
     user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: false },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Acme Data Analyst', brand_short: 'Acme' },
-    route: PILOT,
-    routes: [{ path: PILOT, spa: true }],
+    route: new URL(entry, 'http://localhost').pathname,
+    routes: [
+      { path: PILOT, spa: true },
+      { path: '/documentation/api', spa: true },
+    ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
   const result = render(
@@ -164,6 +167,22 @@ describe('DocumentationRoute', () => {
     expect(screen.getByLabelText('Search the documentation')).toHaveValue('pull')
   })
 
+  it('searches a digits-only ?q= typed into the address', async () => {
+    let searched = false
+    mount(
+      {
+        'GET /api/documentation?q=2025&limit=50': () => {
+          searched = true
+          return json({ query: '2025', count: 1, pages: [{ ...SYNCING, score: 5, snippet: null }] })
+        },
+      },
+      `${PILOT}?q=2025`,
+    )
+    expect(await screen.findByRole('link', { name: /Syncing data/ })).toBeInTheDocument()
+    expect(searched).toBe(true)
+    expect(screen.getByLabelText('Search the documentation')).toHaveValue('2025')
+  })
+
   it('writes the term into ?q= only when the search is submitted, like the Jinja form', async () => {
     const { router } = mount({
       'GET /api/documentation?q=sync&limit=50': () => json({ query: 'sync', count: 0, pages: [] }),
@@ -211,5 +230,28 @@ describe('DocumentationRoute', () => {
       `${PILOT}?q=${encodeURIComponent(long)}`,
     )
     expect(await screen.findByText(/1 result for/)).toBeInTheDocument()
+  })
+})
+
+describe('ApiReferenceRoute', () => {
+  it('names the running version beside the interactive references, like the Jinja page', async () => {
+    mount(
+      {
+        'GET /api/documentation/api-reference': () =>
+          json({
+            slug: 'api-reference',
+            title: 'REST API reference',
+            summary: 'Every endpoint.',
+            section: 'Reference',
+            audience: 'admin',
+            markdown: '# REST API',
+          }),
+        'GET /api/version': () => json({ version: '2026.11.2', channel: 'stable' }),
+      },
+      '/documentation/api',
+    )
+    expect(await screen.findByText('2026.11.2', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText('Running version:')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Swagger UI' })).toHaveAttribute('href', '/docs')
   })
 })

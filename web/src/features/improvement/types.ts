@@ -29,6 +29,9 @@ export type WorseCheck = Schemas['MemoryWorseCheckOut']
 export type OpenQuestion = Schemas['OpenQuestionOut']
 export type OpenQuestionSample = Schemas['OpenQuestionSampleOut']
 export type OpenQuestionWording = Schemas['OpenQuestionWordingOut']
+export type SourceGap = Schemas['SourceGapOut']
+export type SourceGapStatus = SourceGap['status']
+export type SourceGapPage = Schemas['SourceGapListResponse']
 export type Domain = Schemas['MemoryDomainOut']
 export type ShareTarget = Schemas['ShareTargetResponse']
 export type Pipeline = Schemas['PipelineOut']
@@ -45,6 +48,7 @@ export type LevelImpact = NodeImpact & { level: NodeLevel }
 export type TopicFinding = Schemas['TopicFinding']
 export type TopicFindings = Schemas['TopicFindings']
 export type ProposalTopicFinding = Schemas['MemoryProposalTopicFindingOut']
+export type SkillProposal = Schemas['SkillProposalOut']
 
 export type ProposalListParams = NonNullable<
   operations['list_memory_proposals_api_memory_proposals_get']['parameters']['query']

@@ -266,6 +266,18 @@ class PersonalAgentDigestsPgRepository:
             ).mappings()
             return [_decode(row) for row in rows]
 
+    def event_kinds(self, event_ids: list[str]) -> dict[str, str]:
+        if not event_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT event_id, kind FROM artifact_events WHERE event_id IN :ids").bindparams(
+                    sa.bindparam("ids", expanding=True)
+                ),
+                {"ids": list(event_ids)},
+            )
+            return {str(event_id): str(kind) for event_id, kind in rows}
+
     def pending_item_count(self, user_id: str) -> int:
         with self._engine.connect() as conn:
             return int(

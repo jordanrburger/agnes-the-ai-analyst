@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 from app.api import source_credentials as api
 from src.source_access.refusals import EnforcementUnresolvable
 
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONNECT = "/api/source-credentials/bigquery/connect"
 
@@ -110,7 +112,8 @@ def password_client(tmp_path, monkeypatch, shared_app, wired):
 def _password_login(client, next_path: str = "/catalog"):
     return client.post(
         "/auth/password/login/web",
-        data={"email": "pw@test.com", "password": "testpass123", "next": next_path},
+        data={"email": "pw@test.com", "password": "testpass123", "next": next_path, "csrf_token": _LOGIN_CSRF},
+        cookies={"web_csrf": _LOGIN_CSRF},
     )
 
 

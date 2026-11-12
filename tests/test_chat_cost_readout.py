@@ -322,12 +322,12 @@ class TestTotalsAreSummedBeforeRounding:
 
     def test_rows_too_small_to_display_still_reach_the_total(self):
         from src.chat_cost import build_payload
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         # One CACHE-READ token on the cheapest model — cache reads are priced
         # at a tenth of input, so this is the smallest charge the price table
         # can express, and it rounds to zero at six decimals on its own.
-        one = cost_usd(model="claude-haiku-4-5", cache_read_tokens=1)
+        one = aggregate_cost_usd(model="claude-haiku-4-5", cache_read_tokens=1)
         assert round(one, 6) == 0.0, "pick a smaller unit — this row is not sub-microdollar"
 
         n = 5000

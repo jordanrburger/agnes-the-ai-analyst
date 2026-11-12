@@ -16,7 +16,18 @@ tokens.
 
 from __future__ import annotations
 
+from tests._page_refusal import page_refusal, refused_with
+
 _HTML = {"Accept": "text/html"}
+
+
+def _error(response) -> dict:
+    import json
+    import re
+
+    match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', response.text, re.DOTALL)
+    assert match, "the error response is not the SPA shell"
+    return json.loads(match.group(1))["error"]
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -142,16 +153,10 @@ class TestNoDeadEnds:
     def test_not_shared_renders_language_and_a_request_action(self, seeded_app) -> None:
         _make_package(seeded_app, "seam-locked", granted=False)
         c = seeded_app["client"]
-        r = c.get(
-            "/catalog/p/seam-locked",
-            headers={**_auth(seeded_app["analyst_token"]), **_HTML},
-        )
-        assert r.status_code == 403
-        assert "package_not_shared" not in r.text, "the machine token must not print"
-        assert "Not shared with you yet" in r.text
-        assert "seam-locked" in r.text
-        assert "Seam seam-locked" not in r.text
-        assert "copy-access-request" in r.text
+        error = page_refusal(c, "/catalog/p/seam-locked", headers=_auth(seeded_app["analyst_token"]))
+        assert error is not None and error["code"] == 403
+        assert error["reason"] == {"kind": "not_shared", "object_kind": "data package", "name": "seam-locked"}
+        assert error["debug"] is None, "the machine token must not ship"
 
     def test_the_same_door_opens_for_a_memory_domain(self, seeded_app) -> None:
         from src.repositories import memory_domains_repo
@@ -164,18 +169,12 @@ class TestNoDeadEnds:
             color=None,
             created_by="admin",
         )
-        r = seeded_app["client"].get(
-            "/memory/d/seam-locked-domain",
-            headers={**_auth(seeded_app["analyst_token"]), **_HTML},
+        error = page_refusal(
+            seeded_app["client"], "/memory/d/seam-locked-domain", headers=_auth(seeded_app["analyst_token"])
         )
-        assert r.status_code == 403
-        assert "access_denied" not in r.text, "the machine token must not print"
-        assert "not_shared" not in r.text
-        assert "Not shared with you yet" in r.text
-        assert "seam-locked-domain" in r.text
-        assert "Locked Domain" not in r.text
-        assert "memory domain" in r.text, "the copy uses the right noun"
-        assert "copy-access-request" in r.text
+        assert error is not None and error["code"] == 403
+        assert error["reason"] == {"kind": "not_shared", "object_kind": "memory domain", "name": "seam-locked-domain"}
+        assert error["debug"] is None, "the machine token must not ship"
         api = seeded_app["client"].get(
             "/api/memory/domains/seam-locked-domain", headers=_auth(seeded_app["analyst_token"])
         )
@@ -194,14 +193,11 @@ class TestNoDeadEnds:
             owner_user_id="admin1",
             managed=False,
         )
-        r = seeded_app["client"].get(
-            "/apps/detail/seam-locked-app",
-            headers={**_auth(seeded_app["analyst_token"]), **_HTML},
+        error = page_refusal(
+            seeded_app["client"], "/apps/detail/seam-locked-app", headers=_auth(seeded_app["analyst_token"])
         )
-        assert r.status_code == 403
-        assert "Not shared with you yet" in r.text
-        assert "seam-locked-app" in r.text
-        assert "Locked Board" not in r.text
+        assert error is not None and error["code"] == 403
+        assert error["reason"] == {"kind": "not_shared", "object_kind": "data app", "name": "seam-locked-app"}
 
     def test_a_draft_package_is_not_reachable_by_its_slug(self, seeded_app) -> None:
         """Draft means hidden from every member-facing list. The detail route
@@ -217,12 +213,11 @@ class TestNoDeadEnds:
         pkg_id = _make_package(seeded_app, "seam-draft", granted=True)
         data_packages_repo().update(pkg_id, status="draft")
         c = seeded_app["client"]
-        r = c.get("/catalog/p/seam-draft", headers={**_auth(seeded_app["analyst_token"]), **_HTML})
-        assert r.status_code == 404
+        assert refused_with(c, "/catalog/p/seam-draft", headers=_auth(seeded_app["analyst_token"])) == 404
         # The admin who is writing it still opens it — that is the whole point
         # of a draft, and a gate that locked the author out would be worse than
         # the leak it closed.
-        assert c.get("/catalog/p/seam-draft", headers={**_auth(seeded_app["admin_token"]), **_HTML}).status_code == 200
+        assert refused_with(c, "/catalog/p/seam-draft", headers=_auth(seeded_app["admin_token"])) is None
 
     def test_an_admin_url_bridges_to_the_page_the_reader_can_try(self, seeded_app) -> None:
         pkg_id = _make_package(seeded_app, "seam-bridge", granted=True)

@@ -1,13 +1,20 @@
 import { AppLink, Timestamp, type Column } from '../../patterns'
 import type { MemoryRow } from './api'
-import { flagReasons } from './format'
+import { flagReasons, promotionMark } from './format'
 
 function NoteCell({ row, replaced }: { row: MemoryRow; replaced?: MemoryRow }) {
   const flags = flagReasons(row)
+  const mark = promotionMark(row)
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <span className="tw:text-sm tw:text-foreground">{row.content}</span>
       {row.reason && <span className="tw:text-xs tw:text-muted-foreground">{row.reason}</span>}
+      {mark && <span className="tw:text-xs tw:text-muted-foreground">{mark}</span>}
+      {row.organization_statement && (
+        <span className="tw:text-xs tw:text-muted-foreground">
+          Your organization already knows: {row.organization_statement.statement}
+        </span>
+      )}
       {replaced && (
         <span className="tw:text-xs tw:text-muted-foreground">Replaces: {replaced.content}</span>
       )}

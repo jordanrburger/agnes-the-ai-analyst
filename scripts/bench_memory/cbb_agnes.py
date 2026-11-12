@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -202,6 +203,36 @@ class Driver:
     def upload(self, person: Person, conversation_id: str, path: Path) -> None:
         files = {"file": (f"{conversation_id}.jsonl", path.read_bytes(), "application/x-ndjson")}
         self.admin.request("POST", "/api/upload/sessions", token=person.pat, files=files)
+
+    def state_note(self, person: Person, text: str) -> dict:
+        body = {"content": text, "scope": "organization"}
+        return dict(self.admin.request("POST", "/api/me/memory/notes", token=person.pat, json=body).json())
+
+    def _direct(self, wanted: Callable[[dict], bool], what: str) -> dict | None:
+        from src.repositories.memory_signals_pg import EXPLICIT_SIGNAL_KIND
+
+        body = self.call("GET", "/api/memory/signals", params={"limit": SIGNAL_PAGE, "kind": EXPLICIT_SIGNAL_KIND})
+        found = next((row for row in body["signals"] if wanted(row)), None)
+        if found is None and len(body["signals"]) >= SIGNAL_PAGE:
+            raise IngestFailed(f"{what} is not on the first {SIGNAL_PAGE} {EXPLICIT_SIGNAL_KIND} signals")
+        return found
+
+    def direct_signal(self, signal_id: str) -> dict | None:
+        return self._direct(lambda row: row["id"] == signal_id, f"signal {signal_id}")
+
+    def stated_signal(self, user_id: str, text: str) -> dict | None:
+        from src.repositories.improvement_proposals_pg import normalise_statement
+        from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE
+
+        wanted = normalise_statement(text)
+        return self._direct(
+            lambda row: (
+                row.get("origin") == ORIGIN_EXPLICIT_CAPTURE
+                and row.get("user_id") == user_id
+                and normalise_statement(row.get("statement")) == wanted
+            ),
+            f"{user_id}'s stated note",
+        )
 
     def drain_session_analysis(self, *, busy_wait_s: float = 10.0, max_calls: int = 200) -> list[dict]:
         batches: list[dict] = []

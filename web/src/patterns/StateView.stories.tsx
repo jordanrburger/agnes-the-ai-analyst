@@ -99,6 +99,18 @@ export const PageNothingSelected: Story = {
   },
 }
 
+export const KeyHintsUnderACard: Story = {
+  render: () => (
+    <KeyHints
+      align="start"
+      hints={[
+        { keys: ['1'], label: 'Run' },
+        { keys: ['2', 'Esc'], label: "Don't run" },
+      ]}
+    />
+  ),
+}
+
 export const PageNothingFound: Story = {
   args: {
     state: 'nothing_found',
@@ -116,5 +128,15 @@ export const PageFailed: Story = {
     title: 'Could not load the Inbox',
     message: 'The server returned 500.',
     action: <Button variant="secondary">Try again</Button>,
+  },
+}
+
+export const PageNotFoundAsWholePage: Story = {
+  args: {
+    state: 'not_found',
+    size: 'page',
+    titleAs: 'h1',
+    title: 'This page doesn’t exist',
+    message: 'The link may be old, or whatever it pointed to was renamed or deleted.',
   },
 }

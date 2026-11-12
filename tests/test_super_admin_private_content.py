@@ -4,10 +4,10 @@ import pytest
 
 from app.auth.jwt import create_access_token
 from app.resource_types import ResourceType
+from tests._page_refusal import refused_with
 
 PRIVATE_CONTENT_SUPER_ADMIN_ROUTES: list[tuple[str, str]] = [
     ("POST", "/api/admin/agents/{agent_id}/transfer-ownership"),
-    ("POST", "/api/admin/artifacts/{artifact_id}/transfer-ownership"),
     ("POST", "/api/admin/data-apps/{slug}/transfer-ownership"),
     ("POST", "/api/admin/ops-export/setup"),
     ("PUT", "/api/admin/ops-export/token"),
@@ -92,7 +92,7 @@ def test_admin_pass_through_to_a_private_artifact_needs_a_super_admin(seeded_app
     from app.artifacts import access
 
     monkeypatch.setattr(access, "_level_for_groups", lambda *args: None)
-    monkeypatch.setattr(access, "_read_grant_matches", lambda *args: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda *args, **kw: False)
     monkeypatch.setattr(access, "_level_for_user", lambda *args: None)
     private = {"id": "art1", "owner_user_id": "analyst1", "visibility": "private", "instance_audience": None}
     everyone = {**private, "visibility": "instance", "instance_audience": "everyone"}
@@ -134,6 +134,32 @@ def test_admin_pass_through_to_a_private_collection_needs_a_super_admin(seeded_a
     assert added.status_code == 403 and added.json()["detail"] == "super_admin_required", added.text
     response = seeded_app["client"].get(f"/api/collections/{collection}", headers=ADMIN)
     assert response.status_code in (403, 404), response.text
+
+
+def test_a_content_admin_cannot_rename_or_delete_another_persons_collection(seeded_app, mode):
+    from src.repositories import file_corpora_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    client = seeded_app["client"]
+    private = file_corpora_repo().create(name="Private", slug="private", description=None, created_by="analyst1")
+    shared = file_corpora_repo().create(name="Shared", slug="shared", description=None, created_by="analyst1")
+    group = user_groups_repo().create(name="Readers", description="test", created_by="test")
+    user_group_members_repo().add_member(user_id="admin1", group_id=group["id"], source="admin", added_by="test")
+    resource_grants_repo().create(
+        group_id=group["id"], resource_type=ResourceType.COLLECTION.value, resource_id=shared, assigned_by="test"
+    )
+    assert client.patch(f"/api/collections/{private}", headers=ADMIN, json={"name": "Renamed"}).status_code == 200
+    mode()
+
+    rename = client.patch(f"/api/collections/{private}", headers=ADMIN, json={"name": "Taken"})
+    assert rename.status_code == 404, rename.text
+    assert client.delete(f"/api/collections/{private}", headers=ADMIN).status_code == 404
+    assert refused_with(client, "/library/private", headers=ADMIN) == 404
+    rename = client.patch(f"/api/collections/{shared}", headers=ADMIN, json={"name": "Taken"})
+    assert rename.status_code == 403 and rename.json()["detail"] == "collection_not_owned", rename.text
+    assert client.delete(f"/api/collections/{shared}", headers=ADMIN).status_code == 403
+    assert file_corpora_repo().get(private)["name"] == "Renamed"
+    assert client.patch(f"/api/collections/{private}", headers=ROOT, json={"name": "Root"}).status_code == 200
+    assert client.delete(f"/api/collections/{shared}", headers=ROOT).status_code == 204
 
 
 def test_a_content_admin_cannot_share_or_grant_another_persons_item_to_themselves(seeded_app, mode):
@@ -245,7 +271,7 @@ def test_memory_impact_withholds_topic_names_without_transcript_access(seeded_ap
         "categories": [node],
         "themes": [node],
     }
-    monkeypatch.setattr(impact, "compute_impact", lambda days, now: dict(body))
+    monkeypatch.setattr(impact, "compute_impact", lambda days, now, **_: dict(body))
     client = seeded_app["client"]
     mode()
     shown = client.get("/api/memory/impact", headers=ADMIN).json()

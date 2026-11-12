@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 #: `DELETE /api/v1/agents/{id}` answers for the seeded agent.
 REASON_NOT_OWNER = "not_owner"
 REASON_DEFAULT_AGENT_UNDELETABLE = "default_agent_undeletable"
+REASON_CHIEF_OF_STAFF_UNDELETABLE = "chief_of_staff_undeletable"
 
 
 def builder_path(agent_id: str) -> str:
@@ -276,7 +277,7 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, A
     # what keeps `management` from contradicting `_load_agent`'s own gate
     # for the admin-manageable system-agent carve-out (Task 8 review,
     # Important 4).
-    owns = may_manage_agent(row, uid=auth.account_id, is_admin=auth.is_admin)
+    owns = may_manage_agent(row, uid=auth.account_id, is_admin=auth.admin_elevated)
     return {
         "status": "ready" if (row.get("status") or "") == "ready" else "draft",
         "role": row.get("role") or "",
@@ -291,9 +292,13 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, A
                 interactive=interactive,
             ),
             "delete": _control(
-                allowed=owns and not row.get("is_default"),
+                allowed=owns and not row.get("is_default") and not row.get("personal_agent"),
                 reason=(
-                    REASON_DEFAULT_AGENT_UNDELETABLE if row.get("is_default") else (None if owns else REASON_NOT_OWNER)
+                    REASON_DEFAULT_AGENT_UNDELETABLE
+                    if row.get("is_default")
+                    else REASON_CHIEF_OF_STAFF_UNDELETABLE
+                    if row.get("personal_agent")
+                    else (None if owns else REASON_NOT_OWNER)
                 ),
                 agent_id=agent_id,
                 interactive=interactive,

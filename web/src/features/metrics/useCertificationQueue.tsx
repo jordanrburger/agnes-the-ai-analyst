@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -15,6 +16,7 @@ import {
   type CertificationRequestRow,
   type ResolutionKind,
 } from './certificationApi'
+import { humanError } from '../../api/errorMessages'
 const KINDS: { value: ResolutionKind; label: string; ref?: string }[] = [
   { value: 'approved_metric', label: 'A metric was approved', ref: 'Metric id' },
   {
@@ -49,12 +51,12 @@ const COLUMNS: Column<CertificationRequestRow>[] = [
       const first = row.occurrences[0]
       if (!first) return ''
       return (
-        <a
+        <AppLink
           href={`/artifacts/${encodeURIComponent(first.artifact_id)}`}
           onClick={(event) => event.stopPropagation()}
         >
           {first.artifact_id}
-        </a>
+        </AppLink>
       )
     },
   },
@@ -113,7 +115,7 @@ export function useCertificationQueue(
       close()
       await queryClient.invalidateQueries({ queryKey: ['certification-requests'] })
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Resolving failed.', 'error')
+      toast(error instanceof Error ? humanError(error) : 'Resolving failed.', 'error')
     } finally {
       setBusy(false)
     }
@@ -215,9 +217,9 @@ export function useCertificationQueue(
             <ul className="tw:flex tw:flex-col tw:gap-1">
               {inspected.occurrences.map((occurrence) => (
                 <li key={occurrence.id}>
-                  <a href={`/artifacts/${encodeURIComponent(occurrence.artifact_id)}`}>
+                  <AppLink href={`/artifacts/${encodeURIComponent(occurrence.artifact_id)}`}>
                     {occurrence.artifact_id}
-                  </a>
+                  </AppLink>
                   {occurrence.query_name ? ` · ${occurrence.query_name}` : ''}
                   {occurrence.version_number ? ` · v${occurrence.version_number}` : ''}
                 </li>

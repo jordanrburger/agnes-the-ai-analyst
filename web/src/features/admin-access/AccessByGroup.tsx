@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { Badge } from '@keboola/design'
 import {
   AppLink,
   ConfirmAction,
@@ -11,14 +10,16 @@ import {
   StateView,
   type DetailSection,
 } from '../../patterns'
-import { SplitView } from '../../patterns/SplitView'
 import { toast } from '../../patterns/toast'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { OVERVIEW_KEY, accessApi, type OverviewGroup } from './api'
+import { BuildAppsSwitch, WhoBuildsApps, offersBuildApps } from './BuildApps'
 import { GroupDialog } from './GroupDialog'
 import { GrantPicker, GrantTable } from './GroupGrants'
 import { GroupList } from './GroupList'
+import { OriginBadge } from './OriginBadge'
 import { GroupMembers } from './GroupMembers'
+import { useConfirmOwned } from './ownedGroups'
 import { WaitingList, useWaitingShares } from './GroupWaiting'
 import {
   canRename,
@@ -27,21 +28,30 @@ import {
   isAdminGroup,
   isSuperAdminGroup,
   isSynced,
+  loses,
+  memberTotal,
   membersText,
   orderedGroups,
   originLabel,
 } from './groups'
 import { SuperAdmins } from './SuperAdmins'
 import { groupHref, groupName } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface AccessByGroupProps {
   api: ApiClient
-  tabs: React.ReactNode
   open: string | undefined
   term: string
   dialog: 'new' | 'edit' | 'grant' | undefined
+  buildApps: boolean
+  ownedGroups: boolean
   onSearch: (
-    next: { open?: string; q?: string; dialog?: 'new' | 'edit' | 'grant' },
+    next: {
+      open?: string
+      q?: string
+      dialog?: 'new' | 'edit' | 'grant'
+      capability?: string
+    },
     push?: boolean,
   ) => void
 }
@@ -50,11 +60,20 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: AccessByGroupProps) {
+export function useAccessByGroup({
+  api,
+  open,
+  term,
+  dialog,
+  buildApps,
+  ownedGroups,
+  onSearch,
+}: AccessByGroupProps) {
   const client = useMemo(() => accessApi(api), [api])
   const queryClient = useQueryClient()
   const narrow = useNarrow(SPLIT_QUERY)
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
+  const confirmOwned = useConfirmOwned()
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY }),
@@ -69,6 +88,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
   })
   const [deleting, setDeleting] = useState(false)
   const [busy, setBusy] = useState(false)
+  const deletingNow = useRef(false)
 
   const groups = overview.data?.groups
   const ordered = orderedGroups(groups ?? [])
@@ -82,20 +102,17 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
   const accountTotal = overview.data?.account_total ?? 0
   const failed = overview.error ? `Could not load access: ${errorText(overview.error)}` : undefined
 
+  const memberMatches = new Set([
+    ...(withMember.data?.ids ?? []),
+    ...(withMember.data?.people ? ordered.filter((g) => g.is_everyone).map((g) => g.id) : []),
+  ])
+
   const list = (
     <>
-      {tabs}
       <GroupList
         groups={groups}
         accountTotal={accountTotal}
-        withMember={
-          new Set([
-            ...(withMember.data?.ids ?? []),
-            ...(withMember.data?.people
-              ? ordered.filter((g) => g.is_everyone).map((g) => g.id)
-              : []),
-          ])
-        }
+        withMember={memberMatches}
         grants={(group) => (overview.data ? grantCount(overview.data, group) : 0)}
         waiting={(id) =>
           waiting.forGroup({
@@ -111,15 +128,31 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
         phone={narrow}
         pending={overview.isPending}
         failed={failed}
+        notice={
+          buildApps && overview.data && offersBuildApps(overview.data) ? (
+            <WhoBuildsApps
+              overview={overview.data}
+              client={client}
+              term={term}
+              withMember={memberMatches}
+              refresh={refresh}
+              onClose={() => onSearch({ capability: undefined })}
+            />
+          ) : undefined
+        }
       />
     </>
   )
 
   const remove = async () => {
-    if (!selected) return
+    if (!selected || deletingNow.current) return
+    deletingNow.current = true
     setBusy(true)
     try {
-      await client.deleteGroup(selected.id)
+      const done = await confirmOwned.confirmable((confirm) =>
+        client.deleteGroup(selected.id, confirm),
+      )
+      if (!done) return
       await refresh()
       toast.success(`${groupName(selected)} deleted`)
       setDeleting(false)
@@ -127,6 +160,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
     } catch (error) {
       toast.error(`Could not delete ${groupName(selected)}: ${errorText(error)}`)
     } finally {
+      deletingNow.current = false
       setBusy(false)
     }
   }
@@ -144,9 +178,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
           title: groupName(group),
           subtitle: group.description || undefined,
           back: narrow ? { href: '/admin/access', label: 'Access' } : undefined,
-          badges: originLabel(group) ? (
-            <Badge color="gray-inverse">{originLabel(group)}</Badge>
-          ) : undefined,
+          badges: originLabel(group) ? <OriginBadge group={group} full /> : undefined,
           facts: [
             { label: 'Members', value: membersText(group, accountTotal) },
             { label: 'Grants', value: String(grantCount(overview.data, group)) },
@@ -202,15 +234,32 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
                       client={client}
                       accountTotal={accountTotal}
                       refresh={refresh}
+                      confirmable={confirmOwned.confirmable}
                     />
                   ),
                 },
+            ...(!group.is_everyone && offersBuildApps(overview.data)
+              ? [
+                  {
+                    id: 'build-apps',
+                    title: 'Apps',
+                    body: (
+                      <BuildAppsSwitch
+                        group={group}
+                        overview={overview.data}
+                        client={client}
+                        refresh={refresh}
+                      />
+                    ),
+                  },
+                ]
+              : []),
             {
               id: 'access',
               title: 'Access',
               meta:
                 !group.is_everyone && inherited > 0
-                  ? `and everything Everyone has (${inherited} ${inherited === 1 ? 'grant' : 'grants'})`
+                  ? `and everything Everyone has (${pluralize(inherited, 'grant')})`
                   : undefined,
               actions:
                 !group.is_everyone && inherited > 0 && everyone ? (
@@ -272,7 +321,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
         <ConfirmAction
           open={deleting}
           title={`Delete “${groupName(selected)}”?`}
-          body={`${membersText(selected, accountTotal)} lose the ${grantCount(overview.data, selected)} ${grantCount(overview.data, selected) === 1 ? 'thing' : 'things'} granted through this group. Their accounts and anything granted to them by another group are untouched. This cannot be undone.`}
+          body={`${membersText(selected, accountTotal)} ${loses(memberTotal(selected, accountTotal))} the ${pluralize(grantCount(overview.data, selected), 'thing')} granted through this group. Their accounts and anything granted to them by another group are untouched. This cannot be undone.`}
           confirmLabel="Delete group"
           busyLabel="Deleting…"
           busy={busy}
@@ -285,10 +334,13 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
           initial={{ name: selected.name, description: selected.description ?? '' }}
           nameLocked={!canRename(selected)}
           onSave={async (values) => {
-            await client.updateGroup(
-              selected.id,
-              canRename(selected) ? values : { description: values.description },
+            const body = canRename(selected)
+              ? { name: values.name, description: values.description }
+              : { description: values.description }
+            const done = await confirmOwned.confirmable((confirm) =>
+              client.updateGroup(selected.id, body, confirm),
             )
+            if (!done) return
             await refresh()
             toast.success(`${values.name || groupName(selected)} saved`)
           }}
@@ -297,49 +349,50 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
       </DetailPage>
     ) : null
 
-  return (
-    <>
-      <SplitView
-        list={list}
-        pane={open || !narrow ? pane : null}
-        empty={
-          badLink ? (
-            <StateView
-              state="not_found"
-              message="That group does not exist any more. Pick one from the list."
-            />
-          ) : (
-            <StateView
-              state="empty"
-              message="Pick a group to see its members and what it can use."
-            />
-          )
-        }
+  return {
+    list,
+    pane,
+    paneKey: selected?.id,
+    recordOpen: Boolean(open),
+    empty: overview.isPending ? (
+      <StateView state="loading" message="Loading groups" />
+    ) : badLink ? (
+      <StateView
+        state="not_found"
+        message="That group does not exist any more. Pick one from the list."
       />
-      <GroupDialog
-        open={dialog === 'new'}
-        mode="create"
-        initial={{ name: '', description: '' }}
-        onSave={async (values) => {
-          const created = await client.createGroup(values.name, values.description)
-          await refresh()
-          toast.success(`${values.name} created`)
-          onSearch({ open: created.id, dialog: undefined }, true)
-        }}
-        onClose={() => onSearch({ dialog: undefined })}
-      />
-      {selected && overview.data ? (
-        <GrantPicker
-          open={dialog === 'grant'}
-          group={selected}
-          overview={overview.data}
-          client={client}
-          refresh={refresh}
+    ) : (
+      <StateView state="empty" message="Pick a group to see its members and what it can use." />
+    ),
+    dialogs: (
+      <>
+        <GroupDialog
+          open={dialog === 'new'}
+          mode="create"
+          initial={{ name: '', description: '' }}
+          offerOwned={ownedGroups}
+          onSave={async (values) => {
+            const created = await client.createGroup(values.name, values.description, values.owned)
+            await refresh()
+            toast.success(`${values.name} created`)
+            onSearch({ open: created.id, dialog: undefined }, true)
+          }}
           onClose={() => onSearch({ dialog: undefined })}
         />
-      ) : null}
-      {waiting.review.dialogs}
-      {waiting.review.panel}
-    </>
-  )
+        {selected && overview.data ? (
+          <GrantPicker
+            open={dialog === 'grant'}
+            group={selected}
+            overview={overview.data}
+            client={client}
+            refresh={refresh}
+            onClose={() => onSearch({ dialog: undefined })}
+          />
+        ) : null}
+        {confirmOwned.dialog}
+        {waiting.review.dialogs}
+        {waiting.review.panel}
+      </>
+    ),
+  }
 }

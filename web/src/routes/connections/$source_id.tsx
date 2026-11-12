@@ -14,6 +14,7 @@ import {
 } from '../../features/connection-detail/sections'
 import type { SourceDetail } from '../../features/connection-detail/types'
 import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
+import { sourceLabel } from '../../features/mcp-sources/displayName'
 import { pluginsDestinationOn } from '../../features/library-classic/switch'
 
 const fallbackBack = (pluginsOn: boolean) => ({
@@ -40,7 +41,7 @@ function ConnectionDetailRoute() {
 
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — Connection — ${bootstrap.instance.name}`
+      document.title = `${sourceLabel(query.data)} — Connection — ${bootstrap.instance.name}`
     }
   }, [query.data, bootstrap.instance.name])
 
@@ -49,8 +50,8 @@ function ConnectionDetailRoute() {
       query={query}
       header={(source) => ({
         eyebrow: 'Connection',
-        title: source.name,
-        media: mcpHeaderMedia(source.catalog_slug, source.catalog_name || source.name),
+        title: sourceLabel(source),
+        media: mcpHeaderMedia(source.catalog_slug, source.catalog_name || sourceLabel(source)),
         subtitle: connectionSubtitle(source),
         back,
         facts: headerFacts(source),

@@ -191,6 +191,7 @@ class OpenAICompatExtractor:
         timeout_s: float | None = None,
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         """Extract structured JSON using an OpenAI-compatible API.
 

@@ -1,8 +1,8 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { FINISHED_WORD, STATUS_WORDS } from '../../patterns/statusWords'
+import { FINISHED_WORD } from '../../patterns/statusWords'
 import { stopOffText } from '../agents-list/runStop'
 import { RunCard } from './RunCard'
 import type { RunCardData, RunCardHandlers, RunCardItem } from './runCardModel'
@@ -41,6 +41,44 @@ function handlers(): RunCardHandlers {
 }
 
 describe('RunCard', () => {
+  it('shows a queued run without claiming execution time or a stuck executor', () => {
+    render(
+      <RunCard
+        card={card({
+          type: 'live',
+          items: [item({ status: 'queued', live: true, started_at: '2026-10-14T09:00:00Z' })],
+        })}
+        on={handlers()}
+      />,
+    )
+    expect(screen.getByText('Queued · Weekly close')).toBeInTheDocument()
+    expect(screen.queryByText(/Running|has not finished|25 hours/)).toBeNull()
+  })
+  it('keeps an unscheduled run identity and durable delivery receipts without offering Run again', async () => {
+    const on = handlers()
+    const run = item({
+      schedule_id: null,
+      schedule_name: null,
+      error: { text: 'The run could not finish.' },
+      background_updates: [
+        { update_id: 'u1', run_id: 'r1', state: 'delivered', phase: 'running' },
+        {
+          update_id: 'u2',
+          run_id: 'r1',
+          state: 'unconfirmed',
+          phase: 'running',
+          reason: 'delivery_unconfirmed',
+        },
+      ],
+    })
+    render(<RunCard card={card({ type: 'failed', items: [run] })} on={on} />)
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+    expect(screen.getByText('Update delivered to the run.')).toBeInTheDocument()
+    expect(screen.getByText(/Update delivery is unconfirmed/)).toBeInTheDocument()
+    expect(screen.queryByText(/Scheduled run/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Run details/ }))
+    expect(on.onDetails).toHaveBeenCalledWith('r1')
+  })
   it('shows findings with their files and calls the handlers', async () => {
     const on = handlers()
     render(<RunCard card={card({})} on={on} />)
@@ -58,8 +96,6 @@ describe('RunCard', () => {
   it('calls a run from before reports were recorded Finished, not a finding', () => {
     render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
     expect(screen.getByText(FINISHED_WORD)).toBeInTheDocument()
-    expect(screen.queryByText(STATUS_WORDS.found)).toBeNull()
-    expect(screen.getByText('Two accounts moved')).toBeInTheDocument()
   })
 
   it('hides Ask about this in a read-only conversation', () => {
@@ -325,5 +361,45 @@ describe('RunCard one-click fixes', () => {
     })
     render(<RunCard card={card({ type: 'question', items: [waiting] })} on={handlers()} />)
     expect(screen.getByRole('link', { name: 'Allow the tool it needed' })).toBeInTheDocument()
+  })
+})
+
+describe('RunCard · run reading switched on', () => {
+  beforeEach(() => {
+    const node = document.createElement('script')
+    node.id = 'agnes-bootstrap'
+    node.type = 'application/json'
+    node.textContent = JSON.stringify({ switches: { agents_inbox_next: true } })
+    document.body.appendChild(node)
+  })
+  afterEach(() => document.getElementById('agnes-bootstrap')?.remove())
+
+  it('collapses a long report until it is opened', async () => {
+    const long = 'Revenue grew. '.repeat(60)
+    render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} />)
+    const toggle = screen.getByRole('button', { name: 'Show full report' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+
+  it('opens a long report that the reader jumped to', () => {
+    const long = 'Revenue grew. '.repeat(60)
+    render(<RunCard card={card({ items: [item({ body: long })] })} on={handlers()} reveal />)
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument()
+  })
+
+  it('shows a short report whole, with nothing to open', () => {
+    render(<RunCard card={card({})} on={handlers()} />)
+    expect(screen.queryByRole('button', { name: 'Show full report' })).toBeNull()
+  })
+
+  it('leads a finished run with its schedule and time, not a status word', () => {
+    render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
+    expect(screen.queryByText(FINISHED_WORD)).toBeNull()
+    expect(screen.getByRole('button', { name: /^Run details: Weekly close/ })).toBeInTheDocument()
   })
 })

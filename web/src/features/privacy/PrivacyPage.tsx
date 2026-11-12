@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { Bootstrap } from '../../bootstrap'
 
 export function PrivacyPage({ instance }: { instance: Bootstrap['instance'] }) {
@@ -73,9 +74,9 @@ export function PrivacyPage({ instance }: { instance: Bootstrap['instance'] }) {
               Support contact for this instance:{' '}
               {instance.support.map((part, index) =>
                 part.href ? (
-                  <a key={index} href={part.href} rel="noopener noreferrer">
+                  <AppLink key={index} href={part.href} rel="noopener noreferrer">
                     {part.text}
-                  </a>
+                  </AppLink>
                 ) : (
                   <span key={index}>{part.text}</span>
                 ),

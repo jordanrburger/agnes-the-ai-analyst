@@ -130,6 +130,22 @@ export function groupByPeriod<T>(
   return periods
 }
 
+export function durationText(ms: number): string {
+  const minute = 60_000
+  const hour = 60 * minute
+  const day = 24 * hour
+  if (ms < minute) return 'under a minute'
+  if (ms < hour) return `${Math.floor(ms / minute)}${NBSP}min`
+  if (ms < day) {
+    const minutes = Math.floor((ms % hour) / minute)
+    const hours = `${Math.floor(ms / hour)}${NBSP}h`
+    return minutes > 0 ? `${hours} ${minutes}${NBSP}min` : hours
+  }
+  const hours = Math.floor((ms % day) / hour)
+  const days = `${Math.floor(ms / day)}${NBSP}d`
+  return hours > 0 ? `${days} ${hours}${NBSP}h` : days
+}
+
 export function sinceWord(input: MomentInput, now: Date = new Date()): string {
   const at = toDate(input)
   if (!at) return 'earlier'
@@ -138,4 +154,12 @@ export function sinceWord(input: MomentInput, now: Date = new Date()): string {
   if (days === -1) return 'yesterday'
   if (days > -7) return weekday(at)
   return shortDate(at, now)
+}
+
+export function localTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  } catch {
+    return ''
+  }
 }

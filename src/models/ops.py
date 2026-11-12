@@ -82,6 +82,9 @@ class TableRegistry(Base):
     # auto-drafting session. NULL = no draft pending for this table.
     semantic_draft_pending_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     enforcement_mode: Mapped[str | None] = mapped_column(String, nullable=True)
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    replaced_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    retired_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         Index("ix_table_registry_source_type", "source_type"),
@@ -117,6 +120,9 @@ class SyncState(Base):
     # "Extending an EXISTING (frozen pre-A3) pair"); the frozen DuckDB
     # sibling has no such column and keeps the legacy resolution.
     key_kind: Mapped[str] = mapped_column(String, server_default=text("'unknown'"), nullable=False)
+    wait_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wait_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    scratch_peak_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class SyncHistory(Base):

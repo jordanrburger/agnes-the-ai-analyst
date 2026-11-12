@@ -187,7 +187,7 @@ def test_no_model_migration_drift(pg_engine):
     command.upgrade(cfg, "head")
 
     try:
-        from src.db_pg import Base
+        from src.db_pg import Base, compare_column_type
     except ImportError:
         pytest.skip("src.db_pg not present yet; drift test waits for Phase D")
         return
@@ -196,7 +196,7 @@ def test_no_model_migration_drift(pg_engine):
         mc = MigrationContext.configure(
             conn,
             opts={
-                "compare_type": True,
+                "compare_type": compare_column_type,
                 "compare_server_default": True,
                 "include_schemas": False,
             },
@@ -223,3 +223,70 @@ def _is_alembic_table_diff(diff_entry) -> bool:
             name = getattr(tbl, "name", None) or (tbl if isinstance(tbl, str) else "")
             return name == "alembic_version"
     return False
+
+
+def _section_migration():
+    import importlib.util
+
+    path = REPO_ROOT / "migrations" / "versions" / "0481_artifact_search_sections.py"
+    spec = importlib.util.spec_from_file_location("_section_migration_0470", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _rebuild_section_table(engine, module) -> None:
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    with engine.begin() as conn:
+        conn.execute(sa.text("DROP TABLE artifact_search_sections"))
+        with Operations.context(MigrationContext.configure(conn)):
+            module.upgrade()
+
+
+def _embedding_type(engine) -> str | None:
+    from src.repositories.artifact_search_sections_pg import _EMBEDDING_TYPE
+
+    with engine.connect() as conn:
+        return conn.execute(sa.text(_EMBEDDING_TYPE)).scalar()
+
+
+def _skip_without_pgvector(engine) -> None:
+    with engine.connect() as conn:
+        available = conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first()
+    if available is None:
+        pytest.skip("pgvector is not installed on the test Postgres server, so the vector branch cannot run")
+
+
+def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_arrives(pg_engine_at_head, monkeypatch):
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    from src.db_pg import Base, compare_column_type
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+
+    module = _section_migration()
+    monkeypatch.setattr(module, "_vector_available", lambda bind: False)
+    _rebuild_section_table(pg_engine_at_head, module)
+
+    assert _embedding_type(pg_engine_at_head) == "real[]"
+    with pg_engine_at_head.connect() as conn:
+        context = MigrationContext.configure(conn, opts={"compare_type": compare_column_type})
+        diff = compare_metadata(context, Base.metadata)
+    assert [d for d in diff if "artifact_search_sections" in str(d)] == []
+    repo = ArtifactSearchSectionsPgRepository(pg_engine_at_head)
+    assert repo.vector_enabled() is False
+
+    _skip_without_pgvector(pg_engine_at_head)
+    assert repo.enable_vector() is True
+    assert str(_embedding_type(pg_engine_at_head)).startswith("vector")
+    assert repo.vector_enabled() is True
+    with pg_engine_at_head.connect() as conn:
+        assert conn.execute(sa.text("SELECT CAST('[1,2,3]' AS vector)::text")).scalar() == "[1,2,3]"
+
+
+def test_section_embedding_is_vector_when_pgvector_is_installable(pg_engine_at_head):
+    _skip_without_pgvector(pg_engine_at_head)
+    _rebuild_section_table(pg_engine_at_head, _section_migration())
+    assert str(_embedding_type(pg_engine_at_head)).startswith("vector")

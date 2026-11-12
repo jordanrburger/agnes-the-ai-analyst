@@ -24,6 +24,7 @@ from cli.client import (
     error_detail_object,
 )
 from cli.config import get_server_url
+from cli.error_render import validation_errors_text
 from cli.query_hints import purchased_access_hint
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
@@ -728,7 +729,7 @@ def _access_error(resp) -> tuple[str, str | None]:
     if isinstance(detail, dict) and detail.get("code"):
         return str(detail["code"]), detail.get("message")
     if isinstance(detail, list) and detail and isinstance(detail[0], dict):
-        return "invalid_request", str(detail[0].get("msg") or "")
+        return "invalid_request", validation_errors_text(detail) or str(detail[0].get("msg") or "")
     return f"http_{resp.status_code}", str(detail) if detail else None
 
 

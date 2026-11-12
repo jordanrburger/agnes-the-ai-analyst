@@ -147,6 +147,7 @@ class FakeIngestor:
     #: read of the persisted `corpus_files` row.
     _location_of: Dict[str, tuple] = {}
     _source_url_of: dict[str, str | None] = {}
+    _modified_of: dict[str, datetime | None] = {}
     _written_at: Dict[str, datetime] = {}
 
     @classmethod
@@ -155,6 +156,7 @@ class FakeIngestor:
         cls._collection_of.clear()
         cls._location_of.clear()
         cls._source_url_of.clear()
+        cls._modified_of.clear()
         cls._written_at.clear()
 
     def __init__(self) -> None:
@@ -175,6 +177,7 @@ class FakeIngestor:
         source_sha256: str,
         image_count: int = 0,
         source_url: str | None = None,
+        modified_at: datetime | None = None,
     ):
         self.ingested.append(
             {
@@ -186,12 +189,14 @@ class FakeIngestor:
                 "source_sha256": source_sha256,
                 "image_count": image_count,
                 "source_url": source_url,
+                "modified_at": modified_at,
             }
         )
         was_new = stable_id not in FakeIngestor._collection_of
         FakeIngestor._collection_of[stable_id] = collection_id
         FakeIngestor._location_of[stable_id] = (collection_id, path, filename)
         FakeIngestor._source_url_of[stable_id] = source_url
+        FakeIngestor._modified_of[stable_id] = modified_at
         FakeIngestor._written_at[stable_id] = datetime.now(timezone.utc)
         return f"file-{len(FakeIngestor._collection_of)}", was_new
 
@@ -220,7 +225,14 @@ class FakeIngestor:
         return FakeIngestor._collection_of.get(stable_id) == collection_id
 
     def rename(
-        self, *, collection_id: str, stable_id: str, path: str, filename: str, source_url: str | None = None
+        self,
+        *,
+        collection_id: str,
+        stable_id: str,
+        path: str,
+        filename: str,
+        source_url: str | None = None,
+        modified_at: datetime | None = None,
     ) -> bool:
         """Stands in for the real ``_Ingestor.rename`` — same contract:
         False when nothing is resolved yet or the stored location already
@@ -228,6 +240,7 @@ class FakeIngestor:
         current = FakeIngestor._location_of.get(stable_id)
         if current is None or current[0] != collection_id:
             return False
+        FakeIngestor._modified_of[stable_id] = modified_at
         if FakeIngestor._source_url_of.get(stable_id) != source_url:
             FakeIngestor._source_url_of[stable_id] = source_url
             self.synced.append({"stable_id": stable_id, "source_url": source_url})
@@ -787,6 +800,26 @@ class TestResume:
         third = _run(connection, monkeypatch)
         assert third["unchanged"] == 1
         assert FakeIngestor.instances[-1].synced == []
+
+    def test_the_source_modified_time_is_recorded_on_ingest_and_on_an_unchanged_walk(self, crawl_env, monkeypatch):
+        modified = {"value": "2026-05-04T09:30:00Z"}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            return httpx.Response(
+                200,
+                json={"value": [_file_item(modified=modified["value"])], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+            )
+
+        connection = _connection([_drive_scope()])
+        _install_graph(monkeypatch, handler)
+        assert _run(connection, monkeypatch)["new"] == 1
+        assert FakeIngestor.instances[-1].ingested[0]["modified_at"] == datetime(2026, 5, 4, 9, 30, tzinfo=timezone.utc)
+
+        modified["value"] = "2026-06-01T00:00:00Z"
+        assert _run(connection, monkeypatch)["unchanged"] == 1
+        assert FakeIngestor._modified_of["graph:item1"] == datetime(2026, 6, 1, tzinfo=timezone.utc)
 
     def test_a_changed_ctag_re_ingests_the_same_stable_id(self, crawl_env, monkeypatch):
         ctag = {"value": "ctag-1"}
@@ -1912,6 +1945,7 @@ class TestForcedResync:
                 },
             },
         )
+        FakeIngestor._collection_of["graph:item1"] = "col1"
 
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
@@ -5648,7 +5682,7 @@ class TestRunDeadline:
             _single_drive_scope_repo,
         )
 
-        with pytest.raises(BaseException):
+        with pytest.raises(RuntimeError):
             crawler.run_builtin_crawl({"connection_id": "conn1"})
 
         assert _state(crawl_env)["last_run"]["interrupted_reason"] == "error"
@@ -6263,10 +6297,10 @@ class TestDetectorUsageRecording:
     "no tokens spent", never a fabricated zero cost."""
 
     def test_detector_usage_prices_the_spend_through_the_shared_pricing_table(self):
-        """Priced via `src.llm_pricing.cost_usd` — the same single source of
+        """Priced via `src.llm_pricing` — the same single source of
         truth `facts_extraction._Report.render` already uses for its own
         stage — never a second, ad hoc price table."""
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         class FakeLLM:
             model = "claude-haiku-4-5"
@@ -6278,7 +6312,7 @@ class TestDetectorUsageRecording:
         detect.llm = FakeLLM()
         usage = crawler._detector_usage(detect)
         assert usage["estimated_cost_usd"] == round(
-            cost_usd(model="claude-haiku-4-5", input_tokens=1200, output_tokens=90), 4
+            aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1200, output_tokens=90), 4
         )
         assert usage["estimated_cost_usd"] > 0
 
@@ -11005,12 +11039,12 @@ class TestCancelShardChildrenIsPerJob:
 class TestIngestorDatabaseBound:
     class _RecordingSources:
         def __init__(self) -> None:
-            self.seen: list[int] = []
+            self.seen: list[int | None] = []
 
         def resolve(self, collection_id, stable_id):
             from src import db_pg
 
-            self.seen.append(db_pg._statement_bound_ms.get())
+            self.seen.append(db_pg.statement_budget_ms())
             return None
 
     def _ingestor(self) -> tuple[Any, "TestIngestorDatabaseBound._RecordingSources"]:
@@ -11026,15 +11060,16 @@ class TestIngestorDatabaseBound:
         assert ingestor.rename(collection_id="c", stable_id="graph:1", path="p", filename="f.md") is False
         assert ingestor.delete("c", "graph:1") is False
 
-        assert sources.seen == [7000, 7000]
+        assert len(sources.seen) == 2
+        assert all(v is not None and 6000 < v <= 7000 for v in sources.seen)
 
     def test_ingest_runs_under_the_item_bound(self, monkeypatch):
         from src import db_pg, file_storage
 
-        seen: list[int] = []
+        seen: list[int | None] = []
 
         def _store(*args, **kwargs):
-            seen.append(db_pg._statement_bound_ms.get())
+            seen.append(db_pg.statement_budget_ms())
             raise RuntimeError("stop")
 
         monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 9)
@@ -11046,7 +11081,7 @@ class TestIngestorDatabaseBound:
                 collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
             )
 
-        assert seen == [9000]
+        assert len(seen) == 1 and seen[0] is not None and 8000 < seen[0] <= 9000
 
     def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
         import sqlalchemy as sa
@@ -11096,8 +11131,8 @@ class TestIngestorDatabaseBound:
 
         ingestor.delete("c", "graph:1")
 
-        assert sources.seen == [0]
-        assert db_pg._statement_bound_ms.get() == 0
+        assert sources.seen == [None]
+        assert db_pg.statement_budget_ms() is None
 
 
 def _seed_documents(collection_id: str, documents: Dict[str, str]) -> None:

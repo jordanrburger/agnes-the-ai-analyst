@@ -819,7 +819,7 @@ session whose origin is refused answer `principal_unresolvable` with a
 
 | Origin | Passthrough reads |
 |---|---|
-| web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`) | allowed, as the person |
+| web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`), a run preparing an answer for another person's agent (`agent_exchange`) | allowed, as the person |
 | started by an agent PAT (`agent_pat`) | refused |
 | a Slack channel thread answered by a channel-bound agent (`slack_routed`): everyone in the channel reads it | refused; ask in a direct message |
 | a Slack channel thread (`slack_thread`), even one a person started: everyone in the channel reads it | refused; ask in a direct message |
@@ -904,7 +904,7 @@ Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
 |---|---|---|
 | `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
 | `GET /api/chat/sessions/{id}/messages` and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
-| `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused |
+| `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused. Inviting yourself answers `422 invitee_is_you` before anything is marked |
 | `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`). These routes act on a co-session, which can never be private, so they are a second line behind the claim |
 | `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
 | Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` and its `outcome` (the validated `response_format` answer) are not stored; status, tokens and cost are |
@@ -941,9 +941,27 @@ repository's boundary from moving when the passthrough rules move:
   `schedule` read private notes; a session whose origin cannot be read reads
   normal notes only.
 - Condition 7: an agent-to-agent origin (`AGENT_TO_AGENT_ORIGINS`, today
-  `cos_thread` and `cos_helper`, and any later origin whose output another
-  person reads) never reads the repository, and neither does a session
-  delegated from one, even when it has one starter and no other participant.
+  `cos_thread`, `cos_helper` and `agent_exchange`, and any later origin whose
+  output another person reads) never reads the repository, and neither does a
+  session delegated from one, even when it has one starter and no other
+  participant. `agent_exchange` is the origin of a run that prepares an answer
+  for another person's agent (an agent task whose subject is an Agent Channel
+  thread); a session it consults inherits it. It reads passthrough sources like
+  `schedule`, and such a read makes the session private: `channel_reply_send`
+  then answers `409 approval_required`, so the answer reaches the other person
+  only after the owner approves it. A conversation that already read the
+  repository cannot ask another person's agent
+  (`409 exchange_from_repository_session`).
+
+A read of notes another person shares with the reader
+(`shared_with_me`, `shared_knowledge_search`, `shared_knowledge_read`, and
+their REST routes under `/api/v1/me/shared-knowledge`) uses the same statement
+with a narrower list: `session`, `user_pat` and `schedule`. A Slack direct
+message never reads them, because a shared note is treated as the reader's
+private note and its answer would be posted in Slack. The audit row is
+`source_access.session_private` with `reason: knowledge_repository_shared`, and
+the session records the owners and paths it read in
+`chat_sessions.shared_reads`.
 
 The same claim sets `chat_sessions.knowledge_repository_touched_at` on the
 session (and on the private parent it was delegated from). The audit row is

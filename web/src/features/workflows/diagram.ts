@@ -1,5 +1,5 @@
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
-import type { FlowEdgeSpec, FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
+import type { FlowEdgeSpec, FlowLane, FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import {
   clip,
   humanize,
@@ -13,7 +13,8 @@ import {
   type Obj,
 } from './present'
 import { describeCondition } from './conditions'
-import { stepMark } from './runs'
+import { describeApproval, describeReferences, loopScope } from './plain'
+import { stepMark, stepState } from './runs'
 import type { Definition, RunStep } from './types'
 
 export interface DiagramInfo {
@@ -35,19 +36,35 @@ interface Link {
   title?: string
 }
 
+export const WORKFLOW_LANES: readonly FlowLane[] = [
+  { id: 'people', label: 'People' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'checks', label: 'Checks' },
+  { id: 'actions', label: 'Actions' },
+]
+
+export function approvalLane(value: unknown): 'people' | 'checks' {
+  const parts = (Array.isArray(value) ? value : value === undefined ? [] : [value])
+    .filter((part): part is string => typeof part === 'string')
+    .flatMap((part) => part.split(/\s+or\s+/i))
+    .map((part) => part.trim())
+    .filter((part) => part && part !== 'none')
+  return parts.length > 0 && parts.every((part) => !/^agent\b/i.test(part)) ? 'people' : 'checks'
+}
+
 const TITLE_MAX = 56
 const DETAIL_MAX = 88
 const WHEN_MAX = 64
 
-function approvers(value: unknown): string[] {
-  return (Array.isArray(value) ? value : value === undefined ? [] : [value])
-    .map(str)
-    .filter((part) => part && part !== 'none')
-}
-
 function serviceOf(call: string): string {
   const head = call.split('.')[0] ?? ''
   return head ? humanize(head) : ''
+}
+
+const CALL_LABELS: Record<string, string> = {
+  'agnes.query': 'Data query',
+  'agnes.search_collection': 'Collection search',
+  'web.fetch': 'Web page read',
 }
 
 export function stepAnchor(path: string): string {
@@ -64,6 +81,7 @@ export function diagramModel(definition: Definition): DiagramModel {
   const edges: FlowEdgeSpec[] = []
   const info = new Map<string, DiagramInfo>()
   const taken = new Set<string>()
+  let loops: ReadonlySet<string> = new Set()
 
   const unique = (base: string): string => {
     let id = `n:${base}`
@@ -103,6 +121,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'flow',
             glyph: 'decision',
             title: `${title}?`,
+            lane: 'checks',
             parent,
             openable: true,
           },
@@ -118,7 +137,7 @@ export function diagramModel(definition: Definition): DiagramModel {
           if (Array.isArray(entry.do)) {
             const said =
               typeof entry.when === 'string'
-                ? describeCondition(entry.when)
+                ? describeCondition(entry.when, loops)
                 : typeof entry.when === 'boolean'
                   ? { text: entry.when ? 'Always' : 'Never', exact: String(entry.when) }
                   : { text: `Option ${index + 1}`, exact: '' }
@@ -188,7 +207,30 @@ export function diagramModel(definition: Definition): DiagramModel {
           { path, stepKey: name },
         )
         join(current, group)
+        const outer = loops
+        loops = loopScope(outer, loop)
         walk(items(loop.do), [], group, path)
+        loops = outer
+        current = [{ id: group, label: 'when done' }]
+        continue
+      }
+      if (kind === 'rework') {
+        const block = isObj(body.rework) ? body.rework : {}
+        const max = typeof block.max_repeats === 'number' ? block.max_repeats : '?'
+        const group = add(
+          {
+            shape: 'group',
+            tone: 'flow',
+            glyph: 'repeat',
+            title,
+            detail: `Repeats up to ${max} times when rejected`,
+            parent,
+          },
+          name,
+          { path, stepKey: name },
+        )
+        join(current, group)
+        walk(items(block.do), [], group, path)
         current = [{ id: group, label: 'when done' }]
         continue
       }
@@ -201,8 +243,11 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'agent',
             glyph: 'agent',
             kindLabel: 'Agent',
+            lane: 'agents',
             title,
-            detail: clip(str(body.task), DETAIL_MAX) || resolve(definition, body.agent),
+            detail:
+              clip(describeReferences(str(body.task), loops), DETAIL_MAX) ||
+              resolve(definition, body.agent),
             parent,
             openable: true,
           },
@@ -213,17 +258,18 @@ export function diagramModel(definition: Definition): DiagramModel {
       } else if (kind === 'call') {
         const callName = str(body.call) || str(body.action)
         const service = serviceOf(callName)
-        const people = approvers(body.approval)
+        const approval = describeApproval(body.approval)
         let from = current
-        meta.gated = people.length > 0
-        if (people.length > 0) {
+        meta.gated = approval !== null
+        if (approval) {
           const gate = add(
             {
               shape: 'gate',
               tone: 'person',
               glyph: 'approval',
               kindLabel: 'Approval',
-              title: `${people.map(humanize).join(' and ')} approves`,
+              lane: approvalLane(body.approval),
+              title: approval.title,
               detail: `before ${clip(title, 32)}`,
               parent,
               openable: true,
@@ -239,7 +285,8 @@ export function diagramModel(definition: Definition): DiagramModel {
             shape: 'card',
             tone: 'action',
             glyph: 'action',
-            kindLabel: service || 'Action',
+            kindLabel: CALL_LABELS[callName] ?? (service || 'Action'),
+            lane: 'actions',
             logo: service || undefined,
             title,
             detail: clip(callName, DETAIL_MAX),
@@ -257,6 +304,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'person',
             glyph: 'person',
             kindLabel: 'Person step',
+            lane: 'people',
             title,
             detail: `Waits for ${clip(resolve(definition, body.human), 48)}`,
             parent,
@@ -273,6 +321,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'action',
             glyph: 'workflow',
             kindLabel: 'Nested workflow',
+            lane: 'actions',
             title,
             detail: clip(str(body.workflow), DETAIL_MAX),
             parent,
@@ -289,6 +338,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'flow',
             glyph: 'check',
             kindLabel: 'Check',
+            lane: 'checks',
             title,
             detail: `Skips repeats of the same ${clip(str(body.by).replace(/^\$/, ''), 40)}`,
             parent,
@@ -311,6 +361,10 @@ export function diagramModel(definition: Definition): DiagramModel {
       tone: 'trigger',
       glyph: typeof trigger.schedule === 'string' ? 'schedule' : 'start',
       kindLabel: 'Starts',
+      lane:
+        typeof trigger.schedule === 'string' || trigger.webhook === true || isObj(trigger.event)
+          ? undefined
+          : 'people',
       title: triggerText(definition),
     },
     '~trigger',
@@ -350,6 +404,7 @@ function worst(states: readonly string[]): FlowStatus | undefined {
 
 export type OverlayStep = Pick<RunStep, 'step_path' | 'state'> & {
   decision?: RunStep['decision']
+  approved?: boolean
 }
 
 const refused = (step: OverlayStep): boolean =>
@@ -370,11 +425,13 @@ export function overlayFor(
       if (mine.some((s) => WAITING_FOR_PERSON.has(s.state)))
         status = { ...stepMark({ state: 'waiting_for_approval' }) }
       else if (mine.some(refused)) status = { ...stepMark({ state: 'rejected' }) }
-      else if (mine.some((s) => DECIDED.has(s.state)))
+      else if (mine.some((s) => stepState(s) === 'cancelled' && !s.approved))
+        status = { ...stepMark({ state: 'cancelled' }) }
+      else if (mine.some((s) => DECIDED.has(stepState(s)) || s.approved))
         status = { tone: 'stopped', label: FINISHED_WORD, finished: true }
     } else {
       const sent = meta.gated ? mine.filter((s) => !NOT_SENT.has(s.state) && !refused(s)) : mine
-      status = worst(sent.map((s) => s.state))
+      status = worst(sent.map(stepState))
     }
     if (status) out[node.id] = status
   }

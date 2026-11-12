@@ -33,7 +33,7 @@ const Row = ({ item, dock }: { item: ConversationArtifact; dock: StripDock | nul
       {roleBadges(item).map((badge) => (
         <Badge key={badge.key} color="gray-inverse">
           {badge.href ? (
-            <AppLink href={badge.href} target="_blank" rel="noopener">
+            <AppLink href={badge.href} external>
               {badge.text}
             </AppLink>
           ) : (

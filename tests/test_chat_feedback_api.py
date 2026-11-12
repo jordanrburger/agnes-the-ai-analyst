@@ -169,17 +169,27 @@ def test_feedback_on_the_frozen_backend_never_vouches_for_a_turn(client: TestCli
 
 
 def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRepo, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "quick_choices" or real(name))
     audits: list[dict] = []
     monkeypatch.setattr("app.api.chat.write_audit", lambda **kw: audits.append(kw))
     chat_id = _create_session(client)
 
     r = client.post(
         f"/api/chat/sessions/{chat_id}/feedback",
-        json={"turn_id": "t1", "verdict": "down", "comment": "wrong number"},
+        json={
+            "turn_id": "t1",
+            "verdict": "down",
+            "comment": "wrong number",
+            "reasons": ["wrong_number", "misread_question", "wrong_number"],
+        },
     )
     assert r.status_code == 200, r.text
     assert r.json()["verdict"] == "down"
     assert r.json()["comment"] == "wrong number"
+    assert r.json()["reasons"] == ["wrong_number", "misread_question"]
 
     assert fake_repo.calls == [
         {
@@ -188,14 +198,31 @@ def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRe
             "user_id": TEST_USER["id"],
             "verdict": "down",
             "comment": "wrong number",
+            "reasons": ["wrong_number", "misread_question"],
             "message_id": None,
         }
     ]
 
     (row,) = audits
     assert row["action"] == "chat.feedback"
-    assert row["details"] == {"session_id": chat_id, "turn_id": "t1", "verdict": "down"}
+    assert row["details"] == {
+        "session_id": chat_id,
+        "turn_id": "t1",
+        "verdict": "down",
+        "reasons": ["wrong_number", "misread_question"],
+    }
     assert "wrong number" not in json.dumps(row)
+
+
+def test_feedback_reasons_are_dropped_while_the_switch_is_off(client: TestClient, fake_repo: _RecordingRepo):
+    chat_id = _create_session(client)
+    r = client.post(
+        f"/api/chat/sessions/{chat_id}/feedback",
+        json={"turn_id": "t1", "verdict": "down", "reasons": ["wrong_number"]},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["reasons"] == []
+    assert fake_repo.calls[0]["reasons"] == []
 
 
 def test_feedback_upsert_without_a_comment(client: TestClient, fake_repo: _RecordingRepo):
@@ -230,6 +257,13 @@ def test_feedback_validates_the_body(client: TestClient, fake_repo: _RecordingRe
         client.post(
             f"/api/chat/sessions/{chat_id}/feedback",
             json={"turn_id": "t1", "verdict": "up", "comment": "x" * 2001},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            f"/api/chat/sessions/{chat_id}/feedback",
+            json={"turn_id": "t1", "verdict": "up", "reasons": ["wrong_number"]},
         ).status_code
         == 422
     )

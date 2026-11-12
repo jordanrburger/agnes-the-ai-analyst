@@ -57,6 +57,7 @@ class ResourceType(StrEnum):
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
+    TEAMS_CHANNEL = "teams_channel"
     WALLET = "wallet"
     COLLECTION = "collection"
     KNOWLEDGE_DIGEST = "knowledge_digest"
@@ -194,6 +195,7 @@ class ResourceTypeSpec:
     id_format: str
     list_blocks: ListBlocksFn
     offered_on_access: bool = True
+    service_account_allowed: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -763,6 +765,33 @@ def _slack_channel_blocks() -> list[Block]:
     ]
 
 
+def _teams_channel_blocks() -> list[Block]:
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name("Everyone")
+    if not everyone:
+        return []
+    grants = resource_grants_repo().list_all(resource_type="teams_channel", group_id=everyone["id"])
+    place_ids = sorted({g["resource_id"] for g in grants})
+    if not place_ids:
+        return []
+    return [
+        {
+            "id": "teams_channels",
+            "name": "Teams channels",
+            "items": [
+                {
+                    "resource_id": pid,
+                    "name": pid,
+                    "category": "teams_channel",
+                    "description": "Teams channel or group chat where @mentions are answered.",
+                }
+                for pid in place_ids
+            ],
+        }
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Collection projection (v77)
 # ---------------------------------------------------------------------------
@@ -817,6 +846,8 @@ def _corpus_file_blocks(scope: ReadScope | None = None) -> list[Block]:
 
     cf_repo = corpus_files_repo()
     cols = file_corpora_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if scope is not None and not scope.reads_all_collections:
+        cols = [c for c in cols if scope.can_read_corpus(c["id"])]
     if not cols:
         return []
     owners = _owner_emails(c.get("created_by") for c in cols)
@@ -1055,7 +1086,7 @@ def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
     except Exception:  # pragma: no cover - a corpus_files read failure
         logger.exception("file-count projection failed; listing collections without counts")
         counts = None
-    if scope is not None and scope.sp_active:
+    if scope is not None and not scope.reads_all_collections:
         rows = [r for r in rows if scope.can_read_corpus(r["id"])]
     return [
         {
@@ -1158,6 +1189,7 @@ def _mcp_source_blocks() -> list[Block]:
     source is still a legitimate action); ``resource_id`` is
     ``mcp_sources.id``.
     """
+    from src.mcp_catalog import own_display_name
     from src.repositories import mcp_sources_repo
     from src.wallet.access_classify import without_purchased
 
@@ -1171,7 +1203,7 @@ def _mcp_source_blocks() -> list[Block]:
             "items": [
                 {
                     "resource_id": r["id"],
-                    "name": r["name"],
+                    "name": own_display_name(r) or r["name"],
                     "category": "mcp_source",
                     "description": r.get("connect_hint"),
                     "transport": r.get("transport"),
@@ -1325,6 +1357,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         description="An admin-curated set of data tables.",
         id_format="<package_id>",
         list_blocks=_data_package_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.SEMANTIC_MODEL: ResourceTypeSpec(
         key=ResourceType.SEMANTIC_MODEL,
@@ -1472,6 +1505,18 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         id_format="<channel_id>",
         list_blocks=_slack_channel_blocks,
     ),
+    ResourceType.TEAMS_CHANNEL: ResourceTypeSpec(
+        key=ResourceType.TEAMS_CHANNEL,
+        family=ResourceFamily.SURFACE,
+        display_name="Teams channels",
+        description=(
+            "A Microsoft Teams channel or group chat where @mentions are answered. Grant "
+            "(Everyone, teams_channel, <channel_id>) to enable it; with no grant it is silent "
+            "(default-deny). The bot tells whoever mentions it there the id to grant."
+        ),
+        id_format="<channel_id>",
+        list_blocks=_teams_channel_blocks,
+    ),
     ResourceType.COLLECTION: ResourceTypeSpec(
         key=ResourceType.COLLECTION,
         family=ResourceFamily.KNOWLEDGE,
@@ -1482,6 +1527,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<corpus_id>",
         list_blocks=_collection_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.KNOWLEDGE_DIGEST: ResourceTypeSpec(
         key=ResourceType.KNOWLEDGE_DIGEST,
@@ -1515,6 +1561,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<corpus_file_id>",
         list_blocks=_corpus_file_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.AGENT: ResourceTypeSpec(
         key=ResourceType.AGENT,
@@ -1557,6 +1604,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<mcp_source_id>",
         list_blocks=_mcp_source_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.ARTIFACT: ResourceTypeSpec(
         key=ResourceType.ARTIFACT,
@@ -1574,6 +1622,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         # generation); `POST /api/admin/grants` refuses the type, so the
         # picker does not offer it. Existing rows still render and revoke.
         offered_on_access=False,
+        service_account_allowed=True,
     ),
     ResourceType.DESIGN_SYSTEM: ResourceTypeSpec(
         key=ResourceType.DESIGN_SYSTEM,
@@ -1623,6 +1672,6 @@ def list_resource_types() -> list[dict[str, str]]:
 
 def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Block]:
     scoped = {ResourceType.CORPUS_FILE: _corpus_file_blocks, ResourceType.COLLECTION: _collection_blocks}.get(spec.key)
-    if scoped is None or scope is None or not scope.sp_active:
+    if scoped is None or scope is None or scope.reads_all_collections:
         return spec.list_blocks()
     return scoped(scope)

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import threading
+import time
 
 import pytest
 
@@ -41,9 +43,11 @@ def clean_job_kinds_registry():
     JOB_KINDS.clear()
 
 
-async def _run_and_cancel(coro, duration_s: float) -> None:
+async def _run_until(coro, ran: threading.Event, timeout_s: float = 30.0) -> None:
     task = asyncio.create_task(coro)
-    await asyncio.sleep(duration_s)
+    deadline = time.monotonic() + timeout_s
+    while not ran.is_set() and not task.done() and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
@@ -55,16 +59,18 @@ def test_the_handler_sees_the_job_id_in_the_llm_context(worker_db):
     from src.repositories import jobs_repo
 
     seen: list[str | None] = []
+    ran = threading.Event()
 
     def handler(payload: dict) -> None:
         seen.append(current_llm_context().job_id)
+        ran.set()
 
     register_kind(JobKind(name="llm_ctx_test", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
 
     repo = jobs_repo()
     job = repo.enqueue("llm_ctx_test", {})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.6))
+    asyncio.run(_run_until(worker_loop(worker_id="test-worker", poll_interval_s=0.05), ran))
 
     assert seen, "the handler never ran"
     assert seen[0] == str(job["id"])
@@ -77,15 +83,17 @@ def test_the_job_id_does_not_leak_past_the_job(worker_db):
     from app.worker.runtime import worker_loop
     from src.repositories import jobs_repo
 
+    ran = threading.Event()
+
     def handler(payload: dict) -> None:
-        return None
+        ran.set()
 
     register_kind(JobKind(name="llm_ctx_leak_test", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
 
     repo = jobs_repo()
     repo.enqueue("llm_ctx_leak_test", {})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.6))
+    asyncio.run(_run_until(worker_loop(worker_id="test-worker", poll_interval_s=0.05), ran))
 
     assert repo.list(kind="llm_ctx_leak_test", status="done"), "the job never completed"
     assert current_llm_context().job_id is None

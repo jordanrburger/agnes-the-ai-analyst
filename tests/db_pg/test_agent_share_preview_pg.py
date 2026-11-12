@@ -87,7 +87,7 @@ def test_list_row_and_panel_agree_on_counts_severity_and_people(tmp_path, monkey
     env = _make_owner_and_group()
     _world(client, env)
     # Make something new for the group: another package it does not hold.
-    from src.repositories import agents_repo, data_packages_repo, resource_grants_repo, table_registry_repo
+    from src.repositories import agents_repo, data_packages_repo, table_registry_repo
 
     table_registry_repo().register(id="t_b", name="beta")
     extra = data_packages_repo().create(

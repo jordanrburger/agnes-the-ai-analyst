@@ -7,8 +7,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-DISK_WARNING_RATIO = 0.10
-DISK_CRITICAL_RATIO = 0.05
 _CACHE_TTL_SECONDS = 30
 _CGROUP_V1_UNLIMITED = 1 << 60
 
@@ -48,21 +46,32 @@ def disk_usage(path: Path) -> dict[str, Any]:
     }
 
 
-def disk_status(free_ratio: float | None) -> str | None:
-    if free_ratio is None:
-        return None
-    if free_ratio < DISK_CRITICAL_RATIO:
-        return "critical"
-    if free_ratio < DISK_WARNING_RATIO:
-        return "warning"
-    return "ok"
-
-
 def _best_effort_disk(path: Path) -> dict[str, Any] | None:
     try:
         return disk_usage(path)
     except OSError:
         return None
+
+
+def _data_disk() -> tuple[dict[str, Any] | None, int | None, str | None]:
+    from src import disk_guard
+    from src.db import _get_data_dir
+
+    data_dir = _get_data_dir()
+    try:
+        reading = disk_guard.reading(data_dir)
+    except Exception:
+        reading = None
+    if reading is None:
+        return _best_effort_disk(data_dir), None, None
+    usage = {
+        "path": str(data_dir),
+        "total_bytes": reading.total_bytes,
+        "used_bytes": reading.used_bytes,
+        "free_bytes": reading.free_bytes,
+        "free_ratio": (reading.free_bytes / reading.total_bytes) if reading.total_bytes else None,
+    }
+    return usage, reading.floor_bytes, reading.status
 
 
 def _device(path: Path) -> int | None:
@@ -77,7 +86,7 @@ def collect_disk() -> dict[str, Any]:
 
     data_dir = _get_data_dir()
     state_dir = _get_state_dir()
-    data = _best_effort_disk(data_dir)
+    data, floor_bytes, status = _data_disk()
     state = None
     data_dev, state_dev = _device(data_dir), _device(state_dir)
     if data_dev is not None and state_dev is not None and data_dev != state_dev:
@@ -85,7 +94,8 @@ def collect_disk() -> dict[str, Any]:
     return {
         "data": data,
         "state": state,
-        "status": disk_status(data["free_ratio"]) if data else None,
+        "floor_bytes": floor_bytes,
+        "status": status,
     }
 
 

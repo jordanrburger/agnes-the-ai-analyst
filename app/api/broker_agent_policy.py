@@ -163,6 +163,12 @@ def _to_int(value: Any) -> int:
         return 0
 
 
+def _budget_tokens(row: Dict[str, Any]) -> int:
+    return (
+        _to_int(row.get("input_tokens")) + _to_int(row.get("output_tokens")) + _to_int(row.get("cache_creation_tokens"))
+    )
+
+
 def _normalize_usage(usage: Dict[str, Any], model: Optional[str]) -> Dict[str, Any]:
     row: Dict[str, Any] = {"model": model}
     for src_key, dst_key in _USAGE_FIELD_MAP:
@@ -472,7 +478,7 @@ def session_budget_refusal(session_id: str, ttl_s: int) -> Optional[str]:
     agent_id = getattr(session, "agent_id", None) if session is not None else None
     if not agent_id:
         return None
-    agent_row = agents_repo().get_by_id(agent_id)
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True)
     if agent_row is None:
         return None
     if agent_row.get("token_budget_monthly") is not None:
@@ -521,12 +527,8 @@ def cached_month_total(agent_id: str, ttl_s: int = 60) -> int:
             return int(cached)
         except ValueError:
             pass
-    total = llm_usage_repo().month_total_tokens(agent_id, year_month)
-    try:
-        coordination().kv_set(key, str(total), ttl_s=ttl_s)
-    except CoordinationUnavailable:
-        logger.warning("budget cache: coordination backend unavailable; skipping cache write for agent %s", agent_id)
-    return total
+    ledger_total = llm_usage_repo().month_total_tokens(agent_id, year_month)
+    return usage_accumulator.seed_budget_cache(agent_id, key, ledger_total, ttl_s)
 
 
 # ---------------------------------------------------------------------------
@@ -565,12 +567,12 @@ class UsageAccumulator:
         self._last_flush = clock()
         self._pending_timer: Optional[threading.Timer] = None
 
-    def add(self, row: Dict[str, Any], *, budget_ttl_s: int = 60) -> None:
+    def add(self, row: Dict[str, Any]) -> None:
         """Buffer one usage row and best-effort bump the agent's cached
         monthly counter, then flush if a threshold is due."""
         with self._lock:
             self._rows.append(row)
-        self._incr_budget_counter(row, budget_ttl_s)
+            self._incr_budget_counter(row)
         self.maybe_flush()
 
     def add_call(self, row: Dict[str, Any]) -> None:
@@ -622,21 +624,28 @@ class UsageAccumulator:
                 continue
         return total
 
+    def seed_budget_cache(self, agent_id: str, key: str, ledger_total: int, ttl_s: int) -> int:
+        with self._lock:
+            total = ledger_total + sum(_budget_tokens(r) for r in self._rows if r.get("agent_id") == agent_id)
+            try:
+                coordination().kv_set(key, str(total), ttl_s=ttl_s)
+            except CoordinationUnavailable:
+                logger.warning(
+                    "budget cache: coordination backend unavailable; skipping cache write for agent %s", agent_id
+                )
+        return total
+
     @staticmethod
-    def _incr_budget_counter(row: Dict[str, Any], ttl_s: int) -> None:
+    def _incr_budget_counter(row: Dict[str, Any]) -> None:
         agent_id = row.get("agent_id")
         if not agent_id:
             return
-        delta = (
-            _to_int(row.get("input_tokens"))
-            + _to_int(row.get("output_tokens"))
-            + _to_int(row.get("cache_creation_tokens"))
-        )
+        delta = _budget_tokens(row)
         if delta <= 0:
             return
         key = budget_cache_key(agent_id, _current_year_month())
         try:
-            coordination().incr(key, amount=delta, ttl_s=ttl_s)
+            coordination().incr_existing(key, amount=delta)
         except CoordinationUnavailable:
             logger.warning(
                 "llm usage budget counter: coordination backend unavailable; not incremented for agent %s",

@@ -26,8 +26,90 @@ from sqlalchemy.engine import Engine
 _UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled", "response_format", "timezone"})
 
 
+class ScheduleConflict(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 def schedules_lock_key(agent_id: str) -> str:
     return f"agent-schedules:{agent_id}"
+
+
+def lock_schedule_on(conn: Any, schedule_id: str, expected_revision: Optional[int]) -> Dict[str, Any]:
+    row = (
+        conn.execute(sa.text("SELECT * FROM agent_schedules WHERE id = :id FOR UPDATE"), {"id": schedule_id})
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise ScheduleConflict("schedule_changed" if expected_revision is not None else "schedule_not_found")
+    if expected_revision is not None and int(row["config_revision"]) != int(expected_revision):
+        raise ScheduleConflict("schedule_changed")
+    return dict(row)
+
+
+def update_on(
+    conn: Any,
+    schedule_id: str,
+    fields: Dict[str, Any],
+    *,
+    reanchor_at: Optional[datetime] = None,
+    reanchor_on_cadence_change: bool = False,
+    expected_revision: Optional[int] = None,
+) -> None:
+    bad = set(fields) - _UPDATABLE
+    if bad:
+        raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
+    if not fields:
+        return
+    head = conn.execute(sa.text("SELECT agent_id FROM agent_schedules WHERE id = :id"), {"id": schedule_id}).first()
+    if head is None:
+        raise ScheduleConflict("schedule_changed" if expected_revision is not None else "schedule_not_found")
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": schedules_lock_key(head[0])})
+    current = lock_schedule_on(conn, schedule_id, expected_revision)
+    if "name" in fields:
+        taken = conn.execute(
+            sa.text("SELECT 1 FROM agent_schedules WHERE agent_id = :a AND name = :n AND id <> :id"),
+            {"a": current["agent_id"], "n": fields["name"], "id": schedule_id},
+        ).first()
+        if taken is not None:
+            raise ScheduleConflict("name_taken")
+    params: Dict[str, Any] = dict(fields)
+    set_clauses = []
+    for col in fields:
+        if col == "response_format":
+            set_clauses.append("response_format = CAST(:response_format AS JSON)")
+            params["response_format"] = (
+                json.dumps(params["response_format"]) if params["response_format"] is not None else None
+            )
+        else:
+            set_clauses.append(f"{col} = :{col}")
+    if reanchor_on_cadence_change and (
+        ("schedule" in fields and fields["schedule"] != current["schedule"])
+        or ("timezone" in fields and (fields["timezone"] or "UTC") != (current.get("timezone") or "UTC"))
+    ):
+        reanchor_at = datetime.now(UTC)
+    if reanchor_at is not None:
+        set_clauses.append("last_run_at = :reanchor_at")
+        params["reanchor_at"] = reanchor_at
+    set_clauses.append("config_revision = config_revision + 1")
+    set_clauses.append("updated_at = :updated_at")
+    params["updated_at"] = datetime.now(UTC)
+    params["id"] = schedule_id
+    conn.execute(sa.text(f"UPDATE agent_schedules SET {', '.join(set_clauses)} WHERE id = :id"), params)
+
+
+def delete_on(conn: Any, schedule_id: str, expected_revision: Optional[int] = None) -> bool:
+    head = conn.execute(sa.text("SELECT agent_id FROM agent_schedules WHERE id = :id"), {"id": schedule_id}).first()
+    if head is None:
+        if expected_revision is not None:
+            raise ScheduleConflict("schedule_changed")
+        return False
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": schedules_lock_key(head[0])})
+    lock_schedule_on(conn, schedule_id, expected_revision)
+    conn.execute(sa.text("DELETE FROM agent_schedules WHERE id = :id"), {"id": schedule_id})
+    return True
 
 
 def insert_within_cap_on(
@@ -242,41 +324,12 @@ class AgentSchedulesPgRepository:
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
     def update(self, id: str, *, reanchor_at: Optional[datetime] = None, **fields: Any) -> None:
-        bad = set(fields) - _UPDATABLE
-        if bad:
-            raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
-        if not fields:
-            return
-        params: Dict[str, Any] = dict(fields)
-        set_clauses = []
-        for col in fields:
-            if col == "response_format":
-                # Explicit CAST, same as create() — the generic `col =
-                # :col` shape below would bind the JSON-encoded string as
-                # plain text with nothing telling Postgres which column
-                # type to coerce it to.
-                set_clauses.append("response_format = CAST(:response_format AS JSON)")
-                params["response_format"] = (
-                    json.dumps(params["response_format"]) if params["response_format"] is not None else None
-                )
-            else:
-                set_clauses.append(f"{col} = :{col}")
-        if reanchor_at is not None:
-            # Same statement as the cadence edit — see the DuckDB sibling.
-            set_clauses.append("last_run_at = :reanchor_at")
-            params["reanchor_at"] = reanchor_at
-        set_clauses.append("updated_at = :updated_at")
-        params["updated_at"] = datetime.now(UTC)
-        params["id"] = id
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(f"UPDATE agent_schedules SET {', '.join(set_clauses)} WHERE id = :id"),
-                params,
-            )
+            update_on(conn, id, fields, reanchor_at=reanchor_at)
 
     def delete(self, id: str) -> None:
         with self._engine.begin() as conn:
-            conn.execute(sa.text("DELETE FROM agent_schedules WHERE id = :id"), {"id": id})
+            delete_on(conn, id)
 
     def delete_for_agent(self, agent_id: str) -> None:
         """See ``AgentSchedulesRepository.delete_for_agent``'s docstring."""
@@ -291,21 +344,30 @@ class AgentSchedulesPgRepository:
                 {"now": now, "id": id},
             )
 
-    def claim_for_run(self, id: str, expected_last_run_at: Optional[datetime], now: datetime) -> bool:
+    def claim_for_run(
+        self,
+        id: str,
+        expected_last_run_at: Optional[datetime],
+        now: datetime,
+        expected_revision: Optional[int] = None,
+    ) -> bool:
         """See ``AgentSchedulesRepository.claim_for_run``'s docstring — same
         NULL-safe ``IS NOT DISTINCT FROM`` comparison, standard SQL on both
-        engines."""
+        engines. A paused schedule, or one whose configuration changed since
+        the sweep read it (``expected_revision``), is not claimed."""
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
                     """
                     UPDATE agent_schedules
                     SET last_run_at = :now, updated_at = :now
-                    WHERE id = :id AND last_run_at IS NOT DISTINCT FROM :expected
+                    WHERE id = :id AND enabled = TRUE
+                      AND last_run_at IS NOT DISTINCT FROM :expected
+                      AND (CAST(:revision AS INTEGER) IS NULL OR config_revision = CAST(:revision AS INTEGER))
                     RETURNING id
                     """
                 ),
-                {"now": now, "id": id, "expected": expected_last_run_at},
+                {"now": now, "id": id, "expected": expected_last_run_at, "revision": expected_revision},
             ).first()
         return row is not None
 

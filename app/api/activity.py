@@ -28,7 +28,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.super_admin import require_audit_log_access
+from app.auth.super_admin import audit_viewer_id, require_audit_log_access
 from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
@@ -216,6 +216,7 @@ def activity_timeline(
             q=q,
             source=source,
             include_self_reads=include_self_reads,
+            viewer_id=audit_viewer_id(user),
             cursor=cursor,
             limit=limit,
         )

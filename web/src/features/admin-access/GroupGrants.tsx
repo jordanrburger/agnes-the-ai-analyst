@@ -6,8 +6,10 @@ import {
   IndexBody,
   ResourceName,
   ResourcePicker,
+  TIER_HELP,
   TIER_LABEL,
   selectColumn,
+  useSectionSubheadingLevel,
   type Column,
   type GrantTier,
   type IndexGroup,
@@ -16,8 +18,16 @@ import {
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGroup } from './api'
 import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
-import { notRequirable, pickerKinds, unavailableFor, type GroupGrant } from './groups'
+import {
+  heldBy,
+  loses,
+  notRequirable,
+  pickerKinds,
+  unavailableFor,
+  type GroupGrant,
+} from './groups'
 import { groupName, isTiered, kindGlyph, resourceKey } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 const TIERS: { value: GrantTier; label: string }[] = [
   { value: 'available', label: TIER_LABEL.available },
@@ -66,10 +76,11 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
   const [revoking, setRevoking] = useState<GroupGrant | null>(null)
   const [busy, setBusy] = useState(false)
   const name = groupName(group)
+  const subheadingLevel = useSectionSubheadingLevel()
 
   const tierColumn = selectColumn<GroupGrant, GrantTier>({
     id: 'tier',
-    header: 'Tier',
+    header: <abbr title={TIER_HELP}>How they get it</abbr>,
     options: TIERS,
     value: ({ holder }) => holder.tier,
     label: ({ row }) => `Tier of ${row.name} for ${name}`,
@@ -119,6 +130,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
         rows={items}
         rowKey={(item) => item.key}
         groups={mode === 'change' ? byKind(items) : undefined}
+        groupHeadingLevel={subheadingLevel}
         tableExtraClassName="data-table--stack"
         state={items.length === 0 ? 'empty' : 'ready'}
         messages={{ loading: 'Loading grants', empty: `${name} is granted nothing here yet.` }}
@@ -145,7 +157,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
         body={
           group.is_everyone
             ? 'Every account loses it, unless a group also grants it.'
-            : `${group.member_count} ${group.member_count === 1 ? 'member' : 'members'} of ${name} lose it, unless another group also grants it.`
+            : `${pluralize(group.member_count, 'member')} of ${name} ${loses(group.member_count)} it, unless another group also grants it.`
         }
         confirmLabel="Revoke"
         busyLabel="Revoking…"
@@ -189,6 +201,7 @@ export function GrantPicker({
       source={`grant-${group.id}`}
       kinds={pickerKinds(overview, search)}
       unavailable={unavailableFor(overview, group)}
+      held={heldBy(overview, group)}
       empty="Nothing on this instance can be granted yet."
       footer={
         <ToggleGroup
@@ -230,11 +243,11 @@ export function GrantPicker({
         const what = chosen.length === 1 ? (chosen[0]?.name ?? '1 item') : `${chosen.length} items`
         const note =
           downgraded.length > 0
-            ? ` ${downgraded.length === 1 ? '1 item was' : `${downgraded.length} items were`} added as ${TIER_LABEL.available}: only organization-published items can be ${TIER_LABEL.required}.`
+            ? ` ${pluralize(downgraded.length, 'item was', 'items were')} added as ${TIER_LABEL.available}: only organization-published items can be ${TIER_LABEL.required}.`
             : ''
         if (result.follow_up_failed.length > 0)
           toast.error(
-            `${name} now gets ${what}. The grants are saved, but ${result.follow_up_failed.length === 1 ? '1 follow-up step' : `${result.follow_up_failed.length} follow-up steps`} did not finish; members pick them up on their next sync.${note}`,
+            `${name} now gets ${what}. The grants are saved, but ${pluralize(result.follow_up_failed.length, 'follow-up step')} did not finish; members pick them up on their next sync.${note}`,
           )
         else toast.success(`${name} now gets ${what}.${note}`)
         warnUnreachedCuration(

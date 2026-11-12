@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns'
 import { readableError, type GcResult } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 const MIN_DAYS = 7
 const MAX_DAYS = 3650
@@ -69,7 +70,10 @@ export function CleanupDialog({
           <Button
             type="button"
             variant={preview ? 'secondary' : 'primary'}
-            disabled={!valid || previewRun.isPending || deleteRun.isPending}
+            disabled={previewRun.isPending || deleteRun.isPending}
+            disabledReason={
+              valid ? undefined : `Enter a whole number of days from ${MIN_DAYS} to ${MAX_DAYS}.`
+            }
             onClick={() => previewRun.mutate()}
           >
             {previewRun.isPending ? 'Looking…' : 'Preview'}
@@ -81,9 +85,7 @@ export function CleanupDialog({
               disabled={deleteRun.isPending}
               onClick={() => deleteRun.mutate()}
             >
-              {deleteRun.isPending
-                ? 'Deleting…'
-                : `Delete ${count} ${count === 1 ? 'app' : 'apps'}`}
+              {deleteRun.isPending ? 'Deleting…' : `Delete ${pluralize(count, 'app')}`}
             </Button>
           )}
         </>
@@ -115,8 +117,8 @@ export function CleanupDialog({
       )}
       {preview && tableCount > 0 && (
         <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
-          Also delete the {tableCount} {tableCount === 1 ? 'table' : 'tables'} these apps collected.
-          Left unchecked, the tables stay in the catalog.
+          Also delete the {pluralize(tableCount, 'table')} these apps collected. Left unchecked, the
+          tables stay in the catalog.
         </Checkbox>
       )}
       {preview && count > 0 && (
@@ -125,7 +127,7 @@ export function CleanupDialog({
             <li key={app.slug}>
               <strong>{app.name}</strong> · {app.owner_email} · {app.state} · {app.idle_days} days
               idle
-              {app.tables > 0 && ` · ${app.tables} ${app.tables === 1 ? 'table' : 'tables'}`}
+              {app.tables > 0 && ` · ${pluralize(app.tables, 'table')}`}
             </li>
           ))}
         </ul>

@@ -2,7 +2,7 @@ import { Progress } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { KpiTiles, Note, StateView, type KpiTile } from '../../patterns'
-import { formatBytes } from '../admin-common/formatBytes'
+import { formatBytes as formatSize } from '../../patterns/numberFormat'
 import { dashboardApi, type ServerResources } from './api'
 
 const REFRESH_MS = 30_000
@@ -16,8 +16,8 @@ interface Usage {
   limited: boolean
 }
 
-function percent(ratio: number | null | undefined): string {
-  return ratio == null ? '—' : `${(ratio * 100).toFixed(1)}%`
+function formatBytes(value: number | null | undefined): string {
+  return value == null ? '—' : formatSize(value)
 }
 
 function memoryUsage(memory: ServerResources['memory']): Usage | null {
@@ -103,20 +103,20 @@ function DiskNote({
   status: ServerResources['disk']['status']
   free: number | null | undefined
 }) {
-  if (status !== 'critical' && status !== 'warning') return null
+  if (status !== 'error' && status !== 'warning') return null
   return (
     <Note
-      tone={status === 'critical' ? 'danger' : 'warn'}
-      heading={status === 'critical' ? 'Data disk is almost full' : 'Data disk is under 10% free'}
+      tone={status === 'error' ? 'danger' : 'warn'}
+      heading={status === 'error' ? 'Data disk is almost full' : 'Data disk is running low'}
       actions={[{ label: 'Open tables', href: '/admin/tables' }]}
     >
-      {percent(free)} is free: ask whoever runs Agnes to grow the data disk.
+      {formatBytes(free)} is free: ask whoever runs Agnes to grow the data disk.
     </Note>
   )
 }
 
 function diskVariant(status: ServerResources['disk']['status']): Variant {
-  if (status === 'critical') return 'error'
+  if (status === 'error') return 'error'
   return status === 'warning' ? 'warning' : 'default'
 }
 
@@ -125,7 +125,7 @@ export function ResourcesBody({ resources }: { resources: ServerResources }) {
   const usage = memoryUsage(memory)
   return (
     <>
-      <DiskNote status={disk.status} free={disk.data?.free_ratio} />
+      <DiskNote status={disk.status} free={disk.data?.free_bytes} />
       <KpiTiles
         label="Server resources"
         tiles={[diskTile(disk), extractsTile(extracts), memoryTile(usage), cpuTile(cpu)]}

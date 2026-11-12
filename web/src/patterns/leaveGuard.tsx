@@ -19,9 +19,41 @@ function onlyTabChanged(current: GuardedLocation, next: GuardedLocation, tabPara
   )
 }
 
-export function LeaveGuard({ dirty, tabParam }: { dirty: boolean; tabParam?: string }) {
+export interface LeaveCopy {
+  title: string
+  body: string
+  confirmLabel: string
+  cancelLabel?: string
+}
+
+const DEFAULT_COPY: LeaveCopy = {
+  title: 'Leave with unsaved changes?',
+  body: 'Changes you have not saved will be lost.',
+  confirmLabel: 'Leave',
+}
+
+export type FormHost = 'DialogShell' | 'SidePanel' | 'PanelSteps' | 'FormPage' | 'BuilderShell'
+
+export function hostedIn(host: FormHost): FormHost {
+  return host
+}
+
+export function LeaveGuard({
+  dirty,
+  tabParam,
+  samePage = false,
+  copy = DEFAULT_COPY,
+}: {
+  dirty: boolean
+  tabParam?: string
+  samePage?: boolean
+  copy?: LeaveCopy
+}) {
   const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => dirty && !onlyTabChanged(current, next, tabParam),
+    shouldBlockFn: ({ current, next }) =>
+      dirty &&
+      !(samePage && current.pathname === next.pathname) &&
+      !onlyTabChanged(current, next, tabParam),
     enableBeforeUnload: () => dirty,
     withResolver: true,
   })
@@ -29,9 +61,10 @@ export function LeaveGuard({ dirty, tabParam }: { dirty: boolean; tabParam?: str
   return (
     <ConfirmAction
       open={blocked}
-      title="Leave with unsaved changes?"
-      body="Changes you have not saved will be lost."
-      confirmLabel="Leave"
+      title={copy.title}
+      body={copy.body}
+      confirmLabel={copy.confirmLabel}
+      cancelLabel={copy.cancelLabel}
       busy={false}
       onCancel={() => blocked && blocker.reset()}
       onConfirm={() => blocked && blocker.proceed()}

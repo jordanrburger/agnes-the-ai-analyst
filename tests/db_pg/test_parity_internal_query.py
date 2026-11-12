@@ -197,6 +197,29 @@ def test_heterogeneous_json_params_materialize_and_stay_queryable_both_backends(
     assert rows2[0][0] == "Read", f"[{_env}] params must be queryable JSON text: {rows2}"
 
 
+def test_empty_builtin_table_copy_keeps_column_types_both_backends(_env):
+    from connectors.internal.access import execute_internal_query
+
+    cols, rows, _ = execute_internal_query(
+        system_db_path="",
+        user={"id": "nobody", "email": "nobody@example.com"},
+        is_admin=False,
+        sql="SELECT date_trunc('day', timestamp) AS d, lower(action) AS a, count(*) AS n FROM agnes_audit GROUP BY 1, 2",
+        limit=100,
+    )
+    assert rows == [], f"[{_env}] a caller with no rows gets an empty result, got {rows}"
+
+    if _env == "pg":
+        _cols, rows, _ = execute_internal_query(
+            system_db_path="",
+            user={"id": "admin", "email": "admin@example.com"},
+            is_admin=True,
+            sql="SELECT date_trunc('day', created_at) AS d, sum(cost_usd) AS c FROM agnes_llm_calls GROUP BY 1",
+            limit=100,
+        )
+        assert rows == [], f"[{_env}] an empty numeric and timestamp copy stays aggregatable, got {rows}"
+
+
 def test_schema_drift_between_model_and_physical_table_degrades_not_breaks(_env):
     """The JSON→text projection must follow the PHYSICAL table's columns,
     with the model metadata only choosing which of them get the cast
@@ -246,3 +269,120 @@ def test_schema_drift_between_model_and_physical_table_degrades_not_breaks(_env)
     proj = _select_list_with_json_as_text("audit_log", ["id", "user_id", "action", "params"])
     assert "params_before" not in proj
     assert 'CAST("params" AS VARCHAR) AS "params"' in proj
+
+
+def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the batched copy is the Postgres path")
+    import pandas as pd
+
+    import connectors.internal.access as access
+    from src.db_pg import get_engine
+    from src.duckdb_conn import _open_duckdb
+
+    source = """
+        SELECT * FROM (VALUES
+            (1, 1, 'a', NULL::bigint, 1.50::numeric, ARRAY['x'], true, NULL::boolean, TIMESTAMPTZ '2026-01-01 10:00+00', 'NaN'::float8),
+            (2, 2, 'b', NULL, 12.345, ARRAY[]::text[], NULL, NULL, NULL, NULL),
+            (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+            (4, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'NaN'),
+            (5, 7, 'c', NULL, 1000, ARRAY['y', 'z'], false, NULL, TIMESTAMPTZ '2026-01-02 10:00+00', NULL)
+        ) AS source(id, nullable_int, label, empty_int, amount, tags, flag, empty_flag, at, only_nan)
+    """
+
+    def snapshot(conn, name):
+        columns = conn.execute(f"DESCRIBE {name}").fetchall()
+        return [column[:2] for column in columns], conn.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+
+    with get_engine().connect() as pg:
+        reference = _open_duckdb(":memory:")
+        rows = pg.exec_driver_sql(source).mappings().all()
+        reference.register("frame", pd.DataFrame(list(rows)))
+        reference.execute("CREATE TABLE copied AS SELECT * FROM frame")
+
+        table = access.INTERNAL_TABLES_BY_ID["agnes_audit"]
+        local = access._local_table(table)
+        for batch_rows, batch_bytes in ((2, 10**9), (1, 10**9), (1000, 1), (1000, 10**9)):
+            monkeypatch.setattr(access, "_PG_COPY_BATCH_ROWS", batch_rows)
+            monkeypatch.setattr(access, "_PG_COPY_BATCH_BYTES", batch_bytes)
+            batched = _open_duckdb(":memory:")
+            access._copy_rows_from_pg(pg, batched, table, source)
+            assert snapshot(batched, local) == snapshot(reference, "copied"), (batch_rows, batch_bytes)
+
+
+def test_busy_internal_copy_is_refused_and_frees_its_slot_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the copy slots guard the Postgres path")
+    import connectors.internal.access as access
+
+    slots = access._InternalCopySlots()
+    monkeypatch.setattr(access, "_internal_copy_slots", slots)
+    settings = {"internal_max_concurrent": 1, "internal_queue_timeout_s": 0.05}
+    monkeypatch.setattr(access, "_positive_query_setting", lambda key, default, kind: settings.get(key, default))
+    query = {
+        "system_db_path": "unused",
+        "user": {"id": "admin"},
+        "is_admin": True,
+        "sql": "SELECT count(*) FROM agnes_audit",
+        "limit": 1,
+    }
+
+    slots.acquire()
+    with pytest.raises(access.InternalQueryBusy):
+        access.execute_internal_query(**query)
+    slots.release()
+
+    assert access.execute_internal_query(**query)[1] == [(0,)]
+    slots.acquire()
+    slots.release()
+
+
+def test_database_error_while_copying_is_an_access_error_and_frees_its_slot_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the copy reads from Postgres only on the Postgres backend")
+    from connectors.internal import access
+    from src.db_pg import get_engine
+
+    slots = access._InternalCopySlots()
+    monkeypatch.setattr(access, "_internal_copy_slots", slots)
+    with get_engine().begin() as pg:
+        pg.exec_driver_sql(f'DROP TABLE "{access.INTERNAL_TABLES_BY_ID["agnes_audit"].source_table}" CASCADE')
+
+    with pytest.raises(access.InternalAccessError):
+        access.execute_internal_query(
+            system_db_path="",
+            user={"id": "ua", "email": "a@example.com"},
+            is_admin=False,
+            sql="SELECT COUNT(*) FROM agnes_audit",
+            limit=1,
+        )
+    assert slots._active == 0
+
+
+def test_table_over_the_row_cap_is_refused_and_frees_its_slot_pg(_env, monkeypatch):
+    if _env != "pg":
+        pytest.skip("the row cap guards the Postgres copy")
+    from connectors.internal import access
+    from src.repositories import audit_repo
+
+    slots = access._InternalCopySlots()
+    monkeypatch.setattr(access, "_internal_copy_slots", slots)
+    settings = {"internal_max_concurrent": 1, "internal_queue_timeout_s": 0.05}
+    monkeypatch.setattr(access, "_positive_query_setting", lambda key, default, kind: settings.get(key, default))
+    monkeypatch.setattr(access, "_PG_MATERIALIZE_ROW_CAP", 3)
+    query = {
+        "system_db_path": "",
+        "user": {"id": "admin"},
+        "is_admin": True,
+        "sql": "SELECT count(*) FROM agnes_audit",
+        "limit": 1,
+    }
+    for index in range(3):
+        audit_repo().log(user_id="ua", action=f"cap.row.{index}")
+
+    assert access.execute_internal_query(**query)[1] == [(3,)]
+    audit_repo().log(user_id="ua", action="cap.row.3")
+    with pytest.raises(access.InternalAccessError, match="too many"):
+        access.execute_internal_query(**query)
+    slots.acquire()
+    slots.release()

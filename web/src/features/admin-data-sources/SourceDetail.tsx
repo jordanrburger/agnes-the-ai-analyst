@@ -20,6 +20,7 @@ import { SharePointLegacy } from './SharePointLegacy'
 import { SharePointOps } from './SharePointOps'
 import { SharePointSettings } from './SharePointSettings'
 import type { DataSource, SourceConnection } from './types'
+import { humanError } from '../../api/errorMessages'
 
 const count = (n: number | undefined) => String(n ?? 0)
 
@@ -399,7 +400,7 @@ export function SourceDetail({
               state={actions.connectionState.isError ? 'failed' : 'loading'}
               message={
                 actions.connectionState.isError
-                  ? `Failed to load the connection: ${actions.connectionState.error?.message ?? ''}`
+                  ? `Failed to load the connection: ${actions.connectionState.error ? humanError(actions.connectionState.error) : ''}`
                   : 'Loading the connection…'
               }
             />

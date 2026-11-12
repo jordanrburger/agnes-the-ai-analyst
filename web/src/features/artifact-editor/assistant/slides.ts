@@ -1,3 +1,4 @@
+import { MATH_NODES, leafTextOf } from '../mathNodes'
 import { Extension, type Editor } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -32,7 +33,7 @@ export type OutlineResult =
   | { ok: true; blocks: SlideBlock[]; starts: number[] }
   | { ok: false; reason: string }
 
-function typeOf(node: PmNode): SlideBlockType {
+export function blockType(node: PmNode): SlideBlockType {
   switch (node.type.name) {
     case 'heading':
       return 'heading'
@@ -63,7 +64,8 @@ function typeOf(node: PmNode): SlideBlockType {
 }
 
 function plainText(node: PmNode): string {
-  return node.textBetween(0, node.content.size, ' ', ' ').replace(/\s+/g, ' ').trim()
+  if (MATH_NODES.has(node.type.name)) return String(node.attrs.raw ?? '')
+  return node.textBetween(0, node.content.size, ' ', leafTextOf).replace(/\s+/g, ' ').trim()
 }
 
 function escapedSize(text: string): number {
@@ -86,7 +88,7 @@ export function buildOutline(doc: PmNode): OutlineResult {
   if (doc.childCount > MAX_BLOCKS) return { ok: false, reason: TOO_LONG }
   const raw: SlideBlock[] = []
   doc.forEach((node) => {
-    const type = typeOf(node)
+    const type = blockType(node)
     raw.push({ type, text: TEXTLESS.has(type) ? '' : plainText(node) })
   })
   for (const limit of EXCERPT_STEPS) {

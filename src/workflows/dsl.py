@@ -15,6 +15,7 @@ MAX_FORK_BRANCHES = 8
 MAX_SWITCH_CASES = 16
 MAX_LOOP_ITERATIONS = 20
 MAX_LOOP_NESTING = 2
+MAX_REWORK_REPEATS = 5
 MAX_BINDINGS = 32
 MAX_CHECKS = 10
 MAX_NESTING_DEPTH = 3
@@ -22,10 +23,26 @@ MAX_EXPRESSION_CHARS = 300
 MAX_SHORTHAND_DEPTH = 6
 MAX_SHORTHAND_PROPERTIES = 50
 MIN_SCHEDULE_MINUTES = 15
+MIN_AFTER_MINUTES = 1
+MAX_SCHEDULE_MINUTES = 366 * 24 * 60
+
+INTERPOLATION_NOTE = (
+    "References: a string input may mix text and references, such as "
+    "'Customer count: $count.output.rows.0.0' (agnes.query rows are lists of cell values, so rows.0.0 is the "
+    "first cell of the first row and row_count is the number of rows). Inside text each reference is replaced "
+    "by its value when the step runs: text and numbers as they are, a missing value as empty text "
+    "('Customer count: ' is still sent), an empty list or object as [] or {}, other lists and objects as JSON. "
+    "A reference that is the whole value of a field keeps its type and stays null when missing, and a field "
+    "that is not text (a list, a number, an object) takes a reference only that way, such as "
+    "'$read.output.rows'. Check every output path against the action's output_schema in the contracts. "
+    "Destinations are never taken from a step's output: use a fixed value or $bindings.<name>."
+)
 
 NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 WORKFLOW_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 JIRA_PROJECT_PATTERN = r"^[A-Za-z0-9-]{1,64}/[A-Z][A-Z0-9_]{1,19}/[A-Za-z0-9][A-Za-z0-9 _.()-]{0,59}$"
+JIRA_SITE_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$"
+JIRA_PROJECT_KEY_PATTERN = r"^[A-Z][A-Z0-9_]{1,19}$"
 DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 BINDING_KINDS = (
@@ -40,12 +57,13 @@ BINDING_KINDS = (
     "artifact",
     "collection",
     "connection",
+    "web_domain",
 )
 
 RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
-CONTROL_KEYS = ("switch", "fork", "for", "do")
+CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
 
 _STEP_BODY_KEYS = (
     "agent",
@@ -57,6 +75,7 @@ _STEP_BODY_KEYS = (
     "switch",
     "fork",
     "for",
+    "rework",
     "do",
     "scope",
     "source",
@@ -122,6 +141,12 @@ def workflow_json_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
+                    "usd": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 100000,
+                        "description": "the most this step may spend; without it a step is bounded at 5 USD, which must fit the workflow budget.usd",
+                    },
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },
@@ -161,6 +186,7 @@ def workflow_json_schema() -> dict[str, Any]:
             "for": {
                 "type": "object",
                 "additionalProperties": False,
+                "oneOf": [{"required": ["in"]}, {"required": ["while"]}],
                 "properties": {
                     "max_iterations": {"type": "integer"},
                     "in": _string(300),
@@ -169,7 +195,15 @@ def workflow_json_schema() -> dict[str, Any]:
                     "do": step_list,
                 },
             },
-            "approval": {"type": ["string", "array"], "items": {"type": "string"}, "maxItems": 3},
+            "rework": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "max_repeats": {"type": "integer"},
+                    "do": step_list,
+                },
+            },
+            "approval": {"type": ["string", "array"], "items": {"type": "string"}, "minItems": 1, "maxItems": 3},
             "scope": {"enum": ["workflow"]},
             "source": {**_string(100), "pattern": "^(?!agnes:)"},
             "digest": {"type": "string", "pattern": DIGEST_PATTERN},
@@ -186,6 +220,7 @@ def workflow_json_schema() -> dict[str, Any]:
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": SCHEMA_ID,
         "title": "Agnes workflow definition, DSL version 1",
+        "description": INTERPOLATION_NOTE,
         "type": "object",
         "required": ["workflow", "goal", "do"],
         "additionalProperties": False,
@@ -203,10 +238,30 @@ def workflow_json_schema() -> dict[str, Any]:
                         "type": "object",
                         "minProperties": 1,
                         "maxProperties": 1,
-                        "propertyNames": {"enum": ["manual", "schedule"]},
+                        "propertyNames": {"enum": ["manual", "schedule", "webhook", "event", "form"]},
                         "properties": {
                             "manual": {"type": ["boolean", "object"]},
                             "schedule": _string(100),
+                            "webhook": {"const": True},
+                            "event": {
+                                "type": "object",
+                                "required": ["jira", "site", "project"],
+                                "additionalProperties": False,
+                                "properties": {
+                                    "jira": {"const": "issue_created"},
+                                    "site": {"type": "string", "pattern": JIRA_SITE_PATTERN},
+                                    "project": {"type": "string", "pattern": JIRA_PROJECT_KEY_PATTERN},
+                                },
+                            },
+                            "form": {
+                                "type": "object",
+                                "required": ["fields"],
+                                "additionalProperties": False,
+                                "properties": {
+                                    "fields": {"type": "object", "minProperties": 1, "maxProperties": 20},
+                                    "by": {"type": "array", "maxItems": 20, "items": _string(100)},
+                                },
+                            },
                         },
                     },
                 ]
@@ -237,7 +292,7 @@ def workflow_json_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "usd": {"type": "number", "exclusiveMinimum": 0},
+                    "usd": {"type": "number", "minimum": 0.000001, "maximum": 99999999.999999},
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },
@@ -269,6 +324,8 @@ def workflow_json_schema() -> dict[str, Any]:
                 "minProperties": 1,
                 "additionalProperties": False,
                 "properties": step_body_properties,
+                "if": {"anyOf": [{"required": ["call"]}, {"required": ["action"]}]},
+                "then": {"not": {"required": ["checks"]}},
             }
         },
     }

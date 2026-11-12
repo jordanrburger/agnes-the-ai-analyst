@@ -130,11 +130,31 @@ def run_pg_dump(url: str, *args: str) -> str:
     ).stdout
 
 
+def _public_extensions(url: str) -> list[str]:
+    engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+    try:
+        with engine.connect() as conn:
+            return [
+                row[0]
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT extname FROM pg_extension WHERE extnamespace = 'public'::regnamespace ORDER BY extname"
+                    )
+                )
+            ]
+    finally:
+        engine.dispose()
+
+
 def _take_dump(url: str) -> str:
-    """``public`` as replayable SQL: psql meta-commands and ``CREATE SCHEMA public`` dropped."""
+    """``public`` as replayable SQL: the extensions it holds first, psql meta-commands and ``CREATE SCHEMA public`` dropped."""
     out = run_pg_dump(url, "--no-owner", "--no-privileges", "-n", "public", "--inserts")
+    extensions = [
+        f"CREATE EXTENSION IF NOT EXISTS {quote_ident(name)} WITH SCHEMA public;" for name in _public_extensions(url)
+    ]
     return "\n".join(
-        line for line in out.splitlines() if not line.startswith("\\") and line.strip() != "CREATE SCHEMA public;"
+        [*extensions]
+        + [line for line in out.splitlines() if not line.startswith("\\") and line.strip() != "CREATE SCHEMA public;"]
     )
 
 

@@ -1,0 +1,13 @@
+{
+  "path": "/admin/sso/test-result",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "SSO test sign-in result",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
+}

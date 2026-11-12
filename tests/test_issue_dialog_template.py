@@ -46,16 +46,16 @@ class TestIssueReportingAvailableFlag:
         ],
     )
     def test_follows_switch_and_backend(self, monkeypatch, switch_on, is_pg, expected):
-        from app.web.router import _issue_reporting_available
+        from app.web.nav_availability import issue_reporting_available
 
         monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
         monkeypatch.setattr("src.repositories.use_pg", lambda: is_pg)
-        assert _issue_reporting_available() is expected
+        assert issue_reporting_available() is expected
 
 
 class TestRailReportButton:
     def test_rail_hides_report_button_on_duckdb(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
+        monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: False)
         client = _auth_client(seeded_app, seeded_app["analyst_token"])
         try:
             resp = client.get("/library")
@@ -96,19 +96,6 @@ class TestTheLegacyBaseCarriesTheDialogToo:
             (root / "base.html").read_text(encoding="utf-8"),
             (root / "base_ds.html").read_text(encoding="utf-8"),
         )
-
-    def test_every_layout_including_the_rail_also_includes_the_dialog(self):
-        for src in self._sources():
-            if "_app_rail.html" in src:
-                assert "_issue_dialog.html" in src, (
-                    "a layout that renders the rail's report button must include "
-                    "_issue_dialog.html, or the button is dead on those pages"
-                )
-
-    def test_the_legacy_base_loads_the_dialog_stylesheets(self):
-        legacy, _ = self._sources()
-        assert "css/issue_dialog.css" in legacy
-        assert "css/drawer.css" in legacy
 
 
 class TestTheDialogIsExcludedFromTheCaptureNotHidden:

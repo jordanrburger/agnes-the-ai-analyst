@@ -22,6 +22,7 @@ from tests.remote._seed import Seeder, SeedError
 UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024
 NEAR_LIMIT_FRACTION = 0.96
 NEAR_LIMIT_FORMATS = ("txt", "pdf", "png", "csv")
+NEAR_LIMIT_ACCEPT_ONLY_FORMATS = frozenset({"txt", "pdf"})
 VOLUME_PROFILES: dict[str, dict] = {
     VOLUME_STANDARD: {"bulk_documents": 50, "bulk_zip": 30, "sample_size": "s"},
     VOLUME_HEAVY: {"bulk_documents": 300, "bulk_zip": 300, "sample_size": "m"},
@@ -233,10 +234,19 @@ def create_collection(
     return collection_id
 
 
-def grant(admin: RemoteClient, seeder: Seeder, group_id: str, resource_type: str, resource_id: str) -> str:
-    response = admin.post(
-        "/api/admin/grants", json={"group_id": group_id, "resource_type": resource_type, "resource_id": resource_id}
-    )
+def grant(
+    admin: RemoteClient,
+    seeder: Seeder,
+    group_id: str,
+    resource_type: str,
+    resource_id: str,
+    *,
+    access_level: str | None = None,
+) -> str:
+    body = {"group_id": group_id, "resource_type": resource_type, "resource_id": resource_id}
+    if access_level:
+        body["access_level"] = access_level
+    response = admin.post("/api/admin/grants", json=body)
     assert response.status_code == 201, f"setup: grant {resource_type} to group; {brief(response)}"
     grant_id = (json_or_none(response) or {})["id"]
     seeder.register_cleanup(f"grant ({grant_id})", delete_action(admin, f"/api/admin/grants/{grant_id}"))

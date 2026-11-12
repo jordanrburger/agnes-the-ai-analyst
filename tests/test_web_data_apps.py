@@ -118,8 +118,6 @@ def _create_app_row(slug="myapp", owner_id="owner1", name="My App", state="stopp
 # ---------------------------------------------------------------------------
 
 
-
-
 # ---------------------------------------------------------------------------
 # Sharing + data identity (TCRD-291) — the Library's reusable Share dialog,
 # wired onto the data-app detail page, plus the owner/viewer data-identity
@@ -180,24 +178,6 @@ def _hide_linked_row(slug: str) -> None:
         conn.close()
 
 
-
-
-def test_app_publishing_calls_real_access_endpoints():
-    """Group/grant calls must hit the mounted /api/admin router — /api/access/*
-    does not exist and 404s silently in the UI (Devin Review on #1116).
-
-    Follows the code: both surfaces that publish apps — the MCP builder's
-    section and /admin/linked-apps — drive one panel, and the panel is where
-    the calls live.
-    """
-    src = open("app/web/static/js/components/linked_apps_panel.js").read()
-    assert "/api/admin/grants" in src
-    assert "/api/access/" not in src
-    # It is the ONE caller that designates its tool as the data-app lister —
-    # without the flag the server never projects a targeted run.
-    assert "lister: true" in src
-
-
 # ---------------------------------------------------------------------------
 # URL clickability on the detail page — must follow what the proxy would serve
 # ---------------------------------------------------------------------------
@@ -226,5 +206,3 @@ def _set_app_columns(slug: str, **columns) -> None:
         repo.update(repo.get_by_slug(slug)["id"], **columns)
     finally:
         conn.close()
-
-

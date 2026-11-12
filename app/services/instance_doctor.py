@@ -1,6 +1,6 @@
 """New-instance deployment doctor — the server-side half of the deploy gate.
 
-Seven checks, each of which silently failed on a real new-instance deployment
+Eight checks, each of which silently failed on a real new-instance deployment
 and cost hours of debugging. They are deliberately independent of startup
 logs: the failures they catch end in a single ``logger.warning`` (or in no
 signal at all), so the doctor re-derives every answer from the database, the
@@ -41,6 +41,9 @@ environment and a real page render.
   instances want and a louder verdict there would mark the post-deploy
   smoke test on every one of them; half-set is ``warning``, never
   ``error``, which would fail that gate outright.
+- ``issue-triage`` — while an issue triage rubric is on, the coordinators
+  group behind its default responder still has active members; otherwise
+  every report triage cannot place reaches nobody. ``info`` while it is off.
 
 Check rows reuse the ``agnes diagnose`` vocabulary — ``{name, status,
 audience, detail}`` with ``status ∈ {ok, warning, error, info}`` — so the
@@ -69,6 +72,7 @@ CHECK_NAMES = (
     "agent-scope",
     "app-state-backend",
     "support-mirror",
+    "issue-triage",
     "branding",
 )
 
@@ -482,6 +486,67 @@ def check_support_mirror() -> dict:
     )
 
 
+TRIAGE_HEALTH_WINDOW_DAYS = 7
+TRIAGE_HEALTH_MIN_REPORTS = 10
+TRIAGE_HEALTH_MAX_MISSED_RATE = 0.5
+
+
+def check_issue_triage() -> dict:
+    from src.issue_triage import (
+        MOVE_FAILED,
+        MOVE_UNSURE,
+        active_member_count,
+        default_group_id,
+        load_rubric,
+        triage_on,
+    )
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    if not triage_on():
+        return _row("issue-triage", "info", "issue triage is switched off; reports go to the support tracker as before")
+    try:
+        rubric = load_rubric()
+    except RequiresPostgresBackend:
+        return _row("issue-triage", "info", "issue triage needs the Postgres app-state backend")
+    if not rubric.enabled:
+        return _row("issue-triage", "info", "no issue triage rubric is on; reports go to the support tracker as before")
+    group_id = default_group_id(rubric)
+    if rubric.coordinators_group_id and group_id != rubric.coordinators_group_id:
+        return _row(
+            "issue-triage",
+            "warning",
+            "the coordinators group named in the issue triage rubric is gone, so the default responder is the "
+            "Admin group. Name another group with `agnes admin issue rubric set`.",
+        )
+    if active_member_count(group_id) == 0:
+        return _row(
+            "issue-triage",
+            "warning",
+            "the coordinators group behind the default responder has no active members, so issue reports that "
+            "triage cannot place, and reports withheld from outside services, reach nobody. Add a member, or name "
+            "another group with `agnes admin issue rubric set`.",
+        )
+    if not rubric.responders:
+        return _row(
+            "issue-triage",
+            "warning",
+            "the issue triage rubric names no responder, so every report goes to the coordinators without being "
+            "triaged. Add responders with `agnes admin issue rubric set`.",
+        )
+    moves = issue_triage_repo().count_triage_moves(within_seconds=TRIAGE_HEALTH_WINDOW_DAYS * 86400)
+    total = sum(moves.values())
+    missed = moves.get(MOVE_UNSURE, 0) + moves.get(MOVE_FAILED, 0)
+    if total >= TRIAGE_HEALTH_MIN_REPORTS and missed / total > TRIAGE_HEALTH_MAX_MISSED_RATE:
+        return _row(
+            "issue-triage",
+            "warning",
+            f"issue triage was unsure of or failed on {missed} of the {total} reports it triaged in the last "
+            f"{TRIAGE_HEALTH_WINDOW_DAYS} days, so they went to the coordinators. Check the worker log for failures, "
+            "the rubric's responder descriptions, and `issue_triage.confidence_threshold`.",
+        )
+    return _row("issue-triage", "ok", "issue triage is on and its coordinators group has active members")
+
+
 def _isolated(name: str, fn: Callable[[], dict]) -> dict:
     """Run one check; a crashing resolver reports itself instead of dying."""
     try:
@@ -501,7 +566,7 @@ def aggregate_status(checks: list[dict]) -> str:
 
 
 async def run_new_instance_doctor(app, email_to: str | None = None) -> dict:
-    """All seven checks, blocking work off the event loop, one report."""
+    """All eight checks, blocking work off the event loop, one report."""
     from anyio import to_thread
 
     checks: list[dict] = []
@@ -512,6 +577,7 @@ async def run_new_instance_doctor(app, email_to: str | None = None) -> dict:
         ("agent-scope", check_agent_scope),
         ("app-state-backend", check_app_state_backend),
         ("support-mirror", check_support_mirror),
+        ("issue-triage", check_issue_triage),
     ]
     for name, fn in sync_checks:
         checks.append(await to_thread.run_sync(_isolated, name, fn))

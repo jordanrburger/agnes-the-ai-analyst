@@ -62,30 +62,25 @@ def test_usage_text_matches_the_detail_chip_wording():
     assert usage_text(0, 0, 0) == "No usage yet"
 
 
-def test_marketplace_rows_show_usage_in_table_and_grid(seeded_app, monkeypatch, stats_spy):
+def _usage_by_name(seeded_app) -> dict[str, str]:
+    r = seeded_app["client"].get(
+        "/api/library/page", params={"destination": "marketplace"}, headers=_auth(seeded_app["admin_token"])
+    )
+    assert r.status_code == 200, r.text
+    return {row["name"]: row["page"]["usage_text"] for section in r.json()["sections"] for row in section["rows"]}
+
+
+def test_marketplace_rows_carry_usage(seeded_app, monkeypatch, stats_spy):
     monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
     calls, table = stats_spy
     _, used_name = _skill("Usage Skill A")
     _skill("Usage Skill B")
-    _skill("Usage Skill C")
     table["flea"][used_name] = {"invocations_30d": 42, "distinct_users_30d": 3}
 
-    page = seeded_app["client"].get("/marketplace?tab=community", headers=_auth(seeded_app["admin_token"])).text
-    assert 'data-usage="3 active · 42 calls · 0 installed"' in page
-    assert 'data-usage="No usage yet"' in page
-    # Table view: a Usage column with the same sentence in the row's cell.
-    assert '<th scope="col" class="lib-cell-usage" title="Last 30 days">Usage</th>' in page
-    assert '<span class="lib-usage">3 active · 42 calls · 0 installed</span>' in page
-    # Grid view projects the card from the row and prints the usage line.
-    assert "row.dataset.usage" in page
-    # Bulk, not per row: one rollup read for the flea source however many rows.
+    usage = set(_usage_by_name(seeded_app).values())
+    assert "3 active · 42 calls · 0 installed" in usage
+    assert "No usage yet" in usage
     assert calls.count("flea") == 1
-
-
-def test_non_marketplace_destination_has_no_usage_column(seeded_app, monkeypatch, stats_spy):
-    monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
-    page = seeded_app["client"].get("/_legacy/memory", headers=_auth(seeded_app["admin_token"])).text
-    assert ">Usage</th>" not in page
 
 
 def test_failed_usage_read_prints_nothing_rather_than_zeros(seeded_app, monkeypatch):
@@ -99,9 +94,7 @@ def test_failed_usage_read_prints_nothing_rather_than_zeros(seeded_app, monkeypa
 
     monkeypatch.setattr(repos, "reports_repo", lambda: _Broken())
     _skill("Usage Skill Broken")
-    page = seeded_app["client"].get("/marketplace?tab=community", headers=_auth(seeded_app["admin_token"])).text
-    assert "Usage Skill Broken" in page
-    assert "data-usage=" not in page
+    assert _usage_by_name(seeded_app)["Usage Skill Broken"] == ""
 
 
 def test_installed_only_template_carries_usage(monkeypatch):

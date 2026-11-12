@@ -69,7 +69,7 @@ def _assert_skip_link_leads(page: _Page, where: str) -> None:
     assert page.main.get("tabindex") == "-1"
 
 
-@pytest.mark.parametrize("path", ["/home", "/library", "/how-it-works", "/admin/users"])
+@pytest.mark.parametrize("path", ["/home", "/library", "/admin/users"])
 def test_skip_link_is_the_first_tab_stop_on_rail_pages(seeded_app, path):
     r = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text[:300]

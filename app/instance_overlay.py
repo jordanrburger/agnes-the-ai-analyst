@@ -8,6 +8,8 @@ from typing import Any, Self
 
 from fastapi import HTTPException
 
+from src.overlay_merge import deep_merge
+
 logger = logging.getLogger(__name__)
 
 
@@ -55,23 +57,6 @@ class OverlayWriteLock:
 overlay_write_lock = OverlayWriteLock()
 
 
-def deep_merge(base: dict, patch: dict) -> dict:
-    out = dict(base)
-    for key, value in patch.items():
-        if value is None:
-            out.pop(key, None)
-        elif isinstance(value, dict):
-            current = out.get(key)
-            merged = deep_merge(current if isinstance(current, dict) else {}, value)
-            if merged or not value:
-                out[key] = merged
-            else:
-                out.pop(key, None)
-        else:
-            out[key] = value
-    return out
-
-
 def overlay_path() -> Path:
     from app.secrets import _state_dir
 
@@ -92,7 +77,9 @@ def load_raw_overlay() -> dict:
             status_code=500,
             detail=f"cannot read the instance.yaml overlay at {path}: {e}",
         ) from e
-    return data if isinstance(data, dict) else {}
+    from app.instance_config import normalize_renamed_feature_keys
+
+    return normalize_renamed_feature_keys(data) if isinstance(data, dict) else {}
 
 
 def write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
@@ -109,15 +96,11 @@ def write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]
                 detail=f"refusing to overwrite corrupt overlay at {config_path} ({e}); "
                 "back up and remove the file, or fix it by hand",
             ) from e
-    for section, patch in sections.items():
-        existing = overlay_payload.get(section)
-        if not isinstance(existing, dict):
-            existing = {}
-        merged = deep_merge(existing, patch)
-        if merged or not patch:
-            overlay_payload[section] = merged
-        else:
-            overlay_payload.pop(section, None)
+    from app.instance_config import normalize_renamed_feature_keys
+
+    overlay_payload = deep_merge(
+        normalize_renamed_feature_keys(overlay_payload), normalize_renamed_feature_keys(sections)
+    )
 
     tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
     tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))

@@ -11,6 +11,9 @@ Use :func:`grant_admin` right after creating an admin user in your fixture.
 
 from __future__ import annotations
 
+_LINK_PAGE_CSRF = "test-link-page-csrf-0123456789abcdef"
+LINK_PAGE_CSRF_HEADERS = {"Cookie": f"web_csrf={_LINK_PAGE_CSRF}", "X-CSRF-Token": _LINK_PAGE_CSRF}
+
 
 def grant_admin(conn, user_id: str) -> None:
     """Mark ``user_id`` as admin by inserting a ``user_group_members`` row

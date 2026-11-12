@@ -15,6 +15,7 @@ import {
   DEFAULT_FILTERS,
   type SubmissionsFilters,
 } from '../../../../features/store-submissions/types'
+import { humanError } from '../../../../api/errorMessages'
 
 const SUBTITLE =
   'Plugins, skills and agent templates awaiting review. Requests to share an agent are under Agents → Requests.'
@@ -72,7 +73,7 @@ function StoreSubmissionsRoute() {
   })
 
   useEffect(() => {
-    if (submissions.error) toast('Failed to load: ' + submissions.error.message, 'error')
+    if (submissions.error) toast('Failed to load: ' + humanError(submissions.error), 'error')
   }, [submissions.error])
 
   const setFilters = (patch: Partial<SubmissionsFilters>, resetPage = true) => {

@@ -10,6 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
 from src.agent_runs import TERMINAL_STATUSES
+from src.audit_events import names_owner_only_tool
+from src.observability.llm_context import OWNER_ONLY_PURPOSES
 from src.product_events.emit import STUB_ID_PREFIX, person_id_for, record
 from src.product_events.schema import client_kind_for_surface
 from src.service_accounts import HUMAN_KIND
@@ -153,7 +155,7 @@ def _chat_messages(conn: Connection, start: datetime, end: datetime) -> Iterator
     rows = _rows(
         conn,
         f"""
-        SELECT m.id, m.session_id, m.created_at, length(m.content) AS chars, s.surface,
+        SELECT m.id, m.session_id, m.turn_id, m.created_at, length(m.content) AS chars, s.surface,
                coalesce(nullif(m.sender_email, ''), s.user_email) AS email, u.kind
         FROM chat_messages m
         JOIN chat_sessions s ON s.id = m.session_id
@@ -171,22 +173,45 @@ def _chat_messages(conn: Connection, start: datetime, end: datetime) -> Iterator
             "object_id": row["session_id"],
             "client_kind": client_kind_for_surface(row["surface"]),
             "source_ref": ("chat_message", row["id"]),
-            "attrs": _attrs(chat_surface=row["surface"], chars=row["chars"]),
+            "attrs": _attrs(chat_surface=row["surface"], chars=row["chars"], turn_id=row["turn_id"]),
             **_person(row["email"], row["kind"]),
         }
 
 
-def _chat_answers(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
+_TURNS_IN_HISTORY = """
+    SELECT DISTINCT session_id, turn_id FROM chat_messages
+    WHERE turn_id IS NOT NULL AND created_at >= :start AND created_at < :end
+"""
+
+_TURNS_WITHOUT_ANSWER_EVENT = """
+    SELECT DISTINCT e.object_id AS session_id, e.attrs->>'turn_id' AS turn_id
+    FROM product_events e
+    WHERE e.event = 'chat.message_sent' AND e.attrs->>'turn_id' IS NOT NULL
+      AND e.occurred_at >= :start AND e.occurred_at < :end
+      AND NOT EXISTS (
+          SELECT 1 FROM product_events a
+          WHERE a.event = 'chat.answer_ended' AND a.occurred_at >= :start
+            AND a.object_id = e.object_id AND a.attrs->>'turn_id' = e.attrs->>'turn_id')
+"""
+
+_OWNER_ONLY_PURPOSES = ", ".join(f"'{purpose}'" for purpose in sorted(OWNER_ONLY_PURPOSES))
+
+_ANSWERED_IN_WINDOW = "AND coalesce(t.answered_at, t.asked_at) >= :start AND coalesce(t.answered_at, t.asked_at) < :end"
+
+
+def chat_answers(conn: Connection, start: datetime, end: datetime, *, only_unrecorded: bool = False) -> Iterator[Event]:
     rows = _rows(
         conn,
         f"""
         WITH touched AS (
-            SELECT DISTINCT session_id, turn_id FROM chat_messages
-            WHERE turn_id IS NOT NULL AND created_at >= :start AND created_at < :end
+            {_TURNS_WITHOUT_ANSWER_EVENT if only_unrecorded else _TURNS_IN_HISTORY}
         ), turn AS (
             SELECT t.session_id, t.turn_id,
                    min(m.created_at) FILTER (WHERE m.role = 'user') AS asked_at,
-                   max(m.created_at) FILTER (WHERE m.role = 'assistant') AS answered_at,
+                   max(m.created_at) FILTER (
+                       WHERE m.role = 'assistant'
+                         AND NOT coalesce(m.tool_calls @> '[{{"interrupted": true}}]'::jsonb, false)
+                   ) AS answered_at,
                    (array_agg(nullif(m.sender_email, '') ORDER BY m.created_at, m.id)
                        FILTER (WHERE m.role = 'user'))[1] AS sender_email
             FROM touched t
@@ -207,10 +232,11 @@ def _chat_answers(conn: Connection, start: datetime, end: datetime) -> Iterator[
             SELECT count(*) AS errors,
                    (array_agg(error_type ORDER BY created_at) FILTER (WHERE error_type IS NOT NULL))[1] AS error_type
             FROM llm_calls WHERE turn_id = t.turn_id AND status = 'error'
+              AND (purpose IS NULL OR purpose NOT IN ({_OWNER_ONLY_PURPOSES}))
         ) f ON TRUE
         LEFT JOIN {_USERS_BY_EMAIL} u ON u.email_lc = lower(coalesce(t.sender_email, s.user_email))
         WHERE t.asked_at IS NOT NULL
-          AND coalesce(t.answered_at, t.asked_at) >= :start AND coalesce(t.answered_at, t.asked_at) < :end
+          {"" if only_unrecorded else _ANSWERED_IN_WINDOW}
         ORDER BY coalesce(t.answered_at, t.asked_at), t.turn_id
         """,
         start=start,
@@ -249,7 +275,7 @@ def _chat_answers(conn: Connection, start: datetime, end: datetime) -> Iterator[
 
 def chat_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
     yield from _chat_messages(conn, start, end)
-    yield from _chat_answers(conn, start, end)
+    yield from chat_answers(conn, start, end)
 
 
 def chat_feedback_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
@@ -274,6 +300,40 @@ def chat_feedback_builder(conn: Connection, start: datetime, end: datetime) -> I
             "source_ref": ("chat_feedback", row["id"]),
             "upsert": True,
             "attrs": _attrs(verdict=row["verdict"], turn_id=row["turn_id"]),
+            **_person(row["email"], row["kind"]),
+        }
+
+
+def agents_created_builder(conn: Connection, start: datetime, end: datetime) -> Iterator[Event]:
+    rows = _rows(
+        conn,
+        """
+        SELECT a.id, COALESCE(c.params ->> 'slug', a.slug) AS slug, a.created_at, u.email, u.kind,
+               c.params ->> 'created_via' AS created_via
+        FROM agents a
+        LEFT JOIN LATERAL (
+            SELECT user_id, params FROM audit_log
+            WHERE action = 'agent.create' AND resource = 'agent:' || a.id
+            ORDER BY timestamp, id LIMIT 1
+        ) c ON TRUE
+        LEFT JOIN users u ON u.id = COALESCE(c.user_id, a.owner_user_id)
+        WHERE NOT a.is_default AND a.status IS DISTINCT FROM 'scratch'
+          AND NOT EXISTS (SELECT 1 FROM personal_agents p WHERE p.agent_id = a.id)
+          AND a.created_at >= :start AND a.created_at < :end
+        ORDER BY a.created_at, a.id
+        """,
+        start=start,
+        end=end,
+    )
+    for row in rows:
+        yield {
+            "event": "agent.created",
+            "occurred_at": row["created_at"],
+            "object_id": row["id"],
+            "agent_slug": row["slug"],
+            "client_kind": "web",
+            "source_ref": ("agent", row["id"]),
+            "attrs": {"origin": row["created_via"]},
             **_person(row["email"], row["kind"]),
         }
 
@@ -610,6 +670,8 @@ def mcp_tool_calls_builder(conn: Connection, start: datetime, end: datetime) -> 
         end=end,
     )
     for row in rows:
+        if names_owner_only_tool(row["tool"]):
+            continue
         ok, error_type = _tool_outcome(row["result"], row["status"])
         yield {
             "event": "tool.called",
@@ -639,6 +701,7 @@ BUILDERS: tuple[Builder, ...] = (
     artifact_shares_builder,
     artifact_comments_builder,
     artifact_reads_builder,
+    agents_created_builder,
     agent_runs_builder,
     sessions_builder,
     mcp_tool_calls_builder,

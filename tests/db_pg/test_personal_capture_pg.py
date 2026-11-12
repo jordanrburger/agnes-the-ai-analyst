@@ -138,6 +138,10 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     refresh_memory_capture_notice("u1")
     assert notifications_inbox_repo().list_for_user("u1")[0]["title"] == "3 notes about you are waiting for you"
 
+    moved = "The user moved from their home country to Prague with their partner and two cats in early {} after finishing university."
+    _store("t1c", moved.format(2019), moved.format(2018))
+    assert route_personal("u1")["written"] == 2
+
     set_personal_mode("u1", "off")
     _store("t4", "The user prefers figures in thousands of euros.")
     assert route_personal("u1")["refused"] == 1
@@ -289,7 +293,7 @@ def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and
     monkeypatch.setattr(
         capture,
         "run_personal_signal_pass",
-        lambda record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None: draft(ordinal, ref, owner_user_id),
+        lambda record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None: (draft(ordinal, ref, owner_user_id),),
     )
     refs = (
         KnowledgeSignalRef("user_taught", "user_taught", (0,)),

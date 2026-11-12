@@ -120,6 +120,25 @@ describe('FormPage — sections', () => {
     expect(screen.getByText('Turn the feature on')).toBeInTheDocument()
   })
 
+  it('names each section’s field by its own label when sections share field names', async () => {
+    const prompt = (id: string, title: string): FormSection => ({
+      id,
+      title,
+      fields: [
+        { kind: 'code', name: 'content', label: `${title} prompt` },
+        { kind: 'text', name: 'path', label: `${title} path` },
+      ],
+      values: { content: `${id} text`, path: `${id}.md` },
+      onSubmit: vi.fn().mockResolvedValue(undefined),
+    })
+    renderPage(props({ sections: () => [prompt('setup', 'Setup'), prompt('install', 'Install')] }))
+    const install = await screen.findByRole('form', { name: 'Install' })
+    expect(within(install).getByLabelText('Install path')).toHaveValue('install.md')
+    expect(
+      await within(install).findByRole('textbox', { name: 'Install prompt' }),
+    ).toHaveTextContent('install text')
+  })
+
   it('submits the edited values and treats them as the new baseline', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn().mockResolvedValue(undefined)
@@ -127,8 +146,63 @@ describe('FormPage — sections', () => {
     await user.click(await screen.findByRole('switch', { name: /Enabled/ }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ ...SETTINGS, enabled: true }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByRole('switch', { name: /Enabled/ })).toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
+  })
+
+  it('starts over from the section values when a save bumps its revision', async () => {
+    const user = userEvent.setup()
+    function Restarting() {
+      const [submitted, setSubmitted] = useState(0)
+      return (
+        <FormPage
+          {...props({
+            sections: () => [
+              {
+                ...section(async () => {
+                  setSubmitted((count) => count + 1)
+                }),
+                revision: String(submitted),
+              },
+            ],
+          })}
+        />
+      )
+    }
+    renderRoute(() => <Restarting />)
+    const name = await screen.findByLabelText(/Name/)
+    await user.type(name, ' Ltd')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByLabelText(/Name/)).toHaveValue('Acme'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByLabelText(/Name/)).toHaveValue('Acme')
+  })
+
+  it('shows the value the server stored when it arrives before the save resolves', async () => {
+    const user = userEvent.setup()
+    function Normalizing() {
+      const [data, setData] = useState(SETTINGS)
+      return (
+        <FormPage
+          {...props({
+            sections: () => [
+              section(async (values) => {
+                setData({ ...data, name: String(values.name).toUpperCase() })
+                await new Promise((resolve) => setTimeout(resolve, 0))
+              }, data),
+            ],
+          })}
+        />
+      )
+    }
+    renderRoute(() => <Normalizing />)
+    const name = await screen.findByLabelText(/Name/)
+    await user.type(name, ' Ltd')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(screen.getByLabelText(/Name/)).toHaveValue('ACME LTD')
   })
 
   it('keeps edits made while a save is in flight, still marked unsaved', async () => {
@@ -705,13 +779,13 @@ describe('FormPage — file field', () => {
           {
             ...section,
             fields: section.fields.map((field) =>
-              field.kind === 'file' ? { ...field, maxSize: 1536 } : field,
+              field.kind === 'file' ? { ...field, maxSize: 1500 } : field,
             ),
           },
         ],
       }),
     )
-    expect(await screen.findByText('PNG, up to 1 KB.')).toBeInTheDocument()
+    expect(await screen.findByText('PNG, up to 1.4 KB.')).toBeInTheDocument()
   })
 
   it('hides a test result once a different file is chosen', async () => {
@@ -815,5 +889,53 @@ describe('FormPage — save button', () => {
     renderPage(props({ sections: () => [section(onSubmit)] }))
     await user.click(await screen.findByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('FormPage — text suggestions', () => {
+  it('loads suggestions from the current values into the field', async () => {
+    const user = userEvent.setup()
+    const load = vi.fn().mockResolvedValue([
+      { value: 'orders', label: 'orders (TABLE)' },
+      { value: 'orders_v', label: 'orders_v (VIEW)' },
+    ])
+    renderPage(
+      props({
+        sections: () => [
+          {
+            id: 'source',
+            title: 'Source',
+            fields: [
+              { kind: 'text', name: 'dataset', label: 'Dataset' },
+              {
+                kind: 'text',
+                name: 'table',
+                label: 'Table',
+                suggest: {
+                  label: 'List tables',
+                  busyLabel: 'Listing…',
+                  load,
+                  loaded: (count) => `Loaded ${count} tables`,
+                  empty: () => 'No tables.',
+                  dependsOn: ['dataset'],
+                },
+              },
+            ],
+            values: { dataset: 'sales', table: '' },
+            onSubmit: vi.fn().mockResolvedValue(undefined),
+          },
+        ],
+      }),
+    )
+    const table = await screen.findByLabelText('Table')
+    const suggestions = () =>
+      table instanceof HTMLInputElement
+        ? Array.from(table.list?.options ?? []).map((option) => option.value)
+        : []
+    await user.click(screen.getByRole('button', { name: 'List tables' }))
+    await waitFor(() => expect(load).toHaveBeenCalledWith({ dataset: 'sales', table: '' }))
+    await waitFor(() => expect(suggestions()).toEqual(['orders', 'orders_v']))
+    await user.type(screen.getByLabelText('Dataset'), 'x')
+    expect(suggestions()).toEqual([])
   })
 })

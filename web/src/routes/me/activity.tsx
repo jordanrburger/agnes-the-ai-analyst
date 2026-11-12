@@ -25,9 +25,9 @@ export const Route = createFileRoute('/me/activity')({
     const view = RECORD_VIEWS.find((choice) => choice === (VIEW_ALIASES[asked] ?? asked))
     const rhythm = RHYTHM_METRICS.find((choice) => choice === raw.rhythm)
     return {
-      ...(days === 7 || days === 30 || days === 90 ? { days } : {}),
-      ...(view ? { view } : {}),
-      ...(rhythm ? { rhythm } : {}),
+      days: days === 7 || days === 30 || days === 90 ? days : undefined,
+      view,
+      rhythm,
     }
   },
   component: MeActivityRoute,

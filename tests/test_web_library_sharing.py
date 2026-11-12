@@ -143,6 +143,17 @@ def test_agent_create_list_patch_delete_roundtrip(seeded_app):
     assert c.get(f"/api/v1/agents/{a['id']}", headers=_auth(tok)).status_code == 404
 
 
+def test_direct_user_grants_are_refused_for_a_non_artifact_type(seeded_app):
+    agent = _create_agent(seeded_app, seeded_app["admin_token"], name="No People Grants")
+    r = seeded_app["client"].put(
+        f"/api/sharing/agent/{agent['id']}",
+        json={"group_ids": [], "users": [{"email": "analyst1@example.com", "level": "read"}]},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == "users_not_supported_for_resource_type"
+
+
 def test_agent_slug_collision_gets_suffix_not_conflict(seeded_app):
     """Two agents may share a name — duplicates are ordinary for user-named
     things, so the second gets `-2` rather than a 409."""
@@ -214,35 +225,16 @@ def test_agent_default_cannot_be_deleted(seeded_app):
     assert c.get(f"/api/v1/agents/{default_id}", headers=_auth(tok)).status_code == 200
 
 
-def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app):
-    """`is_default` reaches the browser, and the page uses it.
+def test_agent_wire_shape_marks_the_default_and_refuses_its_delete(seeded_app):
+    """`is_default` reaches the browser, and the API refuses to delete it.
 
     The API refuses to delete the seeded default (400
     `default_agent_undeletable`). Without the flag on the wire the page renders
     a delete control anyway, and clicking it optimistically removes the row,
     fails, restores it, and toasts a bare "HTTP 400" — so the guard reads as a
-    glitch. Assert all three: the raw `is_default` projection, the `card`
-    projection the page's two render sites actually branch on today, and (a
-    source check, since this harness has no JS engine to execute `agents.html`'s
-    render functions) that both sites still gate their delete control on it.
-
-    The `tpl.count("a.is_default") >= 2` this replaces started failing after
-    Task 8's ruling: the list card (`trailingControlHtml`) and the builder
-    header (`headActionsHtml`) were moved to read `cardOf(a).ownership.kind`
-    instead of re-deriving the same precedence from `a.mine`/`a.is_default`
-    themselves (review fix round 1, Important 2 / coordinator ruling 1,
-    commits 8998ba1cf/a9a8e1a93) — a correctness improvement, not a
-    regression, since the raw `is_default`/`mine` fields could disagree with
-    the server's own `ownership` precedence for a shared row. The literal
-    string `a.is_default` was always going to drop to a single occurrence (a
-    comment) once both call sites shared one derivation; the old test's count
-    check was pinned to source text the ruling deliberately retired, not to
-    the actual guarantee (delete hidden for the default agent, in both
-    places).
+    glitch. Assert the raw `is_default` projection, the `card` projection the
+    page branches on (`ownership.kind`), and the typed refusal.
     """
-    import re
-    from pathlib import Path
-
     from src.repositories import agents_repo
 
     c = seeded_app["client"]
@@ -268,26 +260,6 @@ def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app
     rdel = c.delete(f"/api/v1/agents/{default_id}", headers=_auth(tok))
     assert rdel.status_code == 400
     assert rdel.json()["detail"]["code"] == "default_agent_undeletable"
-
-    # Source check, scoped to each named render function (not a whole-file
-    # grep): both `trailingControlHtml` (the list card) and `headActionsHtml`
-    # (the builder header) must gate their delete control on the SAME
-    # `cardOf(a).ownership.kind` the wire assertions above just proved marks
-    # the default agent — the expression the template actually uses today,
-    # not the retired `a.is_default`/`a.mine` one.
-    tpl = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
-
-    def _function_body(name: str) -> str:
-        m = re.search(r"\n  function " + re.escape(name) + r"\(a\) \{\n(.*?\n  \}\n)", tpl, re.DOTALL)
-        assert m, f"{name}(a) not found in agents.html — render-site layout changed"
-        return m.group(1)
-
-    for fn_name in ("trailingControlHtml", "builderMenuActions"):
-        body = _function_body(fn_name)
-        assert "cardOf(a).ownership.kind" in body, (
-            f"{fn_name} must read the card's ownership.kind to decide the delete control"
-        )
-        assert "'default'" in body, f"{fn_name} must gate on the 'default' ownership kind"
 
 
 def test_agent_named_default_does_not_claim_the_reserved_slug(seeded_app):
@@ -454,6 +426,40 @@ def test_collection_share_cycles_private_shared_workspace(seeded_app):
     r = c.put(f"/api/sharing/collection/{col['id']}", json={"group_ids": []}, headers=_auth(tok))
     assert r.json()["visibility"] == "private"
     assert r.json()["group_ids"] == []
+
+
+def test_a_sandbox_credential_shares_with_everyone_only_with_the_persons_ok(seeded_app, monkeypatch):
+    from app.auth import critical_actions
+    from app.auth.access import mint_session_jwt
+    from app.chat import approval_level
+    from app.chat.turn_context import TurnRecord, publish_turn
+    from app.chat.types import Surface
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import chat_session_repo
+
+    monkeypatch.setattr(approval_level, "enabled", lambda: True)
+    c = seeded_app["client"]
+    tok = seeded_app["admin_token"]
+    col = _create_collection(seeded_app, "Sandbox Share", tok)
+    session = chat_session_repo().create_session(user_email="admin@test.com", surface=Surface.WEB)
+    sandbox = _auth(mint_session_jwt("admin@test.com", session.id))
+    url = f"/api/sharing/collection/{col['id']}"
+    everyone = {"group_ids": [EVERYONE_TARGET_ID]}
+
+    refused = c.put(url, json=everyone, headers=sandbox)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "person_approval_required"
+    assert c.get(url, headers=_auth(tok)).json()["visibility"] == "private"
+
+    publish_turn(session.id, TurnRecord("t1", None, None, "2026-11-07T00:00:00+00:00", None, None, "web", "chat"))
+    critical_actions.grant_person_ok(session.id, "t0")
+    assert c.put(url, json=everyone, headers=sandbox).status_code == 403
+    critical_actions.grant_person_ok(session.id, "t1")
+    assert c.put(url, json=everyone, headers=sandbox).json()["visibility"] == "workspace"
+
+    assert c.put(url, json={"group_ids": []}, headers=_auth(tok)).json()["visibility"] == "private"
+    assert c.put(url, json=everyone, headers=sandbox).status_code == 403
+    assert c.put(url, json=everyone, headers=_auth(tok)).json()["visibility"] == "workspace"
 
 
 def test_share_is_idempotent(seeded_app):

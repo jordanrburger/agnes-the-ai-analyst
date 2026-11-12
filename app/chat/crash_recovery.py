@@ -7,6 +7,7 @@ from typing import Any
 from app.chat.message_parts import STATE_INPUT_AVAILABLE, STATE_OUTPUT_ERROR
 
 CRASH_REASON = "subprocess_crashed"
+RESTART_REASON = "server_restarting"
 
 _MAX_LISTED_CALLS = 40
 _ARGS_PREVIEW_CHARS = 160
@@ -19,7 +20,10 @@ def is_crash_row(message: Any) -> bool:
     calls = getattr(message, "tool_calls", None)
     if not isinstance(calls, list):
         return False
-    return any(isinstance(c, dict) and c.get("interrupted") and c.get("reason") == CRASH_REASON for c in calls)
+    return any(
+        isinstance(c, dict) and c.get("interrupted") and c.get("reason") in (CRASH_REASON, RESTART_REASON)
+        for c in calls
+    )
 
 
 def _args_preview(args: Any) -> str:

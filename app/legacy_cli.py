@@ -13,7 +13,7 @@ FIRST_SELF_UPGRADING_CLI = Version("1.0.0")
 ERROR_CODE = "cli_cannot_self_upgrade"
 DISTRIBUTION = "agnes-the-ai-analyst"
 DOCS_PATH = "/documentation/troubleshooting#the-cli-is-too-old-to-upgrade-itself"
-GUIDED_SETUP_PATH = "/how-it-works#cli"
+GUIDED_SETUP_PATH = "/home#cli"
 
 _USER_AGENT_RE = re.compile(r"^agnes/(?P<version>\S+)(?:\s+\((?P<os>[^)]*)\))?")
 _SAFE_BASE_URL_RE = re.compile(r"^https?://[A-Za-z0-9._\-\[\]:]+(/[A-Za-z0-9._\-/]*)?\Z")

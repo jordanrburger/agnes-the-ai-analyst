@@ -1,16 +1,17 @@
 """User management endpoints (#11)."""
 
 import logging
-import os
 import uuid
 from datetime import UTC, datetime
 
 import duckdb
 from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy import exc as sa_exc
 
 from app.api._display_name import normalize_display_name
+from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import (
@@ -25,15 +26,17 @@ from app.auth.super_admin import (
     super_admin_mode,
     with_listed_super_admin_membership,
 )
-from app.auth.token_hash import hash_token
+from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
+from src import owned_groups
 from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
+from src.request_memo import ensure_request_memo, memoized, prime, request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 
@@ -71,8 +74,8 @@ def _audit(
 
 
 class CreateUserRequest(BaseModel):
-    email: str
-    name: str
+    email: str = Field(min_length=1, max_length=320)
+    name: str = Field(min_length=1, max_length=120)
     send_invite: bool = False
 
 
@@ -154,20 +157,23 @@ def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str
     return "admin" if is_user_admin(u["id"]) else "user"
 
 
-def _user_groups(
-    user_id: str, conn: duckdb.DuckDBPyConnection | None = None, viewer_super: bool = False
-) -> list[GroupBrief]:
-    """Groups the user is a member of, sorted with system groups first.
+def _group_meta(user_id: str) -> list[dict]:
+    return memoized(("group_meta", user_id), lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id))
 
-    ``conn`` is ignored — kept only for backward-compat signature
-    stability. Pulls through the repo factory.
-    """
+
+def _prime_page(rows: list[dict]) -> None:
+    memberships = user_group_members_repo().list_groups_with_meta_for_users([u["id"] for u in rows])
+    for u in rows:
+        meta = memberships[u["id"]]
+        prime(("user_row", u["id"]), u)
+        prime(("group_meta", u["id"]), meta)
+        prime(("group_ids", u["id"]), {r["group_id"] for r in meta})
+
+
+def _user_groups(account: dict, viewer_super: bool = False) -> list[GroupBrief]:
     from app.api.access import _derive_origin, _display_name, _hidden_from_viewer
 
-    account = users_repo().get_by_id(user_id) if super_admin_mode() else None
-    rows = with_listed_super_admin_membership(
-        account, user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    )
+    rows = with_listed_super_admin_membership(account, _group_meta(account["id"]))
     briefs = []
     for r in rows:
         if _hidden_from_viewer(r, viewer_super):
@@ -214,10 +220,12 @@ def _is_sso_user(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) ->
     Env values are read per-request so operators flipping the mapping
     don't have to restart the process.
     """
-    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    rows = _group_meta(user_id)
     if not rows:
         return False
-    admin_mapped = bool(os.environ.get("AGNES_GROUP_ADMIN_EMAIL", "").strip())
+    from app.auth.group_sources import google_config
+
+    admin_mapped = bool(google_config.active().admin_group)
     for _row in rows:
         name = _row["name"]
         is_system = _row["is_system"]
@@ -267,7 +275,7 @@ def _to_response(
     domain_warning: str | None = None,
     viewer_super: bool = False,
 ) -> UserResponse:
-    groups = _user_groups(u["id"], viewer_super=viewer_super)
+    groups = _user_groups(u, viewer_super=viewer_super)
     # See UserResponse for why this is derived rather than stored, and why an
     # admin gets their explicit count rather than a synthetic total.
     if pkg_grants is None:
@@ -323,7 +331,7 @@ def _super_admin_people(search: str | None, active: bool | None, limit: int) -> 
     return people[:limit]
 
 
-@router.get("", response_model=list[UserResponse])
+@router.get("", response_model=list[UserResponse], dependencies=[Depends(request_memo_scope)])
 def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
@@ -349,9 +357,10 @@ def list_users(
         rows = _super_admin_people(search=search, active=active, limit=limit)
     else:
         rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
-    # One grant read for the whole page — see `_data_package_grants_by_group`.
-    pkg_grants = _data_package_grants_by_group()
-    return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
+    with ensure_request_memo():
+        _prime_page(rows)
+        pkg_grants = _data_package_grants_by_group()
+        return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
@@ -433,7 +442,10 @@ async def create_user(
         logger.exception("allowed-domain check failed for %s", email)
     import secrets
 
+    from app.auth.provider_registry import sign_in_door_for_email
+
     link_withheld = payload.send_invite and _link_withheld(user, conn)
+    invite_door = sign_in_door_for_email(email) if payload.send_invite else None
     user_id = str(uuid.uuid4())
     repo.create(id=user_id, email=email, name=payload.name)
     # New users are auto-granted the Everyone system group at creation
@@ -467,16 +479,26 @@ async def create_user(
     invite_url: str | None = None
     invite_email_sent: bool | None = None
     if payload.send_invite:
-        token = secrets.token_urlsafe(32)
-        repo.update(
-            id=user_id,
-            setup_token=hash_token(token),
-            setup_token_created=datetime.now(UTC),
+        from app.auth.providers.password import (
+            build_setup_url,
+            build_sign_in_url,
+            send_setup_email,
+            send_sign_in_invite_email,
         )
-        from app.auth.providers.password import build_setup_url, send_setup_email
 
-        invite_url = None if link_withheld else build_setup_url(request, email, token)
-        invite_email_sent = send_setup_email(request, email, token)
+        if invite_door:
+            sign_in_url = build_sign_in_url(request, "/login")
+            invite_url = None if link_withheld else sign_in_url
+            invite_email_sent = send_sign_in_invite_email(email, sign_in_url, invite_door.label)
+        else:
+            token = secrets.token_urlsafe(32)
+            repo.update(
+                id=user_id,
+                setup_token=hash_token(token),
+                setup_token_created=datetime.now(UTC),
+            )
+            invite_url = None if link_withheld else build_setup_url(request, email, token)
+            invite_email_sent = send_setup_email(request, email, token)
         _audit(conn, user["id"], "user.invite", user_id, {"email": email, "email_sent": invite_email_sent})
         product_events.record(
             "user.invited",
@@ -546,6 +568,8 @@ async def update_user(
                 attrs={"by_admin": True},
             )
             _reconcile_requester_notices(user_id)
+            _cancel_ownership_offers(user_id)
+            revoke_account_credentials(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
@@ -560,6 +584,34 @@ def _sync_owned_agent_declines(user_id: str) -> None:
             sync_owner_declines(str(agent["id"]))
     except Exception:
         logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
+
+
+def _pending_offer_ids(user_id: str) -> list[str]:
+    try:
+        from src.artifacts.ownership_offers import pending_ids_for_user
+
+        return pending_ids_for_user(user_id)
+    except Exception:
+        logger.warning("users: could not list ownership offers of %s", user_id, exc_info=True)
+        return []
+
+
+def _resolve_deleted_offer_notices(offer_ids: list[str]) -> None:
+    try:
+        from src.artifacts.ownership_offers import resolve_notices_of_deleted
+
+        resolve_notices_of_deleted(offer_ids)
+    except Exception:
+        logger.warning("users: could not resolve ownership offer notices", exc_info=True)
+
+
+def _cancel_ownership_offers(user_id: str) -> None:
+    try:
+        from src.artifacts.ownership_offers import cancel_for_user
+
+        cancel_for_user(user_id, "deactivated")
+    except Exception:
+        logger.warning("users: could not cancel ownership offers for %s", user_id, exc_info=True)
 
 
 def _reconcile_requester_notices(user_id: str) -> None:
@@ -739,11 +791,39 @@ async def _stop_before_purge(
             )
 
 
+def _owned_content(user_id: str) -> list[str]:
+    from src.repositories import RequiresPostgresBackend, artifacts_repo, design_systems_repo
+
+    owned = []
+    for repo_factory, singular, plural in (
+        (artifacts_repo, "artifact", "artifacts"),
+        (design_systems_repo, "design system", "design systems"),
+    ):
+        try:
+            count = repo_factory().count_for_owner(user_id)
+        except RequiresPostgresBackend:
+            continue
+        if count:
+            owned.append(f"{count} {singular if count == 1 else plural}")
+    return owned
+
+
+def _owned_content_conflict(owned: list[str]) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail=f"Cannot delete a user who still owns {' and '.join(owned)}; transfer or delete what they own first",
+    )
+
+
 @router.delete("/{user_id}", status_code=204)
 async def delete_user(
     user_id: str,
     request: Request,
     hard: bool = False,
+    delete_owned_groups: bool = Query(
+        False,
+        description="Also delete the owned groups this account owns, with their members and grants.",
+    ),
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -753,14 +833,42 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if target["id"] == user["id"]:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
+    owned_count = owned_groups.owned_count(target["id"])
+    if owned_count and not delete_owned_groups:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "owns_groups",
+                "group_count": owned_count,
+                "message": (
+                    f"This account owns {owned_count} {owned_groups.TERM}"
+                    f"{'' if owned_count == 1 else 's'}. Deleting it deletes them too, with their "
+                    "members and the table grants on them. Row rules that name these groups stay; remove them. "
+                    "Confirm to delete the account and its groups."
+                ),
+            },
+        )
     guard_protected_account(target["id"], user, conn)
     _reject_if_sso(target["id"], conn)
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
         raise HTTPException(status_code=409, detail="Cannot delete the last active admin")
+    owned = _owned_content(target["id"])
+    if owned:
+        raise _owned_content_conflict(owned)
     target_email = target["email"]
     if hard:
         await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
-    repo.delete(user_id)
+    if owned_count:
+        owned_groups.delete_all_for_owner(target["id"], user["id"])
+    offer_ids = _pending_offer_ids(user_id)
+    try:
+        repo.delete(user_id)
+    except sa_exc.IntegrityError:
+        owned = _owned_content(target["id"])
+        if not owned:
+            raise
+        raise _owned_content_conflict(owned) from None
+    _resolve_deleted_offer_notices(offer_ids)
     _audit(conn, user["id"], "user.delete", user_id, {"email": target_email})
 
     if hard:
@@ -787,7 +895,9 @@ async def reset_password(
     guard_listed_email(target["email"], user, conn)
     _reject_if_sso(target["id"], conn)
     link_withheld = _link_withheld(user, conn)
-    token = secrets.token_urlsafe(32)
+    from app.auth.providers.password import build_reset_url, send_reset_email
+
+    token = f"{ADMIN_RESET_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
     repo.update(
         id=user_id,
         reset_token=hash_token(token),
@@ -797,8 +907,6 @@ async def reset_password(
     # Dedicated password-reset email/URL — points to /auth/password/reset where the
     # user sets a new password, NOT to the magic-link verify endpoint (which would
     # log them in without prompting for a new password).
-    from app.auth.providers.password import build_reset_url, send_reset_email
-
     reset_url = None if link_withheld else build_reset_url(request, target["email"], token)
     email_sent = send_reset_email(request, target["email"], token)
     return ResetPasswordResponse(email=target["email"], reset_url=reset_url, email_sent=email_sent)

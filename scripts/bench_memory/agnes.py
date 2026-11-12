@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sys
 import threading
 import time
 import uuid
@@ -15,10 +16,13 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from scripts.bench_memory.env import bench_env
 from scripts.eval.arms import ChatSurface
 
 SIDE_WORKLOADS = frozenset({"auto_title"})
 LEDGER_FLUSH_S = 35.0
+READ_ATTEMPTS = 3
+READ_RETRY_WAIT_S = 10.0
 TOKEN_KINDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd")
 JOB_TERMINAL = ("done", "failed", "dead", "cancelled")
 CAPTURE_SECTIONS: dict[str, dict[str, Any]] = {
@@ -52,6 +56,12 @@ class Notebook:
     delivered_chars: int
 
 
+def _worth_reading_again(exc: httpx.HTTPError) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
+    return isinstance(exc, httpx.TransportError)
+
+
 class Admin:
     def __init__(self, base_url: str, token: str) -> None:
         self.base_url = base_url.rstrip("/")
@@ -61,9 +71,18 @@ class Admin:
         self, method: str, path: str, *, token: str | None = None, timeout: float = 60.0, **kwargs: Any
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {token or self.token}"}
-        response = httpx.request(method, f"{self.base_url}{path}", headers=headers, timeout=timeout, **kwargs)
-        response.raise_for_status()
-        return response
+        attempts = READ_ATTEMPTS if method == "GET" else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                response = httpx.request(method, f"{self.base_url}{path}", headers=headers, timeout=timeout, **kwargs)
+                response.raise_for_status()
+                return response
+            except httpx.HTTPError as exc:
+                if attempt == attempts or not _worth_reading_again(exc):
+                    raise
+                print(f"read {path} failed ({exc!r}), attempt {attempt} of {attempts}", file=sys.stderr, flush=True)
+                time.sleep(READ_RETRY_WAIT_S)
+        raise AssertionError("unreachable")
 
     def session_rows(self, session_id: str) -> list[dict]:
         params = {"session_id": session_id, "limit": 1000}
@@ -97,7 +116,14 @@ class Admin:
         reset_url = self.request("POST", f"/api/users/{user_id}/reset-password").json()["reset_url"]
         token = parse_qs(urlparse(reset_url).query)["token"][0]
         form = {"email": email, "token": token, "password": password, "confirm_password": password}
-        httpx.post(f"{self.base_url}/auth/password/reset/confirm", data=form, timeout=60.0, follow_redirects=False)
+        csrf = secrets.token_urlsafe(32)
+        httpx.post(
+            f"{self.base_url}/auth/password/reset/confirm",
+            data=form,
+            headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
+            timeout=60.0,
+            follow_redirects=False,
+        )
         login = self.request("POST", "/auth/password/login", json={"email": email, "password": password}).json()
         return str(login["access_token"])
 
@@ -226,7 +252,7 @@ class WebChat:
         session_id, ws_url = self.open()
         started = time.monotonic()
         try:
-            with connect(ws_url, max_size=None, open_timeout=60) as socket:
+            with connect(ws_url, max_size=None, open_timeout=60, ping_interval=None) as socket:
                 for text in messages:
                     metered(partial(_turn, socket, text, timeout_s=timeout_s))
         except BaseException:
@@ -393,7 +419,77 @@ def drain_capture(
     unrouted = unrouted_signals(user)
     if unrouted:
         raise CaptureFailed(f"personal routing left {len(unrouted)} captured signals without a note or a decision")
-    return {"jobs": len(job_ids), "cost_usd": round(sum(admin.job_cost(job_id) for job_id in job_ids), 6)}
+    return {"mode": "jobs", "jobs": len(job_ids), "cost_usd": round(sum(admin.job_cost(job_id) for job_id in job_ids), 6)}
+
+
+def backdate_conversation(session_id: str, moment: datetime) -> int:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    first_message = sa.text("SELECT min(created_at) FROM chat_messages WHERE session_id = :id")
+    messages = sa.text("UPDATE chat_messages SET created_at = created_at + :shift WHERE session_id = :id")
+    session = sa.text(
+        "UPDATE chat_sessions SET started_at = started_at + :shift, last_message_at = last_message_at + :shift, "
+        "private_since = private_since + :shift WHERE id = :id"
+    )
+    with get_engine().begin() as conn:
+        first = conn.execute(first_message, {"id": session_id}).scalar()
+        if first is None:
+            return 0
+        params = {"id": session_id, "shift": moment - first}
+        moved = int(conn.execute(messages, params).rowcount or 0)
+        conn.execute(session, params)
+        return moved
+
+
+def capture_in_process(user: BenchUser, thread_ids: list[str]) -> dict[str, Any]:
+    from app.instance_config import get_session_analysis_config
+    from app.worker.kinds_session_facets import _chat_records, record_from_conversation, session_analysis_extractor
+    from scripts.bench_memory.refusal import raise_if_refused
+    from src.corporate_memory.capture import CaptureStatus, capture_memory_signals
+    from src.corporate_memory.llm_client import build_memory_extractor
+    from src.observability.llm_context import llm_context
+    from src.repositories import session_facets_repo
+    from src.session_analysis.extract import FacetExtractionError, extract_facets
+    from src.session_analysis.llm_model import extractor_model
+
+    cfg = get_session_analysis_config()
+    if cfg is None:
+        raise CaptureFailed("session analysis is off")
+    extractor = session_analysis_extractor(cfg["model"], "session_facets")
+    memory_extractor = build_memory_extractor()
+    model = extractor_model(extractor) or cfg["model"] or "unknown"
+    label = f"bench-capture-{uuid.uuid4().hex}"
+    with _capture_lock, llm_context(job_id=label):
+        for thread_id in thread_ids:
+            rows = _chat_records([thread_id])
+            if not rows:
+                raise CaptureFailed(f"conversation {thread_id} cannot be read back for capture")
+            record = record_from_conversation(rows[0])
+            try:
+                facets = extract_facets(record, extractor, model=model, knowledge_signals=True, personal_signals=True)
+            except FacetExtractionError as exc:
+                for cause in (exc, exc.__cause__):
+                    if cause is not None:
+                        raise_if_refused(cause)
+                raise CaptureFailed(f"facet extraction failed for {thread_id}: {exc}") from exc
+            session_facets_repo().upsert(facets.to_row())
+            status = capture_memory_signals(
+                facets,
+                memory_extractor,
+                model=extractor_model(memory_extractor) or model,
+                arrived_at=datetime.now(UTC),
+            )
+            if status is not CaptureStatus.STORED:
+                raise CaptureFailed(f"capture of {thread_id} ended {status}")
+    missing = sorted(t for t, done in captured(thread_ids).items() if not done)
+    if missing:
+        raise CaptureFailed(f"capture never completed for {len(missing)} conversations: {missing}")
+    unrouted = unrouted_signals(user)
+    if unrouted:
+        raise CaptureFailed(f"personal routing left {len(unrouted)} captured signals without a note or a decision")
+    return {"mode": "inprocess", "jobs": 0, "capture_label": label}
 
 
 def notes_with_ids(user: BenchUser, ids: set[str]) -> list[dict]:
@@ -515,7 +611,7 @@ def cost_delta(before: dict[str, dict[str, float]], after: dict[str, dict[str, f
     return {k: round(a[k] - b[k], 6) for k in TOKEN_KINDS}
 
 
-SANDBOX_NETWORK = "agnes-bench-kaisbx"
+SANDBOX_NETWORK = f"{bench_env('BENCH_PREFIX', 'agnes-bench')}-kaisbx"
 
 
 def reap_stale_sandboxes(max_age_s: float) -> int:

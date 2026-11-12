@@ -96,11 +96,11 @@ def _transcript_of_the_fork(seeded_app_both, tmp_path, monkeypatch) -> dict:
 
 
 def _cost_of(message_id: str) -> float:
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
     usage = _USAGE[message_id]
     return round(
-        cost_usd(
+        aggregate_cost_usd(
             model="claude-haiku-4-5",
             input_tokens=usage["input_tokens"],
             output_tokens=usage["output_tokens"],

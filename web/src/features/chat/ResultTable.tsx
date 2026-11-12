@@ -1,4 +1,4 @@
-import { Markdown } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { TOOL_MARKDOWN_COMPONENTS } from './toolMarkdown'
 
 export const ResultTable = ({ markdown }: { markdown: string }) => (

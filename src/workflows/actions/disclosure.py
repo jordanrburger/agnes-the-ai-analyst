@@ -12,6 +12,7 @@ from src.workflows.actions.errors import ActionBlocked
 from src.workflows.engine.executors import StepContext
 from src.workflows.validator import (
     ValidationContext,
+    _values_at,
     iter_steps,
     nested_references,
     supported_disclosure_pairs,
@@ -94,13 +95,26 @@ def child_sources(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+_SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
+
+
+def _reply_input(step_bodies: Mapping[str, Any], body: Mapping[str, Any]) -> dict[str, Any] | None:
+    ref = (body.get("input") or {}).get("send")
+    match = _SEND_REF.match(ref) if isinstance(ref, str) else None
+    sent = step_bodies.get(match.group(1)) if match else None
+    if not isinstance(sent, Mapping) or (sent.get("call") or sent.get("action")) != "email.send":
+        return None
+    given = sent.get("input") or {}
+    return {"from": [*(given.get("to") or []), *(given.get("cc") or [])]}
+
+
 def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     raw_bindings = definition.get("bindings")
     bindings: Mapping[str, Any] = raw_bindings if isinstance(raw_bindings, Mapping) else {}
+    steps = [(n, b) for n, b in iter_steps(list(definition.get("do") or [])) if isinstance(b, dict)]
+    step_bodies = dict(steps)
     out: list[dict[str, Any]] = []
-    for _name, body in iter_steps(list(definition.get("do") or [])):
-        if not isinstance(body, dict):
-            continue
+    for _name, body in steps:
         names = [body.get("call") or body.get("action")] if ("call" in body or "action" in body) else []
         names += list(body.get("tools") or []) if isinstance(body.get("tools"), list) else []
         for tool in names:
@@ -114,15 +128,22 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
                 sql = (body.get("input") or {}).get("sql")
                 out.extend({"kind": src["kind"], "value": src["value"]} for src in data_sources.query_sources(sql))
                 continue
-            raw = (body.get("input") or {}).get(contract.destinations[0].path) if contract.destinations else None
-            match = _REF.match(raw) if isinstance(raw, str) else None
-            value = None
-            if match is not None:
-                bound = bindings.get(match.group(1))
-                value = bound.get(contract.source_label) if isinstance(bound, Mapping) else None
-            elif isinstance(raw, str) and not raw.startswith("$"):
-                value = raw
-            out.append({"kind": contract.source_label, "value": value if isinstance(value, str) else None})
+            field = contract.destinations[0] if contract.destinations else None
+            given = _reply_input(step_bodies, body) if contract.derived_sources else body.get("input") or {}
+            values = _values_at(given, field.path) if field is not None and given is not None else None
+            if not values:
+                out.append({"kind": contract.source_label, "value": None})
+                continue
+            for raw in values:
+                match = _REF.match(raw) if isinstance(raw, str) else None
+                value = None
+                if match is not None:
+                    bound = bindings.get(match.group(1))
+                    if isinstance(bound, Mapping) and field is not None:
+                        value = next((bound[k] for k in field.binding_kinds if k in bound), None)
+                elif isinstance(raw, str) and not raw.startswith("$"):
+                    value = raw
+                out.append({"kind": contract.source_label, "value": value if isinstance(value, str) else None})
     return out
 
 

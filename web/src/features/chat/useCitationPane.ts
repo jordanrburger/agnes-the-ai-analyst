@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatApi } from './api'
 import { sameClaim, type CitationOutcome, type ClaimRef } from './citation'
 import type { SidePane } from './useSidePane'
@@ -21,11 +21,12 @@ export interface CitationPane {
 }
 
 export const useCitationPane = (
-  client: ChatApi,
+  client: Pick<ChatApi, 'citation'>,
   chatId: string | null,
   sidePane: SidePane,
 ): CitationPane => {
   const [shown, setShown] = useState<Shown | null>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
   const active = sidePane.isOpen('citation')
   const closePane = sidePane.close
 
@@ -40,7 +41,11 @@ export const useCitationPane = (
   })
 
   useEffect(() => {
-    if (!active) setShown(null)
+    if (active) return
+    setShown(null)
+    const chip = returnTo.current
+    returnTo.current = null
+    if (chip?.isConnected) chip.focus()
   }, [active])
 
   useEffect(() => {
@@ -55,6 +60,8 @@ export const useCitationPane = (
         sidePane.close('citation')
         return
       }
+      if (!active && document.activeElement instanceof HTMLElement)
+        returnTo.current = document.activeElement
       setShown({ current: next, anchor, trail: [] })
       sidePane.open('citation')
     },

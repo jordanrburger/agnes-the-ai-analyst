@@ -120,6 +120,15 @@ class TestRemoveUser:
         assert result.exit_code == 0
         assert "removed" in result.output.lower()
 
+    def test_remove_user_resolves_an_email(self):
+        with (
+            patch("cli.commands.admin.api_get", return_value=_resp(200, [{"id": "uid-1", "email": "a@x.com"}])),
+            patch("cli.commands.admin.api_delete", return_value=_resp(204)) as delete,
+        ):
+            result = runner.invoke(app, ["admin", "remove-user", "a@x.com"])
+        assert result.exit_code == 0
+        delete.assert_called_once_with("/api/users/uid-1")
+
     def test_remove_user_not_found(self):
         with patch("cli.commands.admin.api_delete", return_value=_resp(404, text="Not found")):
             result = runner.invoke(app, ["admin", "remove-user", "nonexistent"])

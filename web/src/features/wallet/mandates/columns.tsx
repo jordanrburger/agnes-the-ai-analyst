@@ -1,6 +1,7 @@
 import type { Column } from '../../../patterns'
 import type { FinanceMandate, MandateStatus } from '../api/mandates'
-import { AgentName, PersonName, RowMenu, copyText, money, utcText } from '../ui'
+import { copyText } from '../../../patterns/useCopy'
+import { AgentName, PersonName, RowMenu, money, utcText } from '../ui'
 import { mandateHref } from '../detail/hrefs'
 import { SpaLink } from '../purchases/SpaLink'
 import { WalletStatus } from '../shell/StatusBadge'
@@ -111,11 +112,13 @@ export function mandateColumns({
       header: 'Task',
       cell: (m) => (
         <span className="tw:flex tw:flex-col" style={{ minWidth: '14rem' }}>
-          <span className="tw:line-clamp-2 tw:break-words" title={m.task || m.id}>
-            <SpaLink href={mandateHref(m.id)} title={m.task || m.id}>
-              {m.task || m.id}
-            </SpaLink>
-          </span>
+          <SpaLink
+            href={mandateHref(m.id)}
+            title={m.task || m.id}
+            className="tw:line-clamp-2 tw:min-h-6 tw:self-start tw:break-words"
+          >
+            {m.task || m.id}
+          </SpaLink>
           <span className={MUTED}>Stated by the agent</span>
         </span>
       ),
@@ -161,11 +164,7 @@ export function mandateColumns({
             {
               key: 'copy',
               label: 'Copy mandate ID',
-              onSelect: () =>
-                void copyText(m.id).then(
-                  () => onCopied(true),
-                  () => onCopied(false),
-                ),
+              onSelect: () => void copyText(m.id, { copied: null, failed: null }).then(onCopied),
             },
             ...(canControl && m.status === 'active'
               ? [{ key: 'revoke', label: 'Revoke', danger: true, onSelect: () => onRevoke(m) }]

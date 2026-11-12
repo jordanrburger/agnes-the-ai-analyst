@@ -31,6 +31,21 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 #: Write routes that deliberately do NOT require the authoring capability.
 #: Each reason has to say why the route cannot put new code into a container.
 NOT_AUTHORING: dict[str, str] = {
+    "PUT /api/data-apps/{slug}/labels": (
+        "Sets the caller's own private labels in the person-to-app label table; nothing "
+        "reaches the app's code, repo or container, and anyone who can view the app may label it."
+    ),
+    "POST /api/data-apps/{slug}/trash": (
+        "Stops the app and marks it trashed; nothing new reaches a container, and the owner or an admin "
+        "is checked inside the handler."
+    ),
+    "POST /api/data-apps/{slug}/restore": (
+        "Clears the trash mark and starts nothing: the app comes back stopped, and the owner or an admin "
+        "is checked inside the handler."
+    ),
+    "POST /api/data-apps/purge-trash": (
+        "Admin-only scheduler cleanup that deletes apps left in trash; it puts no code into a container."
+    ),
     "POST /api/data-apps": (
         "Checked inside the handler instead: a linked app is a catalogue row "
         "with no repo and no container, so only a hosted create is authoring."

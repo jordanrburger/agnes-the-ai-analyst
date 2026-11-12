@@ -396,7 +396,11 @@ export function NewAgentGallery({
             <p id={hintId} className="agents-gallery__hint">
               {brand} drafts the instructions and settings for you to review.
             </p>
-            <Button type="submit" variant="secondary" disabled={!brief.trim()}>
+            <Button
+              type="submit"
+              variant="secondary"
+              disabledReason={brief.trim() ? undefined : 'Describe the job first.'}
+            >
               Build it
             </Button>
           </div>

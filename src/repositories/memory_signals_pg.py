@@ -3,9 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -156,8 +157,10 @@ class MemorySignalsPgRepository:
         prompt_version: int,
         conversation_end: datetime | None,
         superseded: Any,
+        same_version: bool = False,
     ) -> tuple[dict[tuple[str, str], dict[str, Any]], bool]:
         table, captures = self._table, self._captures
+        below = prompt_version + 1 if same_version else prompt_version
         same_state = table.c.conversation_end.is_not_distinct_from(conversation_end)
         capture_consumed = sa.and_(
             captures.c.consumed_end.is_not(None),
@@ -187,7 +190,7 @@ class MemorySignalsPgRepository:
                 table.c.source == source,
                 table.c.thread_id == thread_id,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
-                table.c.prompt_version < prompt_version,
+                table.c.prompt_version < below,
                 sa.or_(superseded, same_state),
             )
             .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
@@ -206,7 +209,7 @@ class MemorySignalsPgRepository:
             sa.select(sa.literal(True)).where(
                 captures.c.source == source,
                 captures.c.thread_id == thread_id,
-                captures.c.prompt_version < prompt_version,
+                captures.c.prompt_version < below,
                 captures.c.conversation_end.is_not_distinct_from(conversation_end),
                 captures.c.consumed_end.is_not(None),
                 sa.or_(captures.c.conversation_end.is_(None), captures.c.consumed_end >= captures.c.conversation_end),
@@ -222,17 +225,19 @@ class MemorySignalsPgRepository:
         thread_id: str,
         prompt_version: int,
         conversation_end: datetime | None,
+        same_version: bool = False,
     ) -> list[dict[str, Any]]:
         if conversation_end is None:
             return []
         table = self._table
+        below = prompt_version + 1 if same_version else prompt_version
         stmt = (
             sa.select(table)
             .where(
                 table.c.source == source,
                 table.c.thread_id == thread_id,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
-                table.c.prompt_version < prompt_version,
+                table.c.prompt_version < below,
                 table.c.conversation_end == conversation_end,
             )
             .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
@@ -250,6 +255,7 @@ class MemorySignalsPgRepository:
         on_superseded: SupersededHook | None = None,
         knowledge_signals: list[dict[str, Any]] | None = None,
         agent_rows: Sequence[dict[str, Any]] = (),
+        same_end_recapture: bool = False,
     ) -> bool:
         table = self._table
         older = table.c.prompt_version < prompt_version
@@ -276,9 +282,15 @@ class MemorySignalsPgRepository:
                 prompt_version=prompt_version,
                 conversation_end=conversation_end,
                 superseded=older,
+                same_version=same_end_recapture,
             )
             superseded = self._superseded(
-                conn, source=source, thread_id=thread_id, prompt_version=prompt_version, conversation_end=conversation_end
+                conn,
+                source=source,
+                thread_id=thread_id,
+                prompt_version=prompt_version,
+                conversation_end=conversation_end,
+                same_version=same_end_recapture,
             )
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
@@ -383,20 +395,18 @@ class MemorySignalsPgRepository:
 
     def record_direct_capped(self, *, cap: int, since: datetime, **fields: Any) -> dict[str, Any] | None:
         values = self._direct_values(**fields)
-        table = self._table
-        counted = sa.select(sa.func.count()).where(
-            table.c.origin == values["origin"],
-            table.c.user_id == values["user_id"],
-            table.c.created_at >= since,
-        )
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
-                {"key": f"direct-cap:{values['origin']}:{values['user_id']}"},
-            )
-            if int(conn.execute(counted).scalar() or 0) >= cap:
-                raise DirectCapReached(values["origin"])
+            self.hold_direct_cap(origin=values["origin"], user_id=values["user_id"], since=since, cap=cap, conn=conn)
             return self._insert_direct(conn, values)
+
+    def hold_direct_cap(self, *, origin: str, user_id: str, since: datetime, cap: int, conn: Connection) -> None:
+        table = self._table
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"direct-cap:{origin}:{user_id}"})
+        counted = sa.select(sa.func.count()).where(
+            table.c.origin == origin, table.c.user_id == user_id, table.c.created_at >= since
+        )
+        if int(conn.execute(counted).scalar() or 0) >= cap:
+            raise DirectCapReached(origin)
 
     def suggest_note(
         self,
@@ -434,6 +444,62 @@ class MemorySignalsPgRepository:
                 return None
             mark_suggested(conn, note_id, content=content)
             return signal
+
+    def record_promotion(
+        self,
+        *,
+        link_id: str,
+        user_id: str,
+        subject: str,
+        statement: str,
+        pii_findings: list[str],
+        agent_id: str | None,
+        conn: Connection,
+    ) -> dict[str, Any]:
+        from src.repositories.memory_item_links_pg import PROMOTION_SOURCE, promotion_thread
+
+        signal = self._insert_direct(
+            conn,
+            self._direct_values(
+                origin=ORIGIN_EXPLICIT_CAPTURE,
+                source=PROMOTION_SOURCE,
+                thread_id=promotion_thread(link_id),
+                user_id=user_id,
+                subject=subject,
+                statement=statement,
+                pii_findings=pii_findings,
+                confirmed_by_user=True,
+                capture_id=link_id,
+                conversation_end=datetime.now(UTC),
+                agent_id=agent_id,
+            ),
+        )
+        if signal is None:
+            raise ValueError("promotion_pending")
+        return signal
+
+    def lock_signal(self, signal_id: str, *, conn: Connection) -> bool:
+        table = self._table
+        return conn.execute(sa.select(table.c.id).where(table.c.id == signal_id).with_for_update()).first() is not None
+
+    def withdraw_signal(self, signal_id: str, *, conn: Connection) -> bool:
+        table = self._table
+        result = conn.execute(
+            sa.update(table).where(table.c.id == signal_id, table.c.withdrawn_at.is_(None)).values(withdrawn_at=sa.func.now())
+        )
+        return result.rowcount > 0
+
+    def promotion_threads_of(self, user_id: str) -> list[tuple[str, str]]:
+        from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
+
+        table = self._table
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(table.c.source, table.c.thread_id).where(
+                    table.c.source == PROMOTION_SOURCE, table.c.user_id == user_id
+                )
+            ).all()
+        return [(row.source, row.thread_id) for row in rows]
 
     def claim_direct(self, *, limit: int, lease_seconds: int, max_attempts: int) -> list[dict[str, Any]]:
         table = self._table
@@ -1357,3 +1423,18 @@ class MemorySignalsPgRepository:
                 yield
             finally:
                 conn.execute(sa.select(sa.func.pg_advisory_unlock(key)))
+
+    @contextmanager
+    def try_personal_routing_lock(self, owner_user_id: str, *, timeout_s: float) -> Iterator[bool]:
+        key = sa.func.hashtext(f"personal-routing:{owner_user_id}")
+        deadline = time.monotonic() + timeout_s
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.select(sa.func.pg_try_advisory_lock(key))).scalar())
+            while not held and time.monotonic() < deadline:
+                time.sleep(0.5)
+                held = bool(conn.execute(sa.select(sa.func.pg_try_advisory_lock(key))).scalar())
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.select(sa.func.pg_advisory_unlock(key)))

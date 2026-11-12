@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 # `data_apps_broker`).
 _SCOPE_FOR_PREFIX = {
     "/anthropic": "main",
+    "/openai": "main",
     "/agnes-api": "main",
     "/agnes-mcp": "mcp",
     "/data-apps": "data_apps",
@@ -54,11 +55,15 @@ _SCOPE_FOR_PREFIX = {
     # for sessions whose agent holds a git credential. Transparent and
     # streamed both ways (`_forward_git`) — a clone or push is a pack stream.
     "/git": "git",
+    "/knowledge-repository": "main",
     "/agnes-foundation": "foundation_mcp",
+    "/copilot-background": "main",
 }
+_GIT_LEG_PREFIXES = frozenset({"/git", "/knowledge-repository"})
 
 _FOUNDATION_PREFIX = "/agnes-foundation"
-_STREAMING_TRANSPARENT_PREFIXES = frozenset({"/anthropic", _FOUNDATION_PREFIX})
+_MODEL_PREFIXES = frozenset({"/anthropic", "/openai"})
+_STREAMING_TRANSPARENT_PREFIXES = _MODEL_PREFIXES | {_FOUNDATION_PREFIX}
 
 # Prefixes whose broker route replays a ``{method, path, body}`` envelope
 # in-process under the ticket's resolved identity (live RBAC). The in-sandbox
@@ -195,9 +200,11 @@ class Relay:
     outbound leg to the Agnes server's broker routes.
     """
 
-    def __init__(self, server_url: str) -> None:
+    def __init__(self, server_url: str, *, trust_env: bool = True) -> None:
+        self._trust_env = trust_env
         self._server_url = server_url.rstrip("/")
         self._main_ticket: Optional[str] = None
+        self._model_ticket: str | None = None
         self._mcp_ticket: Optional[str] = None
         self._data_apps_ticket: Optional[str] = None
         self._git_ticket: Optional[str] = None
@@ -206,7 +213,15 @@ class Relay:
         self._server: Optional[asyncio.base_events.Server] = None
         self._client: Optional[httpx.AsyncClient] = None
 
-    def set_tickets(self, main: str, mcp: str, data_apps: str = "", git: str = "", foundation_mcp: str = "") -> None:
+    def set_tickets(
+        self,
+        main: str,
+        mcp: str,
+        data_apps: str = "",
+        git: str = "",
+        foundation_mcp: str = "",
+        model: str | None = None,
+    ) -> None:
         """Store fresh tickets in memory only.
 
         Never writes to ``os.environ`` or disk — the only copies of the
@@ -216,6 +231,7 @@ class Relay:
         leg refuses (no agent git credential for this session).
         """
         self._main_ticket = main
+        self._model_ticket = model
         self._mcp_ticket = mcp
         self._data_apps_ticket = data_apps
         self._git_ticket = git
@@ -234,6 +250,8 @@ class Relay:
     def _ticket_for_path(self, path: str) -> Optional[str]:
         prefix = "/" + path.lstrip("/").split("/", 1)[0]
         scope = _SCOPE_FOR_PREFIX.get(prefix)
+        if prefix == "/anthropic" and self._model_ticket is not None:
+            return self._model_ticket
         if scope == "main":
             return self._main_ticket
         if scope == "mcp":
@@ -305,7 +323,9 @@ class Relay:
 
         prefix = "/" + path.lstrip("/").split("/", 1)[0]
         owns_client = self._client is None
-        client = self._client or httpx.AsyncClient(timeout=_OUTBOUND_TIMEOUT)
+        client = self._client or httpx.AsyncClient(
+            timeout=_OUTBOUND_TIMEOUT, trust_env=self._trust_env, follow_redirects=False
+        )
         try:
             if prefix in _ENVELOPE_PREFIXES:
                 # Carry the native method + sub-path (+ query) + JSON body in
@@ -342,7 +362,7 @@ class Relay:
         parser — no new dependency for the listener side; the outbound leg
         to the Agnes server uses ``httpx`` (already a project dependency).
         """
-        self._client = httpx.AsyncClient(timeout=_OUTBOUND_TIMEOUT)
+        self._client = httpx.AsyncClient(timeout=_OUTBOUND_TIMEOUT, trust_env=self._trust_env, follow_redirects=False)
 
         async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             try:
@@ -366,7 +386,7 @@ class Relay:
         try:
             method, path, _version = request_line.decode("latin-1").strip().split(" ", 2)
         except ValueError:
-            writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await writer.drain()
             return
 
@@ -379,12 +399,12 @@ class Relay:
             headers[name.strip().lower()] = value.strip()
 
         prefix = "/" + path.lstrip("/").split("/", 1)[0]
-        if prefix == "/git" and self._client is not None:
+        if prefix in _GIT_LEG_PREFIXES and self._client is not None:
             await self._forward_git(reader, writer, method, path, headers)
             return
 
         if prefix == _FOUNDATION_PREFIX and path != _FOUNDATION_PREFIX:
-            writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await writer.drain()
             return
 
@@ -400,7 +420,7 @@ class Relay:
                 # the upstream response WITHOUT reading the body; if it is
                 # an event stream, forward chunks as they arrive.
                 url, out_headers = self._transparent_request(path, headers)
-                verb = "POST" if prefix == "/anthropic" else method.upper()
+                verb = "POST" if prefix in _MODEL_PREFIXES else method.upper()
                 req = self._client.build_request(verb, url, content=body, headers=out_headers)
                 resp = await self._client.send(req, stream=True)
                 ctype = resp.headers.get("content-type", "")
@@ -420,7 +440,9 @@ class Relay:
                 resp = await self._forward(path, body, headers, method=method)
         except RuntimeError as exc:
             payload = str(exc).encode()
-            writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+            writer.write(
+                f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+            )
             writer.write(payload)
             await writer.drain()
             return
@@ -438,7 +460,10 @@ class Relay:
         should_retry = resp.headers.get("x-should-retry")
         if should_retry:
             writer.write(f"x-should-retry: {should_retry}\r\n".encode())
-        writer.write(f"Content-Length: {len(content)}\r\n\r\n".encode())
+        budget_refusal = resp.headers.get("x-agnes-budget-refusal")
+        if budget_refusal in {"budget_exhausted", "run_budget_exhausted"}:
+            writer.write(f"x-agnes-budget-refusal: {budget_refusal}\r\n".encode())
+        writer.write(f"Content-Length: {len(content)}\r\nConnection: close\r\n\r\n".encode())
         writer.write(content)
         await writer.drain()
 
@@ -464,7 +489,9 @@ class Relay:
             url, out_headers = self._transparent_request(path, headers)
         except RuntimeError as exc:
             payload = str(exc).encode()
-            writer.write(f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+            writer.write(
+                f"HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+            )
             writer.write(payload)
             await writer.drain()
             return
@@ -483,7 +510,9 @@ class Relay:
             return
         except httpx.HTTPError as exc:
             payload = f"git broker unreachable: {type(exc).__name__}".encode()
-            writer.write(f"HTTP/1.1 502 Bad Gateway\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+            writer.write(
+                f"HTTP/1.1 502 Bad Gateway\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+            )
             writer.write(payload)
             await writer.drain()
             return

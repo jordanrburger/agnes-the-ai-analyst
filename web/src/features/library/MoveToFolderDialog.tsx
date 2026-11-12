@@ -65,7 +65,8 @@ function MoveForm({
           <Button
             type="button"
             variant="primary"
-            disabled={busy || items.length === 0}
+            disabled={busy}
+            disabledReason={items.length === 0 ? 'Nothing selected to move.' : undefined}
             onClick={() => void submit()}
           >
             {choice === NEW_FOLDER ? 'Next' : busy ? 'Moving…' : 'Move'}

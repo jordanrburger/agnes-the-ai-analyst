@@ -1,5 +1,6 @@
 import './patterns.css'
 import './agents.css'
+import './knowledge.css'
 
 export const ARCHETYPES = [
   'IndexPage',
@@ -10,9 +11,11 @@ export const ARCHETYPES = [
   'SettingsArea',
   'BuilderShell',
   'LandingPage',
+  'ListPanePage',
 ] as const
 
 export { BranchItem, BranchList } from './BranchList'
+export { ListPanePage, type ListPanePageProps } from './ListPanePage'
 export {
   CollapsibleList,
   type CollapsibleListItem,
@@ -32,6 +35,7 @@ export {
   dayAndClock,
   daysFrom,
   groupByPeriod,
+  localTimeZone,
   momentText,
   periodLabel,
   recencyLabel,
@@ -53,9 +57,11 @@ export {
   builderErrorText,
   useBuilderConversation,
   type BuilderBlocked,
+  type BuilderChatDrop,
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
+  type BuilderMessage,
   type BuilderPreview,
   type BuilderShellContent,
   type BuilderShellProps,
@@ -66,6 +72,7 @@ export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
+export { copyObtained, copyText, readClipboardText, useCopy, type CopyMessages } from './useCopy'
 export {
   ResourcePicker,
   pickerKey,
@@ -135,6 +142,8 @@ export {
   KnowledgeMap,
   KnowledgeMapExcerpt,
   KnowledgeMapExplorer,
+  rankKnowledgeMatches,
+  type KnowledgeMapCommand,
   knowledgeMapColor,
   type KnowledgeMapExplorerProps,
   type KnowledgeMapPanel,
@@ -142,6 +151,7 @@ export {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapProps,
+  type KnowledgeMapView,
 } from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
@@ -173,6 +183,7 @@ export {
   SHARING_LEVELS,
   SHARING_PENDING,
   SHARING_PENDING_HELP,
+  TIER_HELP,
   TIER_LABEL,
   levelOfReach,
   levelOfVisibility,
@@ -232,7 +243,12 @@ export {
   selectColumn,
   type SelectColumnOptions,
 } from './IndexBody'
-export { type IndexDisplay, type IndexGrouping, type IndexOrdering } from './indexDisplay'
+export {
+  buildGroups,
+  type IndexDisplay,
+  type IndexGrouping,
+  type IndexOrdering,
+} from './indexDisplay'
 export {
   type IndexSavedView,
   type IndexViewPlace,
@@ -287,6 +303,7 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
+export { stepKind, StepKindIcon, type StepKind } from './stepKind'
 export { GlassIcon, type GlassIconProps } from './GlassIcon'
 export { KindTile, type KindTileProps } from './KindTile'
 export {
@@ -297,6 +314,13 @@ export {
 } from './ArtifactCover'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
+export {
+  PersonAvatar,
+  personColor,
+  personInitials,
+  type PersonAvatarProps,
+  type PersonAvatarUser,
+} from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export {
@@ -367,6 +391,7 @@ export {
 } from './SidePanel'
 export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
 export { SplitView, type SplitViewProps } from './SplitView'
+export { useSectionSubheadingLevel, useSectionSubheadingTag } from './PaneHost'
 export {
   SideNav,
   SideNavPage,
@@ -387,6 +412,8 @@ export {
 export {
   DateRangeFilter,
   dayAfter,
+  lastDays,
+  parseDay,
   type DateRangeFilterProps,
   type DateRangeValue,
 } from './DateRangeFilter'
@@ -429,6 +456,8 @@ export {
   parseTimestamp,
   type TimestampInput,
 } from './timeFormat'
+export { pluralize, pluralWord } from './pluralize'
+export { formatBytes, formatNumber, formatPercent, formatUsd } from './numberFormat'
 export {
   Composer,
   type ComposerHandle,
@@ -458,9 +487,16 @@ export {
   ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
+  ChatFootHover,
+  ChatSourceList,
+  ChatThinking,
   ChatThreadHeader,
   chatColumn,
   type ChatFileCardItem,
   type ChatStarterChip,
+  type ChatSourceGroup,
+  type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
+export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'

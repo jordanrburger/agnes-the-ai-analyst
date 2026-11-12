@@ -1519,12 +1519,15 @@ describe('Inbox requests on load', () => {
 })
 
 describe('Inbox refreshes after changes', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
   const listCalls = () => calls.filter((c) => c.path === LIST).length
 
   it('coalesces a burst of mutations into one refresh', async () => {
     mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
     await screen.findByText('Lucie wants access')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await act(() => vi.advanceTimersByTimeAsync(50))
     const before = listCalls()
     await act(async () => {
       for (let i = 0; i < 5; i += 1)
@@ -1532,7 +1535,7 @@ describe('Inbox refreshes after changes', () => {
     })
     expect(listCalls()).toBe(before)
     await waitFor(() => expect(listCalls()).toBe(before + 2))
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    await act(() => vi.advanceTimersByTimeAsync(600))
     expect(listCalls()).toBe(before + 2)
   })
 
@@ -1546,7 +1549,7 @@ describe('Inbox refreshes after changes', () => {
     cleanup()
     const before = listCalls()
     await new MutationObserver(client, { mutationFn: async () => 2 }).mutate()
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    await act(() => vi.advanceTimersByTimeAsync(600))
     expect(listCalls()).toBe(before)
   })
 })
@@ -1964,6 +1967,69 @@ describe('Inbox resolves in place', () => {
     )
     await toastShown('Trying the task again')
     expect(posts()).toContain('/api/v1/agent-tasks/t_1/retry')
+  })
+
+  const waiting = () =>
+    item('n3', 'Confirm a decision recorded in your name: Travel policy', {
+      kind: 'decision_confirmation_requested',
+      target_type: 'company_decision',
+      target_id: 'dec_1',
+      needs_you: true,
+      url: '/decisions/dec_1',
+    })
+
+  it('confirms a decision recorded in your name from its row, after the Undo window', async () => {
+    handlers.set('POST /api/decisions/dec_1/confirmation', () =>
+      json({ id: 'dec_1', status: 'active' }),
+    )
+    mount([waiting()], [[]])
+    await screen.findByText('Confirm a decision recorded in your name: Travel policy')
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Confirm: Confirm a decision recorded in your name: Travel policy',
+      }),
+    )
+    await toastShown('Confirmed · agents follow this decision now')
+    await act(async () => vi.advanceTimersByTime(4900))
+    expect(posts()).not.toContain('/api/decisions/dec_1/confirmation')
+    await act(async () => vi.advanceTimersByTime(300))
+    await waitFor(() => expect(posts()).toContain('/api/decisions/dec_1/confirmation'))
+  })
+
+  it('confirms with keepalive when the page closes during the Undo window', async () => {
+    const keepalive: boolean[] = []
+    handlers.set('POST /api/decisions/dec_1/confirmation', (req) => {
+      keepalive.push(req.keepalive)
+      return json({ id: 'dec_1', status: 'active' })
+    })
+    mount([waiting()], [[]])
+    await screen.findByText('Confirm a decision recorded in your name: Travel policy')
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Confirm: Confirm a decision recorded in your name: Travel policy',
+      }),
+    )
+    await toastShown('Confirmed · agents follow this decision now')
+    cleanup()
+    window.dispatchEvent(new Event('pagehide'))
+    await waitFor(() => expect(keepalive).toEqual([true]))
+  })
+
+  it('keeps the decision waiting when Undo is used on Confirm', async () => {
+    handlers.set('POST /api/decisions/dec_1/confirmation', () =>
+      json({ id: 'dec_1', status: 'active' }),
+    )
+    mount([waiting()], [[]])
+    await screen.findByText('Confirm a decision recorded in your name: Travel policy')
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Confirm: Confirm a decision recorded in your name: Travel policy',
+      }),
+    )
+    await toastShown('Confirmed · agents follow this decision now')
+    clickToastAction('Confirmed · agents follow this decision now', 'Undo')
+    await act(async () => vi.advanceTimersByTime(6000))
+    expect(posts()).not.toContain('/api/decisions/dec_1/confirmation')
   })
 
   it('keeps the classic notification-only Inbox and count while both switches are off', async () => {

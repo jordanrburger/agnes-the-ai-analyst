@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_chat_restore_lifecycle.py",
+  "exception": "non_obvious_logic"
+}

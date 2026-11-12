@@ -833,6 +833,43 @@ def _seed_registry_materialized_row(table_id: str, source_type: str = "bigquery"
             pass
 
 
+def _create_collection_extract(extracts_dir: Path, source_name: str, tables: dict[str, bool]) -> None:
+    from src.sql_ident import quote_ident
+
+    data_dir = extracts_dir / source_name / "data"
+    data_dir.mkdir(parents=True)
+    conn = duckdb.connect(str(extracts_dir / source_name / "extract.duckdb"))
+    conn.execute(
+        "CREATE TABLE _meta (table_name VARCHAR, description VARCHAR, rows BIGINT, "
+        "size_bytes BIGINT, extracted_at TIMESTAMP, query_mode VARCHAR DEFAULT 'local')"
+    )
+    for name, parquet_present in tables.items():
+        parquet = data_dir / f"{name}.parquet"
+        _write_minimal_parquet(parquet)
+        conn.execute(f"CREATE VIEW {quote_ident(name)} AS SELECT * FROM read_parquet('{parquet}')")
+        conn.execute("INSERT INTO _meta VALUES (?, '', 3, 0, current_timestamp, 'local')", [name])
+        if not parquet_present:
+            parquet.unlink()
+    conn.close()
+
+
+def test_rebuild_sweeps_collection_tables_whose_parquet_is_gone(setup_env, caplog):
+    from src.orchestrator import SyncOrchestrator
+
+    extracts_dir = setup_env["extracts_dir"]
+    _create_collection_extract(extracts_dir, "collection_col_live", {"live_t": True, "gone_t": False})
+    _create_collection_extract(extracts_dir, "collection_col_dead", {"dead_t": False})
+    _create_collection_extract(extracts_dir, "keboola", {"kept_t": False})
+
+    with caplog.at_level(logging.ERROR, logger="src.orchestrator"):
+        result = SyncOrchestrator().rebuild()
+
+    assert result["collection_col_live"] == ["live_t"]
+    assert not (extracts_dir / "collection_col_dead").exists()
+    assert (extracts_dir / "keboola" / "extract.duckdb").exists()
+    assert [r for r in caplog.records if "collection_col" in r.getMessage()] == []
+
+
 class TestFilesystemFallbackMasterViews:
     """If a parquet exists on disk but never made it into _meta (the
     open-handle race that bit 0.40.0), the orchestrator must still

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, TypeAdapter, field_validator
 from starlette.concurrency import run_in_threadpool
 
+from app.api import app_query_cache
 from app.api.access_policy_http import assert_no_empty_policy_mapping
 
 # Imported at module level so tests can monkeypatch via
@@ -31,7 +32,6 @@ from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
-from app.api import app_query_cache
 from app.instance_config import get_value
 from app.serialization import AgnesJSONResponse
 from connectors.bigquery.access import (
@@ -44,6 +44,7 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
+    InternalQueryBusy,
     SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
     execute_internal_query,
@@ -70,10 +71,14 @@ from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
-from src.query_error_hints import column_not_found_hint, unregistered_table_hint
-from src.rbac import _credential_surface, get_accessible_tables, require_table_access
+from src.query_error_hints import (
+    column_not_found_hint,
+    missing_table_name,
+    unregistered_table_hint,
+    without_catalog_suggestion,
+)
+from src.rbac import _credential_surface, get_accessible_tables, refuse_table, require_table_access
 from src.registry_view_name import view_name_for_registry_row
-from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
     TABLE_REF_PREFIX_RE,
@@ -89,6 +94,8 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.request_memo import request_memo
+from src.result_rows import arrow_rows, cursor_rows, iter_rows, max_result_bytes
 from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
@@ -756,7 +763,7 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, 
     """
     if allowed is None:  # admin — sees all
         return
-    from src.rbac import table_not_in_stack_message
+    from src.rbac import deny_table
 
     references = _unscoped_reference_test(sql_lower, references)
 
@@ -789,14 +796,14 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, 
     def view_names() -> None:
         for table in denied_views:
             if references(table.lower()):
-                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
+                raise deny_table(user, table, surface="query")
 
     _extra_deny("view_names", sql_lower, view_names)
 
     def bigquery_rows() -> None:
         unqualified = _ungranted_bigquery_names_read_unqualified(sql_lower, registry_rows, allowed_ids)
         for table in sorted(set(unqualified) - allowed_view_names):
-            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
+            raise deny_table(user, table, surface="query")
 
     _extra_deny("bigquery_rows", sql_lower, bigquery_rows)
 
@@ -948,7 +955,9 @@ def _execute_internal_statement(
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
 
-    def _refused(refusal: str, detail: str, *, error: str | None = None) -> HTTPException:
+    def _refused(
+        refusal: str, detail: str, *, error: str | None = None, status_code: int = 400, headers: dict | None = None
+    ) -> HTTPException:
         params: dict[str, object] = {
             "internal_tables": internal_refs,
             "is_admin": is_admin,
@@ -970,10 +979,10 @@ def _execute_internal_statement(
             action=_audit_action(plan_only, "query.internal"),
             resource=resource[:256],
             params=params,
-            result="error.400",
+            result=f"error.{status_code}",
             client_kind=client_kind_from_user(user),
         )
-        return HTTPException(status_code=400, detail=detail)
+        return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
     try:
         columns, rows, truncated = execute_internal_query(
@@ -988,15 +997,23 @@ def _execute_internal_statement(
             shared_tables=frozenset(shared_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
             withhold_transcript_columns=not reads_transcript_derived(user, conn),
+            reads_transcripts=internal_reads_transcripts(user, conn),
             plan_only=plan_only,
         )
     except InternalAccessError as exc:
         raise _refused("internal_access", f"Internal query rejected: {exc}")
+    except InternalQueryBusy as exc:
+        raise _refused(
+            "internal_busy",
+            f"Internal query rejected: {exc}",
+            status_code=429,
+            headers={"Retry-After": str(exc.retry_after_s)},
+        ) from exc
     except duckdb.InterruptException as exc:
         interrupted = f"Query error: {interrupted_reason()}"
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
-        raise _refused("duckdb_error", f"DuckDB error: {exc}")
+        raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}")
     return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
@@ -1070,6 +1087,10 @@ def internal_rows_shared(user, table_id: str, conn) -> bool:
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and not can_read_transcripts(user["id"], conn)
+
+
+def internal_reads_transcripts(user, conn) -> bool:
+    return is_unrestricted_admin(user, conn) and can_read_transcripts(user["id"], conn)
 
 
 def _usage_visible_to(user) -> bool:
@@ -2249,8 +2270,8 @@ def _policy_errors_as_http(sql: str, conn, user, allowed):
             status_code=400,
             detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
         )
-    except PolicyIdentityUnresolvable:
-        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyIdentityUnresolvable as identity_exc:
+        raise HTTPException(status_code=403, detail=identity_exc.detail())
     except PolicyError as exc:
         _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
@@ -2413,7 +2434,7 @@ def _catalog_request_prelude(
         # no user's rows.
         if not isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
-                require_table_access(user, _rid, conn)
+                require_table_access(user, _rid, conn, surface="query.internal")
         references = _relation_names_test(parsed)
         registry_rows = table_registry_repo().list_all()
         for r in registry_rows:
@@ -2600,7 +2621,10 @@ def run_catalog_query(
         # touches actually carries a policy.
         try:
             policy_rewritten_sql, policy_params, policied_table_ids = rewrite_sql(
-                request.sql, user, dialect=_policy_parse_dialect(request.sql, sql_lower)
+                request.sql,
+                user,
+                dialect=_policy_parse_dialect(request.sql, sql_lower),
+                fallback_dialect="bigquery" if bq_routing.pushes_down else None,
             )
         except PolicyNameCollision as exc:
             raise HTTPException(
@@ -2611,8 +2635,8 @@ def run_catalog_query(
                     "fix": "rename your CTE",
                 },
             )
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             # Never fall back to the unfiltered table (§17). The raw
             # engine/parse detail is deliberately not surfaced (§16) — a
@@ -2649,8 +2673,8 @@ def run_catalog_query(
                     status_code=400,
                     detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
                 )
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
@@ -2798,8 +2822,8 @@ def run_catalog_query(
                         status_code=400,
                         detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
                     )
-                except PolicyIdentityUnresolvable:
-                    raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+                except PolicyIdentityUnresolvable as identity_exc:
+                    raise HTTPException(status_code=403, detail=identity_exc.detail())
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                 columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
@@ -2867,8 +2891,8 @@ def run_catalog_query(
                                 "fix": "rename your CTE",
                             },
                         )
-                    except PolicyIdentityUnresolvable:
-                        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+                    except PolicyIdentityUnresolvable as identity_exc:
+                        raise HTTPException(status_code=403, detail=identity_exc.detail())
                     except PolicyError as exc:
                         _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                     columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
@@ -3086,7 +3110,8 @@ def run_catalog_query(
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
         msg = interrupted_reason() if isinstance(e, duckdb.InterruptException) else str(e)
-        helpful = _materialized_hint_for_query_error(conn, request.sql, msg)
+        helpful = _materialized_hint_for_query_error(analytics, request.sql, msg, allowed)
+        msg = _query_error_for_caller(msg, allowed)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
             # agent debugging its own SQL still needs the raw diagnostic
@@ -3196,7 +3221,8 @@ def _serialized_query_response(
     cancellation: QueryCancellation,
 ) -> AgnesJSONResponse:
     adapter = _query_response_adapter()
-    body = adapter.validate_python(_execute_query(request, http_request, user, conn, cancellation))
+    with request_memo():
+        body = adapter.validate_python(_execute_query(request, http_request, user, conn, cancellation))
     return AgnesJSONResponse(adapter.dump_python(body, mode="json", by_alias=True))
 
 
@@ -3212,6 +3238,8 @@ def _execute_query(
     conn: duckdb.DuckDBPyConnection,
     cancellation: QueryCancellation,
 ) -> QueryResponse | QueryDryRunResponse:
+    _gate_channel_data_use(user, request.sql)
+
     def execute() -> QueryResult:
         return run_catalog_query(
             request.sql,
@@ -3234,6 +3262,7 @@ def _execute_query(
         result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute, solo=execute_unshared)
     if result.dry_run_report is not None:
         return result.dry_run_report
+    _record_channel_data_call(user, request.sql, len(result.rows))
     return QueryResponse(
         columns=result.columns,
         rows=result.rows,
@@ -3246,23 +3275,41 @@ def _execute_query(
     )
 
 
+def _gate_channel_data_use(user: object, sql: str) -> None:
+    from src.chat_channels.guard_rail_gate import gate_data_tool
+
+    gate_data_tool(user, "query", {"sql": sql}, description="A SQL query over the tables this member can read.")
+
+
+def _record_channel_data_call(user: object, sql: str, row_count: int) -> None:
+    from app.auth.session_principal import ChannelPrincipal
+
+    if not isinstance(user, ChannelPrincipal):
+        return
+    try:
+        from src.chat_channels.contributions import record_data_call
+        from src.repositories import chat_channel_repo
+
+        channel = chat_channel_repo().get_channel(user.channel_id)
+        if channel is not None:
+            record_data_call(
+                channel,
+                turn_id=user.turn_id,
+                actor_user_id=user.actor_user_id,
+                tool="query",
+                arguments={"sql": sql},
+                result=f"{row_count} rows",
+            )
+    except Exception:
+        logger.warning("channel data use not recorded for turn %s", user.turn_id, exc_info=True)
+
+
 def _materialized_hint_for_query_error(
-    conn: duckdb.DuckDBPyConnection,
+    analytics: duckdb.DuckDBPyConnection,
     sql: str,
     error_msg: str,
+    allowed,
 ) -> str | None:
-    """Return a materialize-aware error message if the failed query
-    references a registry row whose `query_mode='materialized'` and which
-    has no master view in analytics.duckdb yet, OR ``None`` to fall back
-    to DuckDB's raw error.
-
-    The detection scans each materialized row's id/name against the SQL
-    text; a hit means the operator picked a name that exists in the
-    registry but isn't queryable in this instance. The hint is the same
-    in both arms of the OR — it tells them what the table needs and what
-    they can do today (`agnes pull` or query `bq."dataset"."table"`
-    directly using the bucket/source_table from the registry row).
-    """
     # Cheap fast-path — only inspect the registry when DuckDB's error
     # actually mentions a missing table. Avoids registry round-trip on
     # every parse/cast/permission failure.
@@ -3276,7 +3323,15 @@ def _materialized_hint_for_query_error(
         # Registry read failed for whatever reason — don't compound the
         # error response by hiding the original DuckDB message.
         return None
-    sql_l = sql.lower()
+    if allowed is not None:
+        allowed_ids = set(allowed)
+        rows = [r for r in rows if r.get("id") in allowed_ids]
+    try:
+        queryable = _relations_in_query_scope(analytics)
+    except Exception:
+        return None
+    rows = [r for r in rows if view_name_for_registry_row(r).lower() not in queryable]
+    missing = (missing_table_name(error_msg) or "").lower()
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
             continue
@@ -3285,13 +3340,44 @@ def _materialized_hint_for_query_error(
         for cand in candidates:
             if not cand:
                 continue
-            cand_l = str(cand).lower()
-            # Word-boundary-ish check — `\b` doesn't match `.` so
-            # `bq.dataset.cand` would still hit, which is fine for the
-            # hint path (the operator is referring to the same table).
-            if re.search(r"\b" + re.escape(cand_l) + r"\b", sql_l):
+            if _failed_statement_names(str(cand).lower(), missing, sql):
                 return _build_materialized_hint(r)
+    for r in rows:
+        if missing and missing in _registry_row_names(r):
+            return _table_not_ready_message(r)
     return None
+
+
+def _failed_statement_names(candidate: str, missing: str, sql: str) -> bool:
+    if missing:
+        return candidate in {missing, missing.rsplit(".", 1)[-1]}
+    return re.search(r"\b" + re.escape(candidate) + r"\b", _mask_sql_noise(sql).lower()) is not None
+
+
+def _relations_in_query_scope(analytics: duckdb.DuckDBPyConnection) -> set[str]:
+    listed = analytics.execute(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_catalog = current_database() AND table_schema = current_schema()"
+    ).fetchall()
+    return {name.lower() for (name,) in listed}
+
+
+def _registry_row_names(row: dict) -> set[str]:
+    names = {row.get("id"), row.get("name")}
+    if row.get("name"):
+        names.add(view_name_for_registry_row(row))
+    return {str(name).lower() for name in names if name}
+
+
+def _table_not_ready_message(row: dict) -> str:
+    return (
+        f"Table {row.get('id')!r} is registered but not ready to query yet: its data has not reached the query views. "
+        "Try again shortly; if this persists, an admin can check its sync."
+    )
+
+
+def _query_error_for_caller(error_msg: str, allowed) -> str:
+    return error_msg if allowed is None else without_catalog_suggestion(error_msg)
 
 
 def _build_materialized_hint(row: dict) -> str:
@@ -3439,6 +3525,7 @@ def _bq_guardrail_inputs(
     dry_run: list = []
     name_lookups: list = []
     seen_paths: set = set()
+    reads_ungranted_row = False
     accessible_set = set(allowed) if allowed is not None else None
     # Issue #201: mask backtick segments so a registered bare name like
     # `unit_economics` doesn't false-positive on a user-supplied full
@@ -3458,6 +3545,7 @@ def _bq_guardrail_inputs(
         if accessible_set is not None and row_id not in accessible_set:
             # Forbidden-table loop above will have rejected the request
             # before we get here. Defensive skip.
+            reads_ungranted_row = reads_ungranted_row or bigquery_reads(str(name).lower())
             continue
         # Issue #1322: a bare `\bname\b` match also fires on the keyword
         # half of ORDER BY / GROUP BY / PARTITION BY when a registered
@@ -3597,7 +3685,7 @@ def _bq_guardrail_inputs(
                     seen_paths.add(key)
                     dry_run.append((bucket, source_table, 0))
 
-    if dry_run and not is_admin:
+    if (dry_run or reads_ungranted_row) and not is_admin:
         blocked, reached = _bq_physical_reference_block(
             sql,
             repo,
@@ -4233,14 +4321,14 @@ def _gate_principal(user, sys_conn, allowed):
             return False
         return True
 
-    from src.rbac import table_not_in_stack_message
-
     principal = GatePrincipal(
         is_admin=is_admin,
         readable_views=readable,
         internal_readable=internal_readable,
         source_path_refusal=_source_path_refusal_for(user, sys_conn, allowed),
-        not_in_stack_message=lambda written, name: table_not_in_stack_message(written, user, sys_conn, lookup=name),
+        not_in_stack_message=lambda written, name: (
+            refuse_table(user, written, surface="query", conn=sys_conn, lookup=name).message
+        ),
     )
     return principal, registry_rows
 
@@ -4254,6 +4342,10 @@ class _BqRouting:
     @property
     def skips_local_gate(self) -> bool:
         return self.databricks or self.error is not None or (self.plan[1] and self.plan[3] is not None)
+
+    @property
+    def pushes_down(self) -> bool:
+        return self.plan[1]
 
     def execution_plan(self) -> tuple[str, bool, str | None, str | None]:
         if self.error is not None:
@@ -4819,7 +4911,7 @@ def _policy_parse_dialect(sql: str, sql_lower: str) -> str:
     return "databricks"
 
 
-def _databricks_policy_resolver(*, name_lookups, default_catalog: str):
+def _databricks_policy_resolver(*, default_catalog: str):
     """A ``rewrite_sql`` ``resolve`` callable that returns Databricks-dialect
     policy bodies, native-path-rewritten, with the array-valued variable
     already expanded into scalar markers.
@@ -4840,25 +4932,7 @@ def _databricks_policy_resolver(*, name_lookups, default_catalog: str):
         DatabricksPolicyBindingError,
         bind_policy_parameters,
     )
-    from connectors.databricks.remote import (
-        DatabricksPolicyRewriteError,
-        rewrite_policy_body_to_native,
-        row_target,
-    )
-
-    def _body_lookups(policied_id: str):
-        """Lookups for rewriting ONE policy body: the caller's, plus the
-        policied row's own target resolved from the registry rather than from
-        whatever the caller happened to type."""
-        row = table_registry_repo().get(policied_id)
-        if not row:
-            return list(name_lookups)
-        name = str(row.get("name") or "")
-        if not name:
-            return list(name_lookups)
-        catalog, schema, table = row_target(row, default_catalog)
-        others = [e for e in name_lookups if e[0].lower() != name.lower()]
-        return [(name, catalog, schema, table), *others]
+    from connectors.databricks.remote import DatabricksPolicyRewriteError, policy_body_to_native
 
     def resolve(table_id: str, principal):
         try:
@@ -4887,24 +4961,7 @@ def _databricks_policy_resolver(*, name_lookups, default_catalog: str):
             # statement.
             raise _PolicyResolutionFailed(relation.table_id) from exc
         try:
-            # `_body_lookups` and not the caller-derived `name_lookups`: the
-            # policied row's own path has to come from the ROW, because
-            # `guardrail_inputs` records a lookup only for a registered name
-            # the caller wrote BARE (it masks backticks first). A caller who
-            # writes the fully-qualified ``main`.`sales`.`orders_raw`` — a
-            # spelling this connector documents and tests — produces no entry
-            # at all, so the policy body's own `FROM orders_raw` stayed bare
-            # and shipped unqualified, to resolve against whatever the
-            # warehouse's default context holds.
-            #
-            # The AST rewriter and not `rewrite_to_native`: the textual one
-            # replaces every occurrence of the name, and in a policy body the
-            # policied name is also what qualifies its own columns, so
-            # `WHERE orders_raw.country = …` became a four-part column
-            # reference. The outer pass avoids this by excluding the policied
-            # name; the body cannot, because the body is where that table must
-            # actually be rewritten.
-            native_body = rewrite_policy_body_to_native(body_sql, _body_lookups(relation.table_id), default_catalog)
+            native_body = policy_body_to_native(relation.table_id, body_sql, default_catalog)
         except DatabricksPolicyRewriteError as exc:
             # Same reasoning as the binding failure above: anything other than
             # the non-swallowed type would execute the caller's SQL unfiltered.
@@ -4935,42 +4992,18 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
     caller's own BARE table names — a prior name-to-native pass would leave the
     AST rewrite nothing to match, since it turns the caller's reference into a
     backtick path sqlglot no longer recognises as the same table.
-
-    Where this diverges from BigQuery is *which* text gets the native rewrite,
-    and it has to: the policy body is rewritten inside the resolver, before
-    splicing, and the spliced statement is then rewritten with the policied
-    table's own name excluded. See the comment below for why one wholesale
-    pass over the result does not work here.
-
-    The gate then runs a SECOND time, on the substituted statement. The first
-    pass only saw the caller's SQL; the policy body can name tables the caller
-    never wrote (a ``policy_mapping`` join, §15). Without this pass such a name
-    would ship to the warehouse unchecked and resolve against whatever the
-    default catalog holds. Re-gating makes an unregistered table inside a
-    policy body deny, rather than silently read something.
     """
-    from connectors.databricks.remote import DatabricksRemoteError, guardrail_inputs, rewrite_to_native
+    from connectors.databricks.remote import (
+        DatabricksPolicyRewriteError,
+        DatabricksRemoteError,
+        rewrite_table_references_to_native,
+    )
 
     default_catalog = plan["default_catalog"]
     name_lookups = plan["name_lookups"]
 
-    # The policy body is rewritten to native paths BEFORE it is spliced, and
-    # the spliced statement is then rewritten with the policied table's own
-    # name excluded. Both halves matter:
-    #
-    #   `rewrite_sql` aliases the substituted subquery with the table's own
-    #   name (its rule 2, so a caller's `orders_raw.country` qualifier still
-    #   resolves), and the name rewriter replaces EVERY occurrence of a
-    #   registered name outside backticks. Rewriting the spliced statement
-    #   wholesale therefore rewrites the alias too, producing
-    #   `... ) AS `main`.`sales`.`orders_raw`` — a three-part path in alias
-    #   position, which is a syntax error, caught by
-    #   TestAccessPolicyInterlock rather than by review.
-    #
-    # After the exclusion the policied name survives only where it should: as
-    # the subquery's alias and as column qualifiers pointing at it.
     try:
-        resolve = _databricks_policy_resolver(name_lookups=name_lookups, default_catalog=default_catalog)
+        resolve = _databricks_policy_resolver(default_catalog=default_catalog)
         spliced_sql, policy_params, policied_table_ids = rewrite_sql(
             sql,
             principal,
@@ -4997,56 +5030,16 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
                 raise PolicyError(tid)
             policied_names.add(name.lower())
 
-        # Gate the SPLICED statement, and derive the outer rewrite's lookups
-        # from it rather than from the caller's SQL. A policy body may name a
-        # table the caller never wrote — §15's `policy_mapping` join — and
-        # `plan["name_lookups"]` was built by scanning the CALLER's statement,
-        # so such a name would never be rewritten to a native path and would
-        # ship bare, resolving against whatever the warehouse's default context
-        # holds.
-        #
-        # `allowed=None` is what narrows THIS pass to the question that
-        # actually applies to a policy body — is every table it names
-        # REGISTERED, so Agnes can resolve it and knows it was intended? — and
-        # `is_admin=True` alone would NOT have done it: the gate honours the
-        # admin bypass only for a fully-qualified path, on the reasoning that a
-        # full-surface admin arrives with `accessible is None` anyway. A bare
-        # `region_map` inside a policy body would still have been grant-checked
-        # against the caller and denied.
-        #
-        # Skipping the grant check here is not a hole. The caller's own
-        # authorization was enforced by the planner's gate over the caller's
-        # SQL, before any substitution. What is left is the tables only the
-        # POLICY names — §15's `policy_mapping` idiom — and requiring the
-        # caller to hold a grant on those would defeat the idiom's whole
-        # purpose: the admin picks the mapping table precisely so the analyst
-        # need not be able to read it directly.
-        body_lookups, blocked = guardrail_inputs(
-            spliced_sql,
-            spliced_sql.lower(),
-            allowed=None,
-            is_admin=True,
-            default_catalog=default_catalog,
-        )
-        if blocked is not None:
-            # §17: a policied read that cannot be fully verified denies.
-            # Reporting the gate's own reason to the CALLER would name tables
-            # from inside the policy body (§16), so the response collapses to
-            # the table-scoped error — but the admin who wrote the policy still
-            # has to be able to find out why, and the two most likely causes
-            # (an unregistered name, or a mapping table registered `local` /
-            # `materialized`, which this gate cannot see because a warehouse
-            # cannot read a local parquet) are indistinguishable from the
-            # response alone. Log the real reason server-side.
+        outer_lookups = [entry for entry in name_lookups if entry[0].lower() not in policied_names]
+        try:
+            native_sql = rewrite_table_references_to_native(spliced_sql, outer_lookups, default_catalog)
+        except DatabricksPolicyRewriteError as exc:
             logger.warning(
-                "databricks policy gate refused the substituted statement for %s: %s",
+                "databricks policied statement for %s could not be rewritten to native paths: %s",
                 policied_table_ids[0],
-                blocked,
+                exc,
             )
-            raise PolicyError(policied_table_ids[0])
-
-        outer_lookups = [entry for entry in body_lookups if entry[0].lower() not in policied_names]
-        native_sql = rewrite_to_native(spliced_sql, outer_lookups, default_catalog)
+            raise PolicyError(policied_table_ids[0]) from exc
     except _PolicyResolutionFailed as exc:
         raise PolicyError(exc.table_id) from exc
     except DatabricksRemoteError as exc:
@@ -5239,14 +5232,16 @@ def _rewrite_bq_table_refs_to_native(
         # found each one) is documented at the definition.
         out = rewrite_bare_names(out, name_to_target, dialect="bigquery")
 
-    # Pass 2: bq."ds"."tbl" / bq.ds.tbl → `<project>.<ds>.<tbl>`.
+    return _rewrite_bq_paths_to_native(out, project)
+
+
+def _rewrite_bq_paths_to_native(sql: str, project: str) -> str:
     def _bq_path_repl(m: re.Match) -> str:
         ds = m.group(1).strip('"')
         tbl = m.group(2).strip('"')
         return f"`{project}.{ds}.{tbl}`"
 
-    out = BQ_PATH.sub(_bq_path_repl, out)
-    return out
+    return BQ_PATH.sub(_bq_path_repl, sql)
 
 
 def _rewrite_user_sql_for_bq_dry_run(
@@ -5540,34 +5535,6 @@ def _bq_policied_execution_sql(
     """Build the final, executable BigQuery-native SQL for a query that
     touches a policied `query_mode='remote'` table (§7.1-§7.3).
 
-    Ordering (§7.3): the policy substitution runs FIRST -- via `rewrite_sql`
-    (Task 6) with its `resolve` callable bound to
-    `policied_relation(..., dialect='bigquery')`, so the policied table's
-    node is replaced by its policy body already transpiled to BigQuery
-    dialect (§7.2) -- and the existing bare-name -> physical-path pass
-    (`_rewrite_bq_table_refs_to_native`, the same one the non-policied
-    push-down uses) runs SECOND, over the whole substituted result. That
-    second pass is what resolves the spliced-in policy body's own
-    `FROM <name>` (still a bare registry name after transpile) to its
-    physical ``\\`project.dataset.table\\``` path -- along with any OTHER
-    bare BQ table name elsewhere in the query. Reversing the order would
-    leave the AST substitution nothing to match (a prior bare-name pass
-    would have already turned the caller's own reference into an opaque
-    backtick path sqlglot no longer recognises as the same table, §7.3).
-
-    Safe to call `rewrite_sql` a second time (the first, `dialect='duckdb'`
-    call already ran in the caller to decide whether to reach this
-    function at all): collision detection and identity resolution are
-    dialect-independent, so the only NEW failure mode here is the
-    BigQuery transpile itself, surfaced as `PolicyError` exactly like
-    every other resolution failure (§16).
-
-    `name_lookups` is the SAME bare-name -> (dataset, table, project)
-    mapping the non-policied push-down already computed from the
-    caller's original SQL (`_bq_guardrail_inputs`) -- it covers every
-    registered BQ name in the query, policied or not, so it is reused
-    as-is rather than recomputed.
-
     Returns `(bq_sql, params, policied_table_ids)` -- `params` are the
     RAW identity values (§6.2), not yet BigQuery `QueryParameter` objects;
     convert via `bq_query_parameters_from_policy_params` before binding.
@@ -5575,14 +5542,74 @@ def _bq_policied_execution_sql(
     `PolicyError` exactly like `rewrite_sql` -- callers map these the
     same way they already map the `dialect='duckdb'` call's exceptions.
     """
-    spliced_sql, params, policied_table_ids = rewrite_sql(
-        sql,
-        principal,
-        resolve=functools.partial(policied_relation, dialect="bigquery"),
-    )
     data_project = bq.projects.data
+    spliced_sql, params, policied_table_ids = rewrite_sql(
+        _rewrite_bq_paths_to_native(sql, data_project),
+        principal,
+        resolve=functools.partial(_bq_policied_relation, data_project=data_project),
+        dialect="bigquery",
+    )
     bq_sql = _rewrite_bq_table_refs_to_native(spliced_sql, name_lookups, data_project)
     return bq_sql, params, policied_table_ids
+
+
+def _bq_policied_relation(table_id: str, principal, *, data_project: str):
+    relation = policied_relation(table_id, principal, dialect="bigquery")
+    if not relation.policied:
+        return relation
+    return dataclasses.replace(
+        relation, relation_sql=_bq_policy_body_to_native(relation.relation_sql, relation.table_id, data_project)
+    )
+
+
+def _bq_policy_body_to_native(body_sql: str, table_id: str, data_project: str) -> str:
+    named = _table_reference_names(body_sql.lower())
+    if named is None:
+        logger.warning("bigquery policy of %s: the transpiled body names no table Agnes can read", table_id)
+        raise PolicyError(table_id)
+    ctes = _bq_cte_names(body_sql)
+    if ctes is None or named & ctes:
+        logger.warning("bigquery policy of %s defines a CTE named after a table it reads", table_id)
+        raise PolicyError(table_id)
+    rows: dict[str, list[dict]] = {}
+    for row in table_registry_repo().list_by_source("bigquery"):
+        name = str(row.get("name") or "").lower()
+        readable = (row.get("query_mode") or "") == "remote"
+        if name in named and readable and (row.get("id") == table_id or row.get("policy_mapping")):
+            rows.setdefault(name, []).append(row)
+    lookups = []
+    for name in sorted(named):
+        matches = rows.get(name, [])
+        target = _bq_row_target(matches[0]) if len(matches) == 1 else None
+        if target is None or not _bq_addressable(*target):
+            logger.warning(
+                "bigquery policy of %s names %r, which is not this table or exactly one remote BigQuery mapping table",
+                table_id,
+                name,
+            )
+            raise PolicyError(table_id)
+        lookups.append((name, *target))
+    return _rewrite_bq_table_refs_to_native(body_sql, lookups, data_project)
+
+
+def _bq_cte_names(sql: str) -> frozenset[str] | None:
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        statement = sqlglot.parse_one(sql, read="bigquery")
+    except (sqlglot.errors.SqlglotError, RecursionError, ValueError):
+        return None
+    return frozenset(c.alias_or_name.lower() for c in statement.find_all(exp.CTE) if c.alias_or_name)
+
+
+def _bq_addressable(dataset: str, table: str, project: str | None) -> bool:
+    from src.identifier_validation import validate_quoted_identifier
+
+    parts = [(dataset, "dataset"), (table, "table"), *([(project, "project")] if project else [])]
+    if "." in dataset or "." in table:
+        return False
+    return all(value and validate_quoted_identifier(value, kind) for value, kind in parts)
 
 
 def _execute_policied_remote_bq(
@@ -5730,8 +5757,8 @@ def _materialize_databricks_select(
                 status_code=400,
                 detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
             )
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
         if policy_info is not None:
@@ -5833,8 +5860,8 @@ def _estimate_remote_select(
                     status_code=400,
                     detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
                 )
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             query_parameters = bq_query_parameters_from_policy_params(policy_params)
@@ -6509,7 +6536,10 @@ def run_remote_select_to_arrow(
         # mirrors it exactly.
         try:
             policy_rewritten_sql, policy_params, policied_table_ids = rewrite_sql(
-                sql, user, dialect=_policy_parse_dialect(sql, sql_lower)
+                sql,
+                user,
+                dialect=_policy_parse_dialect(sql, sql_lower),
+                fallback_dialect="bigquery" if bq_routing.pushes_down else None,
             )
         except PolicyNameCollision as exc:
             raise HTTPException(
@@ -6520,8 +6550,8 @@ def run_remote_select_to_arrow(
                     "fix": "rename your CTE",
                 },
             )
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
@@ -6709,8 +6739,8 @@ def run_remote_select_to_arrow(
                             "fix": "rename your CTE",
                         },
                     )
-                except PolicyIdentityUnresolvable:
-                    raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+                except PolicyIdentityUnresolvable as identity_exc:
+                    raise HTTPException(status_code=403, detail=identity_exc.detail())
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             else:
@@ -6813,7 +6843,7 @@ def run_remote_select_to_arrow(
                         status_code=400,
                         detail={
                             "reason": "duckdb_execution_error",
-                            "message": str(exc),
+                            "message": _query_error_for_caller(str(exc), allowed),
                         },
                     ) from exc
 

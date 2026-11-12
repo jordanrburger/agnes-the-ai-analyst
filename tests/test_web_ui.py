@@ -3,6 +3,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
+
 
 @pytest.fixture
 def web_client(tmp_path, monkeypatch, shared_app):
@@ -252,13 +254,10 @@ class TestUnauthenticatedHtmlRedirects:
     @pytest.mark.parametrize(
         "hostile_next,expected_location",
         [
-            # Freshly created user has never onboarded, so the safe fallback for
-            # a rejected `next` is the agent picker (/how-it-works#connect),
-            # not the operator-configured home route.
-            ("javascript:alert(1)", "/how-it-works#connect"),
-            ("http://evil.example/", "/how-it-works#connect"),
-            ("//evil.example/", "/how-it-works#connect"),
-            ("dashboard", "/how-it-works#connect"),  # missing leading slash
+            ("javascript:alert(1)", "/home#connect"),
+            ("http://evil.example/", "/home#connect"),
+            ("//evil.example/", "/home#connect"),
+            ("dashboard", "/home#connect"),
             ("/foo?bar=baz", "/foo?bar=baz"),  # valid same-origin with query
         ],
     )
@@ -282,7 +281,8 @@ class TestUnauthenticatedHtmlRedirects:
         conn.close()
         resp = web_client.post(
             "/auth/password/login/web",
-            data={"email": f"{uid}@test.com", "password": password, "next": hostile_next},
+            data={"email": f"{uid}@test.com", "password": password, "next": hostile_next, "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert resp.status_code == 302
@@ -345,9 +345,10 @@ class TestUnauthenticatedHtmlRedirects:
         resp = web_client.post(
             "/auth/email/send-link/web",
             data={"email": "someone@example.com"},
+            headers={"Accept": "application/json"},
         )
         assert resp.status_code == 200
-        assert f"The link expires in {MAGIC_LINK_EXPIRY // 60} minutes." in resp.text
+        assert resp.json()["sent"]["expires_minutes"] == MAGIC_LINK_EXPIRY // 60
 
     def test_google_login_stashes_safe_next_in_session(self, web_client, monkeypatch):
         """google_login() must stash the sanitized next_path in the session.

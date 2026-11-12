@@ -151,7 +151,9 @@ def auth_env(tmp_path, monkeypatch, shared_app):
     return {"id": "u1", "email": "owner@test.com"}
 
 
-def _mint_pat(*, typ="pat", scope=None, agent_id=None):
+def _mint_pat(*, typ="pat", scope=None, agent_id=None, expires_delta=None):
+    from datetime import UTC, datetime
+
     from app.auth.jwt import create_access_token
     from src.repositories import access_token_repo
 
@@ -162,7 +164,13 @@ def _mint_pat(*, typ="pat", scope=None, agent_id=None):
     if agent_id:
         claims["agent_id"] = agent_id
     jwt_token = create_access_token(
-        user_id="u1", email="owner@test.com", token_id=token_id, typ=typ, omit_exp=True, extra_claims=claims
+        user_id="u1",
+        email="owner@test.com",
+        token_id=token_id,
+        typ=typ,
+        expires_delta=expires_delta,
+        omit_exp=expires_delta is None,
+        extra_claims=claims,
     )
     access_token_repo().create(
         id=token_id,
@@ -170,7 +178,7 @@ def _mint_pat(*, typ="pat", scope=None, agent_id=None):
         name=scope or "pat",
         token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
         prefix=token_id.replace("-", "")[:8],
-        expires_at=None,
+        expires_at=None if expires_delta is None else datetime.now(UTC) + expires_delta,
         **({"agent_id": agent_id} if agent_id else {}),
     )
     return jwt_token
@@ -198,6 +206,9 @@ def test_plain_user_pat_resolves_to_its_owner(auth_env):
 
 
 def test_owner_mode_data_app_service_token_is_unresolvable(auth_env):
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="demo", name="Demo", owner_user_id="u1")
     user = _resolve(_mint_pat(scope="data-app:demo"), "/api/query")
     assert user["id"] == "u1"
     _assert_unresolvable(user)
@@ -209,7 +220,13 @@ def test_data_app_git_token_is_unresolvable(auth_env):
 
 
 def test_data_app_preview_token_is_unresolvable(auth_env):
-    user = _resolve(_mint_pat(scope="data-app-preview:demo"), "/api/query", allow_data_app_preview_scope=True)
+    from datetime import timedelta
+
+    user = _resolve(
+        _mint_pat(scope="data-app-preview:demo", expires_delta=timedelta(minutes=30)),
+        "/api/query",
+        allow_data_app_preview_scope=True,
+    )
     _assert_unresolvable(user)
 
 

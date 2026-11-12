@@ -70,14 +70,17 @@ def setup_ops_export(
     An explicit `ops_export.enabled: false` is never overwritten (`409
     opted_out`), and a provisioned instance refuses it (`409
     already_provisioned`): the destination is then changed only by the
-    operator's provisioning call."""
+    operator's provisioning call. A Keboola personal access token
+    (`kbc_pat_...`) needs `project_id` (`422 project_id_required`)."""
     try:
         result = provision.provision(
             endpoint=body.endpoint,
             bucket=body.bucket,
             instance_slug=body.instance_slug,
             token=body.token,
+            project_id=body.project_id,
             interval_hours=body.interval_hours,
+            product_events=body.product_events,
             require_unprovisioned=True,
         )
     except provision.Refused as exc:
@@ -86,7 +89,11 @@ def setup_ops_export(
         user_id=user["id"],
         action="ops_export.setup",
         resource="ops_export",
-        params={"bucket": body.bucket, "enabled_by_provision": result["enabled_by_provision"]},
+        params={
+            "bucket": body.bucket,
+            "enabled_by_provision": result["enabled_by_provision"],
+            "product_events_enabled_by_provision": result["product_events_enabled_by_provision"],
+        },
     )
     return {**result, "status": status.build()}
 
@@ -110,6 +117,7 @@ def set_ops_export_token(
     if not token:
         raise HTTPException(status_code=400, detail={"error": "value_required"})
     try:
+        provision.require_project_id(token, settings.settings()["project_id"])
         provision.store_token(token)
     except provision.Refused as exc:
         raise _refusal(exc) from exc

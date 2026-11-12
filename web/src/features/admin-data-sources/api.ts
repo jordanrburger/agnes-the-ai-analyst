@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import type {
   ChatToolsGrant,
   ConnectionTables,
@@ -318,8 +318,14 @@ export function adminDataSourcesApi(api: ApiClient) {
         .map(packageOption)
         .filter((p): p is PackageOption => p !== null)
         .sort((a, b) => a.name.localeCompare(b.name)),
-    createPackage: async (name: string, slug: string): Promise<string> =>
-      createdId(await unwrap(api.POST('/api/admin/data-packages', { body: { name, slug } }))),
+    createPackage: async (name: string, slug: string, description?: string): Promise<string> =>
+      createdId(
+        await unwrap(
+          api.POST('/api/admin/data-packages', {
+            body: { name, slug, ...(description ? { description } : {}) },
+          }),
+        ),
+      ),
     addTable: (pkg_id: string, table_id: string) =>
       unwrap(
         api.POST('/api/admin/data-packages/{pkg_id}/tables', {
@@ -327,6 +333,26 @@ export function adminDataSourcesApi(api: ApiClient) {
           body: { table_id },
         }),
       ),
+    setAccessPolicy: (table_id: string, sql: string, note: string) =>
+      unwrap(
+        api.PUT('/api/admin/registry/{table_id}', {
+          params: { path: { table_id } },
+          body: { access_policy_sql: sql, access_policy_note: note, confirm_widen: false },
+        }),
+      ),
+    enableAccessPolicies: async (): Promise<void> => {
+      await unwrap(
+        api.POST('/api/admin/server-config', {
+          body: {
+            sections: { access_policies: { enabled: true } },
+            confirm_danger: false,
+            confirm_connection_change: false,
+            confirm_widen: false,
+            acknowledge_subprocessor: false,
+          },
+        }),
+      )
+    },
     spStatus: async (id: string): Promise<SpStatus> =>
       spStatusFrom(
         await unwrap(
@@ -390,6 +416,37 @@ export function adminDataSourcesApi(api: ApiClient) {
       )
       const job = (raw as { job_id?: unknown } | null)?.job_id
       return typeof job === 'string' ? job : null
+    },
+    spFactsRereadPreview: async (
+      id: string,
+    ): Promise<{ documents: number; estimatedCostUsd: number | null }> => {
+      try {
+        await unwrap(
+          api.POST('/api/admin/sharepoint/connections/{connection_id}/facts-extract', {
+            params: { path: { connection_id: id } },
+            body: { reread: true },
+          }),
+        )
+      } catch (error) {
+        const detail = error instanceof ApiError ? (error.detail as Record<string, unknown>) : null
+        if (detail?.error === 'facts_reread_confirmation_required') {
+          const cost = detail.estimated_cost_usd
+          return {
+            documents: typeof detail.documents === 'number' ? detail.documents : 0,
+            estimatedCostUsd: typeof cost === 'number' ? cost : null,
+          }
+        }
+        throw error
+      }
+      return { documents: 0, estimatedCostUsd: null }
+    },
+    spFactsReread: async (id: string, documents: number): Promise<void> => {
+      await unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/facts-extract', {
+          params: { path: { connection_id: id } },
+          body: { reread: true, confirm_documents: documents },
+        }),
+      )
     },
     spFactsCounts: async (id: string): Promise<{ facts: number | null; edges: number | null }> => {
       const raw = (await unwrap(
@@ -526,7 +583,7 @@ export function adminDataSourcesApi(api: ApiClient) {
       ),
     groups: (): Promise<Group[]> => unwrap(api.GET('/api/admin/groups')),
     createGroup: (name: string): Promise<Group> =>
-      unwrap(api.POST('/api/admin/groups', { body: { name, description: null } })),
+      unwrap(api.POST('/api/admin/groups', { body: { name, description: null, owned: false } })),
     grant: (pkg_id: string, group_id: string, requirement: Requirement) =>
       unwrap(
         api.POST('/api/admin/grants', {

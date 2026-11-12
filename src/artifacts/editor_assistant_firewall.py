@@ -64,10 +64,11 @@ def _parse(markdown: str) -> list[Any]:
 
 
 def _parse_with_references(markdown: str) -> tuple[list[Any], list[str]]:
+    from app.switches import switch_value
     from src.artifacts.builder import make_markdown
 
     env: dict[str, Any] = {}
-    tokens = make_markdown().parse(markdown, env)
+    tokens = make_markdown(math=bool(switch_value("artifact_web_editor"))).parse(markdown, env)
     return tokens, [str(entry.get("href") or "") for entry in (env.get("references") or {}).values()]
 
 
@@ -138,8 +139,8 @@ def check_text(
     permitted = known | written_urls(person)
     rules = 0
     tokens, definitions = _parse_with_references(text)
-    for href in definitions:
-        _check_destination(href, "link_open", permitted)
+    if definitions:
+        raise ProposalRejected("the text contained a reference-style link, which the editor cannot keep")
     for token in walk(tokens):
         for index, child in enumerate(token.children or []):
             if child.type == "link_open" and child.markup == "linkify":
@@ -161,6 +162,8 @@ def check_text(
             rules += 1
         if token.type == "link_open" and token.markup == "linkify":
             continue
+        if token.type == "link_open" and token.markup == "autolink":
+            raise ProposalRejected("the text contained an address in angle brackets, which the editor cannot keep")
         if token.type in ("link_open", "image"):
             _check_destination(
                 str(token.attrGet("href" if token.type == "link_open" else "src") or ""), token.type, permitted

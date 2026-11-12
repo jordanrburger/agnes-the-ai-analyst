@@ -228,7 +228,7 @@ export interface RowGroup {
 }
 
 const DAY_MS = 86_400_000
-const KIND_ORDER = ['Page', 'App']
+const KIND_ORDER = ['Artifact', 'Space', 'App']
 const STATUS_ORDER = [
   'Draft',
   'Final',
@@ -284,7 +284,7 @@ function keysOf(
     case 'access':
       return [accessShort(row) ?? UNKNOWN]
     case 'edited':
-      return [editedBucket(row.updated_at, now)]
+      return [editedBucket(row.effective_updated_at ?? row.updated_at, now)]
     case 'tags':
       return row.my_tags && row.my_tags.length > 0 ? [...row.my_tags] : [NO_TAGS]
     default:

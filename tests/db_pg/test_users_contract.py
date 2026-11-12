@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-import duckdb
 import pytest
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -21,11 +21,9 @@ import pytest
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.users import UserRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return UserRepository(conn), conn
 
 
@@ -257,6 +255,25 @@ def test_revoke_sessions_sets_a_recent_floor_on_pg_and_is_a_noop_on_duckdb(users
         assert after.get("session_revoked_before") is None, "DuckDB has no such column — must stay unset"
 
 
+def test_service_account_profile_round_trips_on_pg_and_is_refused_on_duckdb(users_repo):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo, _, backend = users_repo
+    if backend == "duckdb":
+        with pytest.raises(RequiresPostgresBackend):
+            repo.get_service_account("svc-p")
+        with pytest.raises(RequiresPostgresBackend):
+            repo.set_service_account_profile("svc-p", None, "nightly")
+        return
+
+    repo.create_service_account(id="svc-p", email="svc-p@service.local", name="Svc", purpose="nightly")
+    row = repo.get_service_account("svc-p")
+    assert (row["purpose"], row["group_id"]) == ("nightly", None)
+    repo.set_service_account_profile("svc-p", None, "hourly")
+    assert repo.get_service_account("svc-p")["purpose"] == "hourly"
+    assert repo.get_service_account("user-missing") is None
+
+
 def test_revoke_sessions_on_unknown_user_does_not_raise(users_repo):
     """No matching row is a legitimate no-op on both backends (e.g. a stale
     cookie for an already-deleted user posting the logout form)."""
@@ -267,12 +284,31 @@ def test_revoke_sessions_on_unknown_user_does_not_raise(users_repo):
     assert repo.get_by_id("user-1").get("session_revoked_before") is None
 
 
-def test_delete_removes_user(users_repo):
-    repo, _, _ = users_repo
+def test_delete_removes_user_and_revokes_only_its_live_tokens(users_repo):
+    repo, conn, backend = users_repo
+    if backend == "duckdb":
+        from src.repositories.access_tokens import AccessTokenRepository
+
+        tokens = AccessTokenRepository(conn)
+    else:
+        from src.db_pg import get_engine
+        from src.repositories.access_tokens_pg import AccessTokenPgRepository
+
+        tokens = AccessTokenPgRepository(get_engine())
     _make_user(repo)
-    assert repo.get_by_id("user-1") is not None
+    _make_user(repo, id="user-2", email="other@example.com")
+    tokens.create(id="t-live", user_id="user-1", name="live", token_hash="h1", prefix="p1")
+    tokens.create(id="t-old", user_id="user-1", name="old", token_hash="h2", prefix="p2")
+    tokens.create(id="t-other", user_id="user-2", name="other", token_hash="h3", prefix="p3")
+    tokens.revoke("t-old")
+    old_revoked_at = tokens.get_by_id("t-old")["revoked_at"]
+
     repo.delete("user-1")
+
     assert repo.get_by_id("user-1") is None
+    assert tokens.get_by_id("t-live")["revoked_at"] is not None
+    assert tokens.get_by_id("t-old")["revoked_at"] == old_revoked_at
+    assert tokens.get_by_id("t-other")["revoked_at"] is None
 
 
 def test_set_and_get_by_slack_user_id(users_repo):

@@ -1,3 +1,4 @@
+import { AppLink } from '../../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -7,6 +8,7 @@ import { mcpToolGrantsApi } from '../../../../features/mcp-tool-grants/api'
 import { ToolSummary } from '../../../../features/mcp-tool-grants/ToolSummary'
 import { groupGrantColumns, searchText } from '../../../../features/mcp-tool-grants/columns'
 import type { GroupGrantRow, UserGroup } from '../../../../features/mcp-tool-grants/types'
+import { humanError } from '../../../../api/errorMessages'
 
 const SUBTITLE =
   'Pick which user groups can call this passthrough MCP tool. Grants are checked at MCP tools/list time and at invocation.'
@@ -33,10 +35,10 @@ function MCPToolGrantsRoute() {
   const groupsQuery = useQuery({ queryKey: ['mcp-tool-grants', 'groups'], queryFn: client.groups })
 
   useEffect(() => {
-    if (toolQuery.error) toast('Failed to load tool: ' + toolQuery.error.message, 'error')
+    if (toolQuery.error) toast('Failed to load tool: ' + humanError(toolQuery.error), 'error')
   }, [toolQuery.error])
   useEffect(() => {
-    if (groupsQuery.error) toast('Failed to load groups: ' + groupsQuery.error.message, 'error')
+    if (groupsQuery.error) toast('Failed to load groups: ' + humanError(groupsQuery.error), 'error')
   }, [groupsQuery.error])
 
   const rows: GroupGrantRow[] | undefined = useMemo(() => {
@@ -67,7 +69,7 @@ function MCPToolGrantsRoute() {
       toast('Grant added', 'success')
       return invalidateTool()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const setMutating = useMutation({
@@ -79,7 +81,7 @@ function MCPToolGrantsRoute() {
       toast(result.allow_mutating ? 'Mutating calls allowed' : 'Mutating calls revoked', 'success')
       return invalidateTool()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const revoke = useMutation({
@@ -91,7 +93,7 @@ function MCPToolGrantsRoute() {
       setRevoking((current) => (current?.id === groupId ? null : current))
       return invalidateTool()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const toggle = useCallback(
@@ -162,8 +164,8 @@ function MCPToolGrantsRoute() {
               loading: 'Loading groups…',
               empty: (
                 <>
-                  No user groups defined. Create one on <a href="/admin/access">/admin/access</a>{' '}
-                  first.
+                  No user groups defined. Create one on{' '}
+                  <AppLink href="/admin/access">/admin/access</AppLink> first.
                 </>
               ),
               nothingFound: `No groups matching "${filter}".`,

@@ -289,6 +289,19 @@ def test_list_domains_returns_summaries(seeded_app):
     assert not any("endpoint" in d or "fields" in d for d in body)
 
 
+def test_get_domain_returns_builder_spec(seeded_app):
+    c = seeded_app["client"]
+    r = c.get("/api/studio/domains/mcp", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["profile"] == "mcp-connect"
+    assert body["endpoint"] == "/api/admin/mcp-sources"
+    transport = next(f for f in body["fields"] if f["key"] == "transport")
+    assert transport["type"] == "select" and transport["options"] == ["http", "sse", "stdio"]
+    missing = c.get("/api/studio/domains/nope", headers=_auth(seeded_app["analyst_token"]))
+    assert missing.status_code == 404
+
+
 def test_list_domains_requires_auth(seeded_app):
     c = seeded_app["client"]
     r = c.get("/api/studio/domains")

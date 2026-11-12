@@ -345,7 +345,7 @@ def test_capture_runs_one_isolated_extraction_and_validates_what_comes_back(worl
             {"action": "add", "instruction_id": "", "quote": "always answer in Czech"},
         ]
     )
-    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *a, **k: model)
+    monkeypatch.setattr("connectors.llm.create_routed_extractor", lambda *a, **k: model)
 
     result = capture.capture_from_turn(*capture.load_context(session.id, "grantee1"))
 
@@ -617,7 +617,7 @@ def test_the_capture_route_serves_only_the_live_session_credential_of_that_perso
     assert wrong_message.status_code == 403
 
     model = _StubModel([{"action": "add", "instruction_id": "", "quote": "Odpovídej vždy česky"}])
-    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *a, **k: model)
+    monkeypatch.setattr("connectors.llm.create_routed_extractor", lambda *a, **k: model)
     done = world.client.post(url, json={"message_id": message_id}, headers=credential)
     assert done.status_code == 200 and done.json()["status"] == "remembered"
     assert [row["text"] for row in service.list_for(world.agent_id, "grantee1")] == ["Odpovídej vždy česky"]

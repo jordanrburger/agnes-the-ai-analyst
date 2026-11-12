@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.corporate_memory.scope import MemoryReader, Scope
+from src.corporate_memory.scope import ORGANISATIONAL_KINDS, MemoryReader, Scope
 from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import (
@@ -201,11 +201,11 @@ class MemoryItemsPgRepository:
         parsed = Scope.parse(scope)
         with self._conn(conn) as c:
             row = c.execute(
-                sa.select(self._items.c.current_revision, self._items.c.status)
+                sa.select(self._items.c.current_revision, self._items.c.status, self._items.c.scope_kind)
                 .where(self._items.c.id == item_id)
                 .with_for_update()
             ).first()
-            if row is None or row.status != ITEM_ACTIVE:
+            if row is None or row.status != ITEM_ACTIVE or row.scope_kind not in ORGANISATIONAL_KINDS:
                 raise LookupError(item_id)
             domains = self._check_domains(c, domain_ids)
             revision = row.current_revision + 1

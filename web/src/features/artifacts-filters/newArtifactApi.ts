@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { listAllDesignSystems } from './api'
 import type { ContentSystemRow } from './ContentSystems'
 import type { DesignSystemRow } from './DesignSystems'
 
@@ -31,7 +32,7 @@ export function newArtifactApi(api: ApiClient) {
         if (page.length < CONTENT_SYSTEMS_LIMIT) return all
       }
     },
-    designSystems: () => unwrap(api.GET('/api/design-systems')),
+    designSystems: () => listAllDesignSystems(api),
     create: (body: NewArtifactBody): Promise<CreatedArtifact> =>
       unwrap(api.POST('/api/artifacts', { body })),
   }

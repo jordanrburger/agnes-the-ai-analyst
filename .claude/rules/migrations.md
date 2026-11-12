@@ -14,6 +14,10 @@ in the merge queue with `Multiple head revisions are present`.
   and renumbers only this branch's own revisions onto `main`'s head, moves
   their `migrations/shipped/` markers, renames the old id in files the branch
   changed, rewrites `migrations/HEAD`, and stages the result.
+- An open pull request whose only conflict with `main` is `migrations/HEAD`
+  is renumbered and pushed by the `migration-renumber` workflow after it
+  proves the result; pull before your next push. `--merge` makes the script
+  merge `main` first and refuse any other conflict.
 - Never renumber a revision `main` already has: databases are stamped with it
   (issue #2086). The script refuses by construction; do not do it by hand.
 - A pushed id may already be applied to that branch's dev database, so the

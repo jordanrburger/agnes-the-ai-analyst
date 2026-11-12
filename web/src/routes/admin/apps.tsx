@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { DeleteAppDialog } from '../../features/admin-apps/DeleteAppDialog'
+import { DeleteAppChoiceDialog } from '../../features/data-app-detail/DeleteAppChoiceDialog'
 import { CleanupDialog } from '../../features/admin-apps/CleanupDialog'
 import { TransferDialog } from '../../features/admin-apps/TransferDialog'
 import {
@@ -16,6 +17,7 @@ import {
 import { COLUMNS, ORDERINGS, searchText, stateWord } from '../../features/admin-apps/model'
 import { IndexPage, ResultDialog, type FacetSelection } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { pluralize } from '../../patterns/pluralize'
 
 interface AppsSearch {
   q?: string
@@ -42,17 +44,14 @@ function split(value: string | undefined): string[] {
   return value ? value.split(',').filter(Boolean) : []
 }
 
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`
-}
-
 export const Route = createFileRoute('/admin/apps')({
   validateSearch,
   component: AdminAppsRoute,
 })
 
 function AdminAppsRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
+  const trashEnabled = bootstrap.switches?.data_app_trash === true
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const client = useMemo(() => adminAppsApi(api), [api])
@@ -60,6 +59,7 @@ function AdminAppsRoute() {
   const apps = useQuery({ queryKey: APPS_KEY, queryFn: client.list })
   const [transferring, setTransferring] = useState<AdminAppRow | null>(null)
   const [deleting, setDeleting] = useState<AdminAppRow | null>(null)
+  const [removing, setRemoving] = useState<AdminAppRow | null>(null)
   const [cleaning, setCleaning] = useState(false)
   const [transferred, setTransferred] = useState<TransferResult | null>(null)
   const [cleaned, setCleaned] = useState<GcResult | null>(null)
@@ -85,6 +85,27 @@ function AdminAppsRoute() {
       return refresh()
     },
     onError: (error: ApiError) => toast.error('Delete failed: ' + readableError(error)),
+  })
+
+  const trash = useMutation({
+    mutationFn: (app: AdminAppRow) => client.trash(app.slug),
+    onSuccess: (_result, app) => {
+      toast.success(`Moved ${app.name} to trash`)
+      setRemoving(null)
+      return refresh()
+    },
+    onError: (error: ApiError) => {
+      setRemoving(null)
+      toast.error('Moving to trash failed: ' + readableError(error))
+    },
+  })
+  const restore = useMutation({
+    mutationFn: (app: AdminAppRow) => client.restore(app.slug),
+    onSuccess: (_result, app) => {
+      toast.success(`Restored ${app.name} from trash`)
+      return refresh()
+    },
+    onError: (error: ApiError) => toast.error('Restore failed: ' + readableError(error)),
   })
 
   const selection: FacetSelection = {
@@ -143,12 +164,23 @@ function AdminAppsRoute() {
             {
               label: 'Transfer ownership…',
               disabled: row.kind === 'linked',
+              disabledReason: 'A linked app runs elsewhere, so its ownership cannot move here.',
               onSelect: () => setTransferring(row),
             },
+            ...(row.trashed_at
+              ? [{ label: 'Restore from trash', onSelect: () => restore.mutate(row) }]
+              : []),
             {
-              label: 'Delete…',
+              label: row.trashed_at
+                ? 'Delete permanently…'
+                : trashEnabled && row.kind === 'hosted'
+                  ? 'Move to trash…'
+                  : 'Delete…',
               danger: true,
-              onSelect: () => setDeleting(row),
+              onSelect: () =>
+                trashEnabled && row.kind === 'hosted' && !row.trashed_at
+                  ? setRemoving(row)
+                  : setDeleting(row),
             },
           ],
         },
@@ -197,24 +229,24 @@ function AdminAppsRoute() {
           onDeleted={(result) => {
             setCleaning(false)
             setCleaned(result)
-            toast.success(`Deleted ${plural(result.deleted.length, 'app', 'apps')}`)
+            toast.success(`Deleted ${pluralize(result.deleted.length, 'app', 'apps')}`)
             void refresh()
           }}
         />
       )}
       {cleaned && (
         <ResultDialog title="Unused apps removed" onClose={() => setCleaned(null)}>
-          <p>Deleted {plural(cleaned.deleted.length, 'app', 'apps')}.</p>
+          <p>Deleted {pluralize(cleaned.deleted.length, 'app', 'apps')}.</p>
           {cleaned.tables_deleted > 0 && (
             <p>
-              Also deleted the {plural(cleaned.tables_deleted, 'table', 'tables')} these apps
+              Also deleted the {pluralize(cleaned.tables_deleted, 'table', 'tables')} these apps
               collected.
             </p>
           )}
           {cleaned.tables_kept > 0 && (
             <p>
-              Kept the {plural(cleaned.tables_kept, 'table', 'tables')} these apps collected; they
-              stay in the catalog.
+              Kept the {pluralize(cleaned.tables_kept, 'table', 'tables')} these apps collected;
+              they stay in the catalog.
             </p>
           )}
           {(cleaned.skipped ?? []).length > 0 && (
@@ -225,7 +257,7 @@ function AdminAppsRoute() {
           )}
           {cleaned.failed.length > 0 && (
             <>
-              <p>{plural(cleaned.failed.length, 'app', 'apps')} could not be deleted:</p>
+              <p>{pluralize(cleaned.failed.length, 'app', 'apps')} could not be deleted:</p>
               <ul>
                 {cleaned.failed.map((entry) => (
                   <li key={entry.slug}>
@@ -236,6 +268,19 @@ function AdminAppsRoute() {
             </>
           )}
         </ResultDialog>
+      )}
+      {removing && (
+        <DeleteAppChoiceDialog
+          open
+          appName={removing.name}
+          busy={trash.isPending}
+          onTrash={() => trash.mutate(removing)}
+          onDelete={() => {
+            setDeleting(removing)
+            setRemoving(null)
+          }}
+          onCancel={() => setRemoving(null)}
+        />
       )}
       {deleting && (
         <DeleteAppDialog

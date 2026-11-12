@@ -8,12 +8,9 @@
     "title": "Edit data package",
     "chrome": "admin",
     "admin": true,
-    "entity": "data_package",
-    "legacy": false
+    "entity": "data_package"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "data-package-edit"
   }
 }

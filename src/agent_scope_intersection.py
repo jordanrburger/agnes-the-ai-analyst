@@ -518,7 +518,7 @@ def resolve_agent_authority(
     if agent_row is None:
         from src.request_memo import memoized
 
-        agent_row = memoized(("agent_row", agent_id), lambda: agents_repo().get_by_id(agent_id))
+        agent_row = memoized(("agent_row", agent_id), lambda: agents_repo().get_by_id(agent_id, include_managed=True))
     elif agent_row.get("id") != agent_id:
         return {}
     if not agent_row or agent_row.get("deleted_at") is not None:
@@ -626,7 +626,7 @@ def resolve_caller_authority(
         return {}
     from src.repositories import agents_repo
 
-    agent_row = agents_repo().get_by_id(agent_id)
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True)
     if not agent_row or agent_row.get("deleted_at") is not None:
         return {}
     authority = resolve_agent_authority(agent_id, conn)

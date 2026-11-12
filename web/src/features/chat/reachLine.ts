@@ -41,10 +41,14 @@ const note = (text: string, link: ReachLink | null = null): ReachLine => ({
 export const connectionIssuesLine = (issues: readonly ConnectionIssue[]): ReachLine => {
   const expired = issues.filter((issue) => issue.state === 'expired')
   const shown = expired.length ? expired : issues
-  return note(`${listNames(shown)} ${expired.length ? 'sign-in expired' : 'not connected'}`, {
-    href: shown[0]?.href ?? '/me/connections',
-    label: expired.length ? 'Reconnect' : 'Connect',
-  })
+  const verb = shown.length > 1 ? 'aren’t' : 'isn’t'
+  return note(
+    `${listNames(shown)} ${expired.length ? 'sign-in expired' : `${verb} connected for you`}`,
+    {
+      href: shown[0]?.href ?? '/me/connections',
+      label: expired.length ? 'Reconnect' : 'Connect',
+    },
+  )
 }
 
 const allLead = (caps: LandingCapabilities) =>

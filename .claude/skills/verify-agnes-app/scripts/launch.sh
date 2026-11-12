@@ -4,9 +4,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 cd "$ROOT"
 
-PORT="${AGNES_VERIFY_PORT:-9100}"
+PORT="$("$ROOT/.claude/skills/verify-agnes-app/scripts/port.sh")"
 AUTH="${AGNES_VERIFY_AUTH:-dev}"
 [[ "$AUTH" == dev || "$AUTH" == real ]] || { echo "launch: AGNES_VERIFY_AUTH must be dev or real, not $AUTH" >&2; exit 1; }
+CHAT="${AGNES_VERIFY_CHAT:-}"
+[[ -z "$CHAT" || "$CHAT" == stub ]] || { echo "launch: AGNES_VERIFY_CHAT must be empty or stub, not $CHAT" >&2; exit 1; }
+STUB_PORT=$((PORT + 1))
 PG_PORT="${AGNES_VERIFY_PG_PORT:-$((PORT + 46000))}"
 TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
@@ -14,12 +17,19 @@ RUN_DIR="${RUN_DIR%/}"
 STATE="$RUN_DIR/state"
 DB_URL="postgresql+psycopg://agnes@127.0.0.1:$PG_PORT/agnes"
 
-for tool in initdb pg_ctl createdb psql lsof curl pnpm; do
-  command -v "$tool" >/dev/null || { echo "launch: $tool not on PATH (Postgres: brew install postgresql@18; pnpm: corepack enable)" >&2; exit 1; }
+source "$ROOT/.claude/skills/verify-agnes-app/scripts/pg-env.sh"
+for tool in initdb pg_ctl createdb psql lsof curl; do
+  command -v "$tool" >/dev/null || { echo "launch: $tool not on PATH (Postgres: brew install postgresql@18)" >&2; exit 1; }
 done
+if command -v corepack >/dev/null; then PNPM=(env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm); else PNPM=(pnpm); fi
+command -v "${PNPM[0]}" >/dev/null || { echo "launch: neither corepack nor pnpm on PATH" >&2; exit 1; }
 [[ -x .venv/bin/uvicorn ]] || { echo "launch: .venv/bin/uvicorn missing; run scripts/dev/worktree-link-shared.sh \"$ROOT\"" >&2; exit 1; }
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
   echo "launch: port $PORT is already taken by a process this run did not start; pick AGNES_VERIFY_PORT" >&2
+  exit 1
+fi
+if [[ "$CHAT" == stub ]] && lsof -nP -iTCP:"$STUB_PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
+  echo "launch: stub port $STUB_PORT is already taken; run cleanup.sh or pick AGNES_VERIFY_PORT" >&2
   exit 1
 fi
 
@@ -32,15 +42,22 @@ fi
   || { echo "launch: $RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH" >&2; exit 1; }
 
 if [[ "${AGNES_VERIFY_SKIP_WEB_BUILD:-0}" != 1 ]]; then
-  { pnpm --dir web install --frozen-lockfile && pnpm --dir web build; } >"$RUN_DIR/web-build.log" 2>&1 \
+  (cd web && "${PNPM[@]}" install --frozen-lockfile && "${PNPM[@]}" build) >"$RUN_DIR/web-build.log" 2>&1 \
     || { tail -20 "$RUN_DIR/web-build.log" >&2; exit 1; }
 fi
 
-if [[ ! -f "$STATE/pg/PG_VERSION" ]]; then
-  LC_ALL=C initdb -D "$STATE/pg" -U agnes --auth=trust --locale=C -E UTF8 >"$STATE/initdb.log"
+if [[ ${#AS_PG[@]} -gt 0 ]]; then
+  chmod 711 "$STATE"
+  mkdir -p "$STATE/pg" && touch "$STATE/pg.log"
+  chown postgres "$STATE/pg" "$STATE/pg.log" && chmod 700 "$STATE/pg"
+  "${AS_PG[@]}" test -w "$STATE/pg" \
+    || { echo "launch: the postgres user cannot reach $STATE/pg; set AGNES_VERIFY_RUN_DIR under a directory it can traverse, such as /tmp" >&2; exit 1; }
 fi
-if ! LC_ALL=C pg_ctl -D "$STATE/pg" status >/dev/null 2>&1; then
-  LC_ALL=C pg_ctl -D "$STATE/pg" -w -l "$STATE/pg.log" \
+if [[ ! -f "$STATE/pg/PG_VERSION" ]]; then
+  LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} initdb -D "$STATE/pg" -U agnes --auth=trust --locale=C -E UTF8 >"$STATE/initdb.log"
+fi
+if ! LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$STATE/pg" status >/dev/null 2>&1; then
+  LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$STATE/pg" -w -l "$STATE/pg.log" \
     -o "-p $PG_PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=''" start >/dev/null
 fi
 psql -h 127.0.0.1 -p "$PG_PORT" -U agnes -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='agnes'" | grep -q 1 \
@@ -75,6 +92,18 @@ fi
 
 .venv/bin/python -m app.db_migrate >"$STATE/migrate.log" 2>&1 || { tail -20 "$STATE/migrate.log" >&2; exit 1; }
 
+if [[ "$CHAT" == stub ]]; then
+  export AGNES_CHAT_PROVIDER=kai-agent AGNES_CHAT_KAI_AGENT_URL="http://127.0.0.1:$STUB_PORT"
+  export KAI_HOST_JWT_SECRET="${KAI_HOST_JWT_SECRET:-local-dev-secret}"
+  KAI_STUB_HOST=127.0.0.1 KAI_STUB_PORT="$STUB_PORT" nohup .venv/bin/python -m services.kai_engine_stub \
+    >"$RUN_DIR/stub.log" 2>&1 </dev/null &
+  echo $! >"$RUN_DIR/stub.pid"
+fi
+if [[ "${AGNES_VERIFY_WEB_WATCH:-0}" == 1 ]]; then
+  (cd web && exec nohup "${PNPM[@]}" exec vite build --watch >"$RUN_DIR/web-watch.log" 2>&1 </dev/null) &
+  echo $! >"$RUN_DIR/web-watch.pid"
+fi
+
 cat >"$RUN_DIR/env" <<ENV
 AGNES_VERIFY_RUN_DIR=$RUN_DIR
 AGNES_VERIFY_PORT=$PORT
@@ -88,5 +117,5 @@ if [[ "$AUTH" == real ]]; then
     >"$STATE/bootstrap.log" 2>&1 </dev/null &
   echo $! >"$RUN_DIR/bootstrap.pid"
 fi
-echo "launch: run dir $RUN_DIR, app http://127.0.0.1:$PORT, Postgres 127.0.0.1:$PG_PORT, auth $AUTH"
+echo "launch: run dir $RUN_DIR, app http://127.0.0.1:$PORT, Postgres 127.0.0.1:$PG_PORT, auth $AUTH${CHAT:+, chat stub 127.0.0.1:$STUB_PORT}"
 exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT"

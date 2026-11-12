@@ -33,7 +33,7 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 from app.agent_execution_policy import (
     PROFILE_FIELDS,
@@ -77,10 +77,15 @@ class ExecutionProfileBody(BaseModel):
         default_factory=list,
         description="Extra egress hostnames (kai engine only); each must match agents.execution.allowed_egress_hosts.",
     )
-    max_turns: int | None = Field(default=None, description="Agent-loop turn cap per message.")
-    tool_timeout_s: int | None = Field(default=None, description="Per-tool-call timeout, seconds.")
-    run_budget_usd: float | None = Field(
+    max_turns: StrictInt | None = Field(default=None, description="Agent-loop turn cap per message.")
+    tool_timeout_s: StrictInt | None = Field(default=None, description="Per-tool-call timeout, seconds.")
+    run_budget_usd: StrictFloat | None = Field(
         default=None, description="Per-run (chat session) USD cap enforced at the LLM broker."
+    )
+    max_run_minutes: StrictInt | None = Field(
+        default=None,
+        description="How long one agent API, schedule or trigger run may take, in minutes, up to "
+        "agents.execution.max_run_minutes_ceiling; null = the instance default. Applies only while the scout_runtime switch is on.",
     )
 
 
@@ -92,6 +97,7 @@ class StoredExecutionProfile(BaseModel):
     max_turns: int | None = None
     tool_timeout_s: int | None = None
     run_budget_usd: float | None = None
+    max_run_minutes: int | None = None
     updated_by: str | None = None
     updated_at: str | None = None
 
@@ -104,6 +110,7 @@ class EffectiveExecutionProfile(BaseModel):
     max_turns: int | None = None
     tool_timeout_s: int | None = None
     run_budget_usd: float | None = None
+    max_run_minutes: int | None = None
 
 
 class ExecutionPolicyOut(BaseModel):
@@ -113,6 +120,7 @@ class ExecutionPolicyOut(BaseModel):
     max_turns_ceiling: int
     tool_timeout_s_ceiling: int
     run_budget_usd_ceiling: float
+    max_run_minutes_ceiling: int
 
 
 class ExecutionProfileResponse(BaseModel):
@@ -167,12 +175,13 @@ def put_execution_profile(
 ) -> dict[str, Any]:
     deny_non_human(user, request, what="The execution profile")
     _load_agent(agent_id, user, conn, require_owner=True)
-    # Resolved BEFORE validation: on the DuckDB backend the feature does not
-    # exist, and a 422 about a ceiling there would describe a bound nobody
-    # can use.
+    return _response(agent_id, save_execution_profile(agent_id, payload.model_dump(), str(user["id"])))
+
+
+def save_execution_profile(agent_id: str, payload: dict[str, Any], actor_id: str) -> dict[str, Any] | None:
     repo = agent_execution_profiles_repo()
     try:
-        profile = validate_profile(payload.model_dump(), get_execution_policy())
+        profile = validate_profile(payload, get_execution_policy())
     except ProfileValidationError as exc:
         raise _err(422, exc.code, exc.message) from None
 
@@ -181,17 +190,13 @@ def put_execution_profile(
         repo.delete(agent_id)
         row = None
     else:
-        row = repo.upsert(agent_id, **profile, updated_by=user["id"])
+        row = repo.upsert(agent_id, **profile, updated_by=actor_id)
 
-    # Written here rather than left to the fallback middleware: the diff is
-    # what makes the row useful ("who raised this agent's budget to $40?"),
-    # and the middleware cannot derive it. Values are configuration — names,
-    # hostnames, numbers — never content or secrets.
     log_safe(
-        user_id=user["id"],
+        user_id=actor_id,
         action=_AUDIT_ACTION,
         resource=f"agent:{agent_id}",
         params={**profile, "cleared": row is None},
         params_before={k: before.get(k) for k in PROFILE_FIELDS} if before else None,
     )
-    return _response(agent_id, row)
+    return row

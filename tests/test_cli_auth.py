@@ -4,6 +4,7 @@ import json
 from datetime import UTC
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from cli.lib.loopback import CapturedLogin
@@ -99,8 +100,9 @@ class TestAuthLogin:
     def test_login_password_mode(self, monkeypatch):
         """--password keeps the terminal-only email+password path."""
         monkeypatch.setenv("AGNES_SERVER", "https://example.test")
-        resp = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
-        with patch("cli.commands.auth.api_post", return_value=resp) as mock_post:
+        session = _make_response(200, {"access_token": "sessionJWT", "email": "bob@example.com"})
+        pat = _make_response(201, {"id": "pat-1", "token": "patJWT"})
+        with patch("cli.commands.auth.api_post", side_effect=[session, pat]) as mock_post:
             with patch("cli.commands.auth.save_token") as mock_save:
                 result = runner.invoke(
                     app,
@@ -108,9 +110,30 @@ class TestAuthLogin:
                     input="bob@example.com\nhunter2\n",
                 )
         assert result.exit_code == 0, result.output
-        mock_save.assert_called_once_with("tokP", "bob@example.com")
-        assert mock_post.call_args[0][0] == "/auth/token"
-        assert mock_post.call_args[1]["json"] == {"email": "bob@example.com", "password": "hunter2"}
+        mock_save.assert_called_once_with("patJWT", "bob@example.com")
+        login_call, mint_call = mock_post.call_args_list
+        assert login_call[0][0] == "/auth/token"
+        assert login_call[1]["json"] == {"email": "bob@example.com", "password": "hunter2"}
+        assert mint_call[0][0] == "/auth/tokens"
+        assert mint_call[1]["headers"] == {"Authorization": "Bearer sessionJWT"}
+        assert mint_call[1]["json"]["expires_in_days"] == 30
+
+    def test_login_password_mode_fails_when_no_personal_token_is_minted(self, monkeypatch):
+        monkeypatch.setenv("AGNES_SERVER", "https://example.test")
+        session = _make_response(200, {"access_token": "sessionJWT", "email": "bob@example.com"})
+        refused = _make_response(403, {"detail": "interactive_session_required"})
+        with (
+            patch("cli.commands.auth.api_post", side_effect=[session, refused]),
+            patch("cli.commands.auth.save_token") as mock_save,
+        ):
+            result = runner.invoke(
+                app,
+                ["auth", "login", "--password"],
+                input="bob@example.com\nhunter2\n",
+            )
+        assert result.exit_code == 1
+        mock_save.assert_not_called()
+        assert "could not create a personal access token" in result.output
 
     def test_login_password_mode_invalid_credentials(self, monkeypatch):
         """Bad password creds exit with error under --password."""
@@ -232,8 +255,9 @@ class TestAuthLogin:
     def test_login_password_persists_server_after_success(self, tmp_path, monkeypatch):
         """The --password path persists too — one behavior on both doors."""
         monkeypatch.delenv("AGNES_SERVER", raising=False)
-        resp = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
-        with patch("cli.commands.auth.api_post", return_value=resp), patch("cli.commands.auth.save_token"):
+        session = _make_response(200, {"access_token": "tokP", "email": "bob@example.com"})
+        pat = _make_response(201, {"id": "pat-1", "token": "patJWT"})
+        with patch("cli.commands.auth.api_post", side_effect=[session, pat]), patch("cli.commands.auth.save_token"):
             result = runner.invoke(
                 app,
                 ["auth", "login", "--password", "--server", "https://pw.example.com"],
@@ -486,6 +510,43 @@ class TestAuthImportToken:
         # token was issued for, so `get_token()` never sends it elsewhere.
         assert data == {"access_token": token, "email": "bob@example.com", "server": "http://example.test"}
 
+    def test_import_token_refused_before_saving_the_server(self, tmp_path):
+        result = runner.invoke(app, ["auth", "import-token", "--token", "not-a-jwt", "--server", "http://example.test"])
+
+        assert result.exit_code == 1
+        assert not (tmp_path / "config" / "config.yaml").exists()
+
+    @pytest.mark.parametrize("verify", ["rejected", "unreachable", "unreadable_config"])
+    def test_import_token_failed_verification_leaves_the_profile_untouched(self, tmp_path, monkeypatch, verify):
+        monkeypatch.delenv("AGNES_SERVER", raising=False)
+        config_file = tmp_path / "config" / "config.yaml"
+        token_file = tmp_path / "config" / "token.json"
+        config_file.write_text("server: http://good.example.test\n")
+        token_file.write_text(
+            json.dumps({"access_token": "keep", "email": "old@example.com", "server": "http://good.example.test"})
+        )
+
+        def snapshot():
+            return (config_file.is_dir() or config_file.read_text(), token_file.read_text())
+
+        if verify == "rejected":
+            patcher = self._mock_verify(401, {"detail": "Token revoked"})
+        elif verify == "unreachable":
+            patcher = self._mock_verify_raises(httpx.ConnectError("refused"))
+        else:
+            patcher = self._mock_verify(200)
+            config_file.unlink()
+            config_file.mkdir()
+        before = snapshot()
+        with patcher:
+            result = runner.invoke(
+                app,
+                ["auth", "import-token", "--token", self._make_jwt(), "--server", "http://other.example.test"],
+            )
+
+        assert result.exit_code == 1
+        assert snapshot() == before
+
     def test_import_token_asks_for_the_token_without_echo_when_omitted(self, tmp_path, monkeypatch):
         monkeypatch.setenv("AGNES_SERVER", "http://example.test")
         token = self._make_jwt(email="bob@example.com")
@@ -525,11 +586,14 @@ class TestAuthImportToken:
         # Existing file must be intact.
         assert json.loads(token_file.read_text()) == existing
 
-    def test_import_token_with_server_flag_persists_server_to_config_yaml(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("existing_config", [None, "server: [\n"])
+    def test_import_token_with_server_flag_persists_server_to_config_yaml(self, tmp_path, monkeypatch, existing_config):
         """Passing --server should write `server: URL` to ~/.config/agnes/config.yaml
         so the user never has to configure the server in a separate step."""
         # No AGNES_SERVER env var — rely entirely on the --server flag for persistence.
         monkeypatch.delenv("AGNES_SERVER", raising=False)
+        if existing_config is not None:
+            (tmp_path / "config" / "config.yaml").write_text(existing_config)
         token = self._make_jwt(email="dave@example.com")
 
         with self._mock_verify(200):
@@ -795,6 +859,8 @@ def test_da_login_sends_password(monkeypatch):
     captured = {}
 
     def fake_post(path, json=None, **kwargs):
+        if path == "/auth/tokens":
+            return httpx.Response(201, json={"id": "pat-1", "token": "patJWT"})
         captured["path"] = path
         captured["json"] = json
         return httpx.Response(

@@ -1,7 +1,16 @@
 import { inSurface, MULTI_KIND_VIEWS, SURFACE_PATHS, SURFACE_VIEWS } from './state'
-import { ALL_LABEL, SURFACE_SUBTITLES, SURFACE_TITLES } from './views'
+import { ALL_LABEL, SLIM_LIBRARY_SUBTITLE, SURFACE_SUBTITLES, SURFACE_TITLES } from './views'
+import {
+  knowledgeHeader,
+  knowledgePath,
+  useKnowledge as useKnowledgeSwitch,
+} from '../knowledge/tabs'
 import { Button } from '@keboola/design'
+import { useRouter } from '@tanstack/react-router'
+import type { Bootstrap } from '../../bootstrap'
+import { knowledgeNav } from '../knowledge/KnowledgeNav'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -17,6 +26,7 @@ import {
   type IndexPageProps,
   type IndexPageSingle,
   type IndexViewsModel,
+  type KnowledgeMapView,
   type RowSelection,
 } from '../../patterns'
 import { applyFacets, appliedCount, type FacetSelection } from '../../patterns/facets'
@@ -46,6 +56,8 @@ import { ADMIN_VISIBLE, buildFacets, entrySearchText, matchesTerm } from './face
 import { useFolderRows } from './FolderRows'
 import { libraryAside } from './LibraryDrawer'
 import { KnowledgeExplorer, KnowledgeMapCard, useKnowledge } from './KnowledgeMapCard'
+import { cappedGroupings } from './allSections'
+import { graphEntries, isGraphEntry, useGraphMatches } from './graphMatches'
 import { LibraryDialogs } from './LibraryDialogs'
 import {
   ALL_VIEW,
@@ -94,12 +106,21 @@ import {
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
+import { MissingMemoryNote } from './MissingMemoryNote'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
+const MAP_VIEW_KEY = 'library-knowledge-map-view'
 
 const withQuery = (href: string, term: string) =>
   `${href}${href.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}`
-const CATALOG_FACETS: ReadonlySet<string> = new Set(['avail', 'owner', 'tag'])
+const CATALOG_FACETS: ReadonlySet<string> = new Set([
+  'avail',
+  'trust',
+  'marketplace',
+  'owner',
+  'tag',
+])
 const HIGHLIGHT_MS = 6000
 const ARRIVE_MS = 2200
 const FOCUS_RETURN_MS = 60
@@ -129,7 +150,7 @@ export interface UseLibraryArgs {
   brand: string
   branded?: boolean
   instanceName: string
-  onSearch: (next: (previous: LibrarySearch) => LibrarySearch) => void
+  onSearch: (next: (previous: LibrarySearch) => LibrarySearch, options?: { push?: boolean }) => void
   destination?: { key: LibraryDestinationKey; path: string; title: string }
 }
 
@@ -140,22 +161,26 @@ export interface LibraryView {
 
 const kindGroupKey = (label: string) => `${GROUP_KIND}:${label}`
 
-const DESTINATION_VIEW: Record<LibraryDestinationKey, ViewId> = {
+const DESTINATION_VIEW: Partial<Record<LibraryDestinationKey, ViewId>> = {
   data_packages: 'data',
   memory: 'memory',
 }
 
 function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string {
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   const parts = [
-    defs.model_count ? plural(defs.model_count, 'semantic model') : null,
-    plural(defs.metric_count ?? 0, 'metric'),
-    `${defs.glossary_count_label || defs.glossary_count || 0} glossary term${defs.glossary_count === 1 ? '' : 's'}`,
+    defs.model_count ? pluralize(defs.model_count, 'semantic model') : null,
+    pluralize(defs.metric_count ?? 0, 'metric'),
+    `${defs.glossary_count_label || defs.glossary_count || 0} glossary ${pluralWord(defs.glossary_count, 'term')}`,
   ].filter(Boolean)
   return parts.join(' · ')
 }
 
 const STORAGE_PREFIX: Record<Surface, string> = { library: '', plugins: 'plugins-' }
+
+function historyIndex(): number | null {
+  const index = (window.history.state as { __TSR_index?: unknown } | null)?.__TSR_index
+  return typeof index === 'number' ? index : null
+}
 
 export function useLibraryPage({
   surface = 'library',
@@ -212,16 +237,27 @@ export function useLibraryPage({
   const openDialog = useCallback((next: Dialog) => setDialog(next), [setDialog])
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
+  const knowledgeSwitch = useKnowledgeSwitch()
   const [highlight, setHighlight] = useState<string | null>(null)
   const [arrived, setArrived] = useState<string | null>(null)
   const arriving = useRef<string | null>(null)
   const [dismissed, setDismissed] = useState(() =>
     readStored(CONNECT_DISMISS_KEY, (raw) => raw === '1', false),
   )
+  const [mapView, setMapView] = useState<KnowledgeMapView>(() =>
+    readStored<KnowledgeMapView>(MAP_VIEW_KEY, (raw) => (raw === '3d' ? '3d' : '2d'), '2d'),
+  )
+  const chooseMapView = (next: KnowledgeMapView) => {
+    setMapView(next)
+    writeStored(MAP_VIEW_KEY, next)
+  }
 
   const sections = useMemo(() => data?.sections ?? [], [data])
-  const narrowedPage = data?.narrowed === true
-  const surfaceViews = SURFACE_VIEWS[surface]
+  const narrowedPage = surface === 'library' && data?.narrowed === true
+  const slim = knowledgeSwitch && surface === 'library' && !destination
+  const surfaceViews = slim
+    ? SURFACE_VIEWS[surface].filter((id) => id !== 'memory')
+    : SURFACE_VIEWS[surface]
   const term = search.q ?? ''
   const selection = useMemo(() => selectionOf(search), [search])
 
@@ -239,9 +275,16 @@ export function useLibraryPage({
     () => new Set(VIEW_IDS.filter((id) => allEntries.some((e) => inView(id, e)))),
     [allEntries],
   )
-  const asked = sliceOf(search, surface)
+  const askedSlice = sliceOf(search, surface)
+  const picked = search.sel ? everyEntry.find((e) => e.key === search.sel) : undefined
+  const asked: ViewId | null =
+    slim && askedSlice === null && !narrowedPage
+      ? picked && inView('files', picked)
+        ? 'files'
+        : 'data'
+      : askedSlice
   const slice: ViewId | null =
-    narrowedPage || (asked && data && !heldKinds.has(asked)) ? null : asked
+    narrowedPage || (asked && data && !slim && !heldKinds.has(asked)) ? null : asked
   const viewEntries = useMemo(
     () => allEntries.filter((entry) => inSlice(slice, entry)),
     [allEntries, slice],
@@ -292,15 +335,17 @@ export function useLibraryPage({
   const lookup = (key: string | undefined) =>
     key === undefined ? undefined : (byKey.get(key) ?? folderRows.childOf(key))
 
+  const mapOpenedAt = useRef<number | null>(null)
+  const exploreRef = useRef<(entity: string | null) => void>(() => undefined)
   const change = useCallback(
-    (patch: Partial<LibrarySearch>) =>
+    (patch: Partial<LibrarySearch>, options?: { push?: boolean }) =>
       onSearch((previous) => {
         const next = { ...previous, ...patch }
         if (patch.sel !== undefined && !('entity' in patch)) next.entity = undefined
         if ('sel' in patch && patch.sel !== previous.sel)
           Object.assign(next, { connected: undefined, connect_error: undefined, retry: undefined })
         return nextSearch(next)
-      }),
+      }, options),
     [onSearch],
   )
 
@@ -362,8 +407,13 @@ export function useLibraryPage({
     if (!entry) return
     setHighlight(entry.key)
     const timer = window.setTimeout(() => setHighlight(null), HIGHLIGHT_MS)
-    document.getElementById(rowId(entry.key))?.scrollIntoView({ block: 'center' })
-    return () => window.clearTimeout(timer)
+    const frame = window.requestAnimationFrame(() =>
+      document.getElementById(rowId(entry.key))?.scrollIntoView({ block: 'center' }),
+    )
+    return () => {
+      window.clearTimeout(timer)
+      window.cancelAnimationFrame(frame)
+    }
   }, [data, search.new, allEntries])
 
   useEffect(() => {
@@ -390,14 +440,31 @@ export function useLibraryPage({
   }, [uploadRequested, setDialog])
 
   const copyLink = (entry: Entry) => {
-    void navigator.clipboard
-      ?.writeText(new URL(entry.detailPath, window.location.origin).toString())
-      .then(() => toast.success('Link copied'))
-      .catch(() => toast.error('Could not copy the link'))
+    void copyText(new URL(entry.detailPath, window.location.origin).toString(), {
+      copied: 'Link copied',
+      failed: 'Could not copy the link. Open the item and copy it from the address bar.',
+    })
   }
 
-  const defaultGroup = MULTI_KIND_VIEWS.has(slice) ? GROUP_KIND : GROUP_NONE
+  const seeAll = (view: ViewId) => change({ view, sel: undefined })
+  const openEntry = (entry: Entry) =>
+    isGraphEntry(entry) ? exploreRef.current(entry.id) : change({ sel: entry.key })
+  const defaultGroup =
+    MULTI_KIND_VIEWS.has(slice) || (slim && slice === 'files' && term.trim() !== '')
+      ? GROUP_KIND
+      : GROUP_NONE
   const groupingId = search.group ?? defaultGroup
+  const graphOn =
+    slim && knowledgeOn && (slice === null || slice === 'files') && groupingId === GROUP_KIND
+  const graphFound = useGraphMatches(api, term, graphOn)
+  const graphRows = useMemo(
+    () => (graphOn && graphFound.data ? graphEntries(graphFound.data, term) : []),
+    [graphOn, graphFound.data, term],
+  )
+  const listed = useMemo(
+    () => (graphRows.length > 0 ? [...viewEntries, ...graphRows] : viewEntries),
+    [viewEntries, graphRows],
+  )
   const orderId = search.order ?? DEFAULT_ORDER
   const byKind = groupingId === GROUP_KIND
   const fieldScope = slice ?? ALL_VIEW
@@ -416,9 +483,11 @@ export function useLibraryPage({
     onMakePrivate: (entry: Entry) => setDialog({ type: 'private', entry }),
     onMove: (entry: Entry) => setDialog({ type: 'move', files: [entry] }),
     onCopyLink: copyLink,
-    onDetails: (entry: Entry) => change({ sel: entry.key }),
+    onDetails: (entry: Entry) => openEntry(entry),
     detailsHref: (entry: Entry) =>
-      viewHref({ ...search, sel: entry.key }, surface, destination?.path),
+      isGraphEntry(entry)
+        ? entry.detailPath
+        : viewHref({ ...search, sel: entry.key }, surface, destination?.path),
   }
 
   const { rowProps, dropKey } = useRowDnd({
@@ -457,8 +526,10 @@ export function useLibraryPage({
     ]),
   ) as Record<ViewId, number>
   const allCount = allEntries.filter((e) => !narrowed || visible(e)).length
-  const slices = surfaceViews.filter((id) => heldKinds.has(id))
+  const slices = slim ? surfaceViews : surfaceViews.filter((id) => heldKinds.has(id))
   const showSlices = !narrowedPage && slices.length > 1
+  const viewUnshared =
+    slim && !user.isAdmin && slice !== null && !heldKinds.has(slice) && slice !== 'files'
   const elsewhereCount = narrowed && slice !== null ? allCount - tabCounts[slice] : 0
 
   const sectionByLabel = useMemo(() => new Map(sections.map((s) => [s.label, s])), [sections])
@@ -488,7 +559,10 @@ export function useLibraryPage({
       },
     },
     grouping: {
-      items: groupings,
+      items:
+        slim && slice === null
+          ? cappedGroupings(groupings, seeAll, [search.sel, highlight])
+          : groupings,
       value: groupingId,
       onChange: (next) => change({ group: next === defaultGroup ? undefined : next }),
     },
@@ -533,7 +607,11 @@ export function useLibraryPage({
         description: 'This browser blocks saving, so the view lasts until you reload.',
       })
   }
-  const path = SURFACE_PATHS[surface]
+  const path = destination?.path ?? SURFACE_PATHS[surface]
+  const router = useRouter()
+  const routerContext = router.options.context as { bootstrap?: Bootstrap } | undefined
+  const knowledgeSidebar =
+    slim && routerContext?.bootstrap ? knowledgeNav(api, routerContext.bootstrap) : undefined
   const viewsModel: IndexViewsModel = {
     tabs: showSlices
       ? [
@@ -636,7 +714,7 @@ export function useLibraryPage({
         }}
       >
         Connect your AI tools to give them access to the same knowledge.{' '}
-        <AppLink href="/how-it-works#connect">Take {brand} to your tools →</AppLink>
+        <AppLink href="/home#connect">Take {brand} to your tools →</AppLink>
       </Note>
     ) : null
   const loadErrors =
@@ -651,15 +729,31 @@ export function useLibraryPage({
   const selected = lookup(search.sel)
   const overview = knowledge.overview.data
   const exploring = knowledgeOn && search.map === 'open'
-  const explore = (entity: string | null) =>
-    change({ map: 'open', entity: entity ?? undefined, doc: undefined, sel: undefined })
+  const explore = (entity: string | null) => {
+    mapOpenedAt.current = historyIndex()
+    change(
+      { map: 'open', entity: entity ?? undefined, doc: undefined, sel: undefined },
+      { push: true },
+    )
+  }
+  exploreRef.current = explore
+  const closeMap = () => {
+    const opened = mapOpenedAt.current
+    const now = historyIndex()
+    mapOpenedAt.current = null
+    if (opened !== null && now !== null && now > opened) window.history.go(opened - now)
+    else if (slim) void router.navigate({ href: '/knowledge/map' })
+    else change({ map: undefined, entity: undefined, doc: undefined })
+  }
   const knowledgeCard =
-    knowledgeOn && (overview === undefined || overview.nodes.length > 0) ? (
+    knowledgeOn && !slim && (overview === undefined || overview.nodes.length > 0) ? (
       <KnowledgeMapCard
         brand={brand}
         overview={overview}
-        failed={knowledge.overview.isError}
+        error={knowledge.overview.error}
         onDive={explore}
+        view={mapView}
+        onViewChange={chooseMapView}
       />
     ) : null
 
@@ -668,7 +762,7 @@ export function useLibraryPage({
     data,
     setDialog,
     surface,
-    destination
+    destination && surface === 'library'
       ? DESTINATION_VIEW[destination.key]
       : surface === 'plugins'
         ? (slice ?? undefined)
@@ -683,10 +777,11 @@ export function useLibraryPage({
       ? 'plugins'
       : 'the library'
   const catalog = surface === 'plugins' && !narrowedPage
-  const definitions = surface === 'library' && !narrowedPage ? data?.definitions : undefined
+  const definitions =
+    surface === 'library' && !narrowedPage && !slim ? data?.definitions : undefined
   const subtitle = (
     <>
-      {SURFACE_SUBTITLES[surface]}
+      {slim ? SLIM_LIBRARY_SUBTITLE : SURFACE_SUBTITLES[surface]}
       {definitions ? (
         <>
           {' '}
@@ -733,9 +828,14 @@ export function useLibraryPage({
           subtitle: destinationSubtitle(data),
           count: 'auto',
         }
-      : narrowedPage
-        ? { title, subtitle: data?.lede, count: 'auto' }
-        : { title, subtitle },
+      : slim
+        ? {
+            ...knowledgeHeader(slice === 'files' ? 'documents' : 'data'),
+            ...(narrowedPage ? { count: 'auto' as const } : {}),
+          }
+        : narrowedPage
+          ? { title, subtitle: data?.lede, count: 'auto' }
+          : { title, subtitle },
     primaryAction,
     secondaryAction: newFolderAction(
       data,
@@ -743,15 +843,22 @@ export function useLibraryPage({
       narrowedPage ? 'files' : slice,
       heldKinds.has('files'),
     ),
-    viewsModel: showSlices || savedHere.length > 0 ? viewsModel : undefined,
+    viewsModel: slim ? undefined : showSlices || savedHere.length > 0 ? viewsModel : undefined,
+    nav: knowledgeSidebar,
     notice: (
       <>
+        <MissingMemoryNote
+          sectionKeys={data ? sections.map((s) => s.key) : undefined}
+          requested={search.section}
+          isAdmin={user.isAdmin}
+          loadFailed={data?.load_errors.includes('memory') === true}
+        />
         {loadErrors}
         {showDrafts && user.id && <DraftsGroup userId={user.id} />}
       </>
     ),
     query: {
-      data: catalog ? catalogOrder(viewEntries) : viewEntries,
+      data: catalog ? catalogOrder(viewEntries) : listed,
       isPending: query.isPending,
       isError: query.isError,
     },
@@ -786,20 +893,16 @@ export function useLibraryPage({
       rowActions: {
         quick: (entry, layoutView) =>
           layoutView === 'cards' && !catalog ? (
-            <CardAction
-              entry={entry}
-              onToggle={actions.toggleAgents}
-              onDetails={(e) => change({ sel: e.key })}
-            />
+            <CardAction entry={entry} onToggle={actions.toggleAgents} onDetails={openEntry} />
           ) : null,
-        menu: (entry) => overflowItems(entry, columnContext),
+        menu: (entry) => (isGraphEntry(entry) ? [] : overflowItems(entry, columnContext)),
         label: (entry) => `Actions for ${entry.name}`,
       },
       actionsColumn: ACTIONS_COLUMN,
       tableExtraClassName: TABLE_CLASS,
       sharedCells: true,
       hideLoneHeader: true,
-      onRowActivate: (entry) => change({ sel: entry.key }),
+      onRowActivate: openEntry,
       selectedKey: search.sel ?? null,
       rowClassName,
       rowProps,
@@ -808,6 +911,7 @@ export function useLibraryPage({
       selection: rowSelection,
       collapsed,
       onCollapsedChange: setCollapsed,
+      ...(viewUnshared ? { emptyAction: null } : {}),
       footer: connectNote,
       messages: {
         loading: `Loading ${noun}`,
@@ -820,6 +924,7 @@ export function useLibraryPage({
             emptyLibrary,
             openDialog,
             headerUploads: offersUpload(primaryAction),
+            view: slim ? slice : null,
           }),
         failed: (
           <>
@@ -849,7 +954,14 @@ export function useLibraryPage({
                   Show {elsewhereCount} in {ALL_LABEL}
                 </Button>
               ) : null}
-              {term && surface === 'library' && data?.definitions ? (
+              {term && slim ? (
+                <Button asChild variant="invisible" size="small">
+                  <AppLink href={withQuery(knowledgePath('definitions'), term)}>
+                    Search Knowledge
+                  </AppLink>
+                </Button>
+              ) : null}
+              {term && surface === 'library' && !slim && data?.definitions ? (
                 <Button asChild variant="invisible" size="small">
                   <AppLink
                     href={withQuery(data.definitions.browse_href ?? '/semantic-layer', term)}
@@ -889,6 +1001,7 @@ export function useLibraryPage({
       onMove: (entry) => setDialog({ type: 'move', files: [entry] }),
       onCopyLink: copyLink,
       catalog,
+      packageTables: slim,
     }),
   }
 
@@ -907,7 +1020,9 @@ export function useLibraryPage({
       entityId={search.entity}
       claimId={search.doc}
       folderOf={(corpusId) => knowledgeFolders.get(corpusId)}
-      onSelect={(id) => change({ entity: id ?? undefined, doc: undefined })}
+      onSelect={(id) => change({ entity: id ?? undefined, doc: undefined }, { push: true })}
+      onBack={(steps) => window.history.go(-steps)}
+      linkTo={(id) => `${window.location.origin}/library?map=open&entity=${encodeURIComponent(id)}`}
       onOpenClaim={(claimId) => change({ doc: claimId ?? undefined })}
       onShowInLibrary={(param, value) =>
         change({
@@ -927,7 +1042,9 @@ export function useLibraryPage({
           ).includes(value),
         )
       }
-      onClose={() => change({ map: undefined, entity: undefined, doc: undefined })}
+      onClose={closeMap}
+      view={mapView}
+      onViewChange={chooseMapView}
     />
   ) : null
 

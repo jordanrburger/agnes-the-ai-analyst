@@ -14,7 +14,7 @@ ARTIFACTS_PATH = "/api/artifacts"
 ARTIFACT_TOOL_PREFIXES = ("artifact_", "design_system_", "admin_artifacts_")
 ARTIFACT_PLUGIN = "artifact-publisher"
 ARTIFACT_API_PATHS = ("/api/artifacts", "/api/artifacts/tags", "/api/me/artifact-watches", "/api/artifacts/people?q=ab")
-ARTIFACT_MENU_MARKER = 'data-upload-action="artifact"'
+ARTIFACT_MENU_PROBE = "/api/artifacts?view=mine&limit=1"
 ARTIFACT_APPROVAL_PREFIX = "agnes:artifact_"
 ARTIFACT_APPROVAL_PROBE = "agnes:artifact_create"
 READER_HOST_PREFIX = "artifacts."

@@ -1,4 +1,5 @@
-import { ButtonInline, Markdown } from '@keboola/design'
+import { ButtonInline } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { useState } from 'react'
 import { TEXT_PREVIEW_CHARS } from './toolText'
 import { TOOL_MARKDOWN_COMPONENTS } from './toolMarkdown'

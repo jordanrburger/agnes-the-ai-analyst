@@ -177,6 +177,45 @@ class TestIncr:
         assert backend.incr("c7", ttl_s=60) == 1
         assert backend.incr("c7", ttl_s=60) == 2
 
+    def test_incr_existing_never_creates_the_key(self, backend, advance_clock):
+        assert backend.incr_existing("c8", amount=5) is None
+        assert backend.kv_get("c8") is None
+        backend.kv_set("c8", "100", ttl_s=60)
+        assert backend.incr_existing("c8", amount=5) == 105
+        advance_clock(61)
+        assert backend.incr_existing("c8", amount=5) is None
+        assert backend.kv_get("c8") is None
+
+
+    def test_permits_are_used_one_each_and_never_go_negative(self, backend, advance_clock):
+        assert backend.permit_take("p1") is False
+        assert backend.permit_add("p1", ttl_s=60) == 1
+        assert backend.permit_add("p1", ttl_s=60) == 2
+        assert backend.permit_take("p1") is True
+        assert backend.permit_take("p1") is True
+        assert backend.permit_take("p1") is False
+        assert backend.permit_add("p1", ttl_s=60) == 1
+        advance_clock(50)
+        assert backend.permit_add("p1", ttl_s=60) == 2
+        advance_clock(50)
+        assert backend.permit_take("p1") is True
+        advance_clock(11)
+        assert backend.permit_take("p1") is False
+
+
+class TestMemoryExpiredKeysAreSwept:
+    def test_an_expired_key_nobody_touches_again_is_removed(self, monkeypatch):
+        backend = MemoryCoordinationBackend()
+        offset = [0.0]
+        real_now = backend._now
+        monkeypatch.setattr(backend, "_now", lambda: real_now() + offset[0])
+        for n in range(50):
+            backend.incr(f"used:{n}", ttl_s=30)
+        offset[0] += 60
+        for n in range(20):
+            backend.incr(f"live:{n}", ttl_s=300)
+        assert not [key for key in backend._kv if key.startswith("used:")]
+
 
 class TestLease:
     def test_acquire_is_exclusive(self, backend):

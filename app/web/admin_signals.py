@@ -109,6 +109,9 @@ class Signal:
     href: str
     blurb: str
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "blurb", self.blurb[:1].upper() + self.blurb[1:])
+
 
 @dataclass(frozen=True)
 class SignalSpec:
@@ -287,6 +290,22 @@ def _resolve_certification_requests() -> Optional[Signal]:
         count=total,
         href="/metric-catalog/requests",
         blurb=f"{_plural(total, 'person wants', 'people want')} a certified number.",
+    )
+
+
+def _resolve_data_requests() -> Optional[Signal]:
+    from app.api.cant_answer import enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not enabled():
+        return None
+    total = _waiting_count("data_requests")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/data-requests",
+        blurb=f"{_plural(total, 'kind of data people asked for is', 'kinds of data people asked for are')} not in Agnes.",
     )
 
 
@@ -506,6 +525,26 @@ def _resolve_sync_failures() -> Optional[Signal]:
     )
 
 
+def _resolve_semantic_drafter_unreadable() -> Optional[Signal]:
+    from app.switches import switch_value
+
+    if not switch_value("semantic_drafter_access"):
+        return None
+    from src.semantic_drafter_access import unreadable_uncovered_tables
+
+    tables = unreadable_uncovered_tables()
+    if not tables:
+        return None
+    return Signal(
+        count=len(tables),
+        href="/admin/semantic-layer?tab=health",
+        blurb=(
+            f"{_plural(len(tables), 'table is', 'tables are')} skipped by the semantic auto-draft sweep — "
+            "its drafter cannot read them."
+        ),
+    )
+
+
 def _resolve_marketplace_sync() -> Optional[Signal]:
     from src.repositories import marketplace_registry_repo
 
@@ -687,13 +726,13 @@ def _resolve_data_disk_low() -> Optional[Signal]:
         return None
     disk = collect_disk()
     data = disk["data"]
-    if disk["status"] != "critical" or data is None:
+    if disk["status"] not in ("warning", "error") or data is None:
         return None
-    free_pct = f"{data['free_ratio'] * 100:.1f}%"
+    gib = 2**30
     return Signal(
         count=1,
         href="/admin/tables",
-        blurb=f"only {free_pct} of the data disk is free.",
+        blurb=f"only {data['free_bytes'] / gib:.1f} GiB of the data disk is free.",
     )
 
 
@@ -784,6 +823,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         resolve=_resolve_certification_requests,
     ),
     SignalSpec(
+        key="data_requests",
+        title="Data requests",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_data_requests,
+    ),
+    SignalSpec(
         key="ungranted_plugins",
         title="Plugins nobody can see",
         zone=ZONE_NEEDS_YOU,
@@ -831,6 +877,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_FIXING,
         severity="error",
         resolve=_resolve_sync_failures,
+    ),
+    SignalSpec(
+        key="semantic_drafter_unreadable",
+        title="Tables the auto-draft sweep cannot read",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_semantic_drafter_unreadable,
     ),
     SignalSpec(
         key="marketplace_sync",

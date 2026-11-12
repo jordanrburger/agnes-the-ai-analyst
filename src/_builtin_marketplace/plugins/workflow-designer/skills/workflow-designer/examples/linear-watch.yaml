@@ -7,7 +7,7 @@ bindings:
   project: {linear_project: "Your Linear project"}
   linear: {connection: "your-linear-connection"}
   slack: {connection: "your-slack-connection"}
-budget: {usd: 5}
+budget: {usd: 2}
 do:
   - read:
       call: linear.read_comments
@@ -22,7 +22,7 @@ do:
       input: {comments: $fresh.output.new}
       output_schema: {problem: bool, severity: [low, medium, high], quotes: [string], comment_ids: [string]}
       sandbox: {network: none}
-      budget: {tokens: 40000, minutes: 5}
+      budget: {usd: 0.5, tokens: 40000, minutes: 5}
       retry: {max_attempts: 2, backoff_seconds: 60}
       checks:
         - validate: "every quote appears in $fresh.output.new"
@@ -32,6 +32,6 @@ do:
           do:
             - notify:
                 call: slack.post_message
-                input: {channel: $bindings.channel, text: $assess.output}
+                input: {channel: $bindings.channel, text: "Problem: $assess.output.quotes"}
                 approval: none
         - default: end

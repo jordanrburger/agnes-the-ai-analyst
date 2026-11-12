@@ -31,7 +31,12 @@ class AccessTokenRepository:
         *,
         agent_id: str | None = None,
         surface: str = "all",
+        token_scopes: list[str] | None = None,
     ) -> None:
+        if token_scopes:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("token_scopes")
         self.conn.execute(
             """INSERT INTO personal_access_tokens
             (id, user_id, name, token_hash, prefix, scopes, created_at, expires_at, agent_id, surface)
@@ -128,8 +133,9 @@ class AccessTokenRepository:
             try:
                 others = self.conn.execute(
                     """SELECT COUNT(*) FROM personal_access_tokens
-                       WHERE user_id = ? AND scopes = ? AND revoked_at IS NULL AND name <> ?""",
-                    [user_id, scopes, name],
+                       WHERE user_id = ? AND scopes = ? AND revoked_at IS NULL AND name <> ?
+                         AND (expires_at IS NULL OR expires_at > ?)""",
+                    [user_id, scopes, name, datetime.now(UTC)],
                 ).fetchone()
                 if others is not None and others[0] >= cap:
                     self.conn.execute("ROLLBACK")
@@ -151,10 +157,10 @@ class AccessTokenRepository:
                     agent_id=agent_id,
                     surface=surface,
                 )
-                self.conn.execute("COMMIT")
             except Exception:
                 self.conn.execute("ROLLBACK")
                 raise
+            self.conn.execute("COMMIT")
         return len(replaced)
 
     def mark_used(self, token_id: str, ip: str | None = None) -> None:
@@ -162,3 +168,13 @@ class AccessTokenRepository:
             "UPDATE personal_access_tokens SET last_used_at = ?, last_used_ip = ? WHERE id = ?",
             [datetime.now(UTC), ip, token_id],
         )
+
+    def list_service_account_tokens_to_warn(self, now: datetime, until: datetime) -> list[dict[str, Any]]:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")
+
+    def mark_expiry_warned(self, token_id: str, at: datetime | None = None) -> bool:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("service_accounts")

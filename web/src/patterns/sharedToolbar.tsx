@@ -9,6 +9,7 @@ export interface SharedSection<T> {
   rows: T[] | undefined
   isPending?: boolean
   isError?: boolean
+  refetch?: () => unknown
   toFlat?: (row: T) => unknown
   facets: Facet<T>[]
   searchText: (row: T) => string | string[]

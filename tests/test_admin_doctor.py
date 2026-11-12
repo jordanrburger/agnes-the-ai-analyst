@@ -73,6 +73,7 @@ class TestDoctorShape:
             "agent-scope",
             "app-state-backend",
             "support-mirror",
+            "issue-triage",
             "branding",
         ]
         for c in report["checks"]:
@@ -99,7 +100,7 @@ class TestDoctorShape:
         assert agent_check["status"] == "error"
         assert "resolver exploded" in agent_check["detail"]
         # The other checks still reported.
-        assert len(report["checks"]) == 7
+        assert len(report["checks"]) == 8
 
 
 class TestLoginDoor:

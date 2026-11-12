@@ -59,7 +59,16 @@ _BATCH_KEY = "_batch"
 DELIVERY_LOCK_TIMEOUT_MS = 60_000
 
 _CHANNEL_UPDATABLE = frozenset(
-    {"name", "instruction", "deliver_to", "digest_minutes", "active", "auth_header_name", "auth_header_value_enc"}
+    {
+        "name",
+        "url",
+        "instruction",
+        "deliver_to",
+        "digest_minutes",
+        "active",
+        "auth_header_name",
+        "auth_header_value_enc",
+    }
 )
 
 
@@ -219,7 +228,9 @@ class ArtifactWatchesPgRepository:
         if bad:
             raise ValueError(f"cannot update field(s): {sorted(bad)}")
         sets = [f"{col} = :{col}" for col in fields]
-        if fields.get("active") is True:
+        if "url" in fields:
+            sets += ["failure_count = 0", "last_status = NULL", "last_error = NULL", "last_delivery_at = NULL"]
+        elif fields.get("active") is True:
             sets.append("failure_count = 0")
         if not sets:
             return self.find_channel(user_id, channel_id)

@@ -12,7 +12,14 @@ import {
 } from '../../features/user-memory/api'
 import { BudgetLine, noteColumns } from '../../features/user-memory/columns'
 import { EditNoteDialog } from '../../features/user-memory/EditNoteDialog'
-import { budgetLine, failureText, writeMode } from '../../features/user-memory/format'
+import {
+  alreadyShared,
+  budgetLine,
+  failureText,
+  underReview,
+  writeMode,
+} from '../../features/user-memory/format'
+import { PromoteNoteDialog } from '../../features/user-memory/PromoteNoteDialog'
 import {
   AddNoteForm,
   MemoryModeChoice,
@@ -29,7 +36,7 @@ import {
   useLookNext,
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
-import { plural } from '../../features/admin-users/format'
+import { pluralize } from '../../patterns/pluralize'
 
 const KEY = ['user-memory'] as const
 
@@ -54,6 +61,15 @@ function UserMemoriesRoute() {
   const userId = bootstrap.user.id ?? ''
   const [editing, setEditing] = useState<MemoryRow | null>(null)
   const [deleting, setDeleting] = useState<MemoryRow | null>(null)
+  const [promoting, setPromoting] = useState<MemoryRow | null>(null)
+  const [terms, setTerms] = useState({ waiting: '', active: '', removed: '' })
+  const noteSearch = (key: keyof typeof terms, label: string) => ({
+    label,
+    placeholder: 'Search notes…',
+    value: terms[key],
+    onChange: (value: string) => setTerms((current) => ({ ...current, [key]: value })),
+    searchText: (r: MemoryRow) => r.content,
+  })
 
   const agent = useQuery({
     queryKey: [...KEY, 'agent', userId],
@@ -73,6 +89,7 @@ function UserMemoriesRoute() {
     mutationFn: ({ id, action, content }: Act) => client.act(agentId ?? '', id, action, content),
     onSuccess: (_row, vars) => {
       if (vars.action === 'edit') setEditing(null)
+      if (vars.action === 'withdraw') toast.success('Suggestion withdrawn')
       if (vars.action === 'archive')
         toast.success('Note removed', {
           action: { label: 'Undo', onClick: () => act.mutate({ id: vars.id, action: 'restore' }) },
@@ -80,6 +97,20 @@ function UserMemoriesRoute() {
       return refresh()
     },
     onError: fail,
+  })
+  const promote = useMutation({
+    mutationFn: ({ row, statement }: { row: MemoryRow; statement: string }) =>
+      client.act(
+        agentId ?? '',
+        row.id,
+        row.status === 'pending' ? 'suggest' : 'promote',
+        statement,
+      ),
+    onSuccess: () => {
+      setPromoting(null)
+      toast.success('Sent to your organization for review')
+      return refresh()
+    },
   })
   const add = useMutation({
     mutationFn: (content: string) => client.add(agentId ?? '', content),
@@ -103,7 +134,8 @@ function UserMemoriesRoute() {
     onError: fail,
   })
 
-  const all = notes.data ?? []
+  const all = notes.data?.rows ?? []
+  const canSuggest = notes.data?.canSuggest === true
   const pending = all.filter((r) => r.status === 'pending')
   const active = all.filter((r) => r.status === 'active')
   const archived = all.filter((r) => r.status === 'archived')
@@ -123,14 +155,28 @@ function UserMemoriesRoute() {
 
   const actionsFor = (row: MemoryRow): RowAction[] => {
     const run = (action: MemoryAction) => () => act.mutate({ id: row.id, action })
+    const suggest: RowAction = {
+      label: 'Suggest for everyone',
+      disabled: busy,
+      onClick: () => {
+        promote.reset()
+        setPromoting(row)
+      },
+    }
     if (row.status === 'pending')
       return [
         { label: 'Save', tone: 'primary', disabled: busy, onClick: run('approve') },
+        ...(canSuggest && row.origin !== 'observed' && !row.replaces_id ? [suggest] : []),
         { label: 'Dismiss', disabled: busy, onClick: run('archive') },
       ]
     if (row.status === 'active')
       return [
         { label: 'Edit', disabled: busy, onClick: () => setEditing(row) },
+        ...(underReview(row)
+          ? [{ label: 'Withdraw suggestion', disabled: busy, onClick: run('withdraw') }]
+          : canSuggest && !alreadyShared(row)
+            ? [suggest]
+            : []),
         { label: 'Remove', disabled: busy, onClick: run('archive') },
       ]
     return [
@@ -165,6 +211,7 @@ function UserMemoriesRoute() {
           <IndexSection
             title="Waiting for you"
             headless
+            search={noteSearch('waiting', 'Search notes waiting for you')}
             query={slice(pending)}
             body={body('Nothing is waiting for you.')}
           />
@@ -173,13 +220,14 @@ function UserMemoriesRoute() {
       <SectionCard
         id="notes"
         title="Notes"
-        meta={active.length > 0 ? plural(active.length, 'note', 'notes') : undefined}
+        meta={active.length > 0 ? pluralize(active.length, 'note', 'notes') : undefined}
       >
         <div className="tw:flex tw:flex-col tw:gap-6">
           <AddNoteForm adding={add.isPending} onAdd={(content) => add.mutateAsync(content)} />
           <IndexSection
             title="Active"
             headless
+            search={noteSearch('active', 'Search active notes')}
             query={slice(active)}
             empty={
               <StateView
@@ -198,12 +246,13 @@ function UserMemoriesRoute() {
         <SectionCard
           id="removed"
           title="Removed"
-          meta={plural(archived.length, 'note', 'notes')}
+          meta={pluralize(archived.length, 'note', 'notes')}
           collapsible="closed"
         >
           <IndexSection
             title="Removed"
             headless
+            search={noteSearch('removed', 'Search removed notes')}
             query={slice(archived)}
             body={body('Nothing removed.')}
           />
@@ -235,6 +284,18 @@ function UserMemoriesRoute() {
           busy={act.isPending}
           onCancel={() => setEditing(null)}
           onSave={(content) => act.mutate({ id: editing.id, action: 'edit', content })}
+        />
+      )}
+      {promoting && agentId && (
+        <PromoteNoteDialog
+          noteId={promoting.id}
+          noteText={promoting.content}
+          leavesNotes={promoting.status === 'pending'}
+          loadDraft={() => client.draft(agentId, promoting.id)}
+          busy={promote.isPending}
+          error={promote.isError ? failureText(promote.error) : undefined}
+          onCancel={() => setPromoting(null)}
+          onSubmit={(statement) => promote.mutate({ row: promoting, statement })}
         />
       )}
       {deleting && (

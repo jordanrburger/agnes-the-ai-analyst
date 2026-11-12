@@ -472,11 +472,11 @@ def test_llm_usage_rollup_by_corpus_ids_prices_via_src_llm_pricing_not_a_hand_ro
     pg_engine_at_head, monkeypatch
 ):
     """Unlike llm_usage_rollup()'s sampled rate card, the per-connection
-    rollup prices through src.llm_pricing.cost_usd — the same model-aware,
+    rollup prices through src.llm_pricing — the same model-aware,
     cache-aware table GET /api/admin/telemetry/chat-cost uses — so a cache
     read/write is priced at its real discount/premium rather than folded
     into the plain input rate."""
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
     repo = _make_repo(pg_engine_at_head, monkeypatch)
     _create(
@@ -492,7 +492,7 @@ def test_llm_usage_rollup_by_corpus_ids_prices_via_src_llm_pricing_not_a_hand_ro
     )
 
     out = repo.llm_usage_rollup_by_corpus_ids({"conn_a": ["col_a"]})
-    expected = cost_usd(
+    expected = aggregate_cost_usd(
         model="claude-sonnet-4-6",
         input_tokens=1000,
         output_tokens=200,

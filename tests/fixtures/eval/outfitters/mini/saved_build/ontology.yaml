@@ -1,0 +1,42 @@
+edge_types:
+  manages:
+    description: store manages person.
+    dst: person
+    src: store
+  stocks:
+    description: store stocks product.
+    dst: product
+    src: store
+  supplies:
+    description: supplier supplies product.
+    dst: product
+    src: supplier
+name: Example Outfitters ontology
+node_types:
+  person:
+    attrs: {}
+    description: A person.
+  policy:
+    attrs:
+      return_window:
+        description: The policy's return_window.
+    description: A policy.
+  product:
+    attrs:
+      annual_fee:
+        description: The product's annual_fee.
+      list_price:
+        description: The product's list_price.
+    description: A product.
+  store:
+    attrs:
+      opens_at:
+        description: The store's opens_at.
+    description: A store.
+  supplier:
+    attrs:
+      gross_margin:
+        description: The supplier's gross_margin.
+      payment_terms:
+        description: The supplier's payment_terms.
+    description: A supplier.

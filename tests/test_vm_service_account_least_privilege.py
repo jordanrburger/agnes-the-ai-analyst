@@ -185,6 +185,13 @@ EXPECTED = {
         "role": "roles/secretmanager.secretAccessor",
         "secret_id": "${each.value}",
     },
+    ("main.tf", "resource", "google_secret_manager_secret_iam_member", "vm_otel_collector"): {
+        "for_each": "${local.otel_collector_secrets}",
+        "member": "serviceAccount:${google_service_account.vm.email}",
+        "project": "${var.gcp_project_id}",
+        "role": "roles/secretmanager.secretAccessor",
+        "secret_id": "${each.value}",
+    },
     ("main.tf", "resource", "google_project_iam_member", "vm_log_writer"): {
         "count": "${var.enable_gcp_logging ? 1 : 0}",
         "member": "serviceAccount:${google_service_account.vm.email}",
@@ -260,6 +267,14 @@ EXPECTED_DEFINITIONS = {
     "toset(keys(var.runtime_secret_env_multiline)), "
     "toset(var.runtime_secrets), local.dispatcher_secrets, "
     "local.per_instance_oauth_secrets)) : toset([])}",
+    (".", "local.otel_collector_any_enabled"): "${anytrue([for inst in local.all_instances : inst.otel_collector_enabled])}",
+    (".", "local.otel_collector_secrets"): "${local.otel_collector_any_enabled ? "
+    "setsubtract(toset(compact([var.otel_collector.token_secret])), "
+    "setunion(toset(keys(var.runtime_secret_env)), "
+    "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), "
+    "local.dispatcher_secrets, local.kai_agent_secrets, "
+    "local.per_instance_oauth_secrets, local.datadog_secrets, "
+    "toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])))) : toset([])}",
     (".", "local.per_instance_oauth_secrets"): "${toset(flatten([for k, v in local.per_vm_oauth : [v.id, v.secret]]))}",
     (".", "local.per_vm_oauth"): '${var.oauth_secret_name_template == "" ? {} : {for inst in '
     "local.all_instances : inst.name => {id = "
@@ -279,6 +294,11 @@ EXPECTED_DEFINITIONS = {
     (".", "var.artifacts_store_backend"): {"default": "s3", "type": "string"},
     (".", "var.customer_name"): {"type": "string"},
     (".", "var.datadog_api_key_secret"): {"default": "", "type": "string"},
+    (".", "var.otel_collector"): {
+        "default": {},
+        "type": "${object({endpoint = optional(string, \"\"), token_secret = "
+        'optional(string, ""), headers = optional(map(string), {})})}',
+    },
     (".", "var.dev_instances"): {
         "default": [],
         "type": "${list(object({name = string, machine_type = optional(string, "
@@ -302,7 +322,8 @@ EXPECTED_DEFINITIONS = {
         'kai_agent_pg_mem_limit = optional(string, "1g"), '
         "kai_agent_broker_mcp_enabled = optional(bool, false), "
         "kai_agent_broker_otlp_enabled = optional(bool, false), deployment_env "
-        '= optional(string, ""), runtime_secret_env = optional(map(string), '
+        '= optional(string, ""), otel_collector_enabled = optional(bool, false), '
+        "runtime_secret_env = optional(map(string), "
         "{}), extraction_worker_enabled = optional(bool, false), "
         'extraction_worker_mem_limit = optional(string, "auto"), '
         'extraction_worker_cpus = optional(string, "2.0"), '
@@ -353,7 +374,8 @@ EXPECTED_DEFINITIONS = {
         'optional(string, "1.0"), kai_agent_pg_mem_limit = optional(string, '
         '"1g"), kai_agent_broker_mcp_enabled = optional(bool, false), '
         "kai_agent_broker_otlp_enabled = optional(bool, false), deployment_env "
-        '= optional(string, ""), runtime_secret_env = optional(map(string), '
+        '= optional(string, ""), otel_collector_enabled = optional(bool, false), '
+        "runtime_secret_env = optional(map(string), "
         "{}), extraction_worker_enabled = optional(bool, false), "
         'extraction_worker_mem_limit = optional(string, "auto"), '
         'extraction_worker_cpus = optional(string, "2.0"), '

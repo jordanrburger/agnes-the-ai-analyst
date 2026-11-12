@@ -198,7 +198,7 @@ describe('Metric detail', () => {
     expect(await screen.findByText(/The metric changed while you were reviewing it/)).toBeVisible()
     expect(await screen.findByText(/the canonical SQL changed/)).toBeVisible()
     expect(puts()).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -220,7 +220,7 @@ describe('Metric detail', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
 
     expect(await screen.findByText(/reloading it failed/)).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
   })
 

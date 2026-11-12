@@ -93,16 +93,33 @@ def test_missing_extracts_dir_is_empty_not_an_error(fake_host):
     assert sr.collect_resources()["extracts"] == {"total_bytes": None, "sources": []}
 
 
-def test_disk_status_thresholds_and_missing_data_dir(fake_host, monkeypatch):
-    assert sr.disk_status(0.5) == "ok"
-    assert sr.disk_status(0.09) == "warning"
-    assert sr.disk_status(0.04) == "critical"
-    assert sr.disk_status(None) is None
+@pytest.mark.parametrize(
+    ("free_gib", "status"),
+    [(100, "ok"), (15, "warning"), (5, "error")],
+)
+def test_data_disk_status_is_the_disk_guard_grade(fake_host, monkeypatch, free_gib, status):
+    from src import disk_guard
+
+    gib = 2**30
+    monkeypatch.setattr(
+        disk_guard,
+        "reading",
+        lambda path: disk_guard.DiskReading(
+            total_bytes=200 * gib, used_bytes=(200 - free_gib) * gib, free_bytes=free_gib * gib, floor_bytes=10 * gib
+        ),
+    )
+    disk = sr.collect_disk()
+    assert disk["status"] == status
+    assert disk["floor_bytes"] == 10 * gib
+    assert disk["data"]["free_bytes"] == free_gib * gib
+
+
+def test_missing_data_dir_reads_as_null(fake_host, monkeypatch):
     disk = sr.collect_disk()
     assert disk["data"]["total_bytes"] > 0
-    assert disk["status"] == sr.disk_status(disk["data"]["free_ratio"])
+    assert disk["status"] in ("ok", "warning", "error")
     monkeypatch.setenv("DATA_DIR", str(fake_host["data"] / "does-not-exist"))
-    assert sr.collect_disk() == {"data": None, "state": None, "status": None}
+    assert sr.collect_disk() == {"data": None, "state": None, "floor_bytes": None, "status": None}
 
 
 def test_state_dir_reported_only_on_a_different_filesystem(fake_host, monkeypatch):
@@ -129,9 +146,9 @@ def test_state_dir_reported_only_on_a_different_filesystem(fake_host, monkeypatc
 
 @pytest.mark.parametrize(
     ("status", "switch_on", "fires"),
-    [("critical", True, True), ("warning", True, False), ("ok", True, False), ("critical", False, False)],
+    [("error", True, True), ("warning", True, True), ("ok", True, False), ("error", False, False)],
 )
-def test_data_disk_low_signal_only_below_five_percent_and_with_the_switch(monkeypatch, status, switch_on, fires):
+def test_data_disk_low_signal_follows_the_disk_guard_grade_and_the_switch(monkeypatch, status, switch_on, fires):
     from app import switches
     from app.web.admin_signals import _resolve_data_disk_low
 
@@ -142,10 +159,10 @@ def test_data_disk_low_signal_only_below_five_percent_and_with_the_switch(monkey
     monkeypatch.setattr(
         sr,
         "collect_disk",
-        lambda: {"data": {"free_ratio": 0.03, "free_bytes": 1}, "state": None, "status": status},
+        lambda: {"data": {"free_ratio": 0.03, "free_bytes": 3 * 2**30}, "state": None, "status": status},
     )
     signal = _resolve_data_disk_low()
     assert (signal is not None) is fires
     if signal:
         assert signal.href == "/admin/tables"
-        assert "3.0%" in signal.blurb
+        assert "3.0 GiB" in signal.blurb

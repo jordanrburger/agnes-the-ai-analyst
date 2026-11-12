@@ -159,7 +159,7 @@ say plainly, not something to guess.
 The catalog reads from `system.duckdb::table_registry` — entries land there only via admin registration, not auto-discovery. If `agnes catalog` doesn't show what the user is asking about:
 
 1. Tell the user the table isn't registered
-2. Hand off to an admin (or, if you have admin role yourself, follow the **agnes-table-registration** skill)
+2. Hand off to an admin (or, if you have admin role yourself, follow the **agnes-table-registration** skill). Where Can't-Answer Reports are on, file what is missing with `agnes report cant-answer "<question>" --missing data --what "<short name>"` (the MCP tool `report_cant_answer`) and tell the user you logged it for the admins
 3. Don't `agnes query --remote` your way around it — the catalog gap means the registry doesn't track this dataset, RBAC can't gate it, and quotas don't apply
 
 ## Protocol summary

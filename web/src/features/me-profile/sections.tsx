@@ -5,15 +5,17 @@ import { AppLink, FactList, Timestamp, type DetailSection, type Fact } from '../
 import { DialogShell } from '../../patterns/DialogShell'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
-import { plural } from '../admin-users/format'
+
 import { AccessBody, GroupsBody, PolicyBody } from './access'
 import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } from './api'
+import { ApprovalLevelBody } from './approvalLevel'
 import { CommentEmailsBody, NotificationsBody, notificationsMeta } from './notifications'
 import { PhoneBody, phoneMeta, type PhoneQueries } from './phone'
 import { SHAREPOINT_ACCESS_HELP, SharePointAccessBody } from './sharepointAccess'
 import { TokensActions, TokensBody, tokensMeta, type TokensQuery } from './tokens'
 import { AccountDetailsBody, TroubleshootingBody } from './troubleshooting'
 import { SETTINGS_HREF } from '../settings/nav'
+import { pluralize } from '../../patterns/pluralize'
 
 export type AccessQuery = {
   data: EffectiveAccess | undefined
@@ -95,7 +97,7 @@ export function accountSections({
     label: 'Groups',
     value: (
       <AppLink href={SETTINGS_HREF.access}>
-        {plural(profile.memberships.length, 'group', 'groups')}
+        {pluralize(profile.memberships.length, 'group', 'groups')}
       </AppLink>
     ),
   })
@@ -139,7 +141,7 @@ export function accessSections({
     {
       id: 'groups',
       title: 'Groups',
-      meta: plural(profile.memberships.length, 'group', 'groups'),
+      meta: pluralize(profile.memberships.length, 'group', 'groups'),
       description: `Everything you can reach in ${brand} comes from a group you belong to.`,
       body: <GroupsBody memberships={profile.memberships} />,
     },
@@ -207,6 +209,12 @@ export function notificationSections({
       title: 'Artifact comments',
       body: <CommentEmailsBody profile={profile} api={api} form={form} />,
     })
+  if (profile.approval_level)
+    sections.push({
+      id: 'approval-level',
+      title: 'Agent approvals',
+      body: <ApprovalLevelBody profile={profile} api={api} form={form} />,
+    })
   if (profile.voice_enabled)
     sections.push({
       id: 'phone',
@@ -263,7 +271,7 @@ export function apiSections({
         <>
           Tokens let the <code>agnes</code> CLI, scripts and editors act as you. Treat each one like
           a password. To set up the CLI or an editor, see{' '}
-          <AppLink href="/how-it-works#connect">Take {brand} to your tools</AppLink>.
+          <AppLink href="/home#connect">Take {brand} to your tools</AppLink>.
         </>
       ),
       body: (

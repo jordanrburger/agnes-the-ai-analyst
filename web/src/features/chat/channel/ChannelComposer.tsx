@@ -1,5 +1,6 @@
 import { PromptInput, type PromptCommand } from '@keboola/design'
 import { useMemo, useState } from 'react'
+import { useLookNext } from '../../../patterns'
 import type { Channel, ChannelMember } from '../../channels/api'
 import { NO_MENTION_MATCH, agentNameOf } from './channelCopy'
 import { helpLineOf, placeholderOf, type AskState } from './composerState'
@@ -44,6 +45,7 @@ export const ChannelComposer = ({
   onSend: (text: string) => Promise<boolean>
   onRefused: (reason: string) => void
 }) => {
+  const next = useLookNext()
   const [value, setValue] = useState('')
   const archived = channel.status === 'archived'
   const options = useMemo(() => optionsOf(channel, members, ask), [channel, members, ask])
@@ -61,6 +63,7 @@ export const ChannelComposer = ({
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <PromptInput
+        sendIcon={next ? 'arrow-up' : undefined}
         value={value}
         onValueChange={setValue}
         onSend={(text) => {

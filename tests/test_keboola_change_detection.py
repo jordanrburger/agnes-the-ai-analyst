@@ -93,8 +93,14 @@ class TestSelectUnchanged:
         ).hexdigest()
         current = hashlib.sha256(
             json.dumps(
-                {**payload, "__numeric_types__": cd.NUMERIC_TYPES_REVISION},
-                sort_keys=True, default=str, separators=(",", ":"),
+                {
+                    **payload,
+                    "__numeric_types__": cd.NUMERIC_TYPES_REVISION,
+                    "__timestamp_types__": cd.TIMESTAMP_TYPES_REVISION,
+                },
+                sort_keys=True,
+                default=str,
+                separators=(",", ":"),
             ).encode()
         ).hexdigest()
         assert cd.extraction_fingerprint(_row()) == current != previous_release
@@ -456,15 +462,20 @@ def harness(tmp_path, monkeypatch):
             self._cmd = list(cmd)
             self.returncode = 0
             self.pid = 999
+            self._configs = kwargs["stdin"].read()
 
         def communicate(self, input=None, timeout=None):
-            invocations.append({"cmd": self._cmd, "tables": [tc["name"] for tc in json.loads(input)]})
+            invocations.append({"cmd": self._cmd, "tables": [tc["name"] for tc in json.loads(self._configs)]})
             return ("{}", "")
 
     monkeypatch.setattr(sync_module.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _conn, _bq, *, tables=None, source_type=None: {"materialized": [], "skipped": [], "errors": []},
+        lambda _conn, _bq, *, tables=None, source_type=None, cancel_event=None: {
+            "materialized": [],
+            "skipped": [],
+            "errors": [],
+        },
     )
 
     class _OrchStub:

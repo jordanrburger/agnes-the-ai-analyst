@@ -4,6 +4,7 @@ import type { HomePin } from './api'
 import type { DayItem } from './dayModel'
 import { NEEDS_ID, NUMBERS_ID, TASKS_ID, TODAY_ID, subjectOf } from './model'
 import { tileLabel, tileView } from './tileView'
+import { pluralize } from '../../patterns/pluralize'
 
 export const DAY_LINE_FACTS = 3
 export const MEETING_SOON_MS = 3 * 60 * 60 * 1000
@@ -90,7 +91,7 @@ function overdueFact(tasks: DayItem[], now: Date): LineFact | null {
   if (overdue === 0) return null
   return {
     id: 'tasks:overdue',
-    text: overdue === 1 ? '1 overdue task' : `${overdue} overdue tasks`,
+    text: pluralize(overdue, 'overdue task'),
     href: `#${TASKS_ID}`,
   }
 }
@@ -106,7 +107,7 @@ export function dayLine({
     needs && needs > 0
       ? {
           id: 'needs',
-          text: needs === 1 ? '1 thing needs you' : `${needs} things need you`,
+          text: pluralize(needs, 'thing needs you', 'things need you'),
           href: `#${NEEDS_ID}`,
         }
       : null,

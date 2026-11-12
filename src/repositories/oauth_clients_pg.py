@@ -13,11 +13,56 @@ from typing import Any, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.sql_ident import quote_ident
+
 
 def _hash(value: str) -> str:
     """sha256 of an OAuth auth code / access / refresh token — only the digest
     is persisted (audit M4). Mirrors ``src/repositories/oauth_clients.py``."""
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _upsert_token(
+    conn: sa.Connection,
+    table: str,
+    token: str,
+    client_id: str,
+    scopes: list[str],
+    expires_at: int | None,
+    subject: str | None,
+    resource: str | None,
+) -> None:
+    conn.execute(
+        sa.text(
+            f"""
+            INSERT INTO {quote_ident(table)}
+                (token, client_id, scopes, expires_at, subject, resource, created_at)
+            VALUES (:token, :client_id, :scopes, :expires_at, :subject, :resource, :created_at)
+            ON CONFLICT (token) DO UPDATE SET
+                client_id  = EXCLUDED.client_id,
+                scopes     = EXCLUDED.scopes,
+                expires_at = EXCLUDED.expires_at,
+                subject    = EXCLUDED.subject,
+                resource   = EXCLUDED.resource
+            """
+        ),
+        {
+            "token": _hash(token),
+            "client_id": client_id,
+            "scopes": json.dumps(scopes),
+            "expires_at": expires_at,
+            "subject": subject,
+            "resource": resource,
+            "created_at": datetime.now(timezone.utc),
+        },
+    )
+
+
+def _lock_grant(conn: sa.Connection, client_id: str, subject: str) -> None:
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+        {"k": f"oauth_grant:{client_id}:{subject}"},
+    )
 
 
 class OAuthClientsPgRepository:
@@ -169,32 +214,8 @@ class OAuthClientsPgRepository:
         subject: str | None = None,
         resource: str | None = None,
     ) -> None:
-        now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO oauth_access_tokens
-                        (token, client_id, scopes, expires_at, subject, resource, created_at)
-                    VALUES (:token, :client_id, :scopes, :expires_at, :subject, :resource, :created_at)
-                    ON CONFLICT (token) DO UPDATE SET
-                        client_id  = EXCLUDED.client_id,
-                        scopes     = EXCLUDED.scopes,
-                        expires_at = EXCLUDED.expires_at,
-                        subject    = EXCLUDED.subject,
-                        resource   = EXCLUDED.resource
-                    """
-                ),
-                {
-                    "token": _hash(token),
-                    "client_id": client_id,
-                    "scopes": json.dumps(scopes),
-                    "expires_at": expires_at,
-                    "subject": subject,
-                    "resource": resource,
-                    "created_at": now,
-                },
-            )
+            _upsert_token(conn, "oauth_access_tokens", token, client_id, scopes, expires_at, subject, resource)
 
     def get_access_token(self, token: str) -> Optional[dict[str, Any]]:
         return self.get_access_token_by_hash(_hash(token))
@@ -236,32 +257,8 @@ class OAuthClientsPgRepository:
         expires_at: int | None = None,
         resource: str | None = None,
     ) -> None:
-        now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO oauth_refresh_tokens
-                        (token, client_id, scopes, expires_at, subject, resource, created_at)
-                    VALUES (:token, :client_id, :scopes, :expires_at, :subject, :resource, :created_at)
-                    ON CONFLICT (token) DO UPDATE SET
-                        client_id  = EXCLUDED.client_id,
-                        scopes     = EXCLUDED.scopes,
-                        expires_at = EXCLUDED.expires_at,
-                        subject    = EXCLUDED.subject,
-                        resource   = EXCLUDED.resource
-                    """
-                ),
-                {
-                    "token": _hash(token),
-                    "client_id": client_id,
-                    "scopes": json.dumps(scopes),
-                    "expires_at": expires_at,
-                    "subject": subject,
-                    "resource": resource,
-                    "created_at": now,
-                },
-            )
+            _upsert_token(conn, "oauth_refresh_tokens", token, client_id, scopes, expires_at, subject, resource)
 
     def get_refresh_token(self, token: str) -> Optional[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -286,3 +283,64 @@ class OAuthClientsPgRepository:
                 sa.text("UPDATE oauth_refresh_tokens SET revoked_at = :now WHERE token = :t"),
                 {"now": now, "t": _hash(token)},
             )
+
+    def rotate_refresh_token(
+        self,
+        old_token: str,
+        client_id: str,
+        subject: str,
+        scopes: list[str],
+        resource: str | None,
+        access_token: str,
+        access_expires_at: int,
+        refresh_token: str,
+        refresh_expires_at: int,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            _lock_grant(conn, client_id, subject)
+            claimed = conn.execute(
+                sa.text("UPDATE oauth_refresh_tokens SET revoked_at = :now WHERE token = :t AND revoked_at IS NULL"),
+                {"now": datetime.now(timezone.utc), "t": _hash(old_token)},
+            ).rowcount
+            if claimed != 1:
+                return False
+            _upsert_token(
+                conn, "oauth_access_tokens", access_token, client_id, scopes, access_expires_at, subject, resource
+            )
+            _upsert_token(
+                conn, "oauth_refresh_tokens", refresh_token, client_id, scopes, refresh_expires_at, subject, resource
+            )
+        return True
+
+    def save_token_pair(
+        self,
+        client_id: str,
+        subject: str,
+        scopes: list[str],
+        resource: str | None,
+        access_token: str,
+        access_expires_at: int,
+        refresh_token: str,
+        refresh_expires_at: int,
+    ) -> None:
+        with self._engine.begin() as conn:
+            _lock_grant(conn, client_id, subject)
+            _upsert_token(
+                conn, "oauth_access_tokens", access_token, client_id, scopes, access_expires_at, subject, resource
+            )
+            _upsert_token(
+                conn, "oauth_refresh_tokens", refresh_token, client_id, scopes, refresh_expires_at, subject, resource
+            )
+
+    def revoke_client_grant(self, client_id: str, subject: str) -> None:
+        now = datetime.now(timezone.utc)
+        with self._engine.begin() as conn:
+            _lock_grant(conn, client_id, subject)
+            for table in ("oauth_access_tokens", "oauth_refresh_tokens"):
+                conn.execute(
+                    sa.text(
+                        f"UPDATE {quote_ident(table)} SET revoked_at = :now "
+                        "WHERE client_id = :c AND subject = :s AND revoked_at IS NULL"
+                    ),
+                    {"now": now, "c": client_id, "s": subject},
+                )

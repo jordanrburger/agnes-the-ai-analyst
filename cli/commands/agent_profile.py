@@ -30,11 +30,12 @@ from cli.error_render import render_error
 
 profile_app = typer.Typer(help="Show or set an agent's execution profile: sandbox, egress and limits.")
 
-_FIELDS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
+_FIELDS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd", "max_run_minutes")
 _CEILING = {
     "max_turns": "max_turns_ceiling",
     "tool_timeout_s": "tool_timeout_s_ceiling",
     "run_budget_usd": "run_budget_usd_ceiling",
+    "max_run_minutes": "max_run_minutes_ceiling",
 }
 
 
@@ -130,6 +131,9 @@ def profile_set(
     max_turns: int | None = typer.Option(None, "--max-turns", help="Agent-loop turn cap per message"),
     tool_timeout: int | None = typer.Option(None, "--tool-timeout", help="Per-tool-call timeout, seconds"),
     run_budget_usd: float | None = typer.Option(None, "--run-budget-usd", help="Per-run (chat session) USD cap"),
+    max_run_minutes: int | None = typer.Option(
+        None, "--max-run-minutes", help="How long one agent API or schedule run may take, minutes"
+    ),
     clear: bool = typer.Option(False, "--clear", help="Start from an empty profile (alone: remove the profile)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -146,6 +150,7 @@ def profile_set(
         "max_turns": max_turns,
         "tool_timeout_s": tool_timeout,
         "run_budget_usd": run_budget_usd,
+        "max_run_minutes": max_run_minutes,
     }
     if not clear and all(v is None for v in given.values()):
         typer.echo("Nothing to set. Pass at least one flag, or --clear. See: agnes agent profile set --help", err=True)
@@ -153,8 +158,8 @@ def profile_set(
 
     agent_id = _agent_id(slug)
     if clear:
-        body: dict[str, Any] = {"sandbox_template": None, "egress_allow": [], "max_turns": None,
-                                "tool_timeout_s": None, "run_budget_usd": None}  # fmt: skip
+        body: dict[str, Any] = {field: None for field in _FIELDS}
+        body["egress_allow"] = []
     else:
         current = _get(agent_id).get("profile") or {}
         body = {k: current.get(k) for k in _FIELDS}

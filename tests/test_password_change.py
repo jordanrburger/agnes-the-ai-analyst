@@ -17,6 +17,7 @@ from datetime import UTC
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 
 @pytest.fixture
@@ -164,6 +165,7 @@ class TestPasswordChange:
                 "password": "another-password-789",
                 "confirm_password": "another-password-789",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert "Invalid or expired" in confirm.text
 

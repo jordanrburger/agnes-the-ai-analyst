@@ -1,5 +1,7 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { dialogOpener } from '../../patterns/DialogShell'
 import {
   keepPreviousData,
@@ -12,10 +14,11 @@ import {
 import { ArrowUpRight, Bell, ChevronDown, EyeIcon, Trash2Icon } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { apiErrorCode } from '../../api/errorMessages'
+import { apiErrorCode, validationMessage } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   AskAgnesButton,
+  ConfirmAction,
   FacetChips,
   DisplayMenu,
   FacetFilter,
@@ -26,6 +29,7 @@ import {
   SidePanel,
   StateView,
   useFacetMenu,
+  LoadMore,
   LoadMoreOnScroll,
   ViewBar,
 } from '../../patterns'
@@ -35,7 +39,7 @@ import {
   useMyWorkingCopies,
   WorkingCopiesSection,
 } from '../artifact-editor/WorkingCopiesSection'
-import { listWords, plural } from './format'
+import { listWords } from './format'
 import { useElementHeight } from '../../patterns/useElementHeight'
 import { T } from './styles'
 import type { ArtifactRowData, FacetQuery } from './types'
@@ -85,21 +89,35 @@ import {
 } from './ContentSystems'
 import { AppPreview } from './AppPreview'
 import { dataAppsApi } from '../data-apps-index/api'
+import { dataAppDetailApi } from '../data-app-detail/api'
 import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
 import {
   APP,
   KIND_HINTS,
   PAGE,
+  SPACE,
   appDetailsHref,
   appInPlace,
+  appLabelsOn,
   appMatches,
   appToRow,
   mergeRows,
+  mergeTagCounts,
 } from './appRows'
-import { findSystem, SystemsList, systemSel } from './Systems'
-import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
+import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
+import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
+import { SearchModeBadge } from './SearchModeBadge'
+import {
+  collapsedRows,
+  collapsesSearch,
+  expandedCount,
+  moreResultsLabel,
+  SEARCH_VISIBLE,
+} from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
+import { AddToSpaceDialog, canEditSomeSpace, useSpaces } from './AddToSpaceDialog'
+import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { CollaboratorsEditor } from '../data-app-detail/collaborators'
@@ -139,6 +157,8 @@ import {
   isFiltered,
   isSentToMe,
   listQuery,
+  originFacetQuery,
+  spaceFacetQuery,
   ownerIdsToNames,
   YOU,
   REPORT,
@@ -152,6 +172,7 @@ import {
   type FiltersSearch,
   type Place,
 } from './state'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
@@ -165,6 +186,15 @@ const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
 
 type BulkAction = 'final' | 'draft' | 'watch' | 'tag' | 'trash' | 'restore'
 
+const BULK_DONE: Record<BulkAction, string> = {
+  final: 'marked as final',
+  draft: 'reopened as a draft',
+  watch: 'watched',
+  tag: 'labelled',
+  trash: 'moved to trash',
+  restore: 'restored',
+}
+
 const APP_BULK_WORDS: Record<BulkAction, string> = {
   final: 'marked as final',
   draft: 'reopened as drafts',
@@ -175,7 +205,7 @@ const APP_BULK_WORDS: Record<BulkAction, string> = {
 }
 
 export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean {
-  if (row.app) return false
+  if (row.app) return action === 'tag' && row.my_tags != null
   const trashed = row.status === 'trashed'
   const canEdit = row.capabilities?.edit === true
   if (action === 'watch') return !row.i_watch && !trashed
@@ -185,6 +215,17 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
   return canEdit && !trashed
 }
 
+function appsSelectionNote(rows: readonly ArtifactRowData[], appsChecked: number): string {
+  const labellable = rows.every((row) => !row.app || bulkEligible('tag', row))
+  if (appsChecked === rows.length)
+    return labellable
+      ? 'Apps can only be labelled in bulk. Open one for other changes.'
+      : "Apps can't be changed together yet. Open one to change it."
+  return labellable
+    ? `${pluralize(appsChecked, 'app')} selected: only adding a label changes apps, the other actions change pages only.`
+    : `${pluralize(appsChecked, 'app')} selected: these actions change pages only.`
+}
+
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
   const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
   const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
@@ -192,6 +233,8 @@ function withoutAppFacets(selection: FacetSelection): FacetSelection {
 }
 
 function readableError(error: unknown): string {
+  const validation = validationMessage(error)
+  if (validation) return validation
   const message = error instanceof Error ? error.message : ''
   if (message.startsWith('{')) {
     try {
@@ -234,8 +277,19 @@ function useWidth(ref: { current: HTMLElement | null }): number | null {
   return width
 }
 
-function useFacets(api: FiltersApi, query: FacetQuery) {
+export function spaceLabel(
+  id: string,
+  counted: readonly { space: string; title: string }[] | null | undefined,
+  known?: (id: string) => string,
+): string {
+  const title = counted?.find((s) => s.space === id)?.title ?? known?.(id)
+  if (title && title !== id) return title
+  return counted ? 'A space you can’t open' : id
+}
+
+function useFacets(api: FiltersApi, query: FacetQuery, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: KEYS.facets(query),
     queryFn: () => api.facets(query),
     placeholderData: keepPreviousData,
@@ -250,12 +304,15 @@ export interface ArtifactsFiltersPageProps {
   isAdmin: boolean
   instanceName: string
   instanceSettings?: ArtifactSettings
+  appTrash?: boolean
   newArtifactRequest?: number
   canChat?: boolean
+  agentProfiles: boolean
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
 }
 
 export interface ArtifactSettings {
+  space_reader_enabled?: boolean
   web_editor?: boolean
   static_previews?: boolean
   public_links: boolean
@@ -264,6 +321,7 @@ export interface ArtifactSettings {
   origin?: string | null
   apps?: boolean
   metric_governance?: boolean
+  confluence_import_enabled?: boolean
 }
 
 const SEEN_OWNERS = new Map<string, Set<string>>()
@@ -275,8 +333,10 @@ export function ArtifactsFiltersPage({
   isAdmin,
   instanceName,
   instanceSettings,
+  appTrash = false,
   newArtifactRequest = 0,
   canChat = false,
+  agentProfiles,
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const reportsOn = instanceSettings?.metric_governance === true
@@ -335,6 +395,8 @@ export function ArtifactsFiltersPage({
         [activeView.id]: { search: viewSearch(search), display },
       }))
   }
+  const [viewDraftDirty, setViewDraftDirty] = useState(false)
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null)
   const [editor, setEditor] = useState<
     { mode: 'create' } | { mode: 'edit'; view: SavedView } | null
   >(null)
@@ -400,10 +462,18 @@ export function ArtifactsFiltersPage({
   }, [])
 
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
-  const tags: TagCount[] = allPlace.data?.my_labels ?? []
 
-  const query = listQuery(search)
+  const originOn = instanceSettings?.confluence_import_enabled === true
   const isLibrary = place === 'systems'
+  const spacesOn = instanceSettings?.space_reader_enabled === true && !isLibrary
+  const effective = {
+    ...search,
+    origin: originOn ? search.origin : undefined,
+    space: spacesOn ? search.space : undefined,
+  }
+  const query = listQuery(effective)
+  const originCounts = useFacets(api, originFacetQuery(query), originOn)
+  const spaceCounts = useFacets(api, spaceFacetQuery(query), spacesOn)
   const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
   const legacySel = !isLibrary ? search.sel : undefined
   const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
@@ -426,20 +496,37 @@ export function ArtifactsFiltersPage({
   const appsMerged = instanceSettings?.apps === true
   const appsPlace = appsMerged && ['all', 'mine', 'shared', 'instance'].includes(place)
   const appsClient = useMemo(() => dataAppsApi(client), [client])
+  const appDetailApi = useMemo(() => dataAppDetailApi(client), [client])
   const apps = useQuery({
     queryKey: ['data-apps'],
-    queryFn: appsClient.list,
+    queryFn: () => appsClient.list(),
     staleTime: 30_000,
     enabled: appsMerged,
   })
+  const trashedApps = useQuery({
+    queryKey: ['data-apps', 'trashed'],
+    queryFn: () => appsClient.list(true),
+    staleTime: 30_000,
+    enabled: appTrash && place === 'trash',
+  })
+  const tags: TagCount[] = useMemo(
+    () => mergeTagCounts(allPlace.data?.my_labels ?? [], apps.data?.apps ?? []),
+    [allPlace.data, apps.data],
+  )
+  const labelledApps = appLabelsOn(apps.data?.apps ?? [])
+  const pageOnlyFacets = labelledApps
+    ? new Set([...PAGE_ONLY_FACETS].filter((key) => key !== 'tags'))
+    : PAGE_ONLY_FACETS
   const appRows = useMemo(
     () =>
       appsPlace
         ? (apps.data?.apps ?? [])
             .filter((app) => appInPlace(place, app, me) && appMatches(app, search.q))
             .map(appToRow)
-        : [],
-    [apps.data, appsPlace, place, me, search.q],
+        : appTrash && place === 'trash'
+          ? (trashedApps.data?.apps ?? []).filter((app) => appMatches(app, search.q)).map(appToRow)
+          : [],
+    [apps.data, trashedApps.data, appsPlace, appTrash, place, me, search.q],
   )
   const placeTabs: Place[] = [
     'all',
@@ -487,7 +574,22 @@ export function ArtifactsFiltersPage({
     (contentSystems.data as { content_systems?: ContentSystemRow[] } | undefined)
       ?.content_systems ?? []
   const contentSystemRows = allContentSystems.filter((row) => matchesContentSystem(row, search.q))
-  const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
+  const listedDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
+  const unlistedDesignRef =
+    isLibrary && designSystems.data
+      ? unlistedDesignSystemRef(search.sel, listedDesignSystems)
+      : undefined
+  const linkedDesignSystem = useQuery({
+    queryKey: KEYS.designSystem(unlistedDesignRef ?? ''),
+    queryFn: () => api.designSystem(unlistedDesignRef ?? ''),
+    enabled: Boolean(unlistedDesignRef),
+    staleTime: 30_000,
+    retry: false,
+  })
+  const linkedDesignRow = unlistedDesignRef ? linkedDesignSystem.data : undefined
+  const allDesignSystems: DesignSystemRow[] = linkedDesignRow
+    ? [...listedDesignSystems, linkedDesignRow]
+    : listedDesignSystems
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
   const selectedSystem = isLibrary
     ? findSystem(search.sel, allDesignSystems, allContentSystems)
@@ -496,7 +598,8 @@ export function ArtifactsFiltersPage({
   const selectedDesignSystem = selectedSystem?.kind === 'design' ? selectedSystem.row : undefined
   const selectedLibraryRow = selectedSystem
   const linkedSelection = useRef(search.sel)
-  const libraryLoaded = !designSystems.isPending && !contentSystems.isPending
+  const libraryLoaded =
+    !designSystems.isPending && !contentSystems.isPending && !linkedDesignSystem.isLoading
   const selectedSel = selectedLibraryRow ? systemSel(selectedLibraryRow) : undefined
   useEffect(() => {
     if (!isLibrary || !libraryLoaded) return
@@ -548,9 +651,14 @@ export function ArtifactsFiltersPage({
   const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
   const appsOff = !appsMerged || apps.data?.enabled === false
-  const itemNoun = appsMerged ? 'page' : 'artifact'
+  const itemNoun = 'artifact'
   const kinds = lookNext || appsMerged
-  const kindOptions = [PAGE, ...(reportsOn ? [REPORT] : []), ...(appsOff ? [] : [APP])]
+  const kindOptions = [
+    PAGE,
+    ...(spacesOn ? [SPACE] : []),
+    ...(reportsOn ? [REPORT] : []),
+    ...(appsOff ? [] : [APP]),
+  ]
   const facets = rowFacets(
     me,
     place,
@@ -567,10 +675,29 @@ export function ArtifactsFiltersPage({
   )
     .filter(
       (f) =>
-        !(appsOff && !reportsOn && f.key === 'kind') &&
+        !(appsOff && !reportsOn && !spacesOn && f.key === 'kind') &&
         !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
     )
+    .filter((f) => originOn || f.key !== 'origin')
     .map((f) => (f.key === 'kind' ? { ...f, order: kindOptions, options: kindOptions } : f))
+    .map((f) =>
+      f.key === 'origin'
+        ? {
+            ...f,
+            counts: Object.fromEntries(
+              (originCounts.data?.origins ?? []).map((o) => [o.origin, o.count]),
+            ),
+          }
+        : f.key === 'space'
+          ? {
+              ...f,
+              counts: Object.fromEntries(
+                (spaceCounts.data?.spaces ?? []).map((s) => [s.space, s.count]),
+              ),
+              display: (id: string) => spaceLabel(id, spaceCounts.data?.spaces, f.display),
+            }
+          : f,
+    )
   const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
   for (const row of baseRows) {
     const name = ownerName(row, me, lookNext)
@@ -584,6 +711,8 @@ export function ArtifactsFiltersPage({
     vocabulary: {
       kinds: {
         page: PAGE,
+        artifact: PAGE,
+        ...(spacesOn ? { space: SPACE } : {}),
         report: reportsOn ? REPORT : PAGE,
         deck: PAGE,
         document: PAGE,
@@ -620,8 +749,11 @@ export function ArtifactsFiltersPage({
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
   const total = rows.length
-  const appsFailed = appsPlace && apps.isError && apps.data === undefined
-  const loading = list.isPending || (appsPlace && apps.isPending)
+  const trashAppsPlace = appTrash && place === 'trash'
+  const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
+  const appsFailed = (appsPlace && apps.isError && apps.data === undefined) || trashAppsFailed
+  const loading =
+    list.isPending || (appsPlace && apps.isPending) || (trashAppsPlace && trashedApps.isPending)
   const settled = !loading && !list.isPlaceholderData
   const failed = (list.isError && !list.isFetchNextPageError) || appsFailed
   const listError = list.error
@@ -642,12 +774,12 @@ export function ArtifactsFiltersPage({
   const examplesPlace = place === 'all' || place === 'mine'
   const showExamples = examplesPlace && !filtered && !activeView && settled && !failed
   const guide = useArtifactsGuide(api, !isLibrary)
-  useReturnScroll(settled && !apps.isPending, !isLibrary)
+  useReturnScroll(settled && (!appsMerged || !apps.isPending), !isLibrary)
 
   const serverNarrowed =
-    listQuery(search).tag !== undefined ||
-    listQuery(search).keyword !== undefined ||
-    listQuery(search).report !== undefined
+    listQuery(effective).tag !== undefined ||
+    listQuery(effective).keyword !== undefined ||
+    listQuery(effective).report !== undefined
   const placeTotal =
     sharedPlace || serverNarrowed || list.isPlaceholderData || listTotal === undefined
       ? undefined
@@ -663,13 +795,13 @@ export function ArtifactsFiltersPage({
           : (ofTotal ?? total)
 
   const pageOnlyActive = facets.filter(
-    (f) => PAGE_ONLY_FACETS.has(f.key) && (selection[f.key]?.length ?? 0) > 0,
+    (f) => pageOnlyFacets.has(f.key) && (selection[f.key]?.length ?? 0) > 0,
   )
   const appsHiddenBy =
     pageOnlyActive.length > 0 &&
     applyFacets(
       appRows,
-      facets.filter((f) => !PAGE_ONLY_FACETS.has(f.key)),
+      facets.filter((f) => !pageOnlyFacets.has(f.key)),
       selection,
     ).length > 0
       ? pageOnlyActive.map((f) => f.label)
@@ -692,8 +824,8 @@ export function ArtifactsFiltersPage({
 
   const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = facets
     .filter((f) => (selection[f.key]?.length ?? 0) > 0)
-    .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
-    .filter((f) => f.key !== 'topic' || listQuery(search).keyword === undefined)
+    .filter((f) => f.key !== 'tags' || listQuery(effective).tag === undefined)
+    .filter((f) => f.key !== 'topic' || listQuery(effective).keyword === undefined)
     .map((f) => {
       const rest = { ...selection }
       delete rest[f.key]
@@ -719,18 +851,17 @@ export function ArtifactsFiltersPage({
         error instanceof ApiError && error.status === 409
           ? 'A design system with this short name already exists.'
           : error instanceof Error
-            ? error.message
+            ? readableError(error)
             : 'The design system could not be created.',
       ),
   })
   const importExamples = useMutation({
     mutationFn: api.importDesignSystemExamples,
     onSuccess: (result) => {
-      toast.success(`Added ${plural(result.imported.length, 'starter design system')}`)
+      toast.success(`Added ${pluralize(result.imported.length, 'starter design system')}`)
       return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : 'Something went wrong'),
+    onError: (error) => toast.error(readableError(error)),
   })
   const openNewDesignSystem = () => {
     setNewDesignSystemError(null)
@@ -741,7 +872,7 @@ export function ArtifactsFiltersPage({
     mutationFn: api.importContentSystemExamples,
     onSuccess: (result) => {
       const parts = [
-        result.imported.length > 0 && `added ${plural(result.imported.length, 'example')}`,
+        result.imported.length > 0 && `added ${pluralize(result.imported.length, 'example')}`,
         (result.updated?.length ?? 0) > 0 && `updated ${result.updated?.length}`,
         (result.conflicts?.length ?? 0) > 0 &&
           `left ${result.conflicts?.length} alone because they were changed`,
@@ -756,6 +887,10 @@ export function ArtifactsFiltersPage({
     onError: (error) => toast.error(readableError(error)),
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
+  const [newSpaceOpen, setNewSpaceOpen] = useState(false)
+  const [spacing, setSpacing] = useState<ArtifactRowData[] | null>(null)
+  const spaceList = useSpaces(client, spacesOn)
+  const canAddToSpace = spacesOn && (!spaceList.isSuccess || canEditSomeSpace(spaceList.data))
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -782,8 +917,16 @@ export function ArtifactsFiltersPage({
     newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
+  const openNewSpaceDialog = () => {
+    newArtifactOpener.current = dialogOpener()
+    setNewSpaceOpen(true)
+  }
   const [needsChannel, setNeedsChannel] = useState(false)
-  const [watchTarget, setWatchTarget] = useState<{ id: string; title: string } | null>(null)
+  const [watchTarget, setWatchTarget] = useState<{
+    id: string
+    title: string
+    canManage: boolean
+  } | null>(null)
   const [sharingApp, setSharingApp] = useState<ArtifactRowData | null>(null)
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
@@ -806,7 +949,11 @@ export function ArtifactsFiltersPage({
       }
       if (isNoDefaultChannel(error) && !row.i_watch) {
         setPendingWatches([])
-        setWatchTarget({ id: row.id, title: row.title || 'Untitled artifact' })
+        setWatchTarget({
+          id: row.id,
+          title: row.title || 'Untitled artifact',
+          canManage: row.capabilities?.edit === true,
+        })
         setWatchDialogOpen(true)
         return
       }
@@ -825,9 +972,12 @@ export function ArtifactsFiltersPage({
           description: (
             <span>
               New versions and comments go to your default notification channel.{' '}
-              <a href={WATCHES_PATH} style={{ color: 'inherit', textDecoration: 'underline' }}>
+              <AppLink
+                href={WATCHES_PATH}
+                style={{ color: 'inherit', textDecoration: 'underline' }}
+              >
                 Change
-              </a>
+              </AppLink>
             </span>
           ),
           action: { label: 'Undo', onClick: () => watch.mutate({ ...row, i_watch: true }) },
@@ -856,9 +1006,13 @@ export function ArtifactsFiltersPage({
     onError: fail,
   })
   const restore = useMutation({
-    mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: () => {
-      toast.success('Restored as a draft')
+    mutationFn: async (row: ArtifactRowData) => {
+      if (row.app) await appDetailApi.restore(row.app.slug)
+      else await api.restore(row.id)
+    },
+    onSuccess: (_d, row) => {
+      toast.success(row.app ? 'Restored from trash' : 'Restored as a draft')
+      if (row.app) void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
       return refresh()
     },
     onError: fail,
@@ -870,20 +1024,33 @@ export function ArtifactsFiltersPage({
     } catch {
       href = ''
     }
-    if (!href || !navigator.clipboard) return toast.error('No link to copy')
-    navigator.clipboard
-      .writeText(href)
-      .then(() => toast.success('Link copied'))
-      .catch(fail)
+    if (!href) return toast.error('No link to copy')
+    void copyText(href, { copied: 'Link copied' })
   }
 
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
-  const scopeKey = JSON.stringify([listQuery(search), selectionOf(search), search.status])
+  const scopeKey = JSON.stringify([listQuery(effective), selectionOf(search), search.status])
   useEffect(() => {
     setChecked(new Set())
   }, [scopeKey])
   const [reveal, setReveal] = useState({ key: scopeKey, count: RENDER_STEP })
-  const shownCount = reveal.key === scopeKey ? reveal.count : RENDER_STEP
+  const [expanded, setExpanded] = useState<string | null>(null)
+  useEffect(() => {
+    setExpanded(null)
+    setReveal({ key: scopeKey, count: RENDER_STEP })
+  }, [scopeKey])
+  const searchMode =
+    list.isPlaceholderData || isLibrary ? null : (list.data?.pages[0]?.search_mode ?? null)
+  const searchCollapsed = collapsesSearch(
+    searchMode !== null,
+    expanded === scopeKey,
+    appRows.length,
+  )
+  const shownCount = searchCollapsed
+    ? SEARCH_VISIBLE
+    : reveal.key === scopeKey
+      ? reveal.count
+      : RENDER_STEP
   useEffect(() => {
     if (search.sel) {
       lastOpened.current = search.sel
@@ -901,7 +1068,7 @@ export function ArtifactsFiltersPage({
   }, [search.sel])
   const detailsHref = (row: ArtifactRowData, hash?: string) =>
     row.app
-      ? `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}`
+      ? `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}${hash ? `#${hash}` : ''}`
       : `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
           searchHref({ ...search, sel: undefined }),
         )}${hash ? `#${hash}` : ''}`
@@ -919,6 +1086,8 @@ export function ArtifactsFiltersPage({
       const run = (row: ArtifactRowData): Promise<unknown> => {
         if (action === 'final' || action === 'draft') return api.patch(row.id, { status: action })
         if (action === 'watch') return api.watch(row.id)
+        if (action === 'tag' && row.app)
+          return appsClient.setLabels(row.app.slug, { add: [tag ?? ''] })
         if (action === 'tag') return api.setTags(row.id, { add: [tag ?? ''] })
         if (action === 'restore') return api.restore(row.id)
         return api.trash(row.id)
@@ -937,12 +1106,16 @@ export function ArtifactsFiltersPage({
       }
     },
     onSuccess: ({ done, noChannel, skipped, failed }, { action, tag, targets }) => {
-      const appsSkipped = targets.filter((row) => row.app).length
+      const appsSkipped = targets.filter((row) => row.app && !bulkEligible(action, row)).length
       const pagesSkipped = skipped - appsSkipped
       const [first, ...rest] = noChannel
       if (first) {
         setPendingWatches(rest)
-        setWatchTarget({ id: first.id, title: first.title || 'Untitled artifact' })
+        setWatchTarget({
+          id: first.id,
+          title: first.title || 'Untitled artifact',
+          canManage: noChannel.every((row) => row.capabilities?.edit === true),
+        })
         setWatchDialogOpen(true)
         if (done.length === 0 && failed === 0) return refresh()
       }
@@ -952,56 +1125,61 @@ export function ArtifactsFiltersPage({
         watch: 'Watching',
         tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
-        restore: done.length === 1 ? 'Restored as a draft' : 'Restored as drafts',
+        restore: pluralWord(done.length, 'Restored as a draft', 'Restored as drafts'),
       }[action]
       const notes = [
         pagesSkipped > 0
-          ? `${plural(pagesSkipped, itemNoun)} left as ${pagesSkipped === 1 ? 'it was' : 'they were'}: already done, or you cannot change ${pagesSkipped === 1 ? 'it' : 'them'}`
+          ? `${pluralize(pagesSkipped, itemNoun)} left as ${pluralWord(pagesSkipped, 'it was', 'they were')}: already done, or you cannot change ${pluralWord(pagesSkipped, 'it', 'them')}`
           : '',
         appsSkipped > 0
-          ? `${plural(appsSkipped, 'app')} left as ${appsSkipped === 1 ? 'it was' : 'they were'}: apps can't be ${APP_BULK_WORDS[action]} yet`
+          ? `${pluralize(appsSkipped, 'app')} left as ${pluralWord(appsSkipped, 'it was', 'they were')}: apps can't be ${APP_BULK_WORDS[action]} yet`
           : '',
-        failed > 0 ? `${plural(failed, 'artifact')} failed` : '',
+        failed > 0 ? `${pluralize(failed, 'artifact')} failed` : '',
       ].filter(Boolean)
       if (action === 'trash' && done.length > 0)
         notes.push('Restoring them later makes them drafts again')
-      toast.success(`${what}: ${plural(done.length, itemNoun)}`, {
-        description: notes.join('. ') || undefined,
-        action:
-          action === 'trash' && done.length > 0
-            ? {
-                label: 'Undo',
-                onClick: () => {
-                  Promise.allSettled(done.map((row) => api.restore(row.id)))
-                    .then((results) => {
-                      const back = results.filter((r) => r.status === 'fulfilled').length
-                      const lost = results.length - back
-                      if (back > 0)
-                        toast.success(
-                          `${back === 1 ? 'Restored as a draft' : 'Restored as drafts'}: ${plural(back, 'artifact')}`,
-                          {
-                            description:
-                              lost > 0
-                                ? `${plural(lost, 'artifact')} could not be restored`
-                                : undefined,
-                          },
-                        )
-                      else toast.error('Nothing could be restored. Try again from the trash.')
-                    })
-                    .then(refresh)
-                },
-              }
-            : undefined,
-      })
+      toast.success(
+        `${what}: ${pluralize(done.length, done.some((row) => row.app) ? 'item' : itemNoun)}`,
+        {
+          description: notes.join('. ') || undefined,
+          action:
+            action === 'trash' && done.length > 0
+              ? {
+                  label: 'Undo',
+                  onClick: () => {
+                    Promise.allSettled(done.map((row) => api.restore(row.id)))
+                      .then((results) => {
+                        const back = results.filter((r) => r.status === 'fulfilled').length
+                        const lost = results.length - back
+                        if (back > 0)
+                          toast.success(
+                            `${pluralWord(back, 'Restored as a draft', 'Restored as drafts')}: ${pluralize(back, 'artifact')}`,
+                            {
+                              description:
+                                lost > 0
+                                  ? `${pluralize(lost, 'artifact')} could not be restored`
+                                  : undefined,
+                            },
+                          )
+                        else toast.error('Nothing could be restored. Try again from the trash.')
+                      })
+                      .then(refresh)
+                  },
+                }
+              : undefined,
+        },
+      )
       const doneIds = new Set(done.map((row) => row.id))
       if (done.length > 0)
         setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
+      if (action === 'tag') void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
       return refresh()
     },
     onError: fail,
   })
-  const checkedRows = rows.filter((row) => checked.has(row.id))
-  const visibleKey = rows.map((row) => row.id).join('|')
+  const selectable = searchCollapsed ? collapsedRows(rows) : rows
+  const checkedRows = selectable.filter((row) => checked.has(row.id))
+  const visibleKey = selectable.map((row) => row.id).join('|')
   useEffect(() => {
     const visible = new Set(visibleKey.split('|'))
     setChecked((prev) => {
@@ -1011,6 +1189,8 @@ export function ArtifactsFiltersPage({
   }, [visibleKey])
   const appsChecked = checkedRows.filter((row) => row.app).length
   const canBulk = (action: BulkAction) => checkedRows.some((row) => bulkEligible(action, row))
+  const bulkReason = (action: BulkAction) =>
+    canBulk(action) ? undefined : `None of the selected items can be ${BULK_DONE[action]}.`
   const anyEditable = checkedRows.some((row) => row.capabilities?.edit === true)
   const runBulk = (action: BulkAction, tag?: string) => {
     if (!bulk.isPending && checkedRows.length > 0)
@@ -1038,6 +1218,8 @@ export function ArtifactsFiltersPage({
             patch({ topic: joinValues(next) })
           },
     unpublished,
+    searchMode: searchMode !== null,
+    pageLinks: searchMode !== null && instanceSettings?.space_reader_enabled === true,
     show: (property) =>
       shows(display, property, lookNext ? layout : 'list', instanceSettings?.web_editor === true),
     checked,
@@ -1079,6 +1261,7 @@ export function ArtifactsFiltersPage({
     modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
+    onAddToSpace: canAddToSpace ? (rows) => setSpacing(rows) : undefined,
   }
 
   const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
@@ -1125,11 +1308,16 @@ export function ArtifactsFiltersPage({
     if (place === 'mine')
       return {
         title: 'You haven’t made any artifacts yet',
-        message: 'Reports, decks and pages you or your agents publish land here.',
+        message: 'Reports, decks and other artifacts you or your agents publish land here.',
         action: (
           <>
             <NewReportButton />
             <NewArtifactButton />
+            {instanceSettings?.space_reader_enabled && !isLibrary && (
+              <Button variant="secondary" onClick={openNewSpaceDialog}>
+                New space
+              </Button>
+            )}
             {askToMake}
           </>
         ),
@@ -1149,6 +1337,11 @@ export function ArtifactsFiltersPage({
         <>
           <NewReportButton />
           <NewArtifactButton />
+          {instanceSettings?.space_reader_enabled && !isLibrary && (
+            <Button variant="secondary" onClick={openNewSpaceDialog}>
+              New space
+            </Button>
+          )}
           {askToMake}
         </>
       ),
@@ -1173,7 +1366,8 @@ export function ArtifactsFiltersPage({
         The artifact list could not be loaded.{' '}
         <ButtonInline
           onClick={() => {
-            if (appsFailed) void apps.refetch()
+            if (appsPlace && apps.isError) void apps.refetch()
+            if (trashAppsFailed) void trashedApps.refetch()
             void refresh()
           }}
         >
@@ -1201,7 +1395,18 @@ export function ArtifactsFiltersPage({
   ) : null
   const drawn = rows.slice(0, shownCount)
   const footer =
-    rows.length > drawn.length ? (
+    searchCollapsed && moreResultsLabel(rows.length) ? (
+      <div className="tw:mt-3">
+        <LoadMore
+          hasMore
+          label={moreResultsLabel(rows.length) ?? ''}
+          onLoad={() => {
+            setReveal({ key: scopeKey, count: expandedCount(rows.length, RENDER_STEP) })
+            setExpanded(scopeKey)
+          }}
+        />
+      </div>
+    ) : rows.length > drawn.length ? (
       <div className="tw:mt-3">
         <LoadMoreOnScroll
           key={shownCount}
@@ -1325,7 +1530,10 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          const url = readerUrl(row)
+          const url = readerUrl(
+            row,
+            searchMode !== null && instanceSettings?.space_reader_enabled === true,
+          )
           if (url) window.open(url, '_blank', 'noopener,noreferrer')
           else {
             rememberScroll()
@@ -1345,6 +1553,8 @@ export function ArtifactsFiltersPage({
     )
   }
 
+  const leaveDraft = (go: () => void) =>
+    editor && viewDraftDirty ? setPendingLeave(() => go) : go()
   const openView = (view: SavedView) => {
     setEditor(null)
     leaveView()
@@ -1359,7 +1569,7 @@ export function ArtifactsFiltersPage({
         : null,
       display.group === 'none' ? null : `Grouped by ${GROUP_LABELS[display.group].toLowerCase()}`,
       display.hidden.some((p) => !DEFAULT_DISPLAY.hidden.includes(p))
-        ? plural(
+        ? pluralize(
             display.hidden.filter((p) => !DEFAULT_DISPLAY.hidden.includes(p)).length,
             'field',
           ) + ' hidden'
@@ -1409,12 +1619,14 @@ export function ArtifactsFiltersPage({
       views={savedViews.views}
       hrefFor={(target) => searchHref(placeSearch(target))}
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
-      onPlace={(target) => {
-        setEditor(null)
-        leaveView()
-        onSearch(placeSearch(target))
-      }}
-      onView={openView}
+      onPlace={(target) =>
+        leaveDraft(() => {
+          setEditor(null)
+          leaveView()
+          onSearch(placeSearch(target))
+        })
+      }
+      onView={(view) => leaveDraft(() => openView(view))}
       onNew={
         isLibrary || place === 'trash' || nothingAtAll
           ? undefined
@@ -1493,8 +1705,26 @@ export function ArtifactsFiltersPage({
         onUse={useContentSystem}
       />
     ) : systemOpen ? (
-      designSystems.isPending || contentSystems.isPending ? (
+      !libraryLoaded ? (
         <StateView state="loading" message="Loading details…" />
+      ) : linkedDesignSystem.isError &&
+        !(
+          linkedDesignSystem.error instanceof ApiError && linkedDesignSystem.error.status === 404
+        ) ? (
+        <StateView
+          state="failed"
+          message="The design system could not be loaded."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => void linkedDesignSystem.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        />
       ) : (
         <StateView
           state="not_found"
@@ -1534,7 +1764,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('final')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('final')}
                     onClick={() => runBulk('final')}
                   >
                     Mark as final
@@ -1545,7 +1776,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('draft')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('draft')}
                     onClick={() => runBulk('draft')}
                   >
                     Reopen as draft
@@ -1561,7 +1793,8 @@ export function ArtifactsFiltersPage({
                       type="button"
                       variant="secondary"
                       size="small"
-                      disabled={bulk.isPending || !canBulk('tag')}
+                      disabled={bulk.isPending}
+                      disabledReason={bulkReason('tag')}
                     >
                       Add my label…
                     </Button>
@@ -1571,17 +1804,40 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('watch')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('watch')}
                   onClick={() => runBulk('watch')}
                 >
                   Watch
                 </Button>
+                {canAddToSpace && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={
+                      bulk.isPending ||
+                      !checkedRows.some((row) => !row.app && row.status !== 'trashed')
+                    }
+                    disabledReason={
+                      checkedRows.some((row) => !row.app && row.status !== 'trashed')
+                        ? undefined
+                        : 'Apps and artifacts in the trash can’t go in a space.'
+                    }
+                    onClick={() =>
+                      setSpacing(checkedRows.filter((row) => !row.app && row.status !== 'trashed'))
+                    }
+                  >
+                    Add to space…
+                  </Button>
+                )}
                 {anyEditable && (
                   <Button
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('trash')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('trash')}
                     onClick={() => runBulk('trash')}
                   >
                     Move to trash
@@ -1594,7 +1850,8 @@ export function ArtifactsFiltersPage({
                 type="button"
                 variant="secondary"
                 size="small"
-                disabled={bulk.isPending || !canBulk('restore')}
+                disabled={bulk.isPending}
+                disabledReason={bulkReason('restore')}
                 onClick={() => runBulk('restore')}
               >
                 Restore
@@ -1611,9 +1868,7 @@ export function ArtifactsFiltersPage({
           </span>
           {appsChecked > 0 && (
             <span className="tw:text-sm" style={{ color: T.textSecondary }}>
-              {appsChecked === checkedRows.length
-                ? "Apps can't be changed together yet. Open one to change it."
-                : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+              {appsSelectionNote(checkedRows, appsChecked)}
             </span>
           )}
         </div>
@@ -1639,7 +1894,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('final')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('final')}
                   onClick={() => runBulk('final')}
                 >
                   Mark as final
@@ -1650,7 +1906,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('draft')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('draft')}
                   onClick={() => runBulk('draft')}
                 >
                   Reopen as draft
@@ -1666,7 +1923,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('tag')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('tag')}
                   >
                     Add my label…
                   </Button>
@@ -1676,7 +1934,8 @@ export function ArtifactsFiltersPage({
                 type="button"
                 variant="secondary"
                 size="small"
-                disabled={bulk.isPending || !canBulk('watch')}
+                disabled={bulk.isPending}
+                disabledReason={bulkReason('watch')}
                 onClick={() => runBulk('watch')}
               >
                 Watch
@@ -1686,7 +1945,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('trash')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('trash')}
                   onClick={() => runBulk('trash')}
                 >
                   Move to trash
@@ -1699,7 +1959,8 @@ export function ArtifactsFiltersPage({
               type="button"
               variant="secondary"
               size="small"
-              disabled={bulk.isPending || !canBulk('restore')}
+              disabled={bulk.isPending}
+              disabledReason={bulkReason('restore')}
               onClick={() => runBulk('restore')}
             >
               Restore
@@ -1716,9 +1977,7 @@ export function ArtifactsFiltersPage({
         </span>
         {appsChecked > 0 && (
           <span className="tw:text-sm" style={{ color: T.textSecondary }}>
-            {appsChecked === checkedRows.length
-              ? "Apps can't be changed together yet. Open one to change it."
-              : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+            {appsSelectionNote(checkedRows, appsChecked)}
           </span>
         )}
       </div>
@@ -1728,11 +1987,11 @@ export function ArtifactsFiltersPage({
 
   const watchesButton = (
     <Button asChild variant="secondary">
-      <a href={WATCHES_PATH} title="Opens your watches and notification channels">
+      <AppLink href={WATCHES_PATH} title="Opens your watches and notification channels">
         <Bell aria-hidden size={16} />
         {narrow && !lookNext ? 'Watches' : 'My watches'}
         <ArrowUpRight aria-hidden size={14} />
-      </a>
+      </AppLink>
     </Button>
   )
   const examplesBusy = importExamples.isPending || importWorkedExamples.isPending
@@ -1750,11 +2009,15 @@ export function ArtifactsFiltersPage({
             <DropdownMenu.Content align="end">
               <DropdownMenu.Item
                 disabled={!offerStarters}
-                title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
+                title={
+                  offerStarters
+                    ? 'Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched.'
+                    : 'Every starter design system is already in your list.'
+                }
                 onSelect={() => importExamples.mutate()}
               >
                 {offerStarters && missingExamples > 0
-                  ? `Add ${plural(missingExamples, 'starter design system')}`
+                  ? `Add ${pluralize(missingExamples, 'starter design system')}`
                   : offerStarters
                     ? 'Add the starter design systems'
                     : 'Starter design systems are added'}
@@ -1777,7 +2040,7 @@ export function ArtifactsFiltersPage({
                 {
                   label:
                     missingExamples > 0
-                      ? `Add ${plural(missingExamples, 'starter design system')}`
+                      ? `Add ${pluralize(missingExamples, 'starter design system')}`
                       : 'Add the starter design systems',
                   hint: 'Ready-made systems such as executive report and technical documentation.',
                   group: 'Examples',
@@ -1811,6 +2074,14 @@ export function ArtifactsFiltersPage({
         action={{
           label: 'New',
           menu: [
+            ...(instanceSettings?.space_reader_enabled && !isLibrary
+              ? [
+                  {
+                    label: 'New space',
+                    onClick: openNewSpaceDialog,
+                  },
+                ]
+              : []),
             ...(!lookNext && !appsMerged
               ? [
                   { label: 'New artifact', onClick: openNewArtifactDialog },
@@ -1823,7 +2094,7 @@ export function ArtifactsFiltersPage({
                     hint: 'Opens a chat that drafts a report page with you.',
                   },
                   {
-                    label: appsMerged ? 'New page' : 'New artifact',
+                    label: 'New artifact',
                     onClick: openNewArtifactDialog,
                     hint: KIND_HINTS[PAGE],
                   },
@@ -2037,6 +2308,7 @@ export function ArtifactsFiltersPage({
                   </p>
                 )}
                 <ShownViewBar
+                  onDirtyChange={setViewDraftDirty}
                   editing={editor}
                   takenNames={savedViews.views.map((v) => v.name)}
                   hasChips={appliedCount(selection) > 0}
@@ -2096,25 +2368,45 @@ export function ArtifactsFiltersPage({
                       : undefined
                   }
                 />
+                <ConfirmAction
+                  open={pendingLeave !== null}
+                  title="Discard your changes to this view?"
+                  body="The name and description you typed are lost."
+                  confirmLabel="Discard"
+                  cancelLabel="Keep editing"
+                  busy={false}
+                  onCancel={() => setPendingLeave(null)}
+                  onConfirm={() => {
+                    const go = pendingLeave
+                    setPendingLeave(null)
+                    go?.()
+                  }}
+                />
               </>
             )}
             {needsChannel && (
               <p className="tw:mb-3 tw:text-sm">
                 To watch an artifact, first choose where notifications go on your{' '}
-                <a href={WATCHES_PATH} style={{ color: T.link }}>
+                <AppLink href={WATCHES_PATH} style={{ color: T.link }}>
                   watches page
-                </a>
+                </AppLink>
                 .
               </p>
             )}
             {appsHiddenBy.length > 0 && (
               <p className="tw:mb-3 tw:text-sm" style={{ color: T.textSecondary }}>
                 Apps aren’t shown: the {listWords(appsHiddenBy)}{' '}
-                {appsHiddenBy.length === 1 ? 'filter only applies' : 'filters only apply'} to pages.
+                {pluralWord(appsHiddenBy.length, 'filter only applies', 'filters only apply')} to
+                pages.
               </p>
             )}
             {bulkBar}
-            {!isLibrary && <div>{body()}</div>}
+            {!isLibrary && (
+              <div>
+                {searchMode && <SearchModeBadge mode={searchMode} />}
+                {body()}
+              </div>
+            )}
             {nextBulkBar && lookNext && (
               <div
                 className="bulk-bar__clearance"
@@ -2173,7 +2465,9 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
-            onWatched={(channelId, madeDefault, events) => {
+            agentProfiles={agentProfiles}
+            canManage={watchTarget.canManage}
+            onWatched={(channelId, isDefault, events) => {
               setNeedsChannel(false)
               const rest = pendingWatches
               setPendingWatches([])
@@ -2183,7 +2477,7 @@ export function ArtifactsFiltersPage({
                 ).then((results) => {
                   const lost = results.filter((r) => r.status === 'rejected').length
                   if (lost > 0)
-                    toast.error(`${plural(lost, 'artifact')} could not be watched`, {
+                    toast.error(`${pluralize(lost, 'artifact')} could not be watched`, {
                       description: 'Try watching them again.',
                     })
                   return refresh()
@@ -2192,15 +2486,15 @@ export function ArtifactsFiltersPage({
                 id: `watch-${watchTarget.id}`,
                 description: (
                   <span>
-                    {madeDefault
+                    {isDefault
                       ? 'Later watches go to the same place.'
-                      : 'It could not be made your default, so the next watch asks again.'}{' '}
-                    <a
+                      : 'It is not your default channel, so the next watch asks again. Set one on'}{' '}
+                    <AppLink
                       href={WATCHES_PATH}
                       style={{ color: 'inherit', textDecoration: 'underline' }}
                     >
                       My watches
-                    </a>
+                    </AppLink>
                   </span>
                 ),
               })
@@ -2242,6 +2536,22 @@ export function ArtifactsFiltersPage({
             window.location.assign(`/apps/detail/${encodeURIComponent(slug)}`)
           }}
         />
+        {spacing && (
+          <AddToSpaceDialog api={client} artifacts={spacing} onDone={() => setSpacing(null)} />
+        )}
+        {newSpaceOpen && instanceSettings?.space_reader_enabled && (
+          <NewSpaceDialog
+            client={client}
+            onClose={() => {
+              setNewSpaceOpen(false)
+              window.setTimeout(() => newArtifactOpener.current?.focus(), 0)
+            }}
+            onCreated={(artifact) => {
+              setNewSpaceOpen(false)
+              window.location.assign(`/artifacts/${encodeURIComponent(artifact.id)}`)
+            }}
+          />
+        )}
         <NewArtifactDialog
           open={newArtifactOpen}
           onOpenChange={(next) => {
@@ -2259,8 +2569,6 @@ export function ArtifactsFiltersPage({
     </TooltipProvider>
   )
   return (
-    <NewArtifactContext.Provider value={openNewArtifactDialog}>
-      <PageWordsContext.Provider value={appsMerged}>{page}</PageWordsContext.Provider>
-    </NewArtifactContext.Provider>
+    <NewArtifactContext.Provider value={openNewArtifactDialog}>{page}</NewArtifactContext.Provider>
   )
 }

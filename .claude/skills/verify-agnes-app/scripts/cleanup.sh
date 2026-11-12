@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-PORT="${AGNES_VERIFY_PORT:-9100}"
+PORT="$("$(dirname "$0")/port.sh")"
 TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
 RUN_DIR="${RUN_DIR%/}"
@@ -15,6 +15,26 @@ if [[ -f "$RUN_DIR/bootstrap.pid" ]]; then
   rm -f "$RUN_DIR/bootstrap.pid"
 fi
 
+descendants() {
+  local child
+  for child in $(pgrep -P "$1"); do
+    echo "$child"
+    descendants "$child"
+  done
+}
+
+stop_recorded() {
+  local file="$RUN_DIR/$1.pid" pattern="$2" pid
+  [[ -f "$file" ]] || return 0
+  pid="$(cat "$file")"
+  if ps -p "$pid" -o command= 2>/dev/null | grep -q -- "$pattern"; then
+    kill $(descendants "$pid") "$pid" 2>/dev/null || true
+  fi
+  rm -f "$file"
+}
+stop_recorded stub "services.kai_engine_stub"
+stop_recorded web-watch "vite build --watch"
+
 if [[ -f "$RUN_DIR/uvicorn.pid" ]]; then
   PID="$(cat "$RUN_DIR/uvicorn.pid")"
   LISTENER="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
@@ -27,9 +47,10 @@ if [[ -f "$RUN_DIR/uvicorn.pid" ]]; then
 fi
 
 if [[ -f "$RUN_DIR/state/pg/PG_VERSION" ]]; then
-  LC_ALL=C pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
+  source "$(dirname "$0")/pg-env.sh"
+  LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
 fi
-rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/web-build.log"
+rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/web-build.log" "$RUN_DIR/stub.log" "$RUN_DIR/web-watch.log"
 
 echo "cleanup: instance and state removed; evidence kept in $RUN_DIR/evidence"
 ls -R "$RUN_DIR/evidence" 2>/dev/null | head -40

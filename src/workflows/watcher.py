@@ -6,6 +6,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.workflows import instance_watch
 from src.workflows import service as workflows
 
 logger = logging.getLogger(__name__)
@@ -44,10 +45,10 @@ SYSTEM_PROMPT = (
 
 
 def enabled() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
     from src.repositories import use_pg
 
-    return use_pg() and get_agent_workflows_enabled()
+    return use_pg() and get_agent_workflows_works()
 
 
 def default_max_failures() -> int:
@@ -55,10 +56,14 @@ def default_max_failures() -> int:
 
 
 def check_streak(artifact_id: str) -> bool:
-    from src.repositories import workflow_watch_repo
+    from src.repositories import workflow_watch_repo, workflows_repo
 
     if not enabled():
         return False
+    owner = instance_watch.owner_id()
+    workflow = workflows_repo().get(artifact_id) if owner is not None else None
+    if workflow is not None and workflow.get("owner_user_id") == owner:
+        return bool(instance_watch.evaluate(artifact_id, str(owner), datetime.now(UTC))["paused_now"])
     paused = workflow_watch_repo().pause_on_failure_streak(artifact_id, default_max_failures())
     if paused is not None:
         from src.audit_helpers import log_safe
@@ -92,7 +97,8 @@ def sweep(now: datetime) -> dict[str, int]:
         return summary
     repo = workflow_watch_repo()
     summary["dropped"] = repo.drop_stale(now - STALE_AFTER)
-    for artifact_id in repo.streak_candidates(STREAK_SWEEP_LIMIT, default_max_failures()):
+    summary["paused"] += instance_watch.sweep(now)
+    for artifact_id in repo.streak_candidates(STREAK_SWEEP_LIMIT, default_max_failures(), instance_watch.owner_id()):
         try:
             if check_streak(artifact_id):
                 summary["paused"] += 1
@@ -112,9 +118,10 @@ def _clip(value: Any, limit: int) -> str:
 
 def _active_user(user_id: str) -> bool:
     from src.repositories import users_repo
+    from src.service_accounts import is_person
 
     row = users_repo().get_by_id(user_id)
-    return row is not None and row.get("active") is not False
+    return row is not None and row.get("active") is not False and is_person(row)
 
 
 def _recipients(artifact_id: str, owner: str, now: datetime) -> list[str]:
@@ -151,7 +158,7 @@ def _lenders(item: dict[str, Any], already: set[str]) -> list[str]:
 def _actionable(item: dict[str, Any]) -> bool:
     from src.workflows.errors import SWITCH_OFF_ERROR
 
-    if item["run_state"] != item["outcome"]:
+    if item["run_state"] != item["outcome"] or item["artifact_status"] == "trashed":
         return False
     if item["outcome"] == "blocked" and item["error"] == SWITCH_OFF_ERROR:
         return False
@@ -358,6 +365,10 @@ def _strip_body(body: Any) -> Any:
         out["fork"] = {name: _strip_body(branch) for name, branch in out["fork"].items()}
     if isinstance(out.get("for"), dict):
         out["for"] = {**out["for"], "do": _strip_steps(out["for"].get("do"))} if "do" in out["for"] else out["for"]
+    if isinstance(out.get("rework"), dict):
+        out["rework"] = (
+            {**out["rework"], "do": _strip_steps(out["rework"].get("do"))} if "do" in out["rework"] else out["rework"]
+        )
     return out
 
 
@@ -465,7 +476,8 @@ def _deliver(
         for index in range(0, len(mine), PER_NOTICE):
             chunk = mine[index : index + PER_NOTICE]
             body = "\n".join(_line(i, explanations.get(str(i["run_id"])), budget) for i in chunk)
-            title = "A workflow needs a look" if len(chunk) == 1 else f"{len(chunk)} workflows need a look"
+            workflows = len({i["artifact_id"] for i in chunk})
+            title = "A workflow needs a look" if workflows == 1 else f"{workflows} workflows need a look"
             ids = ",".join(sorted(f"{i['run_id']}:{i['generation']}" for i in chunk))
             key = f"workflow-watch:{batch_key}:{person}:{hashlib.sha256(ids.encode()).hexdigest()[:20]}"
             link = (

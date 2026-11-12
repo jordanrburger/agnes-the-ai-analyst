@@ -7,7 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-_COLUMNS = "id, user_id, artifact_id, query_name, position, created_at"
+_COLUMNS = "id, user_id, artifact_id, query_name, position, kind, created_at"
 
 
 class HomePinLimitReached(Exception):
@@ -33,15 +33,18 @@ class HomePinsPgRepository:
         ).mappings()
         return [dict(row) for row in rows]
 
-    def add(self, user_id: str, artifact_id: str, query_name: str, *, limit: int) -> tuple[dict[str, Any], bool]:
+    def add(
+        self, user_id: str, artifact_id: str, query_name: str, *, limit: int, kind: str = "artifact"
+    ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"home_pins:{user_id}"})
             existing = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLUMNS} FROM home_pins WHERE user_id = :u AND artifact_id = :a AND query_name = :q"
+                        f"SELECT {_COLUMNS} FROM home_pins "
+                        "WHERE user_id = :u AND artifact_id = :a AND query_name = :q AND kind = :k"
                     ),
-                    {"u": user_id, "a": artifact_id, "q": query_name},
+                    {"u": user_id, "a": artifact_id, "q": query_name, "k": kind},
                 )
                 .mappings()
                 .first()
@@ -57,10 +60,17 @@ class HomePinsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "INSERT INTO home_pins (id, user_id, artifact_id, query_name, position) "
-                        f"VALUES (:id, :u, :a, :q, :p) RETURNING {_COLUMNS}"
+                        "INSERT INTO home_pins (id, user_id, artifact_id, query_name, position, kind) "
+                        f"VALUES (:id, :u, :a, :q, :p, :k) RETURNING {_COLUMNS}"
                     ),
-                    {"id": str(uuid.uuid4()), "u": user_id, "a": artifact_id, "q": query_name, "p": int(top) + 1},
+                    {
+                        "id": str(uuid.uuid4()),
+                        "u": user_id,
+                        "a": artifact_id,
+                        "q": query_name,
+                        "p": int(top) + 1,
+                        "k": kind,
+                    },
                 )
                 .mappings()
                 .one()

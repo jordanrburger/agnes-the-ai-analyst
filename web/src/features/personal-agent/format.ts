@@ -1,6 +1,7 @@
 import type { FormValues } from '../../patterns/FormPage'
-import { plural } from '../admin-users/format'
+
 import type { AgentSettings, AgentSettingsUpdate, AgentStatus, Digest, Wake } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export function dispositionText(counts: Record<string, number>): string {
   const parts = Object.entries(counts)
@@ -30,8 +31,8 @@ export function agentState(status: AgentStatus): string {
 }
 
 export function digestLabel(digest: Digest): string {
-  const items = plural(digest.items.length, 'change', 'changes')
-  const skipped = plural(digest.skipped.length, 'skipped change', 'skipped changes')
+  const items = pluralize(digest.items.length, 'change', 'changes')
+  const skipped = pluralize(digest.skipped.length, 'skipped change', 'skipped changes')
   return `${digest.local_date} — ${items}, ${skipped}`
 }
 

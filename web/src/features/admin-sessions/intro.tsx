@@ -1,6 +1,7 @@
 import { KpiTiles, Note, StateView, TimeRange, type KpiTile } from '../../patterns'
 import type { SessionKpis, SessionSearch, SessionsFilters } from './api'
 import { WINDOWS, fmtCost, fmtDuration, fmtN, fmtTokens, narrative, searchNote } from './format'
+import { formatPercent } from '../../patterns/numberFormat'
 
 type WindowValue = (typeof WINDOWS)[number]['value']
 
@@ -33,11 +34,11 @@ function tiles(k: SessionKpis): KpiTile[] {
     {
       label: 'Sessions w/ errors',
       value: fmtN(k.error_sessions),
-      footnote: `${errorShare.toFixed(1)}% of sessions`,
+      footnote: `${formatPercent(errorShare / 100, { digits: 1, fixed: true })} of sessions`,
     },
     {
       label: 'Tool error rate',
-      value: `${(k.tool_error_rate * 100).toFixed(2)}%`,
+      value: `${formatPercent(k.tool_error_rate, { digits: 2, fixed: true })}`,
       footnote: `${fmtN(k.tool_errors_total)} of ${fmtN(k.tool_calls_total)} tool calls`,
       spark: spark(k, 'tool_errors', 'Tool errors'),
     },
@@ -93,7 +94,7 @@ export function SessionsIntro({
               {kpis.failing_tools.map((t) => (
                 <span key={t.tool_name} className="tw:block">
                   {t.tool_name} — {fmtN(t.errors)} of {fmtN(t.invocations)} ·{' '}
-                  {(t.rate * 100).toFixed(1)}%
+                  {formatPercent(t.rate, { digits: 1, fixed: true })}
                 </span>
               ))}
             </Note>

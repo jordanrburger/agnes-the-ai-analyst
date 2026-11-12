@@ -74,6 +74,21 @@ describe('/admin/improvement/questions', () => {
   })
 })
 
+describe('/admin/improvement/questions without the transcript right', () => {
+  it('reads the curated list, read-only, as an admin who may not read transcripts', async () => {
+    renderAt(
+      '/admin/improvement/questions',
+      {
+        'GET /api/memory/open-questions': () => json({ detail: 'transcript_access_required' }, 403),
+        'GET /api/memory/curated-questions': () => json({ questions: [QUESTION] }),
+      },
+      { canReadTranscripts: false },
+    )
+    expect(await screen.findByRole('link', { name: QUESTION.subject })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Answer' })).not.toBeInTheDocument()
+  })
+})
+
 describe('/admin/improvement/questions panel', () => {
   it('links each question to its panel, headed by the question', async () => {
     renderAt('/admin/improvement/questions?view=answered', {

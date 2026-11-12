@@ -32,6 +32,7 @@ def build() -> OpsExportStatus:
         provisioned_at=state.get("provisioned_at"),
         endpoint_host=urlsplit(cfg["endpoint"]).hostname if cfg["endpoint"] else None,
         bucket=cfg["bucket"] or None,
+        project_id=cfg["project_id"] or None,
         instance=cfg["instance_slug"] or None,
         token_set=token_set,
         include_recent=cfg["include_recent"],

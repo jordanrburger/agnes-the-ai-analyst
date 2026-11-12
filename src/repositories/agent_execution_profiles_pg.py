@@ -14,6 +14,8 @@ is given. Reach it only through ``src.repositories.agent_execution_profiles_repo
 
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
+
 import json
 from typing import Any
 
@@ -22,11 +24,11 @@ from sqlalchemy.engine import Engine
 
 _SELECT = (
     "SELECT agent_id, sandbox_template, egress_allow, max_turns, tool_timeout_s, "
-    "run_budget_usd, updated_by, updated_at FROM agent_execution_profiles"
+    "run_budget_usd, max_run_minutes, updated_by, updated_at FROM agent_execution_profiles"
 )
 
 
-def _hosts(raw: Any) -> list[str]:
+def egress_hosts(raw: Any) -> list[str]:
     if isinstance(raw, list):
         return [h for h in raw if isinstance(h, str)]
     if isinstance(raw, str):
@@ -44,10 +46,11 @@ def _row(r: Any) -> dict[str, Any]:
     return {
         "agent_id": m["agent_id"],
         "sandbox_template": m["sandbox_template"],
-        "egress_allow": _hosts(m["egress_allow"]),
+        "egress_allow": egress_hosts(m["egress_allow"]),
         "max_turns": m["max_turns"],
         "tool_timeout_s": m["tool_timeout_s"],
         "run_budget_usd": float(budget) if budget is not None else None,
+        "max_run_minutes": m["max_run_minutes"],
         "updated_by": m["updated_by"],
         "updated_at": m["updated_at"].isoformat() if m["updated_at"] else None,
     }
@@ -74,7 +77,9 @@ class AgentExecutionProfilesPgRepository:
         tool_timeout_s: int | None,
         run_budget_usd: float | None,
         updated_by: str | None,
+        max_run_minutes: int | None = None,
     ) -> dict[str, Any]:
+        assert_unmanaged(agent_id)
         """Replace the agent's profile (PUT semantics — every field is written)."""
         params = {
             "a": agent_id,
@@ -83,6 +88,7 @@ class AgentExecutionProfilesPgRepository:
             "m": max_turns,
             "to": tool_timeout_s,
             "b": run_budget_usd,
+            "r": max_run_minutes,
             "u": updated_by,
         }
         with self._engine.begin() as conn:
@@ -90,24 +96,26 @@ class AgentExecutionProfilesPgRepository:
                 sa.text(
                     "INSERT INTO agent_execution_profiles "
                     "(agent_id, sandbox_template, egress_allow, max_turns, tool_timeout_s, "
-                    " run_budget_usd, updated_by, updated_at) "
-                    "VALUES (:a, :t, :e, :m, :to, :b, :u, CURRENT_TIMESTAMP) "
+                    " run_budget_usd, max_run_minutes, updated_by, updated_at) "
+                    "VALUES (:a, :t, :e, :m, :to, :b, :r, :u, CURRENT_TIMESTAMP) "
                     "ON CONFLICT (agent_id) DO UPDATE SET "
                     "  sandbox_template = EXCLUDED.sandbox_template, "
                     "  egress_allow = EXCLUDED.egress_allow, "
                     "  max_turns = EXCLUDED.max_turns, "
                     "  tool_timeout_s = EXCLUDED.tool_timeout_s, "
                     "  run_budget_usd = EXCLUDED.run_budget_usd, "
+                    "  max_run_minutes = EXCLUDED.max_run_minutes, "
                     "  updated_by = EXCLUDED.updated_by, "
                     "  updated_at = CURRENT_TIMESTAMP "
                     "RETURNING agent_id, sandbox_template, egress_allow, max_turns, tool_timeout_s, "
-                    "  run_budget_usd, updated_by, updated_at"
+                    "  run_budget_usd, max_run_minutes, updated_by, updated_at"
                 ),
                 params,
             ).first()
         return _row(r)
 
     def delete(self, agent_id: str) -> bool:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             r = conn.execute(
                 sa.text("DELETE FROM agent_execution_profiles WHERE agent_id = :a RETURNING 1"), {"a": agent_id}
@@ -115,6 +123,7 @@ class AgentExecutionProfilesPgRepository:
         return r is not None
 
     def delete_for_agent(self, agent_id: str) -> None:
+        assert_unmanaged(agent_id)
         """Agent-delete cascade (agents are soft-deleted, so the FK's
         ``ON DELETE CASCADE`` never fires on the normal path)."""
         self.delete(agent_id)

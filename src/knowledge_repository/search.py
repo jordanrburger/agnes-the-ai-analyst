@@ -42,13 +42,15 @@ def _snippet(text: str, query: str) -> str:
 
 
 class _LiveLabels:
-    def __init__(self, user_id: str) -> None:
+    def __init__(self, user_id: str, principals: tuple[str, ...] | None = None) -> None:
         self.user_id = user_id
-        head = storage.head(user_id)
-        self.blobs = storage.tree_blobs(user_id, head) if head else {}
+        self.principals = principals
+        self.head = storage.head(user_id)
+        self.blobs = storage.tree_blobs(user_id, self.head) if self.head else {}
         entry = self.blobs.get(privacy.POLICY_PATH)
         self.policy = privacy.policy_from_bytes(storage.read_blob(user_id, entry[0]) if entry else None)
         self._seen: dict[str, bool] = {}
+        self._labels: dict[str, privacy.Label] = {}
 
     def prime(self, paths: list[str]) -> None:
         unseen = [p for p in dict.fromkeys(paths) if p not in self._seen]
@@ -60,12 +62,25 @@ class _LiveLabels:
                 self._seen[path] = False
                 continue
             label = privacy.classify(path, privacy.decode_head(heads[sha]), self.policy)
-            self._seen[path] = label.visibility == "normal" and not label.local_only
+            self._labels[path] = label
+            self._seen[path] = (
+                label.visibility == "normal"
+                and not label.local_only
+                and (self.principals is None or bool(privacy.scope_admits(label.federation_scope, self.principals)))
+            )
 
     def normal(self, path: str) -> bool:
         if path not in self._seen:
             self.prime([path])
         return self._seen[path]
+
+    def label(self, path: str) -> privacy.Label | None:
+        self.normal(path)
+        return self._labels.get(path)
+
+    def blob_sha(self, path: str) -> str | None:
+        entry = self.blobs.get(path)
+        return entry[0] if entry else None
 
     def tree_resolver(self) -> _Resolver:
         return _Resolver([p for p in self.blobs if p.lower().endswith(".md")])

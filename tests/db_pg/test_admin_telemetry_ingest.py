@@ -68,6 +68,15 @@ def test_status_lists_counts(admin_client, stored_unassigned_session):
     body = r.json()
     assert body["unassigned_sessions"] == 1 and body["identities"]["unassigned"] == 1
     assert body["duplicate_summaries"] == 0 and body["batches_last_24h"] >= 1
+    assert body["store_first"] is False
+    assert body["inbox"] == {
+        "pending_rows": 0,
+        "pending_bytes": 0,
+        "oldest_pending_at": None,
+        "oldest_pending_age_seconds": None,
+        "newest_pending_at": None,
+        "failed": {},
+    }
 
 
 def test_assigning_an_identity_reowns_its_unassigned_sessions(admin_client, stored_unassigned_session, analyst_user):
@@ -232,3 +241,22 @@ def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(e
     assert client.get("/api/admin/telemetry/quiet", headers=admin).json()["members"] == []
     mine = client.get("/api/me/telemetry", headers=person).json()
     assert mine["quiet"] is False and mine["last_received_at"] is not None
+
+
+def test_sessions_assigned_from_a_shared_token_are_not_uploads_only(env, monkeypatch, stored_unassigned_session):
+    from app import switches
+    from src.session_telemetry.upload_only import upload_only
+
+    from datetime import UTC, datetime, timedelta
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_off_notice" or real(name))
+    week = datetime.now(UTC) - timedelta(days=7)
+    assert upload_only(["analyst1"], week) == {"analyst1": True}
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(sa.text("update client_sessions set owner_user_id = 'analyst1', owner_source = 'management'"))
+    assert upload_only(["analyst1"], week) == {"analyst1": False}
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(sa.text("update client_sessions set last_telemetry_at = now() - interval '10 days'"))
+    assert upload_only(["analyst1"], week) == {"analyst1": True}
+    assert upload_only(["analyst1"], datetime.now(UTC) - timedelta(days=30)) == {"analyst1": False}

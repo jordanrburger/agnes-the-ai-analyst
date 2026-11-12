@@ -1,3 +1,4 @@
+import { leafTextOf } from './mathNodes'
 import type { Editor, JSONContent } from '@tiptap/core'
 import { serializeContent } from './document'
 
@@ -40,7 +41,7 @@ export function captureSnapshot(
     selection: {
       from,
       to,
-      text: editor.state.doc.textBetween(from, to, '\n\n', ' '),
+      text: editor.state.doc.textBetween(from, to, '\n\n', leafTextOf),
       markdown: serializeContent(editor, withImagePlaceholders({ type: 'doc', content })),
     },
   }

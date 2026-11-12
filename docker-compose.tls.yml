@@ -13,4 +13,5 @@
 #     --profile tls up -d
 services:
   app:
-    ports: !reset []
+    ports: !override
+      - "127.0.0.1:8000:8000"

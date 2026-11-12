@@ -169,6 +169,11 @@ class DesignSystemUnavailable(_Coded):
     STATUS = 409
 
 
+class UnknownAsset(_Coded):
+    CODE = "unknown_asset"
+    STATUS = 422
+
+
 class ContentSystemInvalid(_Coded):
     CODE = "content_system_invalid"
     STATUS = 422
@@ -268,6 +273,11 @@ class PublishInProgress(_Coded):
     STATUS = 409
 
 
+class DocumentPublishing(_Coded):
+    CODE = "document_publishing"
+    STATUS = 409
+
+
 class WorkingCopyNotFound(_Coded):
     CODE = "working_copy_not_found"
     STATUS = 404
@@ -326,6 +336,9 @@ class NotMarkdownSource(_Coded):
     CODE = "source_not_markdown"
     STATUS = 409
 
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
 
 class ModeMismatch(_Coded):
     CODE = "mode_mismatch"
@@ -370,12 +383,38 @@ class MessageTooLong(_Coded):
     STATUS = 422
 
 
+class TransferPending(_Coded):
+    CODE = "transfer_pending"
+    STATUS = 409
+
+
+class TransferClosed(_Coded):
+    CODE = "transfer_closed"
+    STATUS = 409
+
+
+class UseWorkflowHandover(_Coded):
+    CODE = "use_workflow_handover"
+    STATUS = 409
+
+
+class ArtifactTrashed(_Coded):
+    CODE = "artifact_trashed"
+    STATUS = 409
+
+
+class InvalidTransferTarget(_Coded):
+    CODE = "invalid_transfer_target"
+    STATUS = 422
+
+
 #: ``code -> HTTP status`` for every cataloged failure, so a router can map a
 #: code it received over a boundary (CLI, MCP) back to a status without
 #: re-deriving the table. Built from the subclasses so the two cannot drift.
 CODE_STATUS: dict[str, int] = {
     cls.CODE: cls.STATUS
     for cls in (
+        UnknownAsset,
         NotFound,
         Finalized,
         RetentionFull,
@@ -405,9 +444,15 @@ CODE_STATUS: dict[str, int] = {
         RequestClosed,
         RequestDeclinedRecently,
         MessageTooLong,
+        TransferPending,
+        TransferClosed,
+        UseWorkflowHandover,
+        ArtifactTrashed,
+        InvalidTransferTarget,
         StaleRevision,
         PublishInProgress,
         WorkingCopyNotFound,
+        DocumentPublishing,
         EditorDisabled,
         NotMarkdownSource,
         ModeMismatch,

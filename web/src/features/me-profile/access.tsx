@@ -15,6 +15,7 @@ import {
 } from '../../patterns'
 import type { AccessItem, EffectiveAccess, Membership } from './api'
 import { policyReadout, policyVerdict } from './tablePolicy'
+import { pluralWord } from '../../patterns/pluralize'
 
 const SOURCE_LABELS: Record<string, string> = {
   google_sync: 'Synced from Google Workspace',
@@ -115,6 +116,7 @@ const KIND_LABEL: Record<string, string> = {
   recipe: 'Recipe',
   semantic_model: 'Semantic model',
   slack_channel: 'Slack channel',
+  teams_channel: 'Teams channel',
   store_entity: 'Skill or plugin',
   table: 'Table',
 }
@@ -140,6 +142,7 @@ const KIND_GROUP: Record<string, string> = {
   recipe: 'Recipes',
   semantic_model: 'Semantic models',
   slack_channel: 'Slack channels',
+  teams_channel: 'Teams channels',
   store_entity: 'Skills and plugins',
   table: 'Tables',
 }
@@ -264,9 +267,7 @@ export function AccessBody({
       />
       {gone > 0 ? (
         <p className="tw:m-0 tw:mt-3 tw:text-sm tw:text-muted-foreground">
-          {gone === 1
-            ? '1 more grant points to something that was removed, so it is not listed.'
-            : `${gone} more grants point to things that were removed, so they are not listed.`}
+          {`${gone} more ${pluralWord(gone, 'grant points to something that was removed, so it is', 'grants point to things that were removed, so they are')} not listed.`}
         </p>
       ) : null}
     </>

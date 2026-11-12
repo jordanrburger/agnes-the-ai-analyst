@@ -69,7 +69,7 @@ touched is marked with a warning as unverified. An answer that shows a figure
 but declares no source shows **none declared** in its Sources row. Treat both as
 a prompt to ask a follow-up question.
 
-Under the sources there may also be an **Assumptions** row, collapsed by
+Next to the sources there may also be an **Assumptions** toggle, collapsed by
 default. It lists choices the answer depended on — a date range, a filter, a
 column used as a stand-in — each with where the choice came from: your
 question, a definition, the data itself, or {{ brand }}'s own judgment, plus a
@@ -110,7 +110,8 @@ clear, complete question often gives a cleaner answer.
 | "…as an Excel file" / "export to CSV" | A file you can download or save to your Library. |
 | "…as a slide deck" / "a Word summary" | A document file, also delivered as a download. |
 
-Files appear in the conversation's **Files** panel. See
+Files appear in the conversation's **Files** panel (on the Agents page, the
+agent panel's **Files** tab). See
 [Chats, files and sharing](/documentation/chats) for details.
 
 ## When it says it cannot see something

@@ -121,7 +121,8 @@ class DiskUsageModel(BaseModel):
 class DiskResources(BaseModel):
     data: Optional[DiskUsageModel] = None
     state: Optional[DiskUsageModel] = None
-    status: Optional[Literal["ok", "warning", "critical"]] = None
+    floor_bytes: Optional[int] = None
+    status: Optional[Literal["ok", "warning", "error"]] = None
 
 
 class ExtractSourceSize(BaseModel):

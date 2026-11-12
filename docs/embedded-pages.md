@@ -185,9 +185,11 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 - **Route:** `/chat`
 - **Who can open it:** anyone who may chat, as on the full page; a caller
   without chat access is redirected home inside the frame, which the host
-  detects and replaces with a plain message. Only the Agents page frames it,
-  with `?agent=<id>` and optionally `&session=<id>` for an earlier
-  conversation. Inbox links never frame it (`inbox=False`).
+  detects and replaces with a plain message. The Agents page frames it with
+  `?agent=<id>` and optionally `&session=<id>` for an earlier conversation.
+  The Inbox frames it with `?session=<id>` when a notice links to a
+  conversation (an agent's question, a task that could not be finished), so
+  the pane shows the conversation itself, not only the notice text.
 - **Actions:** the conversation itself: send, stop, start fresh, restore and
   read earlier conversations. All are `fetch` calls to `/api/chat/*` or the
   chat WebSocket, gated per caller server-side and by `CsrfOriginMiddleware`.
@@ -199,8 +201,11 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 - **Reviewed:** 2026-10-14. The rail is dropped, the conversation fills the
   frame and the agent panel opens as an overlay.
 - **Run cards:** scheduled and Run now results render in the conversation as
-  cards. The page posts `{type: "agnes:run-details", runId}` to the parent when
-  a card's Run details is chosen, and listens for `{type: "agnes:show-run",
+  cards. The page posts `{type: "agnes:run-details", runId, inChat}` to the
+  parent when a card's top line is chosen (`inChat: true`) or when a run the
+  parent asked for is not in the conversation (`inChat: false`, the parent then
+  shows the whole run). It also sends `agnes:agent-panel-ready` once and asks the
+  parent to toggle its panel with `agnes:agent-panel`, and listens for `{type: "agnes:show-run",
   runId}` from the parent (accepted only from the Agnes origin and its own
   parent) to scroll to a card, opening the conversation that holds it first. The
   same two names fire as window events (`agnes:run-details`,

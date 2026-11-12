@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -13,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from scripts.ci.ci_scope import test_area
 from scripts.ci.coverage_map import MODULE_SCOPE, is_body_scope, load_map, scope_table, test_id
+from scripts.ci.flakiness_score import source_file
 from scripts.ci.name_dependents import (
     Names,
     binds_a_literal,
@@ -21,8 +23,15 @@ from scripts.ci.name_dependents import (
     local_aliases,
     top_level_definitions,
 )
-from scripts.ci.quarantine import source_file
-from scripts.ci.selection_rules import is_full_trigger, load_rules, route_patterns, rule_tests
+from scripts.ci.selection_rules import (
+    inert_file,
+    is_full_trigger,
+    load_rules,
+    matches_any,
+    route_patterns,
+    rule_tests,
+    section_triggers_full,
+)
 from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
     SOURCE_ROOTS,
@@ -123,11 +132,6 @@ class Repo:
             raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
         prefix = f"{self.head}:"
         return [line.removeprefix(prefix) for line in result.stdout.splitlines()]
-
-    def source_scanners(self) -> set[str]:
-        scanners = load_rules()["source_scanners"]
-        lines = self.grep_head(["-l", "-E", scanners["pattern"]], scanners["globs"])
-        return {path for path in lines if is_test_path(path)}
 
     def grep_routes(self, patterns: list[str]) -> set[str]:
         found: set[str] = set()
@@ -265,13 +269,41 @@ class Selector:
             self.sel.full.append(f"{len(changes)} changed files, over the {MAX_CHANGED_FILES} the selector maps")
             return self.sel
         if any(is_python_source(c.path) or is_python_source(c.old_path) for c in changes):
-            self.sel.add_fixed("source scanners", self.repo.source_scanners())
+            guards = load_rules()["whole_tree_guards"]
+            self.sel.add_fixed("whole-tree guards", {p for p in guards if p in listing})
+            self.sel.tests.update(p for p in guards if "::" in p and p.split("::", 1)[0] in listing)
         for change in changes:
             self.select_rules(change)
             self.select_change(change)
         if self._hot and not self.sel.full:
             self.select_hot_scopes()
+        if not self.sel.full:
+            self.hold_back_migration_only_tests(changes)
         return self.sel
+
+    def hold_back_migration_only_tests(self, changes: list[Change]) -> None:
+        rules = load_rules()["migration_only_tests"]
+        touched = [p for c in changes for p in (c.path, c.old_path) if p]
+        if any(matches_any(path, rules["triggers"]) for path in touched):
+            return
+        for node in rules["tests"]:
+            path = node.split("::", 1)[0]
+            self.sel.tests.discard(node)
+            if path not in self.sel.files:
+                continue
+            source = self.repo.show(self.repo.head, path)
+            if source is None:
+                continue
+            others = {
+                f"{path}::{item.name}"
+                for item in ast.parse(source).body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and item.name.startswith(("test", "Test"))
+                and f"{path}::{item.name}" not in rules["tests"]
+            }
+            self.sel.files.discard(path)
+            self.sel.tests.update(others)
+            self.sel.note(path, f"{node.split('::', 1)[1]} held back: no migration changed")
 
     def select_rules(self, change: Change) -> None:
         paths = [p for p in {change.path, change.old_path} if p]
@@ -279,7 +311,15 @@ class Selector:
             self.sel.files.update(tests)
             self.sel.note(change.path, f"rule {name}: {len(tests)} test files")
         if change.path.endswith(".py") and not in_test_tree(change.path):
-            routes = self.repo.grep_routes(route_patterns(change.path, self.repo.show(self.repo.head, change.path)))
+            old_source = self.repo.show(self.repo.base, change.old_path) if change.old_path else None
+            patterns = route_patterns(
+                change.path,
+                self.repo.show(self.repo.head, change.path),
+                change.new_lines,
+                old_source,
+                change.old_lines,
+            )
+            routes = self.repo.grep_routes(patterns)
             if routes:
                 self.sel.files.update(routes)
                 self.sel.note(change.path, f"route URLs called by {len(routes)} test files")
@@ -384,6 +424,20 @@ class Selector:
         if is_full_trigger(path) or (change.old_path and is_full_trigger(change.old_path)):
             self.sel.full.append(f"{path}: a file every test depends on")
             return
+        if inert_file(path):
+            self.sel.note(path, "data only its path rule reads")
+            return
+        manifest = section_triggers_full(
+            path,
+            self.repo.show(self.repo.base, change.old_path or path),
+            self.repo.show(self.repo.head, path),
+        )
+        if manifest is not None:
+            if manifest:
+                self.sel.full.append(f"{path}: a section every test depends on changed")
+            else:
+                self.sel.note(path, "manifest sections no test depends on changed")
+            return
         if path.startswith("migrations/"):
             self.select_migration(change)
             self.sel.files.update(p for p in self.repo.test_files_under("") if "migration" in PurePosixPath(p).name)
@@ -421,10 +475,12 @@ class Selector:
                 for test in self.repo.grep_tree(table, ["tests", "connectors"])
                 if is_test_path(test) and in_test_tree(test)
             }
-            if len(hits) > MAX_FILES_PER_TOKEN:
-                self.add_pg_tier(path, f"migration on {table}, named by {len(hits)} test files")
-                return
             self.sel.files.update(hits)
+            self.sel.files.update(
+                test
+                for test in self.repo.test_files_under(load_rules()["pg_tier"]["tests"])
+                if table in PurePosixPath(test).name
+            )
         self.add_python_references(
             path,
             [f"{quote}{table}{quote}" for table in sorted(tables) for quote in "\"'"],
@@ -504,6 +560,7 @@ class Selector:
             names.module |= found.module
             names.members |= found.members
             names.whole |= found.whole
+        self.add_tests_naming(path, names.module)
         closure = self.add_name_users(path, names)
         if closure is None:
             self.add_whole_file(path, f"{rule}: every covering test")
@@ -526,6 +583,13 @@ class Selector:
             if scope in entry:
                 self.add_scope(path, scope)
         return closure
+
+    def add_tests_naming(self, path: str, names: set[str]) -> None:
+        for name in sorted(names):
+            hits = self.tests_naming(name)
+            if hits:
+                self.sel.files.update(hits)
+                self.sel.note(path, f"tests naming the changed {name}")
 
     def add_importer_users(self, path: str, exported: set[str]) -> None:
         module = path[: -len(".py")].replace("/", ".").removesuffix(".__init__")
@@ -575,6 +639,7 @@ class Selector:
         frontend = tuple(rules["frontend_trees"])
         if suffix in docs["suffixes"] or path.startswith(tuple(docs["trees"])):
             self.add_named(path)
+            self.add_change_helper_users(change)
             self.sel.note(path, "docs")
             return
         if (
@@ -585,6 +650,7 @@ class Selector:
             self.sel.full.append(f"{path}: unknown file type")
             return
         self.add_named(path)
+        self.add_change_helper_users(change)
         roots = load_rules()["reference_roots"]
         if path.startswith((roots["templates"], roots["static"])):
             self.follow_references(path, 0)
@@ -599,15 +665,23 @@ class Selector:
             if directory in tree_data["harness_roots"]:
                 self.sel.note(change.path, "harness file in a test-tree root: the tests that name it")
                 continue
-            helpers = self.helpers_naming(path)
-            for helper in sorted(helpers):
-                self.select_test_support(Change("M", helper, helper))
-                self.sel.note(change.path, f"loaded by {helper}")
+            helpers = self.add_helper_users(path, change.path)
             if not named or helpers:
                 self.sel.files.update(self.repo.test_files_under(directory))
                 self.sel.note(change.path, "test data no test names alone: tests in its directory")
         if tree_data["quarantine_file"] in (change.path, change.old_path):
             self.select_quarantine_entries(change)
+
+    def add_change_helper_users(self, change: Change) -> None:
+        for path in dict.fromkeys(p for p in (change.path, change.old_path) if p):
+            self.add_helper_users(path, change.path)
+
+    def add_helper_users(self, path: str, noted: str = "") -> set[str]:
+        helpers = self.helpers_naming(path)
+        for helper in sorted(helpers):
+            self.select_test_support(Change("M", helper, helper))
+            self.sel.note(noted or path, f"loaded by {helper}")
+        return helpers
 
     def helpers_naming(self, path: str) -> set[str]:
         found: set[str] = set()

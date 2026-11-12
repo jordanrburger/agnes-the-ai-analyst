@@ -1,9 +1,14 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { buildAnswer, initialValues, taskFields } from './taskAnswer'
+import { TASKS_CAP } from './keys'
 import { WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
+vi.mock('./keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./keys')>()),
+  TASKS_CAP: 8,
+}))
 vi.mock('../../patterns/ProseBlocks', () => ({
   DiagramFigure: ({ source }: { source: string }) => <pre>{source}</pre>,
 }))
@@ -75,7 +80,7 @@ describe('Workflow tasks', () => {
   })
 
   it('asks the server to filter once the list is cut off at its limit', async () => {
-    const many = Array.from({ length: 200 }, (_, n) => ({
+    const many = Array.from({ length: TASKS_CAP }, (_, n) => ({
       ...TASK,
       id: `wht-${n}`,
       step: `step_${n}`,
@@ -94,7 +99,7 @@ describe('Workflow tasks', () => {
   })
 
   it('keeps the filter and says so when nothing matches', async () => {
-    const many = Array.from({ length: 200 }, (_, n) => ({
+    const many = Array.from({ length: TASKS_CAP }, (_, n) => ({
       ...TASK,
       id: `wht-${n}`,
       step: `step_${n}`,

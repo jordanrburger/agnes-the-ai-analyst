@@ -14,7 +14,6 @@ def test_every_signed_in_role_gets_the_spa_shell(seeded_app, path, role):
     resp = client.get(path, headers=_auth(seeded_app[role]))
     assert resp.status_code == 200
     assert 'id="agnes-spa"' in resp.text and 'id="agnes-bootstrap"' in resp.text
-    assert client.get(f"/_legacy{path}", headers=_auth(seeded_app[role])).status_code == 404
 
 
 @pytest.mark.parametrize("path", GUIDES)

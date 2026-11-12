@@ -2,7 +2,15 @@ import math
 
 import pytest
 
-from src.corporate_memory.allocation import AGENT, ORGANISATION, PERSONAL, RulesBudget, allocate, greedy
+from src.corporate_memory.allocation import (
+    AGENT,
+    ORGANISATION,
+    PERSONAL,
+    REPOSITORY,
+    RulesBudget,
+    allocate,
+    greedy,
+)
 
 
 def _items(prefix: str, n: int, cost: int = 100) -> list[dict]:
@@ -29,6 +37,16 @@ def test_each_scope_gets_its_share_when_all_are_over_budget():
 def test_unused_share_flows_to_the_others():
     picks = allocate(RulesBudget.default(), {ORGANISATION: _items("o", 200), AGENT: _items("a", 5)}, _cost)
     assert _spent(picks) == {ORGANISATION: 14500, PERSONAL: 0, AGENT: 500}
+
+
+def test_repository_notes_take_their_part_of_the_personal_share_and_typed_notes_keep_the_rest():
+    ranked = {ORGANISATION: _items("o", 200), PERSONAL: _items("p", 200), AGENT: _items("a", 200)}
+    picks = allocate(RulesBudget.default(), {**ranked, REPOSITORY: _items("r", 200)}, _cost)
+    assert _spent(picks) == {ORGANISATION: 6000, PERSONAL: 3000, AGENT: 3000, REPOSITORY: 3000}
+    few_typed = allocate(RulesBudget.default(), {**ranked, PERSONAL: _items("p", 2), REPOSITORY: _items("r", 200)}, _cost)
+    assert _spent(few_typed)[PERSONAL] == 200 and _spent(few_typed)[REPOSITORY] == 5800
+    no_repository = allocate(RulesBudget.default(), {**ranked, REPOSITORY: []}, _cost)
+    assert _spent(no_repository) == {ORGANISATION: 6000, PERSONAL: 6000, AGENT: 3000}
 
 
 def test_one_scope_equals_one_greedy_pass():

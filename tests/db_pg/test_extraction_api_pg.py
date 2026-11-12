@@ -770,9 +770,9 @@ def test_fleet_row_cost_sums_crawl_run_and_facts_ingest_without_double_counting(
 
     body = client.get(f"{FLEET_URL}?all=1", headers=_auth(token)).json()
     row = next(r for r in body["connections"] if r["connection_id"] == conn_id)
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
-    expected_facts_ledger_cost = cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=200)
+    expected_facts_ledger_cost = aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=200)
     assert round(row["estimated_cost_usd"], 4) == round(2.0 + expected_facts_ledger_cost, 4)
     assert row["cost_status"] == "priced"
 
@@ -819,9 +819,9 @@ def test_fleet_total_de_duplicates_a_run_shared_by_two_connections_own_collectio
 
     import pytest
 
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
-    expected_run_cost = cost_usd(model="claude-haiku-4-5", input_tokens=1_000_000, output_tokens=200_000)
+    expected_run_cost = aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1_000_000, output_tokens=200_000)
 
     # BOTH rows show the full, un-split figure — neither understates what
     # its own connection's collections can see.
@@ -975,9 +975,9 @@ def test_fleet_total_does_not_deduplicate_two_genuinely_different_runs(tmp_path,
 
     import pytest
 
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
-    expected_total = cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=100) + cost_usd(
+    expected_total = aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=100) + aggregate_cost_usd(
         model="claude-haiku-4-5", input_tokens=2000, output_tokens=200
     )
     assert body["totals"]["estimated_cost_usd"] == pytest.approx(expected_total, abs=1e-4)

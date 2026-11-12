@@ -79,6 +79,7 @@ export function askInChat(
   question: string,
   files: File[] = [],
   about?: ChatAbout,
+  send = false,
 ): Promise<boolean> {
   const text = question.trim()
   if (!text && files.length === 0) return Promise.resolve(false)
@@ -86,7 +87,13 @@ export function askInChat(
     try {
       sessionStorage.setItem(
         ASK_HANDOFF_KEY,
-        JSON.stringify({ text, files: count, at: Date.now(), ...(about && text ? { about } : {}) }),
+        JSON.stringify({
+          text,
+          files: count,
+          at: Date.now(),
+          ...(about && text ? { about } : {}),
+          ...(send ? { send: true } : {}),
+        }),
       )
       window.location.assign('/chat')
     } catch {
@@ -127,6 +134,7 @@ export interface HomeAsk {
   text: string
   files: number
   about: ChatAbout | null
+  send: boolean
 }
 
 export interface HomeTool {
@@ -171,6 +179,7 @@ export const takeHomeAsk = (now = Date.now()): HomeAsk | null => {
     text,
     files: Math.max(files, 0),
     about: text && isChatAbout(data.about) ? data.about : null,
+    send: data.send === true,
   }
 }
 

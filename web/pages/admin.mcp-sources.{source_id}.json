@@ -8,12 +8,9 @@
     "title": "MCP source",
     "chrome": "admin",
     "admin": true,
-    "entity": "admin_mcp_source",
-    "legacy": false
+    "entity": "admin_mcp_source"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "mcp-source"
   }
 }

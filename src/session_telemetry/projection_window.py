@@ -10,13 +10,13 @@ from services.session_processors.usage_lib import (
     SummaryFold,
     collect_error_map,
     iter_events,
-    iter_turn_usage,
+    turn_usage_rows,
     usage_event_rows,
 )
 from src.session_telemetry.legacy_turns import OpenLine, TurnBuilder, agent_names, cwd_of, first_cwds, rename_agents
 
 CHECKPOINT_MARGIN = timedelta(minutes=15)
-STATE_VERSION = 2
+STATE_VERSION = 3
 _KEY_PREFIX = {"usage": "u:", "tool_call": "t:", "tool_result": "r:"}
 _READ_INPUTS = ("skill", "name", "subagent_type")
 
@@ -139,6 +139,8 @@ def project_rows(
         user_id=user_id,
         lookup=lookup,
     )
+    unanswered = 0 if prior is None else prior["unanswered_prompts"]
+    turns, _ = turn_usage_rows(lines, seen_prompts=fold.prompts, unanswered=unanswered)
     summary_fold = copy.deepcopy(fold)
     summary_fold.add_lines(lines)
     summary_fold.add_events(event_rows)
@@ -147,6 +149,7 @@ def project_rows(
         head = lines[:head_count]
         still_open = {id(line) for (_agent, _ref, line), _slimmed in frozen}
         closed = {line["uuid"] for line in reopened + head if id(line) not in still_open}
+        _, head_unanswered = turn_usage_rows(head, seen_prompts=fold.prompts, unanswered=unanswered)
         fold.add_lines(head)
         fold.add_events([row for row in event_rows if row["event_uuid"] in closed])
         held = {block.get("id") for _open, slimmed in frozen for block in _tool_blocks(slimmed, "tool_use")}
@@ -157,12 +160,13 @@ def project_rows(
             "open": [[agent, ref, slimmed] for (agent, ref, _line), slimmed in frozen],
             "errors": sorted((set(errors) | set(collect_error_map(head))) & held),
             "fold": fold.to_state(),
+            "unanswered_prompts": head_unanswered,
         }
     return ProjectionPass(
         lines=lines,
         event_rows=event_rows,
         summary={"session_id": session["client_session_id"], **summary_fold.finish()},
-        turns=list(iter_turn_usage(lines)),
+        turns=turns,
         reopened=[line["uuid"] for line in reopened],
         state=state,
         probe_keys=_probe_keys(rows, reopened, lines, builder.missed_refs) if prior is not None else set(),

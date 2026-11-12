@@ -28,8 +28,6 @@ updates:
       # dependabot re-proposes lifting the cap every week (PR #953).
       - dependency-name: "fastapi"
         versions: [">=0.137"]
-      - dependency-name: "filelock"
-        versions: [">=3.30"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

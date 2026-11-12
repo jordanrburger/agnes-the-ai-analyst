@@ -147,8 +147,12 @@ def test_a_reader_who_is_neither_author_nor_manager_is_refused(svc, jobs):
 
 def test_the_version_author_may_edit_their_own_version_even_after_losing_editor(svc, jobs):
     pub = _create(svc)
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
     version = _submit(svc, pub, actor=U2_EDITOR)
     assert version["state"] == "live"
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "read"}, actor_id="u1")
     row = svc.set_version_summary(actor=U2_READER, artifact_id=pub["id"], number=version["number"], summary="Fix.")
     assert row["summary"] == "Fix."
     with pytest.raises(InsufficientLevel):
@@ -169,7 +173,7 @@ def test_list_searches_the_head_summary_and_keywords_and_filters_by_keyword(svc,
     b = _create(svc, title="Bravo", summary="Pipeline 100% coverage", keywords=["sales"])
 
     def ids(**kw):
-        rows, _total = svc.repo.list_view("u1", group_ids=[], view="mine", **kw)
+        rows, _total = svc.repo.list_view("u1", group_ids=[], view="mine", **kw, include_everyone=True)
         return {r["id"] for r in rows}
 
     assert ids(q="COHORT") == {a["id"]}
@@ -178,7 +182,7 @@ def test_list_searches_the_head_summary_and_keywords_and_filters_by_keyword(svc,
     assert ids(q="%") == {b["id"]}
     assert ids(keyword="sales") == {b["id"]}
     assert ids(keyword="sal") == set()  # the filter is exact; `q` is the substring search
-    rows, _ = svc.repo.list_view("u1", group_ids=[], view="mine", q="cohort")
+    rows, _ = svc.repo.list_view("u1", group_ids=[], view="mine", q="cohort", include_everyone=True)
     assert rows[0]["head_summary"] == "Churn by cohort for the board."
     assert rows[0]["head_keywords"] == ["retention"] and rows[0]["head_summary_source"] == "author"
 
@@ -186,9 +190,9 @@ def test_list_searches_the_head_summary_and_keywords_and_filters_by_keyword(svc,
 def test_list_search_follows_the_head_not_an_older_version(svc, jobs):
     pub = _create(svc, summary="Old topic: logistics.")
     _submit(svc, pub, summary="New topic: marketing.")
-    rows, _ = svc.repo.list_view("u1", group_ids=[], view="mine", q="logistics")
+    rows, _ = svc.repo.list_view("u1", group_ids=[], view="mine", q="logistics", include_everyone=True)
     assert rows == []
-    rows, _ = svc.repo.list_view("u1", group_ids=[], view="mine", q="marketing")
+    rows, _ = svc.repo.list_view("u1", group_ids=[], view="mine", q="marketing", include_everyone=True)
     assert [r["id"] for r in rows] == [pub["id"]]
 
 
@@ -298,7 +302,7 @@ def test_job_rejects_a_malformed_payload(job_env):
 def suggest_env(monkeypatch, svc, jobs):
     """The switch stays OFF: a suggestion is someone asking, not Agnes acting."""
     fake = _FakeExtractor({"summary": "  A board pack on Q3 revenue.  ", "keywords": ["Revenue", "Q3", "revenue"]})
-    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: fake)
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda *_a: fake)
     return svc, fake
 
 
@@ -333,7 +337,7 @@ def test_suggest_is_refused_to_a_reader_before_any_model_call(suggest_env):
 def test_suggest_without_a_model_is_llm_not_configured(svc, jobs, monkeypatch):
     from src.artifacts.summaries import SuggestionUnavailable
 
-    def _none():
+    def _none(*_a):
         raise ValueError("LLM not configured")
 
     monkeypatch.setattr("src.artifacts.summaries._extractor", _none)
@@ -352,7 +356,7 @@ def test_a_provider_error_is_a_readable_502(svc, jobs, monkeypatch):
             assert kw["timeout_s"] == 5.0  # the route's budget reaches the provider
             raise LLMTimeoutError("deadline")
 
-    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: _Slow())
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda *_a: _Slow())
     pub = _create(svc)
     with pytest.raises(SuggestionUnavailable) as exc:
         _suggest(svc, pub)

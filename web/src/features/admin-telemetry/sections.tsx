@@ -23,7 +23,6 @@ import {
   type KpiTile,
   type TimeRangeOption,
 } from '../../patterns'
-import { formatBytes } from '../admin-common/formatBytes'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import {
   FILTER_KEYS,
@@ -48,6 +47,7 @@ import {
   type TelemetryWindow,
   type UsageQuery,
 } from './api'
+import { formatBytes, formatPercent, formatUsd as dollars } from '../../patterns/numberFormat'
 
 const EVENTS = { one: 'event', other: 'events' }
 
@@ -160,7 +160,7 @@ function kpiTiles(
     },
     {
       label: 'Error rate',
-      value: `${(kpis.error_rate * 100).toFixed(2)}%`,
+      value: `${formatPercent(kpis.error_rate, { digits: 2, fixed: true })}`,
       footnote: `${count(kpis.errors)} of ${count(kpis.events_total)} tool events`,
       href: hrefFor({ only_errors: filters.only_errors ? undefined : '1' }),
       current: filters.only_errors === true,
@@ -328,7 +328,7 @@ const QUERY_COLUMNS: Column<QueryTableRow>[] = [
   { id: 'failed', header: 'Failed', cell: (row) => count(row.failed) },
   { id: 'remote', header: 'Remote', cell: (row) => count(row.remote) },
   { id: 'local', header: 'Local', cell: (row) => count(row.local) },
-  { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes) },
+  { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes ?? 0) },
 ]
 
 function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
@@ -344,7 +344,7 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
         <FactStrip
           label="Query totals"
           facts={[
-            { label: 'Scanned', value: formatBytes(data.total_scan_bytes) },
+            { label: 'Scanned', value: formatBytes(data.total_scan_bytes ?? 0) },
             { label: 'Remote queries', value: count(data.remote_queries) },
             { label: 'Local queries', value: count(data.local_queries) },
             { label: 'Snapshots', value: count(data.snapshot_creates) },
@@ -378,6 +378,15 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
 const LLM_COLUMNS: Column<LlmGroup>[] = [
   { id: 'workload', header: 'Workload', cell: (row) => row.key || '—' },
   { id: 'calls', header: 'Calls', cell: (row) => count(row.calls) },
+  {
+    id: 'failed',
+    header: 'Failed',
+    cell: (row) => {
+      const failed = row.failed_calls ?? 0
+      const types = row.error_types ?? []
+      return types.length > 0 ? `${count(failed)} (${types.join(', ')})` : count(failed)
+    },
+  },
   { id: 'input', header: 'Input', cell: (row) => count(row.input_tokens) },
   { id: 'output', header: 'Output', cell: (row) => count(row.output_tokens) },
   { id: 'read', header: 'Cache read', cell: (row) => count(row.cache_read_tokens) },
@@ -386,9 +395,11 @@ const LLM_COLUMNS: Column<LlmGroup>[] = [
     id: 'share',
     header: 'Cached %',
     cell: (row) =>
-      row.cached_input_share == null ? 'n/a' : `${(row.cached_input_share * 100).toFixed(1)}%`,
+      row.cached_input_share == null
+        ? 'n/a'
+        : `${formatPercent(row.cached_input_share, { digits: 1, fixed: true })}`,
   },
-  { id: 'cost', header: 'Cost (USD)', cell: (row) => `$${(row.cost_usd ?? 0).toFixed(4)}` },
+  { id: 'cost', header: 'Cost (USD)', cell: (row) => dollars(row.cost_usd ?? 0, 4) },
   { id: 'priced', header: 'Priced as', cell: (row) => (row.priced_models ?? []).join(', ') },
 ]
 
@@ -407,8 +418,9 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
         <FactStrip
           label="LLM cost totals"
           facts={[
-            { label: 'Spend', value: `$${(totals.cost_usd ?? 0).toFixed(4)}` },
+            { label: 'Spend', value: dollars(totals.cost_usd ?? 0, 4) },
             { label: 'Calls', value: count(totals.calls) },
+            { label: 'Failed calls', value: count(totals.failed_calls) },
           ]}
         />
       )}

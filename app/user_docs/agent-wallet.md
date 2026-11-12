@@ -59,7 +59,7 @@ surface can never set a key, an allowance or a limit.
    user, agent, merchant, mandate, state and date, and `--csv` prints the export.
 6. **Control merchants.** Agents choose their own merchants and need no
    approval to pay a new one; you see each merchant once it is used. `agnes admin wallet merchants` lists
-   them, `merchant block <id> --reason ...` refuses a merchant, `merchant
+   them, `merchant show <id>` shows one, `merchant block <id> --reason ...` refuses a merchant, `merchant
    promote <id> --daily-usd ... --monthly-usd ...` sets ceilings for it, and
    `merchant unblock <id>` undoes a block.
 7. **Freeze.** `agnes admin wallet freeze --reason ...` stops all new spending at once,
@@ -474,7 +474,7 @@ off. Both are set on [Instance settings](/admin/server-config).
 
 `agnes admin wallet` mirrors the page: `overview`, `purchases`, `purchase
 <id>`, `reconciliation`, `ledger`, `exposure --scope --id`, `mandates`,
-`merchants`, `allowance list`, `notices`, `funding-users <q>` and `people <q>`
+`merchants`, `merchant show <id>`, `allowance list`, `notices`, `funding-users <q>` and `people <q>`
 read; `freeze --reason ...`, `unfreeze`, `resume-scan --reason ...`, `allowance set`, `allowance freeze|unfreeze`,
 `merchant block|unblock|promote` and `mandate revoke <id> --reason ...` act.
 Reads take `--json`; lists take `--limit`, `--cursor` and `--all`. A manager

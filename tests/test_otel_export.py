@@ -732,13 +732,117 @@ def test_summarize_sse_bounds_an_unshaped_error_type_and_ignores_clean_streams()
     assert otel.sse_error_type(clean) is None
 
 
-def test_summarize_json_completion():
+def test_summarize_json_completion(otel_exporter):
     body = json.dumps(
-        {"model": "claude-j", "stop_reason": "end_turn", "content": [{"type": "text", "text": "hi"}]}
+        {
+            "id": "msg_local_only",
+            "type": "message",
+            "model": "claude-j",
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": "hi"}],
+        }
     ).encode()
     summary = otel.summarize_completion(body, "application/json")
     assert summary == {"model": "claude-j", "stop_reason": "end_turn", "blocks": [{"type": "text", "text": "hi"}]}
     assert otel.summarize_completion(b"not json", "application/json") == {}
+    captured = otel.describe_completion(
+        request_body=None, response_body=body, content_type="application/json", capture_response_metadata=True
+    )
+    span = otel.start_completion_span(
+        upstream="anthropic", model="claude-j", stream=False, session_id=None, ticket_scope=None
+    )
+    otel.end_completion_span(span, status_code=200, summary=captured)
+    (exported,) = otel_exporter.get_finished_spans()
+    assert exported.events == ()
+    attributes = json.dumps(dict(exported.attributes))
+    assert "msg_local_only" not in attributes
+    assert captured.response_provenance["public_text_sha256"] not in attributes
+    assert "provenance" not in attributes and "public_text" not in attributes
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    ["missing", "duplicate", "malformed", "cut", "limits", "json_duplicate", "invalid_public", "initial_content"],
+)
+def test_response_provenance_refuses_incomplete_or_unbounded_capture(boundary):
+    events = [
+        ("message_start", {"type": "message_start", "message": {"id": "msg_safe", "model": "claude-opus-5-5"}}),
+        (
+            "content_block_start",
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": "PUBLIC_ONLY"}},
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    if boundary == "missing":
+        events[0][1]["message"].pop("id")
+    elif boundary == "initial_content":
+        events[0][1]["message"]["content"] = [{"type": "text", "text": "UNCAPTURED_START_CONTENT"}]
+    elif boundary == "duplicate":
+        events.insert(
+            1, ("message_start", {"type": "message_start", "message": {"id": "msg_other", "model": "claude-haiku-5-5"}})
+        )
+    elif boundary == "cut":
+        events.pop()
+    elif boundary == "limits":
+        events[1][1]["content_block"] = {
+            "type": "tool_use",
+            "id": "UNTRUSTED\nCANARY" * 2000,
+            "input": {"private": "NEVER_RECORD"},
+        }
+        for index in range(1, 40):
+            events[3:3] = [
+                (
+                    "content_block_start",
+                    {
+                        "type": "content_block_start",
+                        "index": index,
+                        "content_block": {"type": "tool_use", "id": "toolu_" + str(index)},
+                    },
+                ),
+                ("content_block_stop", {"type": "content_block_stop", "index": index}),
+            ]
+    body = b"".join(_sse(events))
+    content_type = "text/event-stream"
+    if boundary == "malformed":
+        body = b"data: invalid JSON\n\n" + body
+    elif boundary == "json_duplicate":
+        content_type = "application/json"
+        body = b'{"id":"msg_decoy","id":"msg_safe","type":"message","model":"claude-opus-5-5","content":[],"stop_reason":"end_turn"}'
+    elif boundary == "invalid_public":
+        content_type = "application/json"
+        body = json.dumps(
+            {
+                "id": "msg_safe",
+                "type": "message",
+                "model": "claude-opus-5-5",
+                "content": [{"type": "text", "text": "\ud800"}],
+                "stop_reason": "end_turn",
+            }
+        ).encode()
+    summary = otel.describe_completion(
+        request_body=None, response_body=body, content_type=content_type, capture_response_metadata=True
+    )
+    metadata = summary.response_provenance
+    assert metadata["provenance_complete"] is False
+    assert metadata["response_complete"] is (
+        boundary not in {"duplicate", "malformed", "cut", "json_duplicate", "initial_content"}
+    )
+    assert len(metadata["tool_use_ids"]) <= 32
+    serialized = json.dumps(metadata)
+    assert len(serialized.encode()) <= 16384
+    assert "UNTRUSTED" not in serialized and "NEVER_RECORD" not in serialized and "PUBLIC_ONLY" not in serialized
+    assert metadata["metadata_truncated"] is (boundary == "limits")
+    uncaptured = otel.describe_completion(request_body=None, response_body=body, content_type=content_type)
+    assert uncaptured.response_provenance is None
+    assert (summary.model, summary.stop_reason, summary.completion_json) == (
+        uncaptured.model,
+        uncaptured.stop_reason,
+        uncaptured.completion_json,
+    )
+    if boundary == "invalid_public":
+        assert metadata["public_text_blocks"] == [] and metadata["public_text_sha256"] is None
 
 
 def test_input_messages_from_request_keeps_roles_and_tool_results():
@@ -1343,3 +1447,171 @@ def test_a_blank_vault_row_pauses_export(runtime_otel):
     runtime_otel[0]["endpoint"] = "https://collector.example"
     runtime_otel[0]["headers"] = "   "
     assert otel.collector() is None
+
+
+class _RowsEngine:
+    def __init__(self, rows):
+        self.rows = rows
+        self.connects = 0
+
+    def run_span_rows(self, _ids):
+        self.connects += 1
+        return self.rows
+
+    def step_span_rows(self, _ids):
+        self.connects += 1
+        return self.rows
+
+
+def _workflow_run_row(**over):
+    from datetime import UTC, datetime
+
+    row = {
+        "id": "wfr_1",
+        "root_run_id": "wfr_1",
+        "parent_run_id": None,
+        "depth": 0,
+        "artifact_id": "art_1",
+        "version_number": 3,
+        "trigger_kind": "manual",
+        "mode": "live",
+        "state": "failed",
+        "started_at": datetime(2026, 10, 1, 8, 0, 0, 123456, tzinfo=UTC),
+        "finished_at": datetime(2026, 10, 1, 8, 30, 5, 654321, tzinfo=UTC),
+        "goal": "secret goal",
+        "error": "secret error",
+        "output": {"x": "secret output"},
+    }
+    row.update(over)
+    return row
+
+
+@pytest.fixture
+def workflows_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: True)
+
+
+def test_workflow_run_span_carries_only_allowlisted_attributes(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    telemetry.runs_finished(_RowsEngine([_workflow_run_row()]), ["wfr_1"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.name == "workflow.run"
+    assert set(span.attributes) == {
+        "agnes.kind",
+        "agnes.workflow.run_id",
+        "agnes.workflow.artifact_id",
+        "agnes.workflow.version",
+        "agnes.workflow.root_run_id",
+        "agnes.workflow.depth",
+        "agnes.workflow.trigger_kind",
+        "agnes.workflow.mode",
+        "agnes.workflow.state",
+        "agnes.workflow.duration_ms",
+    }
+    assert span.status.status_code.name == "ERROR"
+    assert span.status.description is None
+    assert not any("secret" in str(v) for v in span.attributes.values())
+
+
+def test_workflow_span_is_backdated_to_the_database_times(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    row = _workflow_run_row()
+    telemetry.runs_finished(_RowsEngine([row]), ["wfr_1"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.start_time == 1_790_841_600_123_456_000
+    assert span.end_time == 1_790_843_405_654_321_000
+    assert span.attributes["agnes.workflow.duration_ms"] == 1805530
+
+
+def test_a_run_cancelled_before_it_started_is_a_zero_length_span(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    row = _workflow_run_row(state="cancelled", started_at=None)
+    telemetry.runs_finished(_RowsEngine([row]), ["wfr_1"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.start_time == span.end_time
+    assert span.attributes["agnes.workflow.state"] == "cancelled"
+    assert span.attributes["agnes.workflow.duration_ms"] == 0
+    assert span.status.status_code.name == "OK"
+
+
+def test_internal_marker_steps_emit_no_span(otel_exporter, workflows_on):
+    from src.workflows.engine import telemetry
+
+    base = {**_workflow_run_row(), "run_id": "wfr_1", "attempts": 1, "agent_run_id": None}
+    rows = [
+        {**base, "id": "wfs_1", "step_path": "__input"},
+        {**base, "id": "wfs_2", "step_path": "round:iter"},
+        {**base, "id": "wfs_3", "step_path": "draft"},
+    ]
+    telemetry.steps_finished(_RowsEngine(rows), ["wfs_1", "wfs_2", "wfs_3"])
+    (span,) = otel_exporter.get_finished_spans()
+    assert span.name == "workflow.step"
+    assert span.attributes["agnes.workflow.step_path"] == "draft"
+
+
+def test_a_failing_exporter_never_breaks_the_workflow(otel_exporter, monkeypatch, workflows_on):
+    from src.workflows.engine import telemetry
+
+    def boom(*_a, **_k):
+        raise RuntimeError("collector down")
+
+    monkeypatch.setattr(otel, "tracer", boom)
+    telemetry.runs_finished(_RowsEngine([_workflow_run_row()]), ["wfr_1"])
+    telemetry.steps_finished(_RowsEngine([]), ["wfs_1"])
+    assert otel_exporter.get_finished_spans() == ()
+
+
+def test_nothing_is_emitted_or_queried_while_otlp_is_not_configured():
+    from src.workflows.engine import telemetry
+
+    otel.shutdown_otel()
+    engine = _RowsEngine([_workflow_run_row()])
+    telemetry.runs_finished(engine, ["wfr_1"])
+    telemetry.steps_finished(engine, ["wfs_1"])
+    assert engine.connects == 0
+
+
+def test_nothing_is_emitted_while_the_workflows_switch_is_off(otel_exporter, monkeypatch):
+    from src.workflows.engine import telemetry
+
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: False)
+    engine = _RowsEngine([_workflow_run_row(state="cancelled")])
+    telemetry.runs_finished(engine, ["wfr_1"])
+    assert engine.connects == 0
+    assert otel_exporter.get_finished_spans() == ()
+
+
+def test_an_action_step_finished_through_the_receipt_emits_one_step_span(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.workflows.engine.executors import SendResult
+    from src.workflows.engine.walk import Walk
+
+    emitted = []
+    repo = SimpleNamespace(step_spans=emitted.append)
+
+    def record_result(*_a, in_txn, **_k):
+        in_txn(object(), {"id": "rcpt_1"})
+        return {"id": "rcpt_1"}
+
+    walk = object.__new__(Walk)
+    walk.info = SimpleNamespace(run={"mode": "test", "root_run_id": "wfr_1"})
+    walk.co = SimpleNamespace(
+        engine=repo, dispatcher=SimpleNamespace(record_result=record_result), fence=None, last_output={}
+    )
+    monkeypatch.setattr(Walk, "repo_finish_in", lambda *_a, **_k: True)
+    contract = SimpleNamespace(effect="write", name="x.y")
+    result = walk.record(
+        {},
+        {"id": "wfs_1"},
+        contract,
+        None,
+        {"id": "att_1", "invocation_id": "inv_1"},
+        SendResult(outcome="accepted"),
+        1,
+    )
+    assert result is None
+    assert emitted == [["wfs_1"]]

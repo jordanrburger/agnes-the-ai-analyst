@@ -7,8 +7,10 @@ from typing import Any
 TURN_FAILED = "turn_failed"
 SCHEMA_VALIDATION_FAILED = "schema_validation_failed"
 EVALUATOR_UNAVAILABLE = "evaluator_unavailable"
+BUDGET_EXHAUSTED = "budget_exhausted"
 
 _HTTP_STATUS = {TURN_FAILED: 502, EVALUATOR_UNAVAILABLE: 503, SCHEMA_VALIDATION_FAILED: 422}
+_HTTP_STATUS_BY_TURN_FAILED_CODE = {BUDGET_EXHAUSTED: 429}
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ class AgentOutcome:
     timed_out: bool = False
     unattended_denials: Any = None
     unattended_denied_tool: Any = None
+    review: Any = None
 
 
 def turn_failed(run_result: dict) -> bool:
@@ -60,6 +63,7 @@ def classify(run_result: dict, usage: dict, response_format: Any, check: AnswerC
         "timed_out": bool(run_result.get("timed_out")),
         "unattended_denials": run_result.get("unattended_denials"),
         "unattended_denied_tool": run_result.get("unattended_denied_tool"),
+        "review": run_result.get("review"),
     }
     if turn_failed(run_result):
         error = run_result["error"] if isinstance(run_result.get("error"), dict) else {}
@@ -92,7 +96,13 @@ def failure_body(outcome: AgentOutcome) -> dict:
     return body
 
 
+def turn_failed_status(code: str | None) -> int:
+    return _HTTP_STATUS_BY_TURN_FAILED_CODE.get(code or "", _HTTP_STATUS[TURN_FAILED])
+
+
 def http_status(outcome: AgentOutcome) -> int:
+    if outcome.failure == TURN_FAILED:
+        return turn_failed_status(outcome.code)
     return _HTTP_STATUS.get(outcome.failure or "", 200)
 
 
@@ -108,6 +118,8 @@ def job_result(outcome: AgentOutcome) -> dict:
     if outcome.unattended_denials:
         result["unattended_denials"] = outcome.unattended_denials
         result["unattended_denied_tool"] = outcome.unattended_denied_tool
+    if outcome.review is not None:
+        result["review"] = outcome.review
     return result
 
 
@@ -119,7 +131,11 @@ def job_error(outcome: AgentOutcome) -> str:
         SCHEMA_VALIDATION_FAILED: kinds.SCHEMA_VALIDATION_ERROR_PREFIX,
         EVALUATOR_UNAVAILABLE: kinds.EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
     }[outcome.failure or ""]
-    return f"{prefix}{json.dumps(failure_body(outcome))}"
+    body = failure_body(outcome)
+    if outcome.unattended_denials:
+        body["unattended_denials"] = outcome.unattended_denials
+        body["unattended_denied_tool"] = outcome.unattended_denied_tool
+    return f"{prefix}{json.dumps(body)}"
 
 
 def job_terms(outcome: AgentOutcome) -> tuple[str, dict | None, str | None]:

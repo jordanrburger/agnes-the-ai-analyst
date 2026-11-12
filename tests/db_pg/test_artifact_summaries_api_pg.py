@@ -159,7 +159,7 @@ def fake_llm(monkeypatch):
 
     reset_coordination_for_tests()  # the per-user window starts empty
     fake = _FakeExtractor()
-    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda: fake)
+    monkeypatch.setattr("src.artifacts.summaries._extractor", lambda *_a: fake)
     return fake
 
 
@@ -211,7 +211,7 @@ def test_suggest_has_the_edit_permission(state_backend, seeded_app_both, fake_ll
 @pytest.mark.pg_only
 def test_suggest_without_a_model_is_409_llm_not_configured(state_backend, seeded_app_both, monkeypatch):
 
-    def _none():
+    def _none(*_a):
         raise ValueError("LLM not configured")
 
     monkeypatch.setattr("src.artifacts.summaries._extractor", _none)

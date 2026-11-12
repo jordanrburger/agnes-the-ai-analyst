@@ -12,6 +12,7 @@ export interface CtaTileProps {
   disabled?: boolean
   className?: string
   label?: string
+  actions?: ReactNode
 }
 
 export function CtaTile({
@@ -23,6 +24,7 @@ export function CtaTile({
   disabled,
   className,
   label,
+  actions,
 }: CtaTileProps) {
   const classes = className ? `cta-tile ${className}` : 'cta-tile'
   const body = (
@@ -34,15 +36,16 @@ export function CtaTile({
         <span className="cta-tile__title">{title}</span>
         {hint && <span className="cta-tile__hint">{hint}</span>}
       </span>
+      {actions && <span className="cta-tile__actions">{actions}</span>}
     </>
   )
-  if (href)
+  if (href && !actions)
     return (
       <AppLink href={href} className={classes} aria-label={label}>
         {body}
       </AppLink>
     )
-  if (onClick)
+  if (onClick && !actions)
     return (
       <button
         type="button"

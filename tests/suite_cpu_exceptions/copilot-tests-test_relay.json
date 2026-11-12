@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_relay.py",
+  "exception": "security"
+}

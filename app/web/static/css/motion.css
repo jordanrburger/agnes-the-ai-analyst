@@ -72,7 +72,8 @@
   display: none;
 }
 
-:root[data-look="next"] .ai-beam-trace {
+:root[data-look="next"] .ai-beam-trace,
+.ai-beam.ai-beam--quiet > .ai-beam-trace {
   --turn: 7s;
   display: block;
   position: absolute;
@@ -94,7 +95,8 @@
   transition: opacity 0.4s ease;
 }
 
-:root[data-look="next"] .ai-beam:is([data-ai-beam="on"], [data-ai-beam="ready"]) > .ai-beam-trace {
+:root[data-look="next"] .ai-beam:is([data-ai-beam="on"], [data-ai-beam="ready"]) > .ai-beam-trace,
+.ai-beam.ai-beam--quiet:is([data-ai-beam="on"], [data-ai-beam="ready"]) > .ai-beam-trace {
   opacity: 1;
 }
 
@@ -143,6 +145,25 @@
 
 :root[data-look="next"] .ai-beam[data-ai-beam="ready"] {
   --ai-beam-width: 2px;
+}
+
+.ai-beam.ai-beam--quiet::before {
+  display: none;
+}
+
+.ai-beam.ai-beam--quiet .ai-beam-comet {
+  display: none;
+}
+
+.ai-beam.ai-beam--quiet[data-ai-beam="on"] > .ai-beam-trace {
+  background: linear-gradient(
+    95deg,
+    var(--ai-light-a, var(--ds-primary)),
+    var(--ai-light-b, var(--ds-primary)),
+    var(--ai-light-c, var(--ds-primary))
+  );
+  animation: ai-beam-breathe 2.8s ease-in-out infinite;
+  animation-play-state: var(--ai-beam-play-state, running);
 }
 
 @keyframes ai-beam-lap {
@@ -382,6 +403,11 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on::af
 
   :root[data-look="next"] .ai-beam-trace {
     background: linear-gradient(95deg, var(--ai-light-a), var(--ai-light-b), var(--ai-light-c));
+  }
+
+  .ai-beam.ai-beam--quiet[data-ai-beam="on"] > .ai-beam-trace {
+    animation: none;
+    opacity: 0.6;
   }
 
   :root[data-look="next"] .avatar-life,

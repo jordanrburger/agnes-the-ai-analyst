@@ -103,12 +103,14 @@ class ArtifactEventsPgRepository:
                           AND f.state = 'active'
                           AND f.created_at <= e.positioned_at
                           AND (f.expires_at IS NULL OR e.positioned_at < f.expires_at)
+                          AND NOT EXISTS (SELECT 1 FROM artifacts x WHERE x.id = e.artifact_id AND x.import_state IS NOT NULL)
                         ORDER BY e.position
                         LIMIT :scan)
                       UNION ALL
                       (SELECT e.* FROM artifact_events e
                         WHERE e.audience = 'recipient'
                           AND e.target_user_id = :uid
+                          AND NOT EXISTS (SELECT 1 FROM artifacts x WHERE x.id = e.artifact_id AND x.import_state IS NOT NULL)
                           AND e.position > :after
                           AND NOT EXISTS (
                             SELECT 1 FROM artifact_follows s

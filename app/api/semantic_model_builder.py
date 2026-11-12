@@ -61,7 +61,9 @@ from app.api.builder_core import (
     turn_failure,
     turn_response,
 )
+from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.instance_config import get_studio_enabled
 from connectors.bigquery.access import BqAccess, get_bq_access
 
 logger = logging.getLogger(__name__)
@@ -624,19 +626,26 @@ def _stub_turn(message: str, draft: Dict[str, Any], tables: List[Dict[str, Any]]
     }
 
 
-def _llm_turn(
-    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
-) -> Dict[str, Any]:
-    """One structured call. Raises ``ValueError`` when nothing is configured."""
+def _build_extractor() -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
-    from src.observability.llm_context import llm_context
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
-    extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
+    return create_routed_extractor(
+        "builder", purpose="semantic_model_builder_turn", ai_config=(instance_config or {}).get("ai")
+    )
+
+
+def _llm_turn(
+    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> Dict[str, Any]:
+    """One structured call. Raises ``ValueError`` when nothing is configured."""
+    from src.observability.llm_context import llm_context
+
+    extractor = _build_extractor()
     with llm_context(workload="builder", purpose="semantic_model_builder_turn", user_id=user_id, subject_id=subject_id):
         return extractor.extract_json(
             prompt=prompt,
@@ -663,9 +672,11 @@ async def semantic_model_builder_turn(
     Stateless like ``entity_builder`` — a model has no row until *Save*
     (``POST /api/semantic-models/apply``), so the draft travels in the
     request and nothing here reads or writes ``semantic_models``. Open to
-    anyone signed in: an admin's eventual Save publishes, anyone else's
-    queues for review, but drafting is not itself gated on that.
+    an admin, and to anyone else signed in only while the Studio is on
+    (``403 studio_disabled`` otherwise), the same gate as queueing a Save.
     """
+    if not get_studio_enabled() and not is_user_admin(user["id"]):
+        raise HTTPException(status_code=403, detail={"kind": "studio_disabled"})
     message = (payload.message or "").strip()
     if not message and not is_opening_turn(message, payload.history):
         raise HTTPException(status_code=400, detail={"kind": "empty_message"})

@@ -59,6 +59,14 @@
   background: var(--ds-text-secondary);
 }
 
+.status-mark[data-color='success'] .status-mark__shape {
+  color: var(--ds-accent-success-ink);
+}
+
+.status-mark[data-color='neutral'] .status-mark__shape {
+  color: var(--ds-text-secondary);
+}
+
 .status-mark[data-color='info'] .status-mark__shape {
   color: var(--ds-accent-info-ink);
 }

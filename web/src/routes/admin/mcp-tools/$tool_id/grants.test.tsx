@@ -264,6 +264,8 @@ describe('MCPToolGrantsPage', () => {
     })
     await screen.findByText('Analysts')
     await userEvent.click(within(rowOf('Admins')).getByRole('checkbox'))
-    await toastShown('Update failed: boom')
+    await toastShown(
+      'Update failed: The server did not accept that. Check what you entered and try again.',
+    )
   })
 })

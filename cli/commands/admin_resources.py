@@ -33,7 +33,7 @@ def render(data: dict) -> list[str]:
     lines += ["  " + line for line in _disk_lines("data", disk.get("data"))]
     if disk.get("state"):
         lines += ["  " + line for line in _disk_lines("state", disk["state"])]
-    if disk.get("status") in ("warning", "critical"):
+    if disk.get("status") in ("warning", "error"):
         lines.append(
             "  Low disk space: ask whoever runs Agnes to grow the data disk, or unregister tables you no longer need."
         )

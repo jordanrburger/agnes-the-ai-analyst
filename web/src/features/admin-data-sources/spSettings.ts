@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import { formatAbsolute } from '../../patterns/timeFormat'
 import type { SourceConnection } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type SourceCertificate = components['schemas']['SourceCertificate']
 export type CrawlConfigPatch = components['schemas']['CrawlConfigPatch']
@@ -240,7 +241,7 @@ export function redactionResult(raw: unknown): RedactionResult {
   const detector = str(body.detector) ?? 'regex'
   const tokens =
     Object.keys(usage).length > 0
-      ? `${num(usage.input_tokens)} in / ${num(usage.output_tokens)} out tokens over ${calls} call${calls === 1 ? '' : 's'}`
+      ? `${num(usage.input_tokens)} in / ${num(usage.output_tokens)} out tokens over ${pluralize(calls, 'call')}`
       : 'no tokens spent'
   return {
     text: String(body.redacted_text ?? ''),

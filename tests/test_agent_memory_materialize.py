@@ -39,7 +39,7 @@ class _FakeMemoriesRepo:
 
 def _patch_repo(monkeypatch, repo):
     monkeypatch.setattr("src.repositories.memory_notes_repo", lambda: repo)
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: SimpleNamespace(get_by_id=lambda agent_id: AGENT))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: SimpleNamespace(get_by_id=lambda agent_id, include_managed=False: AGENT))
     monkeypatch.setattr(
         "src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda email: {"id": "u1", "email": email})
     )

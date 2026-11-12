@@ -3,6 +3,7 @@ import { CheckMark } from './CheckMark'
 import { label, STATUS_LABELS, WAITING_STATUSES } from './format'
 import { proposalPath } from './paths'
 import type { ProposalSummary } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type ConflictView = 'open' | 'settled'
 
@@ -19,8 +20,7 @@ export function itemsInvolved(row: ProposalSummary): string {
   const items = row.conflict_items ?? []
   const named = items.flatMap((item) => (item.title ? [item.title] : []))
   const hidden = items.length - named.length
-  const outside =
-    hidden === 1 ? '1 item outside your domains' : `${hidden} items outside your domains`
+  const outside = pluralize(hidden, 'item outside your domains', 'items outside your domains')
   return [...named, ...(hidden > 0 ? [outside] : [])].join(' · ')
 }
 

@@ -10,6 +10,7 @@ export const SOURCE_GAPS_PATH = `${IMPROVEMENT_PATH}/source-gaps`
 export const QUESTIONS_PATH = `${IMPROVEMENT_PATH}/questions`
 export const HEALTH_PATH = `${IMPROVEMENT_PATH}/health`
 export const IMPACT_PATH = `${IMPROVEMENT_PATH}/impact`
+export const DATA_REQUESTS_PATH = `${IMPROVEMENT_PATH}/data-requests`
 export const FINDINGS_PATH = `${IMPROVEMENT_PATH}/findings`
 
 const ADMIN_ONLY_TABS = new Set([
@@ -17,6 +18,7 @@ const ADMIN_ONLY_TABS = new Set([
   QUESTIONS_PATH,
   HEALTH_PATH,
   IMPACT_PATH,
+  DATA_REQUESTS_PATH,
   FINDINGS_PATH,
 ])
 
@@ -38,6 +40,9 @@ export interface ReviewRoles {
   metricOwner: boolean
   curatorTools: boolean
   curatedDomainIds: readonly string[]
+  questions: boolean
+  skillProposals?: boolean
+  skillApply?: boolean
 }
 
 export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
@@ -49,6 +54,9 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     metricOwner: roles ? roles.metric_owner : false,
     curatorTools: roles?.curator_tools === true,
     curatedDomainIds: roles?.curated_domain_ids ?? [],
+    questions: roles?.questions ?? true,
+    skillProposals: roles?.skill_proposals === true,
+    skillApply: roles?.skill_apply === true,
   }
 }
 
@@ -70,6 +78,8 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
     .filter(
       (tab) =>
         (tab.href !== FINDINGS_PATH || topicFindingsOn(bootstrap)) &&
+        (tab.href !== QUESTIONS_PATH || roles.questions) &&
+        (tab.href !== DATA_REQUESTS_PATH || dataRequestsOn(bootstrap)) &&
         !(fiveTabs && FOLDED_TABS.has(tab.href)) &&
         (tab.href === IMPROVEMENT_PATH ||
           (roles.curator &&
@@ -84,6 +94,14 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
 
 export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
+}
+
+export function curatorRoutingOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.curator_routing === true
+}
+
+export function dataRequestsOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.data_requests === true
 }
 
 export function reviewCountsOn(bootstrap: Bootstrap): boolean {
@@ -101,6 +119,10 @@ export function isConflictFilter(filter: Record<string, string[]> | undefined): 
 
 export function reviewStatusOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.review_status === true
+}
+
+export function teamHintOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.team_hint === true
 }
 
 export function questionLink(origin: string, questionId: string): string {

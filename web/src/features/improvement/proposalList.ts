@@ -8,8 +8,8 @@ import type { Domain, ProposalListParams, ProposalSummary } from './types'
 export const PROPOSAL_PAGE_SIZE = 100
 const MAX_QUERY_LENGTH = 200
 
-export type Kind = 'memory' | 'semantic_model'
-const KINDS: readonly Kind[] = ['memory', 'semantic_model']
+export type Kind = 'memory' | 'semantic_model' | 'skill'
+const KINDS: readonly Kind[] = ['memory', 'semantic_model', 'skill']
 type Status = NonNullable<ProposalListParams['status']>
 export type KindCursors = Partial<Record<Kind, string | null>>
 export type StatusCounts = Record<string, number>
@@ -28,8 +28,14 @@ export interface FacetSource {
   only?: KindFacet
 }
 
+const reviews = (roles: ReviewRoles, kind: Kind): boolean => {
+  if (kind === 'memory') return roles.curator
+  if (kind === 'skill') return roles.isAdmin && roles.skillProposals === true
+  return roles.isAdmin || roles.metricOwner
+}
+
 export const reviewKinds = (roles: ReviewRoles): Kind[] =>
-  KINDS.filter((kind) => (kind === 'memory' ? roles.curator : roles.isAdmin || roles.metricOwner))
+  KINDS.filter((kind) => reviews(roles, kind))
 
 export function firstCursors(roles: ReviewRoles): KindCursors {
   return Object.fromEntries(reviewKinds(roles).map((kind) => [kind, null]))
@@ -180,10 +186,11 @@ export async function fetchFilteredPage(
 
 export async function reviewQueueSummary(
   client: ImprovementApi,
+  roles: ReviewRoles,
   shown: number,
 ): Promise<{ total: number; rows: ProposalSummary[] }> {
   const pages = await Promise.all(
-    KINDS.map((kind) => fetchKind(client, kind, 'open', null, undefined, {}, shown)),
+    reviewKinds(roles).map((kind) => fetchKind(client, kind, 'open', null, undefined, {}, shown)),
   )
   return {
     total: pages.reduce((sum, page) => sum + statusTotal(page.counts, 'open'), 0),

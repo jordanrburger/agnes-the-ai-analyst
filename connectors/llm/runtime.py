@@ -55,6 +55,7 @@ class ModelSpec:
     vertex: tuple[str, str] | None = None
     base_url: str | None = None
     verify_ssl: bool = True
+    region_pinned: bool = False
 
     @property
     def trace_provider(self) -> str:
@@ -149,7 +150,7 @@ def _build_anthropic(spec: ModelSpec, timeout: float | None) -> Any:
             auth_token=spec.auth_token, default_headers=dict(OAUTH_BETA_HEADER), **options
         )
     elif spec.api_key:
-        client = anthropic.AsyncAnthropic(api_key=spec.api_key, **options)
+        client = anthropic.AsyncAnthropic(api_key=spec.api_key, base_url=spec.base_url, **options)
     else:
         raise ValueError("The anthropic provider needs an API key")
     return _anthropic_model(spec.model, client)
@@ -161,7 +162,7 @@ def _build_vertex(spec: ModelSpec, timeout: float | None) -> Any:
     if spec.vertex is None or not all(spec.vertex):
         raise ValueError("The vertex provider needs a project_id and a region")
     project_id, configured_region = spec.vertex
-    region = vertex_region_for_model(spec.model, configured_region)
+    region = configured_region if spec.region_pinned else vertex_region_for_model(spec.model, configured_region)
     if is_gemini(spec.model):
         from google import genai
 

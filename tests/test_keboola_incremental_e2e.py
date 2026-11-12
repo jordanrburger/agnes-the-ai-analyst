@@ -114,7 +114,7 @@ def test_zero_changes_is_noop(tmp_path, monkeypatch):
     pq_path.parent.mkdir(parents=True)
     pa_table = pa.table({"id": pa.array([1, 2], pa.int64())})
     pq.write_table(pa_table, pq_path, compression="snappy")
-    original_mtime = pq_path.stat().st_mtime
+    pq_path.stat().st_mtime
     original_bytes = pq_path.read_bytes()
 
     def fake_export(self, table_id, output_path, **kw):
@@ -303,7 +303,7 @@ def test_unavailable_schema_or_unreadable_footer_fails_the_table_without_publish
 
     pq_path.write_bytes(b"PAR1" + b"\x00" * 64)
     _wire(monkeypatch, DEC, "id,v\n5,9\n", 1, {"id": "object", "v": "Int64"})
-    with pytest.raises(Exception):
+    with pytest.raises(pa.ArrowInvalid):
         _run(pq_path)
     assert pq_path.read_bytes() == b"PAR1" + b"\x00" * 64
 

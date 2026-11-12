@@ -55,7 +55,12 @@ def get_metric_waiting(
     """
     from src.corporate_memory.source_gaps import SOURCE_GAP
     from src.repositories import metric_repo
-    from src.semantic.metric_owner_routes import governance_on, live_owners, metric_id_for_finding
+    from src.semantic.metric_owner_routes import (
+        governance_on,
+        live_owners,
+        metric_id_for_finding,
+        readable_memory_domain_ids,
+    )
 
     if not governance_on() or metric_repo().get(metric_id) is None:
         raise _not_found(metric_id)
@@ -64,10 +69,15 @@ def get_metric_waiting(
         raise _not_found(metric_id)
     waiting = repo.owner_waiting(metric_id)
     models: dict[str, Any] = {}
+    readable = None if is_admin_session(user) else readable_memory_domain_ids(user.get("id"))
     findings = [
         f
         for f in waiting["findings"]
-        if f["target_kind"] == SOURCE_GAP or metric_id_for_finding(f, models) == metric_id
+        if (
+            (readable is None or set(f["domain_ids"]) <= readable)
+            if f["target_kind"] == SOURCE_GAP
+            else metric_id_for_finding(f, models) == metric_id
+        )
     ]
     return MetricWaitingOut.model_validate(
         {"metric_id": metric_id, "owner_user_id": owner, "findings": findings, "reports": waiting["reports"]}

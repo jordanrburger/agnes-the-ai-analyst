@@ -10,6 +10,10 @@ database.
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from src.semantic_context import get_semantic_context, get_semantic_schema
 
 
@@ -111,6 +115,51 @@ class TestGetSemanticContextFull:
         assert [r["semantic_type"] for r in result["results"]] == ["dataset", "metric"]
         assert result["results"][0]["mode"] == "full"
         assert result["results"][1]["mode"] == "compact"
+
+    @pytest.mark.parametrize(
+        ("expression", "local"),
+        [
+            (
+                "SUM(IFF(a, 1, 0))",
+                {
+                    "dialect": "DUCKDB",
+                    "expression": "SUM(CASE WHEN a THEN 1 ELSE 0 END)",
+                    "translated_from": "SNOWFLAKE",
+                },
+            ),
+            ("APPROX_TOP_K(a, 3)", {"dialect": None, "expression": None}),
+        ],
+    )
+    def test_warehouse_dialect_metric_carries_its_local_expression(self, expression, local):
+        document = {
+            "name": "m",
+            "metrics": [
+                {"name": "won", "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": expression}]}}
+            ],
+        }
+        result = get_semantic_context([document], [{"semantic_type": "metric", "ids": ["won"]}])
+        entry = result["results"][0]["objects"][0]
+        assert entry["expression"]["dialects"][0] == {"dialect": "SNOWFLAKE", "expression": expression}
+        assert local.items() <= entry["local_expression"].items()
+
+    def test_unknown_dialect_metric_is_listed_and_marked_not_locally_runnable(self):
+        document = {
+            "name": "m",
+            "metrics": [],
+            "custom_extensions": [
+                {
+                    "vendor_name": "AGNES",
+                    "data": json.dumps({"unknown_dialect_metrics": [{"name": "arr", "sql": "APPROX_TOP_K(a, 3)"}]}),
+                }
+            ],
+        }
+        compact = get_semantic_context([document], [{"semantic_type": "metric"}])["results"][0]["objects"]
+        full = get_semantic_context([document], [{"semantic_type": "metric", "ids": ["arr"]}])["results"][0]["objects"]
+        assert [o["name"] for o in compact] == ["arr"]
+        assert "not locally runnable; run server-side" in compact[0]["local_expression"]["reason"]
+        assert full[0]["sql"] == "APPROX_TOP_K(a, 3)"
+        assert full[0]["dialect"] == "warehouse (unknown dialect)"
+        assert full[0]["local_expression"]["expression"] is None
 
 
 class TestGetSemanticContextMultiModelAndUnknown:
@@ -235,21 +284,43 @@ def test_compact_metric_entries_carry_their_own_caveats():
     from src.semantic.effective import apply_annotations
     from tests.test_semantic_addresses import DOC, MODEL_ID
 
-    annotated, applied = apply_annotations(
-        DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")]
-    )
+    annotated, applied = apply_annotations(DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")])
     result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "metric"}], [applied])
     [entry] = result["results"][0]["objects"]
     assert entry["caveats"] == ["Gross only."]
+
+
+def test_compact_unknown_dialect_metric_entries_carry_their_caveats():
+    import copy
+
+    from src.semantic.addresses import parse_address, read_text, text_hash
+    from src.semantic.effective import apply_annotations
+    from tests.test_semantic_addresses import DOC, MODEL_ID
+
+    doc = copy.deepcopy(DOC)
+    doc["semantic_model"][0].setdefault("custom_extensions", []).append(
+        {"vendor_name": "AGNES", "data": json.dumps({"unknown_dialect_metrics": [{"name": "arr", "sql": "X(a)"}]})}
+    )
+    address = f"{MODEL_ID}#metric:arr/ai_context"
+    annotation = {
+        "id": "a4",
+        "address": address,
+        "op": "append_caveat",
+        "text": "Net of refunds.",
+        "base_hash": text_hash(read_text(doc, parse_address(address))),
+    }
+    annotated, applied = apply_annotations(doc, [annotation])
+    result = get_semantic_context(annotated["semantic_model"], [{"semantic_type": "metric"}], [applied])
+    by_name = {o["name"]: o for o in result["results"][0]["objects"]}
+    assert by_name["arr"]["caveats"] == ["Net of refunds."]
+    assert "caveats" not in by_name["revenue"]
 
 
 def test_caveats_need_the_ids_applied_to_that_document():
     from src.semantic.effective import apply_annotations
     from tests.test_semantic_addresses import DOC, MODEL_ID
 
-    annotated, applied = apply_annotations(
-        DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")]
-    )
+    annotated, applied = apply_annotations(DOC, [_caveat(f"{MODEL_ID}#metric:revenue/ai_context", "Gross only.", "a3")])
     selections = [{"semantic_type": "metric"}]
     assert "caveats" not in get_semantic_context(annotated["semantic_model"], selections)["results"][0]["objects"][0]
     other = get_semantic_context(annotated["semantic_model"], selections, [["a9"]])

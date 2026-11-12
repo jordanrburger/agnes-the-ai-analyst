@@ -109,7 +109,7 @@ describe('the server configuration area for an admin who is not a super admin', 
     expect(screen.getByLabelText('Alpha')).toBeDisabled()
     expect(screen.getByLabelText('Beta')).toBeDisabled()
     expect(screen.getAllByText('Set by the server')).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Import' })).toHaveAttribute('aria-disabled', 'true')
     expect(await exportCount()).toBe(2)
   })
 

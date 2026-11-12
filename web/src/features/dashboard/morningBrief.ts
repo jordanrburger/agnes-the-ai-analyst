@@ -4,6 +4,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { HomePin, InboxItem } from './api'
 import { biggestMove } from './dayLine'
 import { NEEDS_ID, NUMBERS_ID, WORK_DONE, reportHeadline } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export const BRIEF_LINES = 5
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -21,9 +22,6 @@ export interface BriefInput {
 }
 
 const FAILED = new Set(['failed', 'error'])
-
-const plural = (count: number, one: string, many: string) =>
-  count === 1 ? `1 ${one}` : `${count} ${many}`
 
 const runHref = (schedule: ScheduleRow, runId: string) =>
   `/agents?open=${encodeURIComponent(schedule.agent_id)}&run=${encodeURIComponent(runId)}`
@@ -45,11 +43,11 @@ function agentLines(schedules: ScheduleRow[], since: Date, now: Date): BriefLine
   const failed = ran.filter((s) => FAILED.has(s.last_run!.status))
   const finished = ran.length - failed.length
   const parts = [
-    finished > 0 ? `${plural(finished, 'agent', 'agents')} finished` : null,
+    finished > 0 ? `${pluralize(finished, 'agent', 'agents')} finished` : null,
     failed.length > 0
       ? finished > 0
         ? `${failed.length} failed`
-        : `${plural(failed.length, 'agent', 'agents')} failed`
+        : `${pluralize(failed.length, 'agent', 'agents')} failed`
       : null,
   ].filter(Boolean)
   const onlyFailed = failed.length === 1 ? failed[0]! : null
@@ -121,8 +119,8 @@ function updateLines(updates: InboxItem[], since: Date, now: Date): BriefLine[] 
       kind: 'doc',
       text:
         lines.length > 0
-          ? plural(rest, 'other update', 'other updates')
-          : plural(rest, 'new update', 'new updates'),
+          ? pluralize(rest, 'other update', 'other updates')
+          : pluralize(rest, 'new update', 'new updates'),
       href: '/inbox?tab=updates',
       tone: 'neutral',
     })
@@ -145,7 +143,7 @@ export function morningBrief({
       ? {
           id: 'needs',
           kind: 'flag',
-          text: needs === 1 ? '1 thing needs you' : `${needs} things need you`,
+          text: pluralize(needs, 'thing needs you', 'things need you'),
           href: `#${NEEDS_ID}`,
           tone: 'bad',
         }

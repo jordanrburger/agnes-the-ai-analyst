@@ -1,3 +1,4 @@
+import { pluralize } from '../../patterns/pluralize'
 export const COUNT_CAP = 99
 
 export function cappedCount(count: number): string {
@@ -7,7 +8,7 @@ export function cappedCount(count: number): string {
 export function itemsLabel(count: number, hasMore: boolean): string {
   if (count > COUNT_CAP) return `${COUNT_CAP}+ items`
   if (hasMore) return `${count}+ items`
-  return `${count} ${count === 1 ? 'item' : 'items'}`
+  return pluralize(count, 'item')
 }
 
 export type DayGroup = 'Today' | 'Yesterday' | 'This week' | 'Last week' | 'Earlier'

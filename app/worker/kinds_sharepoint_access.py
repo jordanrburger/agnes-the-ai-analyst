@@ -5,6 +5,7 @@ import contextlib
 import functools
 import logging
 import math
+import secrets
 from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -106,8 +107,14 @@ def _has_security_subscription(config: dict) -> bool:
 
 
 def sync_webhook_plumbing(connection_ids: list[str], *, document_mode: bool) -> None:
+    from connectors.sharepoint.graph_subscriptions import SubscriptionError
     from connectors.sharepoint.subscriptions import connection_needs_renewal, ensure_subscriptions
-    from connectors.sharepoint.webhook_secret import move_to_vault
+    from connectors.sharepoint.webhook_secret import (
+        move_to_vault,
+        set_webhook_secret,
+        webhook_secret,
+        webhook_secret_deleted,
+    )
     from src.repositories import source_connections_repo
 
     for connection_id in connection_ids:
@@ -118,13 +125,17 @@ def sync_webhook_plumbing(connection_ids: list[str], *, document_mode: bool) -> 
         try:
             connection = source_connections_repo().get(connection_id)
             config = (connection or {}).get("config") or {}
-            if (
-                connection
-                and config.get("webhook_subscriptions")
-                and (document_mode or _has_security_subscription(config))
-                and connection_needs_renewal(connection, datetime.now(UTC))
-            ):
+            if not connection or webhook_secret_deleted(connection_id):
+                continue
+            if document_mode and not webhook_secret(connection_id):
+                set_webhook_secret(connection_id, secrets.token_hex(32))
+            upgrades_security = bool(config.get("webhook_subscriptions")) and _has_security_subscription(config)
+            if (document_mode or upgrades_security) and connection_needs_renewal(connection, datetime.now(UTC)):
                 asyncio.run(ensure_subscriptions(connection))
+        except SubscriptionError as exc:
+            logger.warning(
+                "sharepoint subscriptions not ensured for connection %s: %s (%s)", connection_id, exc.error, exc.message
+            )
         except Exception:
             logger.exception("sharepoint subscription sync failed for connection %s", connection_id)
 

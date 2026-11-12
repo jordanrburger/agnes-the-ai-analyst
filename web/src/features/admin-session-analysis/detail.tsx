@@ -15,7 +15,15 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { FacetRow, SessionAnalysisApi } from './api'
-import { placementLabel } from './format'
+import {
+  failureLabel,
+  humanize,
+  placementLabel,
+  sentimentLabel,
+  signalSourceLabel,
+  sourceLabel,
+  toolLabel,
+} from './format'
 
 type Value = string | number | boolean | null | undefined | string[] | Record<string, number>
 
@@ -28,6 +36,15 @@ function shown(value: Value): ReactNode | null {
   }
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
   return String(value)
+}
+
+function callsByLabel(calls: Record<string, number> | null | undefined): Record<string, number> {
+  const labelled: Record<string, number> = {}
+  for (const [tool, count] of Object.entries(calls ?? {})) {
+    const label = toolLabel(tool)
+    labelled[label] = (labelled[label] ?? 0) + count
+  }
+  return labelled
 }
 
 function facts(pairs: [string, Value][]): Fact[] {
@@ -99,8 +116,8 @@ function Extraction({
     return (
       <>
         <Note tone="neutral">
-          This transcript is still on record and the prompt has not changed since this row was
-          extracted — what follows is exactly what the model saw.
+          This transcript is still on record and the prompt version has not changed since this row
+          was extracted — what follows is exactly the transcript the model saw.
         </Note>
         <CodeBlock code={data.transcript} label="Transcript the model saw" />
       </>
@@ -110,7 +127,9 @@ function Extraction({
     return (
       <>
         <Note tone="neutral">
-          {`The extraction prompt has changed since this row was extracted (row: v${data.row.prompt_version ?? '?'}, current: v${data.current_prompt_version}) — showing today’s prompt against yesterday’s facets would misrepresent what produced them, so no transcript is shown here.`}
+          {data.rendered_differently
+            ? 'This long conversation was shortened differently when this row was extracted, so today’s version is not what the model saw and no transcript is shown here.'
+            : `The extraction prompt has changed since this row was extracted (row: v${data.row.prompt_version ?? '?'}, current: v${data.current_prompt_version}) — showing today’s prompt against yesterday’s facets would misrepresent what produced them, so no transcript is shown here.`}
         </Note>
         <div>
           <Button
@@ -148,7 +167,7 @@ export function ConversationPanel({
       open={row !== null}
       onOpenChange={(open) => !open && onClose()}
       title={row ? row.task_label || row.thread_id : ''}
-      subtitle={row ? `${row.source} · ${placementLabel(row)}` : undefined}
+      subtitle={row ? `${sourceLabel(row.source)} · ${placementLabel(row)}` : undefined}
     >
       {row && (
         <div className="tw:flex tw:flex-col tw:gap-6 tw:py-4">
@@ -161,20 +180,38 @@ export function ConversationPanel({
             title="Verdict"
             pairs={[
               ['Succeeded', row.task_succeeded],
-              ['Decided by', row.success_signal_source],
+              [
+                'Decided by',
+                row.success_signal_source && signalSourceLabel(row.success_signal_source),
+              ],
               ['Confidence', row.task_success_confidence],
-              ['Failure type', row.failure_type],
+              ['Failure type', row.failure_type && failureLabel(row.failure_type)],
               ['Failure detail', row.failure_detail],
               ['Technical failure', row.is_technical_failure],
             ]}
           />
+          {row.run_end && (
+            <FactSection
+              title="How the run ended"
+              pairs={[
+                ['Ended as', row.run_end.end_reason],
+                ['Run status', row.run_end.status],
+                ['Trigger', row.run_end.trigger_kind],
+                ['Compactions', row.run_end.compactions],
+                ['Model stopped on', row.run_end.stop_reason],
+                ['Cause', row.run_end.local_cause],
+                ['Error code', row.run_end.error_code],
+                ['Provider status', row.run_end.api_error_status],
+              ]}
+            />
+          )}
           <FactSection
             title="Task"
             pairs={[
               ['Topic', row.topic_name],
               ['Category', placementLabel(row)],
               ['Theme', row.theme_name],
-              ['Outcome', row.outcome_type],
+              ['Outcome', row.outcome_type && humanize(row.outcome_type)],
               ['Language', row.conversation_language],
               ['Contains code', row.contains_code],
               ['Improvement', row.improvement_suggestion],
@@ -183,7 +220,7 @@ export function ConversationPanel({
           <FactSection
             title="User signals"
             pairs={[
-              ['Sentiment', row.user_sentiment],
+              ['Sentiment', row.user_sentiment && sentimentLabel(row.user_sentiment)],
               ['Satisfaction', row.estimated_satisfaction],
               ['Acknowledged', row.user_acknowledgment],
               ['Follow-up question', row.follow_up_question],
@@ -209,8 +246,8 @@ export function ConversationPanel({
           <FactSection
             title="Tools"
             pairs={[
-              ['Used', row.tools_used],
-              ['Calls by name', row.tool_count_by_name],
+              ['Used', row.tools_used?.map(toolLabel)],
+              ['Calls by name', callsByLabel(row.tool_count_by_name)],
             ]}
           />
           <FactSection

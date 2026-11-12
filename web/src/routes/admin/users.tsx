@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import {
   keepPreviousData,
   useMutation,
@@ -27,17 +28,27 @@ import {
   userRowActions,
   userRowClass,
 } from '../../features/admin-users/columns'
+import { AudienceDialog, LinkDialog, SetPasswordDialog } from '../../features/admin-users/dialogs'
+import { serviceAccountApi } from '../../features/admin-service-account/api'
+import { handoverApi } from '../../features/artifact-handover/api'
+import { HandoverDialog } from '../../features/artifact-handover/HandoverDialog'
 import {
-  AudienceDialog,
+  OwnedArtifactsWarning,
+  ownedCountKey,
+  useOwnedCount,
+} from '../../features/artifact-handover/OwnedArtifactsWarning'
+import {
+  BoundAppsWarning,
   CreateServiceAccountDialog,
-  LinkDialog,
+  DeactivateAccountDialog,
   MintTokenDialog,
-  SetPasswordDialog,
-} from '../../features/admin-users/dialogs'
+  useBoundApps,
+} from '../../features/admin-service-account/dialogs'
+import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
-import { plural } from '../../features/admin-users/format'
+
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
-import { refusalText } from '../../features/admin-users/refusals'
+import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
 import type {
   AdminUser,
   CreatedToken,
@@ -45,6 +56,7 @@ import type {
   ServiceAccount,
   TokenKind,
 } from '../../features/admin-users/types'
+import { pluralize } from '../../patterns/pluralize'
 
 const SEARCH_DEBOUNCE_MS = 250
 const NO_GROUPS: string[] = []
@@ -57,17 +69,21 @@ function countText(shown: number, total: number | undefined, narrowed: boolean):
   if (narrowed) {
     return shown >= PAGE_SIZE
       ? `${PAGE_SIZE}+ matches — narrow the search to see fewer`
-      : plural(shown, 'person matches', 'people match')
+      : pluralize(shown, 'person matches', 'people match')
   }
   if (total !== undefined && shown < total) {
-    return `${plural(shown, 'person', 'people')} of ${total} — most recent first; search to find the rest`
+    return `${pluralize(shown, 'person', 'people')} of ${total} — most recent first; search to find the rest`
   }
-  return plural(shown, 'person', 'people')
+  return pluralize(shown, 'person', 'people')
 }
 
 function AdminUsersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminUsersApi(api), [api])
+  const accountsClient = useMemo(() => serviceAccountApi(api), [api])
+  const handover = useMemo(() => handoverApi(api), [api])
+  const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
   const [searchText, setSearchText] = useState('')
@@ -79,10 +95,18 @@ function AdminUsersRoute() {
   const [resetting, setResetting] = useState<AdminUser | null>(null)
   const [settingPassword, setSettingPassword] = useState<AdminUser | null>(null)
   const [deleting, setDeleting] = useState<AdminUser | null>(null)
+  const [deletingSyncGroups, setDeletingSyncGroups] = useState<{
+    user: AdminUser
+    message: string
+  } | null>(null)
   const [linkResult, setLinkResult] = useState<LinkResult | null>(null)
   const [inviting, setInviting] = useState(false)
   const [inviteError, setInviteError] = useState<string | null>(null)
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
+  const endingPerson = deactivating ?? deleting
+  const personApps = useBoundApps(accountsClient.boundApps, endingPerson?.id ?? null)
+  const personArtifacts = useOwnedCount(handover, deactivating?.id ?? null)
+  const [reassigning, setReassigning] = useState<{ user: AdminUser; count: number } | null>(null)
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
@@ -130,15 +154,34 @@ function AdminUsersRoute() {
   const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
   const failed = (e: Error) => toast('Failed: ' + refusalText(e), 'error')
 
+  const offerHandover = async (user: AdminUser) => {
+    try {
+      await queryClient.cancelQueries({ queryKey: ownedCountKey(user.id) })
+      const owned = await queryClient.fetchQuery({
+        queryKey: ownedCountKey(user.id),
+        queryFn: () => handover.ownedBy(user.id, null, 1),
+        staleTime: 0,
+      })
+      if (owned.artifact_count > 0) setReassigning({ user, count: owned.artifact_count })
+    } catch {
+      toast(
+        'Could not check which artifacts this person owns. Open the artifact handover page to check.',
+        'error',
+      )
+    }
+  }
+
   const setActive = useMutation({
     mutationFn: ({ user, active }: { user: AdminUser; active: boolean }) =>
       client.setActive(user.id, active),
     onMutate: ({ user }) => beginWrite(user.id),
     onSettled: (_r, _e, { user }) => endWrite(user.id),
-    onSuccess: (_r, { active }) => {
+    onSuccess: async (_r, { user, active }) => {
       toast(active ? 'User activated' : 'User deactivated', 'success')
       setDeactivating(null)
-      return invalidate('list')
+      const refreshed = invalidate('list')
+      if (!active) await offerHandover(user)
+      return refreshed
     },
     onError: (e: Error) => {
       failed(e)
@@ -185,15 +228,20 @@ function AdminUsersRoute() {
   })
 
   const remove = useMutation({
-    mutationFn: (user: AdminUser) => client.remove(user.id),
+    mutationFn: ({ user, withSyncGroups }: { user: AdminUser; withSyncGroups: boolean }) =>
+      client.remove(user.id, withSyncGroups),
     onSuccess: () => {
       setDeleting(null)
+      setDeletingSyncGroups(null)
       toast('User deleted', 'success')
       return Promise.all([invalidate('list'), invalidate('summary')])
     },
-    onError: (e: Error) => {
+    onError: (e: Error, { user, withSyncGroups }) => {
       setDeleting(null)
-      failed(e)
+      setDeletingSyncGroups(null)
+      const syncGroups = withSyncGroups ? null : syncGroupsRefusal(e)
+      if (syncGroups) setDeletingSyncGroups({ user, message: syncGroups })
+      else failed(e)
     },
   })
 
@@ -220,7 +268,7 @@ function AdminUsersRoute() {
       const joined = form.groupIds.length - missed.length
       toast(
         joined > 0
-          ? `${form.email} invited — in ${plural(joined, 'group', 'groups')}`
+          ? `${form.email} invited — in ${pluralize(joined, 'group', 'groups')}`
           : `${form.email} invited`,
         'success',
       )
@@ -266,7 +314,7 @@ function AdminUsersRoute() {
   })
 
   const createAccount = useMutation({
-    mutationFn: client.createServiceAccount,
+    mutationFn: accountsClient.create,
     onMutate: () => setCreateError(null),
     onSuccess: () => {
       setCreatingAccount(false)
@@ -277,18 +325,11 @@ function AdminUsersRoute() {
   })
 
   const mint = useMutation({
-    mutationFn: ({
-      account,
-      name,
-      kind,
-    }: {
-      account: ServiceAccount
-      name: string
-      kind: TokenKind
-    }) => client.mintToken(account.id, name, kind),
+    mutationFn: ({ account, request }: { account: ServiceAccount; request: MintRequest }) =>
+      accountsClient.mintToken(account.id, request),
     onMutate: () => setMintError(null),
-    onSuccess: (token, { account, kind }) => {
-      setMinted({ token, kind, account })
+    onSuccess: (token, { account, request }) => {
+      setMinted({ token, kind: request.kind, account })
       return invalidate('service-accounts')
     },
     onError: (e: Error) => setMintError(refusalText(e)),
@@ -335,6 +376,7 @@ function AdminUsersRoute() {
   const googleGroups = summary.data?.google_synced_group_count ?? 0
 
   const closeMint = () => {
+    if (mint.isPending) return
     setMintAccount(null)
     setMinted(null)
     setMintError(null)
@@ -348,7 +390,7 @@ function AdminUsersRoute() {
           <>
             Every account on this instance, whether the data is reaching it, and the credentials
             issued to it. The groups themselves — and what each one can use — live in{' '}
-            <a href="/admin/access">Access</a>.
+            <AppLink href="/admin/access">Access</AppLink>.
           </>
         ),
       }}
@@ -359,10 +401,10 @@ function AdminUsersRoute() {
             Google Workspace is the identity provider — people sign in with{' '}
             {domains.map((d) => `@${d}`).join(', ')}, and{' '}
             {googleGroups > 0
-              ? `${plural(googleGroups, 'group is', 'groups are')} synced from it.`
+              ? `${pluralize(googleGroups, 'group is', 'groups are')} synced from it.`
               : 'no groups are synced from it yet.'}{' '}
-            <a href="/admin/datasource-credentials">Credentials →</a>{' '}
-            <a href="/admin/access">Groups →</a>
+            <AppLink href="/admin/datasource-credentials">Credentials →</AppLink>{' '}
+            <AppLink href="/admin/access">Groups →</AppLink>
           </Note>
         ) : undefined
       }
@@ -425,7 +467,7 @@ function AdminUsersRoute() {
           />
           <IndexSection
             title="Service accounts"
-            meta={plural((accounts.data ?? []).length, 'service account', 'service accounts')}
+            meta={pluralize((accounts.data ?? []).length, 'service account', 'service accounts')}
             actions={
               <AddButton
                 label="+ New service account"
@@ -458,6 +500,7 @@ function AdminUsersRoute() {
               columns: serviceAccountColumns({
                 writing,
                 audiences,
+                linked: accountsV2,
                 onToggle: (account, active) =>
                   active
                     ? toggleAccount.mutate({ account, active })
@@ -501,9 +544,26 @@ function AdminUsersRoute() {
         }
         confirmLabel="Deactivate"
         busy={setActive.isPending}
+        confirmDisabled={personApps.blocked}
         onCancel={() => setDeactivating(null)}
         onConfirm={() => deactivating && setActive.mutate({ user: deactivating, active: false })}
-      />
+      >
+        {deactivating && <BoundAppsWarning bound={personApps} action="Deactivating" />}
+        {deactivating && <OwnedArtifactsWarning owned={personArtifacts} />}
+      </ConfirmAction>
+      {reassigning && (
+        <HandoverDialog
+          key={reassigning.user.id}
+          api={api}
+          person={{
+            id: reassigning.user.id,
+            email: reassigning.user.email,
+            name: reassigning.user.name,
+          }}
+          title={`Hand over ${pluralize(reassigning.count, 'artifact')} to…`}
+          onClose={() => setReassigning(null)}
+        />
+      )}
       <ConfirmAction
         open={resetting !== null}
         title="Send a reset link?"
@@ -521,18 +581,28 @@ function AdminUsersRoute() {
         confirmLabel="Delete account"
         tone="danger"
         busy={remove.isPending}
+        confirmDisabled={personApps.blocked}
         onCancel={() => setDeleting(null)}
-        onConfirm={() => deleting && remove.mutate(deleting)}
-      />
+        onConfirm={() => deleting && remove.mutate({ user: deleting, withSyncGroups: false })}
+      >
+        {deleting && <BoundAppsWarning bound={personApps} action="Deleting" />}
+      </ConfirmAction>
       <ConfirmAction
-        open={deactivatingAccount !== null}
-        title="Deactivate this service account?"
-        body={
-          deactivatingAccount
-            ? `Deactivate ${deactivatingAccount.email}? Every token it holds stops authenticating immediately.`
-            : undefined
+        open={deletingSyncGroups !== null}
+        title="Delete its owned groups too?"
+        body={deletingSyncGroups?.message}
+        confirmLabel="Delete account and groups"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setDeletingSyncGroups(null)}
+        onConfirm={() =>
+          deletingSyncGroups &&
+          remove.mutate({ user: deletingSyncGroups.user, withSyncGroups: true })
         }
-        confirmLabel="Deactivate"
+      />
+      <DeactivateAccountDialog
+        account={deactivatingAccount}
+        loadApps={accountsClient.boundApps}
         busy={toggleAccount.isPending}
         onCancel={() => setDeactivatingAccount(null)}
         onConfirm={() =>
@@ -561,6 +631,9 @@ function AdminUsersRoute() {
         open={creatingAccount}
         busy={createAccount.isPending}
         error={createError}
+        accountsV2={accountsV2}
+        jobsEnabled={jobsEnabled}
+        groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}
       />
@@ -568,10 +641,10 @@ function AdminUsersRoute() {
         account={minted?.account ?? mintAccount}
         busy={mint.isPending}
         error={mintError}
-        minted={minted?.token ?? null}
-        kind={minted?.kind ?? 'general'}
+        minted={minted ? { token: minted.token, kind: minted.kind } : null}
+        accountsV2={accountsV2}
         onCancel={closeMint}
-        onSubmit={(name, kind) => mintAccount && mint.mutate({ account: mintAccount, name, kind })}
+        onSubmit={(request) => mintAccount && mint.mutate({ account: mintAccount, request })}
       />
       <AudienceDialog
         account={audienceAccount}

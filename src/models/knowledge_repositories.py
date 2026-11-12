@@ -23,10 +23,18 @@ class KnowledgeRepository(Base):
     indexed_sha: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     local_only_paths: Mapped[Any] = mapped_column(JSONB, server_default=sa.text("'[]'::jsonb"), nullable=False)
     lease_enforced_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    capture_sha: Mapped[str | None] = mapped_column(sa.String, nullable=True)
 
 
 class KnowledgeRepositoryFile(Base):
     __tablename__ = "knowledge_repository_files"
+    __table_args__ = (
+        sa.Index(
+            "idx_knowledge_repository_files_shared",
+            "user_id",
+            postgresql_where=sa.text("federation_scope <> 'none'"),
+        ),
+    )
 
     user_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
     path: Mapped[str] = mapped_column(sa.String, primary_key=True)
@@ -40,6 +48,7 @@ class KnowledgeRepositoryFile(Base):
     label: Mapped[Any] = mapped_column(JSONB, server_default=sa.text("'{}'::jsonb"), nullable=False)
     frontmatter: Mapped[Any] = mapped_column(JSONB, server_default=sa.text("'{}'::jsonb"), nullable=False)
     size_bytes: Mapped[int] = mapped_column(sa.BigInteger, server_default=sa.text("0"), nullable=False)
+    captured_blob_sha: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
     )

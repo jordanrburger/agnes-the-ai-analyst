@@ -10,6 +10,9 @@ ENV_URL = "AGNES_RC_URL"
 ENV_TOKEN = "AGNES_RC_TOKEN"
 ENV_EXPECTED_VERSION = "AGNES_RC_EXPECTED_VERSION"
 ENV_RUN_ID = "AGNES_RC_RUN_ID"
+RUN_PREFIX_RE = re.compile(
+    r"^rcqa-(?:(?![gG][hH]-)[A-Za-z0-9]+|gh-[0-9]+-[0-9]+(?:-baseline|-(?:cand|base|upg|l1|l2)-[a-z0-9]+)?)-$"
+)
 ENV_LLM = "AGNES_RC_LLM"
 ENV_KEEP_SEED = "AGNES_RC_KEEP_SEED"
 ENV_VOLUME = "AGNES_RC_VOLUME"

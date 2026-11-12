@@ -11,7 +11,7 @@ import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urldefrag, urlsplit
 
 import httpx
 import yaml
@@ -48,6 +48,8 @@ MESSAGE_LIMIT = 160
 AXE_NODES_SHOWN = 5
 AXE_NODE_DATA = ("fgColor", "bgColor", "contrastRatio", "expectedContrastRatio", "messageKey")
 LOADING_PLACEHOLDERS = "[data-skeleton], [data-page-skeleton]"
+RESTART_MIN_COUNT = 2
+RESTART_WINDOW_MS = 250
 OFFENDER_TEXT_LIMIT = 40
 
 ANON = "anon"
@@ -98,8 +100,29 @@ SETTLE_JS = """async (args) => {
   const rendered = (el) => el.checkVisibility ? el.checkVisibility({visibilityProperty: true})
     : el.getClientRects().length > 0;
   const loading = () => Array.from(document.querySelectorAll(args.placeholders)).some(rendered);
-  const animating = () => document.getAnimations().filter(a => a.playState === 'running' && a.effect
-    && Number.isFinite(a.effect.getComputedTiming().endTime));
+  const lastSeen = new WeakMap();
+  let check = 0;
+  const nameOf = (a) => `${a.effect.pseudoElement || ''}|${a.animationName || a.transitionProperty || a.id || ''}`;
+  const isRestarted = (a) => {
+    const target = a.effect.target;
+    if (!target) return false;
+    const name = nameOf(a);
+    const seen = lastSeen.get(target) || new Map();
+    lastSeen.set(target, seen);
+    const before = seen.get(name);
+    const now = performance.now();
+    const unbroken = Boolean(before) && before.check >= check - 1;
+    const replaced = unbroken && before.animation !== a;
+    const restarts = unbroken ? before.restarts + (replaced ? 1 : 0) : 0;
+    const changedAt = unbroken && !replaced ? before.changedAt : now;
+    seen.set(name, {animation: a, check, restarts, changedAt});
+    return restarts >= args.restartMinCount && now - changedAt <= args.restartWindowMs;
+  };
+  const animating = () => {
+    check += 1;
+    return document.getAnimations().filter(a => a.playState === 'running' && a.effect
+      && Number.isFinite(a.effect.getComputedTiming().endTime)).filter(a => !isRestarted(a));
+  };
   for (;;) {
     if (!(await within(document.fonts.ready))) return 'web fonts still loading';
     while (loading()) {
@@ -394,6 +417,10 @@ def create_admin_persona(cfg: RemoteConfig, seeder: Seeder, admin: RemoteClient)
     return UiCredentials(email=email, password=password)
 
 
+TEARDOWN_CANCELLATIONS = frozenset({"net::ERR_ABORTED", "Load request cancelled", "NS_BINDING_ABORTED"})
+NAVIGATION_CANCELLABLE_BEACONS = frozenset({"/api/telemetry/web-journeys"})
+
+
 @dataclass
 class PageAudit:
     status: int | None = None
@@ -487,8 +514,37 @@ class UiRunner:
             kwargs["storage_state"] = state
         context = self._browser(browser_name).new_context(**kwargs)
         base = self.base_url
+        closing = False
+        navigations = 0
+        started_at: dict[Any, int] = {}
+        leaving: set[Any] = set()
         try:
             page = context.new_page()
+
+            def count_navigation(frame: Any) -> None:
+                nonlocal navigations
+                if frame == page.main_frame:
+                    navigations += 1
+                    committed = urldefrag(frame.url).url
+                    leaving.difference_update({req for req in leaving if urldefrag(req.url).url == committed})
+
+            def note_request(req: Any) -> None:
+                started_at.setdefault(req, navigations)
+                if req.is_navigation_request() and req.frame == page.main_frame:
+                    leaving.discard(req.redirected_from)
+                    leaving.add(req)
+
+            def cancelled_by_navigation(req: Any) -> bool:
+                if req.failure not in TEARDOWN_CANCELLATIONS:
+                    return False
+                if closing:
+                    return True
+                beacon = urlsplit(req.url).path in NAVIGATION_CANCELLABLE_BEACONS
+                return beacon and (bool(leaving) or navigations > started_at.get(req, navigations))
+
+            page.on("framenavigated", count_navigation)
+            page.on("request", note_request)
+            page.on("requestfailed", lambda req: leaving.discard(req))
             page.on(
                 "console",
                 lambda msg: result.console_errors.append(scrub(msg.text, base)) if msg.type == "error" else None,
@@ -496,8 +552,10 @@ class UiRunner:
             page.on("pageerror", lambda exc: result.page_errors.append(scrub(str(exc), base)))
             page.on(
                 "requestfailed",
-                lambda req: result.failed_requests.append(
-                    f"{urlsplit(req.url).path} failed={scrub(req.failure or '', base)}"
+                lambda req: (
+                    result.failed_requests.append(f"{urlsplit(req.url).path} failed={scrub(req.failure or '', base)}")
+                    if not cancelled_by_navigation(req)
+                    else None
                 ),
             )
             page.on(
@@ -545,12 +603,21 @@ class UiRunner:
                 except PlaywrightError as exc:
                     result.axe_error = f"{type(exc).__name__}: {scrub(str(exc).splitlines()[0], base)}"
         finally:
+            closing = True
             context.close()
         return result
 
     @staticmethod
     def _settle(page: Any, result: PageAudit) -> None:
-        reason = page.evaluate(SETTLE_JS, {"timeoutMs": settle_timeout_ms(), "placeholders": LOADING_PLACEHOLDERS})
+        reason = page.evaluate(
+            SETTLE_JS,
+            {
+                "timeoutMs": settle_timeout_ms(),
+                "placeholders": LOADING_PLACEHOLDERS,
+                "restartMinCount": RESTART_MIN_COUNT,
+                "restartWindowMs": RESTART_WINDOW_MS,
+            },
+        )
         if reason and reason not in result.unsettled:
             result.unsettled.append(reason)
 

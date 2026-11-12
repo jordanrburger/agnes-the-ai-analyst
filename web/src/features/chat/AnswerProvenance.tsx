@@ -1,23 +1,23 @@
 import { AnswerSources } from '@keboola/design'
+import { Database, Lightbulb } from '@keboola/design/icons'
+import { useId, useState } from 'react'
 import {
-  BookOpen,
-  ChartLine,
-  File,
-  FileText,
-  Flag,
-  Lightbulb,
-  NotebookText,
-  Table2,
-} from '@keboola/design/icons'
-import { useId, useState, type ReactNode } from 'react'
-import { ChatAnswerFoot, ChatFootPanel, ChatFootToggle, ChatFootToggles } from '../../patterns'
+  ChatAnswerFoot,
+  ChatFootPanel,
+  ChatFootToggle,
+  ChatFootHover,
+  ChatFootToggles,
+  ChatSourceList,
+  useLookNext,
+  type ChatSourceItem,
+} from '../../patterns'
 import { derivedClaims, mergeClaims, trailSteps } from './trailSteps'
 import { AssumptionsList } from './AssumptionsList'
 import { claimRefOf, type Citations } from './citation'
 import { FactsScopeLine } from './FactsScopeLine'
 import { factsScopeOf } from './factsScope'
 import type { ChatMessage, ToolPart } from './model'
-import { messageText } from './segments'
+import { SOURCE_ICONS } from './sourceIcons'
 import {
   assumptionsOf,
   claimHref,
@@ -30,19 +30,9 @@ import {
   provenanceOf,
   showsSourcesRow,
   SOURCES_VISIBLE,
+  UNVERIFIED_TITLE,
 } from './sources'
-
-const ICON_SIZE = 14
-
-const ICONS: Readonly<Record<string, ReactNode>> = {
-  table: <Table2 aria-hidden size={ICON_SIZE} />,
-  metric: <ChartLine aria-hidden size={ICON_SIZE} />,
-  glossary: <BookOpen aria-hidden size={ICON_SIZE} />,
-  document: <FileText aria-hidden size={ICON_SIZE} />,
-  artifact: <File aria-hidden size={ICON_SIZE} />,
-  memory: <NotebookText aria-hidden size={ICON_SIZE} />,
-  decision: <Flag aria-hidden size={ICON_SIZE} />,
-}
+import { pluralize } from '../../patterns/pluralize'
 
 export const AnswerProvenance = ({
   message,
@@ -51,18 +41,112 @@ export const AnswerProvenance = ({
   message: ChatMessage
   citations: Citations | undefined
 }) => {
+  const next = useLookNext()
   const [assumptionsOpen, setAssumptionsOpen] = useState(false)
   const assumptionsId = useId()
   const scope = factsScopeOf(message.parts)
   const steps = trailSteps(message.parts.filter((p): p is ToolPart => p.type === 'tool'))
   const claims = mergeClaims(message.sources?.claims ?? [], derivedClaims(steps))
-  const show = showsSourcesRow(
-    { declared: message.sources?.declared ?? false, claims },
-    messageText(message.parts),
-  )
+  const show = showsSourcesRow(claims)
   if (!show.sources && !show.assumptions && !scope) return null
   const assumptions = assumptionsOf(claims)
   const judged = judgedCount(assumptions)
+  const toggles = show.assumptions ? (
+    <ChatFootToggles>
+      <ChatFootToggle
+        icon={<Lightbulb aria-hidden />}
+        label={pluralize(assumptions.length, 'assumption')}
+        note={judged > 0 ? `${judged} on own judgment` : undefined}
+        noteTitle={JUDGMENT_TITLE}
+        open={assumptionsOpen}
+        controls={assumptionsId}
+        onToggle={() => setAssumptionsOpen((value) => !value)}
+      />
+    </ChatFootToggles>
+  ) : null
+  if (next && citations) {
+    const openSource = citations.onOpen
+    const entries = provenanceOf(claims).map((claim, index) => {
+      const href = claimHref(claim)
+      const ref = claimRefOf(claim)
+      return {
+        verdict: claimState(claim),
+        item: {
+          id: `${index}-${claim.kind}-${claim.ref}`,
+          icon: SOURCE_ICONS[claim.kind],
+          label: claimLabel(claim),
+          kind: claimKindWord(claim),
+          href: href || undefined,
+          external: claim.kind === 'artifact' && href !== '',
+          ref,
+          anchor: `${message.id}:${index}`,
+        },
+      }
+    })
+    const sourcesLabel = entries.length === 0 ? '' : pluralize(entries.length, 'source')
+    const assumptionsLabel =
+      assumptions.length === 0 ? '' : pluralize(assumptions.length, 'assumption')
+    const unchecked = entries.filter(({ verdict }) => verdict === 'unverified')
+    const used = entries.filter(({ verdict }) => verdict === 'verified')
+    const named = entries.filter(({ verdict }) => verdict === 'neutral')
+    const items = (list: typeof entries, close: () => void): ChatSourceItem[] =>
+      list.map(({ item }) => {
+        const { ref, anchor, ...shown } = item
+        return {
+          ...shown,
+          onOpen: ref
+            ? () => {
+                close()
+                openSource(ref, anchor)
+              }
+            : undefined,
+        }
+      })
+    return (
+      <ChatAnswerFoot
+        row={
+          <ChatFootToggles>
+            {!show.sources && !show.assumptions ? null : (
+              <ChatFootHover
+                icon={sourcesLabel ? <Database aria-hidden /> : <Lightbulb aria-hidden />}
+                label={sourcesLabel || assumptionsLabel}
+                note={unchecked.length > 0 ? `${unchecked.length} not checked` : undefined}
+                noteTitle={UNVERIFIED_TITLE}
+                after={sourcesLabel && assumptionsLabel ? assumptionsLabel : undefined}
+                title="Sources"
+              >
+                {(close) => (
+                  <ChatSourceList
+                    groups={[
+                      { id: 'used', label: 'Used to answer', items: items(used, close) },
+                      { id: 'named', label: 'Named in the answer', items: items(named, close) },
+                      {
+                        id: 'unchecked',
+                        label: 'Named in the answer, not checked',
+                        note: 'The answer named these, but nothing opened them while answering.',
+                        items: items(unchecked, close),
+                      },
+                      {
+                        id: 'assumptions',
+                        label: 'Assumptions',
+                        items: [],
+                        content:
+                          assumptions.length > 0 ? (
+                            <AssumptionsList assumptions={assumptions} />
+                          ) : undefined,
+                      },
+                    ]}
+                  />
+                )}
+              </ChatFootHover>
+            )}
+          </ChatFootToggles>
+        }
+      >
+        {scope && <FactsScopeLine scope={scope} />}
+      </ChatAnswerFoot>
+    )
+  }
   return (
     <ChatAnswerFoot
       row={
@@ -70,8 +154,9 @@ export const AnswerProvenance = ({
           {show.sources && (
             <AnswerSources
               label="Sources"
-              emptyLabel="none declared"
               visibleCount={SOURCES_VISIBLE}
+              verifiedStyle={next ? 'quiet' : undefined}
+              trailing={next ? toggles : undefined}
               sources={provenanceOf(claims).map((claim, index) => {
                 const href = claimHref(claim)
                 const ref = claimRefOf(claim)
@@ -80,7 +165,7 @@ export const AnswerProvenance = ({
                   label: claimLabel(claim),
                   state: claimState(claim),
                   kind: claimKindWord(claim),
-                  icon: ICONS[claim.kind],
+                  icon: SOURCE_ICONS[claim.kind],
                   href: href || undefined,
                   external: claim.kind === 'artifact' && href !== '',
                   title: claimTitle(claim),
@@ -92,21 +177,7 @@ export const AnswerProvenance = ({
               })}
             />
           )}
-          {show.assumptions && (
-            <ChatFootToggles>
-              <ChatFootToggle
-                icon={<Lightbulb aria-hidden />}
-                label={
-                  assumptions.length === 1 ? '1 assumption' : `${assumptions.length} assumptions`
-                }
-                note={judged > 0 ? `${judged} on own judgment` : undefined}
-                noteTitle={JUDGMENT_TITLE}
-                open={assumptionsOpen}
-                controls={assumptionsId}
-                onToggle={() => setAssumptionsOpen((value) => !value)}
-              />
-            </ChatFootToggles>
-          )}
+          {(!show.sources || !next) && toggles}
         </>
       }
     >

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from tests._page_refusal import refused_with
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -24,5 +26,5 @@ def test_the_source_page_is_refused_to_a_non_admin(seeded_app):
 
 
 def test_a_missing_source_is_not_found(seeded_app):
-    resp = seeded_app["client"].get("/admin/mcp-sources/does-not-exist", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 404
+    client, admin = seeded_app["client"], _auth(seeded_app["admin_token"])
+    assert refused_with(client, "/admin/mcp-sources/does-not-exist", headers=admin) == 404

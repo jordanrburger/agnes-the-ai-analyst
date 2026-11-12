@@ -23,12 +23,15 @@ SERVICE = "src/artifacts/service.py"
 GUARDED: dict[str, tuple[str, str]] = {
     # ART-1: data mode / identity are written only where the viewer-mode
     # approved-author gate and the shared-mode audience check run.
-    "set_data_settings": (SERVICE, "ArtifactsService.set_data_settings"),
+    "set_data_settings": (SERVICE, "ArtifactsService._write_data_settings"),
     # ART-2: a version is created only where its author is the publishing
     # actor, so viewer data waits for THAT person's approval and review.
     "reserve_version": (SERVICE, "ArtifactsService._write_version"),
     "finalize_version": (SERVICE, "ArtifactsService._write_version"),
 }
+
+
+REPLAY_METHODS = frozenset({"reserve_version", "finalize_version"})
 
 
 def _is_repository_call(call: ast.Call) -> bool:
@@ -72,7 +75,8 @@ def _violations(path: str, source: str) -> list[str]:
     out = []
     for method, where in _repo_calls(source):
         allowed_file, allowed_fn = GUARDED[method]
-        if (path, where) != (allowed_file, allowed_fn):
+        replay = path == SERVICE and where == "ArtifactsService._replay_version" and method in REPLAY_METHODS
+        if (path, where) != (allowed_file, allowed_fn) and not replay:
             out.append(f"{path}:{where or '<module>'} calls repo.{method}; only {allowed_file}:{allowed_fn} may")
     return out
 
@@ -134,6 +138,7 @@ ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
     "create": frozenset(
         {
             ("app/api/artifacts.py", "create_artifact"),
+            ("app/api/collaborative_artifact.py", "seat_session_artifact_create"),
             ("app/api/collections.py", "publish_collection_file"),
             ("app/api/chat_session_files.py", "publish_session_file._publish"),
             ("app/api/content_system_examples.py", "_publish"),

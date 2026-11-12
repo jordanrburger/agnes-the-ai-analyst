@@ -233,7 +233,7 @@ body {
 }
 
 :root[data-theme="dark"] ::selection {
-    background-color: color-mix(in srgb, var(--ds-primary) 38%, var(--ds-surface));
+    background-color: color-mix(in srgb, var(--ds-accent) 38%, var(--ds-surface));
     color: var(--ds-text-primary);
 }
 
@@ -686,7 +686,7 @@ a.logo:hover h1 { color: var(--primary); }
        affordance everywhere. The brand-blue `--primary` stays as
        the link / accent colour elsewhere; only the filled button
        background flips to green. */
-    background-color: var(--ds-primary);
+    background-color: var(--ds-action);
     color: var(--ds-primary-ink);
     font-weight: var(--fw-500, 500);
     transition: all 0.15s ease;
@@ -694,7 +694,7 @@ a.logo:hover h1 { color: var(--primary); }
 
 .btn-primary:hover {
     background-color: var(--ds-primary-hover, var(--ds-primary-dark));
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-action) 30%, transparent);
 }
 
 .btn-primary:active {
@@ -805,11 +805,6 @@ a.logo:hover h1 { color: var(--primary); }
 
 .card-error h3 {
     color: var(--error);
-}
-
-.error-message {
-    color: var(--error);
-    font-weight: var(--fw-500, 500);
 }
 
 /* Info grid */
@@ -1210,12 +1205,6 @@ code {
     color: var(--text-light);
     margin-top: 12px;
 }
-
-/* Error page — the live rules are the "Error pages (4xx / 5xx)" block far
-   below. A superseded copy used to sit here, and because `.error-card h2`
-   outranks `.error-title` on specificity its `font-size: var(--fs-48, 3rem)` was what
-   actually rendered: every error page shouted its headline at 48px while the
-   design intended 24px. Do not reintroduce element-scoped rules here. */
 
 /* Footer */
 footer {
@@ -3898,7 +3887,7 @@ a.slack-badge:hover {
     width: auto;
 }
 a.app-header-logo:focus-visible {
-    outline: 2px solid var(--primary, #6366f1);
+    outline: var(--ds-focus-outline);
     outline-offset: 2px;
     border-radius: 4px;
 }
@@ -4113,7 +4102,7 @@ a.app-header-logo:focus-visible {
     color: var(--text-primary, #111827);
     box-shadow: var(--shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.08));
 }
-.app-theme-toggle-btn:focus-visible { outline: 2px solid var(--ds-primary, #2ea877); outline-offset: 2px; }
+.app-theme-toggle-btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: 2px; }
 
 /* ── Admin nav dropdown — same vocabulary as user menu, scoped under nav links ── */
 .app-nav-menu { position: relative; display: inline-flex; }
@@ -4679,9 +4668,9 @@ a.news-cta:hover { background: #0056A3; }
    ===================================================== */
 
 .btn-primary {
-    background-color: var(--ds-primary);
+    background-color: var(--ds-action);
     color: var(--ds-primary-ink);
-    border: 1px solid var(--ds-primary);
+    border: 1px solid var(--ds-action);
     transition: all 0.15s ease;
 }
 .btn-primary:hover,
@@ -4689,12 +4678,12 @@ a.news-cta:hover { background: #0056A3; }
 .modal-btn.primary:hover {
     background-color: var(--ds-primary-hover, var(--ds-primary-dark));
     border-color: var(--ds-primary-hover, var(--ds-primary-dark));
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-action) 30%, transparent);
 }
 
 .btn-secondary {
     background-color: var(--ds-primary-tint);
-    color: var(--ds-primary);
+    color: var(--ds-action);
     border-width: 1px;
     border-style: solid;
     border-color: transparent;
@@ -5088,10 +5077,6 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     color: var(--ds-text-muted);
 }
 
-/* The Agents area head (macros/_agent_tabs.html `head`): shared by /agents
-   and /agents/schedules so the tab strip below it sits at one height. */
-.ag-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; padding-bottom: 24px; }
-.ag-head h1 { display: flex; align-items: center; gap: 10px; }
 /* A page-level notice is the FIRST thing in the surface band, under the tab
    strip, on every page of an area — never in the head, where it would move
    the strip. One margin below it, whatever follows. */
@@ -5139,7 +5124,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     text-decoration: underline;
     text-underline-offset: 2px;
 }
-.page-header--plain a:hover { color: var(--ds-primary); }
+.page-header--plain a:hover { color: var(--ds-accent-text); }
 
 /* Hero variant — gradient background, larger title, light eyebrow.
    Tuned to match the look of the per-page hero /admin/tokens used to
@@ -6193,7 +6178,7 @@ details.section-card > summary {
     color: var(--text-secondary);
     font-weight: var(--fw-600, 600);
 }
-.grant-row .grant-source.source-direct { background: color-mix(in srgb, var(--ds-primary) 12%, transparent); color: var(--primary); }
+.grant-row .grant-source.source-direct { background: color-mix(in srgb, var(--ds-accent) 12%, transparent); color: var(--primary); }
 .grant-row .grant-source.source-auto { background: rgba(245, 158, 11, 0.12); color: #b45309; }
 .grant-row .grant-meta {
     font-size: var(--text-sm);
@@ -6336,7 +6321,7 @@ details.section-card > summary {
 .notice__x:hover,
 .toast-x:hover { color: var(--ds-text-primary); }
 .notice__x:focus-visible,
-.toast-x:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+.toast-x:focus-visible { outline: var(--ds-focus-outline); outline-offset: 2px; }
 
 /* Tone: a light ground, a stripe down the left edge, and the glyph. Three
    quiet signals instead of one loud one — the old version repainted the
@@ -6378,132 +6363,6 @@ details.section-card > summary {
 }
 .notice.is-info .notice__icon { color: var(--ds-accent-info-ink); }
 
-/* =====================================================
-   Error pages (4xx / 5xx)
-
-   An error page is an empty state with a reason, and it is styled like
-   one: a muted mark, a sentence, one line of explanation, the action
-   that resolves it. Deliberately NOT a card — a bordered, shadowed panel
-   floating on the grey app ground announces "here is an object", and
-   there is no object here, only a message. The container paints itself
-   `--surface` so the whole region reads as one white field; the rail
-   carries its own right border, so nothing merges.
-
-   Severity is carried by ONE token (`.error-page--broken`), applied only
-   to 5xx. Every other status renders in muted ink, because "wait a
-   moment", "ask your admin" and "that link is stale" are not emergencies
-   and colouring them like one is what made a 429 read as a crash.
-   ===================================================== */
-/* `[data-theme]` is carried by every page (base_ds always stamps it), and the
-   attribute is here purely for specificity: paper-skin.css sets
-   `[data-theme="paper"] body { background: var(--ds-bg) }` and loads AFTER
-   this file, so a plain `body.error-page` ties on specificity and loses on
-   order — the page rendered on the grey app ground with a white box in the
-   middle, which is the card this redesign removed. */
-[data-theme] body.error-page { background: var(--ds-surface); }
-.error-container {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    /* Fills the viewport minus everything else in the column: `.container`'s
-       own vertical padding plus the footer block (its ~49px and its 48px
-       margin-top). At the previous 60vh the container ended well above the
-       fold and centred the card inside ITS OWN box — about a third of the way
-       down the screen, with a large empty field beneath it. `min-height`, so
-       a long traceback grows the page instead of being clipped. */
-    min-height: calc(100vh - 11rem);
-    padding: var(--space-6) var(--space-3);
-}
-.error-card {
-    max-width: 30rem;
-    width: 100%;
-    text-align: center;
-}
-.error-mark {
-    display: flex;
-    justify-content: center;
-    margin-bottom: var(--space-3);
-    color: var(--text-muted);
-}
-.error-mark svg { display: block; }
-.error-page--broken .error-mark { color: var(--ds-accent-danger-ink); }
-.error-title {
-    margin: 0 0 var(--space-2);
-    font-size: var(--text-xl);
-    font-weight: var(--fw-600, 600);
-    line-height: 1.25;
-    text-wrap: balance;
-}
-.error-message {
-    color: var(--text-secondary);
-    margin: 0 auto var(--space-6);
-    max-width: 42ch;
-    line-height: 1.55;
-}
-.error-actions {
-    display: flex;
-    gap: var(--space-3);
-    justify-content: center;
-    flex-wrap: wrap;
-}
-/* The status code lives here now, beside the request id, instead of at
-   4rem in red above the headline. Support keeps every value it had; the
-   reader is no longer shouted at by a number that means nothing to them. */
-.error-ref {
-    margin: var(--space-6) 0 0;
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
-    font-size: var(--text-sm);
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-    user-select: all;
-}
-/* DEBUG=1 only — the path and traceback are developer surfaces, and the
-   path duplicated the address bar for everyone else. */
-/* Deliberately the lightest thing on the page: no panel, no border, no
-   chips. It is a developer aid on a page whose subject is the message above
-   it, and as a filled bordered box with tinted code chips it out-weighed
-   both the explanation and the actions. Only the traceback keeps a tint,
-   because a multi-line stack needs a block to read as one. */
-.error-debug {
-    text-align: left;
-    margin: var(--space-5) auto 0;
-    max-width: 34rem;
-}
-.error-debug summary {
-    cursor: pointer;
-    font-size: var(--text-sm);
-    color: var(--text-muted);
-    user-select: none;
-}
-.error-debug p {
-    margin: var(--space-2) 0 0;
-    font-size: var(--text-sm);
-    line-height: 1.5;
-    color: var(--text-muted);
-    overflow-wrap: anywhere;
-}
-.error-debug code {
-    font-family: var(--font-mono);
-    font-size: 0.95em;
-    color: var(--text-muted);
-    background: none;
-    padding: 0;
-}
-.error-debug pre {
-    margin: var(--space-3) 0 0;
-    padding: var(--space-3);
-    font-size: var(--text-sm);
-    line-height: 1.4;
-    overflow-x: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-    background: var(--background);
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-}
-
 /* =====================================================================
    Modal — global structural styles (#497 §1).
 
@@ -6537,7 +6396,7 @@ details.section-card > summary {
     border-radius: 8px; font-size: var(--fs-13, 13px); box-sizing: border-box;
     background: var(--surface, #fff); color: var(--text-primary, #111827);
 }
-.modal-card input:focus, .modal-card select:focus { outline: 2px solid var(--ds-primary, #6366f1); outline-offset: -1px; }
+.modal-card input:focus, .modal-card select:focus { outline: var(--ds-focus-outline); outline-offset: -1px; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 /* Preserve newlines in helper-supplied messages — native alert/confirm/
    prompt rendered \n as line breaks (e.g. bulleted error lists).

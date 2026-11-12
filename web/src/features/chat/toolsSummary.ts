@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { ToolsSnapshot } from './useChatSession'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const CONNECTIONS_HREF = '/settings/connections'
 const DISMISSED_KEY = 'agnes-chat-tools-note-dismissed'
@@ -29,7 +30,7 @@ const toolLines = (snapshot: ToolsSnapshot): string[] => {
     ),
     ...(hidden > 0
       ? [
-          `${hidden} more ${hidden === 1 ? 'tool is' : 'tools are'} unavailable; the agent's owner can say why.`,
+          `${hidden} more ${pluralWord(hidden, 'tool is', 'tools are')} unavailable; the agent's owner can say why.`,
         ]
       : []),
   ]
@@ -55,7 +56,7 @@ export const toolsSummary = (
   if (hidden === 0 && problems.every((p) => p.code === 'credential_missing')) {
     const count = new Set(problems.map((p, i) => p.source ?? `unidentified-${i}`)).size
     return {
-      text: `${count} ${count === 1 ? 'connection' : 'connections'} not connected – some tools are unavailable`,
+      text: `${pluralize(count, 'connection')} not connected – some tools are unavailable`,
       link: { label: 'Connect', href: CONNECTIONS_HREF },
       details,
     }

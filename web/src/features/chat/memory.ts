@@ -1,4 +1,5 @@
 import type { SessionRow } from './api'
+import { pluralWord } from '../../patterns/pluralize'
 
 export const MEMORY_OFF_LABEL = 'Memory off'
 export const MEMORY_OFF_HINT = "This chat won't use your saved notes or suggest new ones."
@@ -7,7 +8,7 @@ export const MEMORY_OFF_TITLE = "This chat won't use memory — click to use it"
 
 export const memoryHint = (off: boolean, notes: number) => {
   if (off) return MEMORY_OFF_HINT
-  return notes > 0 ? `Using your ${notes} saved ${notes === 1 ? 'note' : 'notes'}.` : ''
+  return notes > 0 ? `Using your ${notes} saved ${pluralWord(notes, 'note')}.` : ''
 }
 
 export const isPlainChat = (row: SessionRow | undefined, agentPicked: boolean) => {

@@ -615,15 +615,16 @@ class JobsRepository:
             ).fetchall()
             return bool(mutated)
 
-    def defer(self, job_id: str, lease_token: str, run_after: datetime) -> bool:
+    def defer(self, job_id: str, lease_token: str, run_after: datetime, *, payload: dict | None = None) -> bool:
         with _JOBS_LOCK:
             mutated = self.conn.execute(
                 """UPDATE jobs
                    SET status = 'queued', run_after = ?, attempts = GREATEST(attempts - 1, 0),
-                       lease_expires_at = NULL, leased_by = NULL, lease_token = NULL
+                       lease_expires_at = NULL, leased_by = NULL, lease_token = NULL,
+                       payload_json = COALESCE(?, payload_json)
                    WHERE id = ? AND lease_token = ? AND status = 'running'
                    RETURNING id""",
-                [run_after, job_id, lease_token],
+                [run_after, None if payload is None else json.dumps(payload), job_id, lease_token],
             ).fetchall()
             return bool(mutated)
 

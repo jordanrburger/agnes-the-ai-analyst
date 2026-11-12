@@ -234,6 +234,14 @@ section by `groups` (e.g. only render an admin panel when `groups` contains
 right now" available to the app. See `references/agnes-query.md` for the
 full claim list and the Python equivalent for a Flask/Streamlit app.
 
+### Caching results
+
+`dataapp-development`'s DuckDB caching guide is written for Keboola Snowflake
+workspaces; in Agnes follow `references/caching.md` instead. It wraps
+`runQuery` in a TTL cache for owner data identity only (in `data_identity:
+viewer` nothing is cached, so a revoked grant takes effect at once), and says
+when a freshness probe is worth it.
+
 ## 8. What the app must never expose
 
 Everything the app serves is reachable by everyone holding a grant on it — with
@@ -349,6 +357,14 @@ env={...})` (visible to the owner and admins, so never a credential); names
 starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
 `env` needs a redeploy (`redeploy_required` in the answer).
 
+## 12. Scheduled jobs
+
+For work the app does on its own (a nightly import, rows appended to its
+tables), declare jobs in `agnes-config/jobs.json`; each run is a one-off
+container from the deployed code with the app's secrets and its own token.
+Read `references/jobs.md` before writing one, and print a short last line:
+it becomes the run's summary.
+
 ## References
 
 - `references/path-d.md` — how Agnes shows up as a deployment path in the
@@ -359,4 +375,8 @@ starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
   contract, schema JSON shape, limits, and error codes (writing data).
 - `references/app-files.md` - the `uploadFile`/`listFiles` helper contract,
   path and type rules, how a page references a stored file, and error codes.
+- `references/caching.md` — caching `runQuery` results (TTL, owner identity
+  only, refresh), replacing the Keboola-specific caching guide.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
+- `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
+  container gets, and how its runs are recorded.

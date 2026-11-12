@@ -26,7 +26,6 @@ import {
   lowHeadline,
   lowSentence,
   memoryAreas,
-  plural,
   summaryLines,
   tier2,
   uncheckedItems,
@@ -44,6 +43,7 @@ import {
   waitingMs,
   type ShareRequest,
 } from './requests'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface RequestReviewProps {
   client: Client
@@ -311,7 +311,7 @@ export function RequestReview({
           )}
           {unchecked.length > 0 && (
             <Fold
-              title={`Not verified · ${allMemory ? memoryAreas(unchecked.length) : plural(unchecked.length, 'item', 'items')}`}
+              title={`Not verified · ${allMemory ? memoryAreas(unchecked.length) : pluralize(unchecked.length, 'item', 'items')}`}
             >
               <p className="rd-note rd-note--fold">
                 We can’t tell whether {target} already has these.
@@ -323,7 +323,7 @@ export function RequestReview({
             <Fold
               title="Who uses it now"
               hint={
-                !item.row.shares_known ? 'Unknown' : plural(sharedWith.length, 'group', 'groups')
+                !item.row.shares_known ? 'Unknown' : pluralize(sharedWith.length, 'group', 'groups')
               }
             >
               {!item.row.shares_known ? (
@@ -340,7 +340,7 @@ export function RequestReview({
           {others.length > 0 && (
             <Fold
               title="Also waiting for this agent"
-              hint={plural(others.length, 'group', 'groups')}
+              hint={pluralize(others.length, 'group', 'groups')}
             >
               <ul className="rv-waiting">
                 {others.map((o) => {
@@ -376,7 +376,7 @@ export function RequestReview({
             </Fold>
           )}
           {!past.hidden && (
-            <Fold title="History" hint={plural(past.count, 'event', 'events')}>
+            <Fold title="History" hint={pluralize(past.count, 'event', 'events')}>
               <History query={history} ownerName={owner} exclude={past.exclude} />
             </Fold>
           )}

@@ -5,7 +5,6 @@ import { LONG_RUN_MS, nudgeDismissed } from './notifyOffer'
 import { browserNotifyOfferable, telegramBot } from './shellBridge'
 
 export interface NotifyNudge {
-  chatId: string | null
   stillRunning: boolean
   telegram: string | null
   browser: boolean
@@ -18,7 +17,7 @@ export const useNotifyNudge = ({
 }: {
   chatId: string | null
   turnInFlight: boolean
-  client: LandingApi
+  client: Pick<LandingApi, 'telegramLinked'>
 }) => {
   const bot = telegramBot()
   const linked = useQuery({
@@ -29,15 +28,18 @@ export const useNotifyNudge = ({
     meta: { errorShownInline: true },
   })
   const [nudge, setNudge] = useState<NotifyNudge | null>(null)
+  const [seen, setSeen] = useState({ chatId, turnInFlight })
+  if (seen.chatId !== chatId || seen.turnInFlight !== turnInFlight) {
+    setSeen({ chatId, turnInFlight })
+    if (nudge && (seen.chatId !== chatId || turnInFlight)) setNudge(null)
+  }
   const offered = useRef(false)
   const live = useRef(turnInFlight)
-  const chat = useRef(chatId)
   const pending = useRef<(() => void) | null>(null)
   const telegramLinked = linked.data === true
 
   useEffect(() => {
     live.current = turnInFlight
-    chat.current = chatId
   })
 
   useEffect(() => {
@@ -48,7 +50,7 @@ export const useNotifyNudge = ({
       const browser = browserNotifyOfferable()
       if (!telegram && !browser) return
       offered.current = true
-      setNudge({ chatId: chat.current, stillRunning: live.current, telegram, browser })
+      setNudge({ stillRunning: live.current, telegram, browser })
     }
     const timer = setTimeout(() => {
       if (!document.hidden) {
@@ -74,5 +76,5 @@ export const useNotifyNudge = ({
     [],
   )
 
-  return nudge && nudge.chatId === chatId ? nudge : null
+  return nudge
 }

@@ -3,6 +3,7 @@ import { changeSummary, warningSummary } from './bulk'
 import { retiresAcross } from './effects'
 import type { RejectProgress } from './RejectDialog'
 import type { ProposalSummary } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface BulkApproveDialogProps {
   open: boolean
@@ -27,7 +28,7 @@ export function BulkApproveDialog({
   return (
     <ConfirmAction
       open={open}
-      title={`Approve ${total} ${total === 1 ? 'proposal' : 'proposals'}?`}
+      title={`Approve ${pluralize(total, 'proposal')}?`}
       body={
         <div className="tw:flex tw:flex-col tw:gap-2">
           <p>{changeSummary(proposals)}</p>

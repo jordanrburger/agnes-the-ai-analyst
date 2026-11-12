@@ -59,6 +59,12 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/me/recent-artifacts/settings": (
+        "artifact_recent_opens_repo() is PG-only (0535_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
+    ),
+    "GET /api/admin/artifacts/deactivated-owners": (
+        "artifacts_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers the typed 501"
+    ),
     "GET /api/admin/knowledge-repositories": (
         "knowledge_repositories_repo() is PG-only (0370_knowledge_repositories, A3 ratchet); see "
         "src/repositories/knowledge_repositories_pg.py"
@@ -209,6 +215,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/facts/corrections": (
         "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
     ),
+    "GET /api/admin/graph/organisations/review": (
+        "source_anchors_repo() is PG-only (A3 ratchet) -- the Entity List review reads the graph's organisation "
+        "nodes; see src/repositories/source_anchors_pg.py"
+    ),
     "GET /api/graph/corrections": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
@@ -295,10 +305,14 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "memory_detection_runs_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/memory_detection_runs_pg.py"
     ),
+    "GET /api/memory/curated-questions": "reads Postgres-only open questions; DuckDB answers the typed 501",
     "GET /api/memory/signals": "memory_signals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/proposals": "improvement_proposals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/items": "memory_items is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/checks": "memory_checks is a Postgres-only table; DuckDB answers the typed 501",
+    "GET /api/memory/reach": (
+        "the corporate memory review API is Postgres-only (delivery_enabled); DuckDB answers the typed 501"
+    ),
     "GET /api/memory/open-questions": (
         "open questions group memory_signals, a Postgres-only table; DuckDB answers the typed 501"
     ),
@@ -312,11 +326,21 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # Postgres -> 200 (empty envelope, nothing filed).
     "GET /api/issues/mine": ("a reporter's own issues read `issue_reports`, a PG-only table (issue reporting step 1)"),
     "GET /api/admin/issues": ("the issue queue reads `issue_reports`, a PG-only table (issue reporting step 1)"),
+    "GET /api/issues/assigned": (
+        "the responder queue reads `issue_reports`, a PG-only table; Postgres answers 404 while responder queues are off"
+    ),
+    "GET /api/issues/shared": (
+        "the reports shared with the caller read `issue_participants`, a PG-only table; Postgres answers 404 while "
+        "participants are off"
+    ),
     # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) —
     # parameter-free (every query param has a default) and each resolves a
     # PG-only repo as a FastAPI dependency before its own body runs.
     "GET /api/admin/telemetry/llm-cost": (
         "cost_summary() reads `llm_calls`, a PG-only table (LLM observability design 2026-09-08)"
+    ),
+    "GET /api/admin/telemetry/llm-routes": (
+        "route_stats() reads `llm_calls`, a PG-only table (per-task LLM model routing)"
     ),
     "GET /api/admin/telemetry/llm-calls": (
         "list_calls() reads `llm_calls`, a PG-only table (LLM observability design 2026-09-08)"
@@ -387,6 +411,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/v1/wallet/merchants": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/wallet/merchants/{merchant_id}": (
+        "wallet_finance_repo() is PG-only (A3 ratchet); see src/repositories/wallet_finance_pg.py"
     ),
     "GET /api/v1/wallet/notices": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"

@@ -166,9 +166,12 @@ def test_grant_writes_by_id_and_skips_a_bespoke_name_lookup(e2e_env):
     assert matching and matching[0]["assigned_by"] == "tester@test"
 
 
-def test_unknown_group_leaves_skill_published_but_ungranted(e2e_env):
-    res = contribute_skill(_SKILL, registered_by="tester@test", grant_group="Nonexistent Group")
-    assert res["granted_group"] is None
+def test_unknown_group_publishes_nothing(e2e_env):
+    from src.repositories import marketplace_plugins_repo
+
+    with pytest.raises(SkillContributionError, match="Nonexistent Group"):
+        contribute_skill(_SKILL, registered_by="tester@test", grant_group="Nonexistent Group")
+    assert marketplace_plugins_repo().list_for_marketplace(CONTRIBUTED_MARKETPLACE_SLUG) == []
 
 
 def test_contribute_is_idempotent(e2e_env):

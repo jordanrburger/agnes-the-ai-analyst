@@ -21,6 +21,7 @@ from typing import Optional
 import typer
 
 from cli.client import api_get, api_post
+from cli.lib.user_input import read_user_file
 
 admin_jobs_app = typer.Typer(help="Job queue admin (wave-2B worker runtime)")
 
@@ -56,6 +57,10 @@ def _print_job(job: dict) -> None:
     if job.get("finished_at"):
         typer.echo(f"  finished_at:     {job.get('finished_at')}")
     typer.echo(f"  payload:         {json.dumps(job.get('payload') or {})}")
+    result = (job.get("payload") or {}).get("result")
+    waiting = result.get("waiting_for_disk") if isinstance(result, dict) else None
+    if waiting:
+        typer.echo(f"  waiting for disk: {', '.join(waiting)}")
 
 
 @admin_jobs_app.command("enqueue")
@@ -85,7 +90,7 @@ def enqueue(
             if not p.exists():
                 typer.echo(f"Error: payload file not found: {p}", err=True)
                 raise typer.Exit(2)
-            text = p.read_text(encoding="utf-8")
+            text = read_user_file(p)
         try:
             payload_dict = json.loads(text)
         except json.JSONDecodeError as e:

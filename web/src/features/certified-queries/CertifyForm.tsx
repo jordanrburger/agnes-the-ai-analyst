@@ -286,7 +286,16 @@ export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: Ce
       <div className="tw:flex tw:gap-2">
         <Button
           type="button"
-          disabled={!reviewed || !hasOwner || busy || expected.trim() === ''}
+          disabled={busy}
+          disabledReason={
+            !hasOwner
+              ? 'Assign an owner first.'
+              : !reviewed
+                ? 'Confirm you reviewed the SQL and the parameters.'
+                : expected.trim() === ''
+                  ? 'Describe the expected result.'
+                  : undefined
+          }
           isLoading={busy}
           onClick={() => void certify()}
         >
@@ -314,8 +323,15 @@ export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: Ce
         onCancel={() => setRevokeOpen(false)}
         onConfirm={() => void revoke()}
       >
-        <Label htmlFor="cq-revoke-reason">Reason</Label>
-        <TextInput id="cq-revoke-reason" value={reason} maxLength={500} onValueChange={setReason} />
+        <FormGroup>
+          <Label htmlFor="cq-revoke-reason">Reason</Label>
+          <TextInput
+            id="cq-revoke-reason"
+            value={reason}
+            maxLength={500}
+            onValueChange={setReason}
+          />
+        </FormGroup>
       </ConfirmAction>
     </section>
   )

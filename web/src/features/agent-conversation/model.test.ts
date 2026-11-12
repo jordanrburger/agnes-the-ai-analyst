@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { rowStatus } from '../agents-list/model'
-import { asConversationDetail, statusLine } from './model'
+import { panelConversationOf, statusLine } from './model'
 
 const agent = (over: Partial<AgentIndexRow> = {}): AgentIndexRow =>
   ({
@@ -58,11 +58,20 @@ describe('conversation header status line', () => {
   })
 })
 
-describe('conversation event detail', () => {
-  it('reads a detail and ignores null', () => {
-    expect(asConversationDetail(null)).toBeNull()
-    expect(
-      asConversationDetail({ agentId: 'a1', agentSlug: 's', sessionId: 'x', readOnly: true }),
-    ).toMatchObject({ agentId: 'a1', readOnly: true, liveSessionId: null })
+describe('panelConversationOf', () => {
+  it('drops malformed artifact rows from the chat frame', () => {
+    const got = panelConversationOf({
+      sessionId: 's1',
+      beside: true,
+      artifacts: [{ artifact_id: 'a', roles: [] }, { artifact_id: 3 }, null, 'x'],
+      saves: [
+        { path: 'p', stamp: 's', state: { status: 'saving' } },
+        { path: 'p', stamp: 's', state: { status: 'saved' } },
+      ],
+    })
+    expect(got.saves).toHaveLength(1)
+    expect(got.sessionId).toBe('s1')
+    expect(got.beside).toBe(true)
+    expect(got.artifacts).toHaveLength(1)
   })
 })

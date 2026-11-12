@@ -4,7 +4,7 @@ How Agnes decides who may read a SharePoint document, how fast a change in
 SharePoint reaches Agnes, and how an admin switches an instance from the
 collection model to the document model and back. This page is written from
 the admin's and the API caller's view. The end-user version is the admin guide
-shipped with the image (`app/user_docs/admin-guide.md` → *SharePoint read
+shipped with the image (`app/user_docs/admin-sharepoint.md` → *SharePoint read
 model* and *SharePoint document permissions*); this page adds the operational
 detail and the known gaps. Design and decisions:
 [`superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md`](superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md)
@@ -44,6 +44,9 @@ against its own SharePoint permissions. A person reads a document only when
    younger than `sharepoint.access.max_age_hours`, and the account is enabled
    in Entra.
 3. **ACL Binding.** The document has a `verified` binding to an ACL Set.
+   When two connections cover one drive, the binding stays with the
+   connection whose ACL Set it uses, also after the other connection syncs an
+   edit of the file, so that connection's permission updates keep reaching it.
 4. **ACL Set.** The set was read successfully (status `ok`) within
    `max_age_hours`, and the library it belongs to had a completed walk or
    delta read within the same limit.
@@ -71,8 +74,10 @@ from a readable document), digests, corporate memory delivered to a person,
 agent memory notes, the workspace prompt, and `agnes pull` (which ships no
 SharePoint content in document mode). REST, CLI, MCP and the web chat agent
 reach documents through the same check. A collection in which the person can
-read no document is **not listed at all**, and every count covers only
-documents they can read. The admin guide has the full list.
+read no document is **not listed at all**, every count covers only
+documents they can read, and the SharePoint folders a collection's source
+names are only those that hold a document they can read. The admin guide has
+the full list.
 
 The check is in `src/sharepoint_access/predicate.py` and
 `src/sharepoint_access/scope.py`. Readable ACL Sets are cached per person for
@@ -115,14 +120,10 @@ not yet follow each person's SharePoint permissions in every case:
   Transcript access instead), and they show tool results with document
   passages without the document check, also to a reader whose credential is
   limited to the data stack.
-- **Collection details** — #5243 "SharePoint: collection details and file actions check
-  documents". A person who can read one document of a collection
-  sees its name, description and the full list of SharePoint folders it
-  covers, including folders with no document they can read.
-- **Moving, deleting or re-ingesting a single file** — #5243. It needs only access to
-  the collection, not to the document, for a person who knows the file's id.
-  Reindexing a folder is different: it needs a readable file in the folder
-  and access to the folder in SharePoint.
+- **Collection name and description** — #5243. A person who can read one document of a
+  collection sees its name and description in full. For a collection an admin created
+  from a SharePoint scope they carry that scope's folder path, and a collection fed
+  by several scopes can carry another scope's.
 
 In the `collection` model, Library entity facets and typeahead can show names
 from collections the person cannot read and ignore corrections — #4341
@@ -137,9 +138,11 @@ admin with the `all` surface, see below) when:
 | Case | Shows up as |
 |---|---|
 | the person has no Entra SSO link | no snapshot exists for them, so they are not counted in `membership_snapshots` |
+| their snapshot belongs to an Entra object that none of their sign-in identities names | `membership_snapshots.no_identity` |
 | their snapshot never completed | `membership_snapshots.never_complete` |
 | their snapshot is older than `max_age_hours` | `membership_snapshots.stale` |
 | their Entra account is disabled or deleted | `membership_snapshots.disabled` |
+| Agnes does not know whether their Entra account is enabled | `membership_snapshots.state_unknown` |
 | the document has no binding, or only an `unverified` one | `unbound_sharepoint_files`, `readiness.files_not_ready` |
 | its ACL Set failed to read (`partial`) or is older than `max_age_hours` | `acl_sets` by status per drive |
 | its library was never walked, or its permission data is older than `max_age_hours` | drive `not ready`, `not_walked_scopes` |
@@ -231,6 +234,20 @@ change.
 | content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
 | anything missed | ACL Set refresh (`refresh_interval_hours`), reconcile (`reconcile_interval_hours`), daily re-walk | — | — |
 
+**What admins see.** When every drive of a connection is managed by the
+content delta, its card in Admin → Data sources shows **Last sync**: the
+oldest drive's last completed content round (`sp_drives.content_synced_at`),
+"Not synced yet" while any drive has none. The crawl's Last run and Next run
+are hidden there, because in the document model the crawl no longer runs on
+a schedule (`extraction-run-due` skips such a connection) and its date stops
+meaning anything. Run now still starts a crawl by hand, and the card's
+Crawls list shows the crawls of the last 7 days ("No crawls in the last 7
+days" when there are none). A Last sync older than an hour marks the source
+**Stalled** in the Data sources list: the 5-minute dispatch reads every drive
+far more often, so a gap that long means the content delta is not finishing.
+The card's **Spent** is still the cost of the last crawl; the content delta's
+own cost is not attributed to the connection yet.
+
 **Permission changes** arrive through the drive's change-notification
 subscriptions, created with security notifications included
 (`includesecuritywebhooks`), and through delta reads. The webhook handler
@@ -239,6 +256,18 @@ needs a read and enqueues `sp-delta` (permissions), `sp-content-delta`
 (content) and a site-group refresh of the drive's site (see below). A 5-minute dispatcher (`sp-freshness-dispatch`) is the backstop for
 a lost notification. Microsoft must reach the instance's public URL; an
 instance it cannot reach runs on the 5-minute dispatch alone.
+
+**Content changes** come from one `sp-content-delta` run per connection and
+drive. Each run reads the change feed of the whole drive, because Graph has no
+per-folder feed for SharePoint libraries, and acts only on files inside the
+connection's own folders. A file that moved out of those folders is removed
+from the collection only if this connection indexed it, and only if no other
+connection that writes to the same collection still tracks it; then that
+connection decides. A file this connection never indexed is left alone, even
+when another connection's run has indexed it a moment ago and not yet saved
+that. A file that the
+sync skips as unchanged is checked against the collection first, and is
+indexed again when the collection no longer has it.
 
 **Site group changes** do fire the drive security webhook. In the document
 model, every notification for a walked library also queues a refresh of the
@@ -520,7 +549,7 @@ no readiness numbers. Before the switch, for every connection:
 | `not_walked_scopes` | empty |
 | `readiness.drives_walked`, `readiness.drives_fresh` | `true` |
 | `readiness.unbound_sharepoint_files`, `readiness.files_not_ready` | 0, or a number you understand |
-| `membership_snapshots` | `complete` equals the number of people who should read |
+| `membership_snapshots` | `complete` equals the number of people who should read; each snapshot is counted once, in the first state that applies (see *Fail-closed cases*), and only `complete` ones can read |
 | `entries.ignored_total`, redeemed organization links | numbers you understand (they grant nothing) |
 | `site_groups` | `forbidden` groups are expected for SharePoint system groups (sharing-link and limited-access groups) |
 | `subscriptions` | one per library, `security: true` |
@@ -617,7 +646,7 @@ admin credential with the `all` surface.
 
 1. Did they sign in through Entra SSO? Without the link there is no snapshot.
 2. `membership_snapshots` in `access status`: is theirs `complete`, or
-   `never_complete` / `stale` / `disabled`? In the `document` read model a new
+   `no_identity` / `never_complete` / `stale` / `disabled` / `state_unknown`? In the `document` read model a new
    person gets one seconds after the first SSO sign-in; otherwise within about
    15 minutes.
 3. Do they use web chat as an admin? Web chat is filtered even for admins.
@@ -668,7 +697,7 @@ extraction cost about $0.004 per document with a small model.
 
 ## See also
 
-- `app/user_docs/admin-guide.md` → *SharePoint read model*, *SharePoint
+- `app/user_docs/admin-sharepoint.md` → *SharePoint read model*, *SharePoint
   document permissions* (ships with the image)
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — crawling SharePoint
 - [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md)

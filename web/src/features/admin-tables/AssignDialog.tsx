@@ -3,9 +3,10 @@ import { useState } from 'react'
 import { AppLink } from '../../patterns/AppLink'
 import { DialogShell } from '../../patterns/DialogShell'
 import { StateView } from '../../patterns/StateView'
-import { plural } from './model'
+
 import { packageSlug } from './packageModel'
 import type { PackageOption } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export function AssignDialog({
   count,
@@ -43,12 +44,12 @@ export function AssignDialog({
         error
           ? `Could not load the data packages: ${error.message} Close this and try again.`
           : loading
-            ? `Pick the package the ${plural(count, 'table', 'tables')} should join.`
+            ? `Pick the package the ${pluralize(count, 'table', 'tables')} should join.`
             : packages.length === 0
               ? onCreate
                 ? 'There is no data package yet. Type a name below to create one.'
                 : 'There is no data package yet. Create one first, then add tables to it.'
-              : `The ${plural(count, 'table', 'tables')} will reach everyone the package is granted to.`
+              : `The ${pluralize(count, 'table', 'tables')} will reach everyone the package is granted to.`
       }
       initialFocusId="tables-assign-package"
       onDismiss={onCancel}
@@ -62,11 +63,31 @@ export function AssignDialog({
               New data package
             </Button>
           ) : creating && onCreate ? (
-            <Button onClick={() => onCreate(typed)} disabled={!ready || badName || busy}>
+            <Button
+              onClick={() => onCreate(typed)}
+              disabled={busy}
+              disabledReason={
+                !ready
+                  ? 'Waiting for the package list.'
+                  : badName
+                    ? 'Enter a name with at least one letter or digit.'
+                    : undefined
+              }
+            >
               {busy ? 'Creating…' : 'Create and add'}
             </Button>
           ) : (
-            <Button onClick={() => onSubmit(pkg)} disabled={!ready || pkg === '' || busy}>
+            <Button
+              onClick={() => onSubmit(pkg)}
+              disabled={busy}
+              disabledReason={
+                !ready
+                  ? 'Waiting for the package list.'
+                  : pkg === ''
+                    ? 'Pick a package.'
+                    : undefined
+              }
+            >
               {busy ? 'Adding…' : 'Add'}
             </Button>
           )}

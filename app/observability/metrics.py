@@ -132,7 +132,9 @@ from __future__ import annotations
 import logging
 import os
 import socket
+from collections.abc import Mapping
 from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import APIRouter, Response
 from prometheus_client import (
@@ -164,6 +166,16 @@ UNMATCHED_PATH = "__unmatched__"
 # itself doesn't grow the series it's reading (see METRICS_PATH usage in
 # app/main.py's middleware).
 METRICS_PATH = "/metrics"
+PAGE_TEMPLATE_SCOPE_KEY = "agnes_page_template"
+
+
+def path_template_of(scope: Mapping[str, Any]) -> str:
+    page = scope.get(PAGE_TEMPLATE_SCOPE_KEY)
+    if page is not None:
+        return page
+    route = scope.get("route")
+    return route.path if route is not None else UNMATCHED_PATH
+
 
 http_requests_total = Counter(
     "agnes_http_requests_total",

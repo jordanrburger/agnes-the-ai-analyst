@@ -27,7 +27,7 @@ Steps, in order, each wrapped so one failure never aborts the rest:
      ~/.local/bin script; skipped when no prior install evidence exists (so
      the `agnes init --no-shortcut` opt-out survives updates).
   4. Marketplace plugins — bootstrap when the clone is missing, else cheap
-     `--check` and a full reconcile only on drift.
+     `--check` and a full reconcile on drift.
   4b. Session export policy — records the explicit content-export policy for a
      workspace that predates it, and removes server copies of sessions since
      marked private. Never uploads session content or CLAUDE.local.md.
@@ -50,12 +50,15 @@ run.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TextIO, cast
 
 import typer
 
@@ -69,6 +72,48 @@ update_app = typer.Typer(
 
 # Keep the report from growing unbounded across hundreds of SessionStart runs.
 _REPORT_MAX_BYTES = 256 * 1024
+_CAUSE_MAX_CHARS = 300
+
+
+class _StderrTail:
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+        self._last = ""
+        self.encoding = stream.encoding
+        self.errors = stream.errors
+
+    def write(self, text: str) -> int:
+        if text and not text.isspace():
+            self._last = text
+        return self._stream.write(text)
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def isatty(self) -> bool:
+        return self._stream.isatty()
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
+
+    def cause(self) -> str:
+        text = " ".join(self._last.split())
+        return text if len(text) <= _CAUSE_MAX_CHARS else "..." + text[-(_CAUSE_MAX_CHARS - 3) :]
+
+
+@contextlib.contextmanager
+def _stderr_tail() -> Iterator[_StderrTail]:
+    tail = _StderrTail(sys.stderr)
+    with contextlib.redirect_stderr(cast(TextIO, tail)):
+        yield tail
+
+
+def _with_cause(detail: str, cause: str) -> str:
+    return f"{detail}: {cause}" if cause else detail
 
 
 def _agnes_version() -> str:
@@ -210,11 +255,12 @@ def _run_step(name: str, fn: Callable[[], None], report: list[dict]) -> None:
     from cli.client import RedirectHardStop
 
     try:
-        fn()
+        with _stderr_tail() as tail:
+            fn()
     except typer.Exit as exc:  # reused internals signal via exit codes
         code = getattr(exc, "exit_code", 0)
         if code not in (0, None):
-            report.append({"stage": name, "status": "error", "detail": f"exit_code={code}"})
+            report.append({"stage": name, "status": "error", "detail": _with_cause(f"exit_code={code}", tail.cause())})
     except RedirectHardStop as exc:
         # Opting in by name: this does not derive from `Exception`, so the
         # clause below never sees it. Before, it was a `sys.exit(2)` that
@@ -608,6 +654,28 @@ def _reassert_enabled_plugins() -> dict[str, list[str]]:
     return {"enabled": ev["enabled"], "settings_pruned": ev.get("settings_pruned", [])}
 
 
+def _stack_plugins_out_of_sync() -> list[str]:
+    from cli.commands.refresh_marketplace import _list_installed_agnes_plugins, _read_marketplace_plugin_versions
+
+    manifest = _read_marketplace_plugin_versions()
+    if not manifest:
+        return []
+    installed = _list_installed_agnes_plugins("project")
+    if installed is None:
+        return []
+    missing = sorted(name for name in manifest if name not in installed)
+    outdated = sorted(name for name in manifest if name in installed and installed[name] != manifest[name])
+    extra = sorted(set(installed) - set(manifest))
+    parts = []
+    if missing:
+        parts.append("not installed: " + ", ".join(missing))
+    if outdated:
+        parts.append("outdated: " + ", ".join(outdated))
+    if extra:
+        parts.append("no longer in the stack: " + ", ".join(extra))
+    return parts
+
+
 # --------------------------------------------------------------------------- #
 # Step 3b — launcher shortcut (migrates a legacy rc-function launcher to the
 # ~/.local/bin script; no-op when the user never had a shortcut, preserving
@@ -627,23 +695,24 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
     from cli.commands.refresh_marketplace import _EXIT_MARKETPLACE_DRIFT, refresh_marketplace
     from cli.lib.marketplace import clone_dir
 
-    def _invoke(*, check: bool, bootstrap: bool) -> int:
+    def _invoke(*, check: bool, bootstrap: bool) -> tuple[int, str]:
         # refresh_marketplace echoes progress to stdout; under --json/--quiet
         # that corrupts the single-JSON contract (and the quiet-hook promise),
         # so capture and discard its stdout. Its git subprocesses use
         # capture_output=True, so nothing leaks past this at the fd level.
         sink = contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
-        try:
-            with sink:
-                refresh_marketplace(check=check, bootstrap=bootstrap)
-            return 0
-        except typer.Exit as exc:
-            return int(getattr(exc, "exit_code", 0) or 0)
+        with _stderr_tail() as tail:
+            try:
+                with sink:
+                    refresh_marketplace(check=check, bootstrap=bootstrap)
+                return 0, ""
+            except typer.Exit as exc:
+                return int(getattr(exc, "exit_code", 0) or 0), tail.cause()
 
     from cli.commands.refresh_marketplace import _verify_profile_marketplace
 
     if not (clone_dir() / ".git").is_dir():
-        rc = _invoke(check=False, bootstrap=True)
+        rc, cause = _invoke(check=False, bootstrap=True)
         unverified = _verify_profile_marketplace() if rc == 0 else None
         if unverified is not None:
             report.append(
@@ -659,7 +728,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
             {
                 "stage": "marketplace",
                 "status": "bootstrapped" if rc == 0 else "error",
-                "detail": f"clone missing; bootstrap exit={rc}",
+                "detail": _with_cause(f"clone missing; bootstrap exit={rc}", cause),
             }
         )
         return
@@ -674,14 +743,23 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
             }
         )
         return
-    rc = _invoke(check=True, bootstrap=False)
+    rc, cause = _invoke(check=True, bootstrap=False)
     if rc == _EXIT_MARKETPLACE_DRIFT:
-        full = _invoke(check=False, bootstrap=False)
+        full, full_cause = _invoke(check=False, bootstrap=True)
         report.append(
             {
                 "stage": "marketplace",
                 "status": "reconciled" if full == 0 else "error",
-                "detail": f"drift detected; reconcile exit={full}",
+                "detail": _with_cause(f"drift detected; reconcile exit={full}", full_cause),
+            }
+        )
+    elif rc == 0 and (out_of_sync := _stack_plugins_out_of_sync()):
+        full, full_cause = _invoke(check=False, bootstrap=True)
+        report.append(
+            {
+                "stage": "marketplace",
+                "status": "reconciled" if full == 0 else "error",
+                "detail": _with_cause(f"stack plugins {'; '.join(out_of_sync)}; reconcile exit={full}", full_cause),
             }
         )
     elif rc == 0:
@@ -719,7 +797,37 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         else:
             report.append({"stage": "marketplace", "status": "ok", "detail": "plugins already current"})
     else:
-        report.append({"stage": "marketplace", "status": "error", "detail": f"check exit={rc}"})
+        report.append({"stage": "marketplace", "status": "error", "detail": _with_cause(f"check exit={rc}", cause)})
+
+
+def _step_grok_bot_skills(*, report: list[dict]) -> None:
+    from cli.lib import grok_bot_skills
+    from cli.lib.marketplace import clone_dir
+    from cli.lib.server_features import GROK_BOT_SKILLS, cached_server_features
+    from cli.profile import DEFAULT_PROFILE, active_profile
+
+    library = grok_bot_skills.library_dir()
+    if library is None or not grok_bot_skills.opted_in() or GROK_BOT_SKILLS not in cached_server_features():
+        return
+    profile = active_profile()
+    if profile != DEFAULT_PROFILE:
+        detail = f"profile {profile} is not the default profile"
+        report.append({"stage": "grok-bot-skills", "status": "skipped", "detail": detail})
+        return
+    market = clone_dir()
+    marketplace_failed = any(row["stage"] == "marketplace" and row["status"] == "error" for row in report)
+    if marketplace_failed or not (market / ".git").is_dir():
+        return
+    result = grok_bot_skills.sync_skills(market, library)
+    detail = f"{len(result.written)} written, {len(result.removed)} removed in {library}"
+    if result.skipped:
+        detail += f"; {len(result.skipped)} kept because the name is taken by another skill"
+    if result.failed:
+        detail += f"; could not remove {', '.join(result.failed)}"
+    status = "error" if result.failed else "updated" if result.written or result.removed else "ok"
+    if status == "ok" and not any(market.glob(grok_bot_skills.SKILL_GLOB)):
+        detail = "no skills: turn a plugin on for your agents in the Library"
+    report.append({"stage": "grok-bot-skills", "status": status, "detail": detail})
 
 
 # --------------------------------------------------------------------------- #
@@ -779,11 +887,12 @@ def _enable_required_telemetry(report: list[dict], *, force: bool = False) -> No
 def _step_telemetry(*, report: list[dict]) -> None:
     from cli.config import resolve_server_url, save_config
     from cli.lib import telemetry_setup, telemetry_token
-    from cli.lib.telemetry_policy import required_by_server
+    from cli.lib.telemetry_policy import required_in, server_policy
     from cli.profile import is_default
 
     cfg = load_config()
-    required = required_by_server()
+    policy = server_policy()
+    required = required_in(policy)
     if not cfg.get("telemetry_enabled"):
         if required is True:
             _enable_required_telemetry(report)
@@ -791,7 +900,10 @@ def _step_telemetry(*, report: list[dict]) -> None:
         detail = "telemetry not enabled"
         if required is None:
             detail += " (whether the server requires it could not be checked)"
-        report.append({"stage": "telemetry", "status": "skipped", "detail": detail})
+        step = {"stage": "telemetry", "status": "skipped", "detail": detail}
+        if required is False and policy.get("off_notice") is True:
+            step["off_notice"] = True
+        report.append(step)
         return
     granted = cfg.get("telemetry_grant")
     grants = dict(granted) if isinstance(granted, dict) else {}
@@ -998,6 +1110,7 @@ def update(
 ) -> None:
     """Converge the workspace + CLI; safe to run repeatedly and from any cwd."""
     from cli.lib.push_lock import acquire_path_or_skip
+    from cli.maintenance import blip_retries
 
     # Disable nested auto-update detection in this process AND its children
     # (run_pull / refresh-marketplace / the smoke-test `agnes --version`).
@@ -1024,7 +1137,7 @@ def update(
                 typer.echo(f"  [{step['status']}] {step['stage']}: {step['detail']}")
         raise typer.Exit(0)
 
-    with acquire_path_or_skip(lock_file) as lock:
+    with acquire_path_or_skip(lock_file) as lock, blip_retries():
         if lock is None:
             if not quiet and not as_json:
                 typer.echo("Another `agnes update` is already running — exiting.")
@@ -1119,6 +1232,7 @@ def update(
                     _run_step("agnes-owned", lambda: _step_agnes_owned(workspace, report=report), report)
                     _run_step("launcher", lambda: _step_launcher(workspace, report=report), report)
                     _run_step("marketplace", lambda: _step_marketplace(report=report, quiet=step_quiet), report)
+                    _run_step("grok-bot-skills", lambda: _step_grok_bot_skills(report=report), report)
                     _run_step("content-export", lambda: _step_content_export_policy(workspace, report=report), report)
                     _run_step("private-removal", lambda: _step_private_removal(workspace, report=report), report)
                     _run_step(

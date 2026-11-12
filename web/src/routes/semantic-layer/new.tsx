@@ -171,7 +171,7 @@ function SemanticModelBuilderRoute() {
           {
             id: 'draft',
             title: 'Draft',
-            content: <ModelForm draft={draft} onChange={setDraft} disabled={saving} />,
+            content: <ModelForm draft={draft} onChange={setDraft} pending={saving} />,
           },
           {
             id: 'document',
@@ -189,7 +189,14 @@ function SemanticModelBuilderRoute() {
         title: 'New semantic model',
         back: { href: '/semantic-layer', label: 'Semantic layer' },
         primaryAction: !ready ? undefined : (
-          <SaveButton verb={verb} saving={saving} disabled={!isSubmittable(draft)} onSave={save} />
+          <SaveButton
+            verb={verb}
+            saving={saving}
+            disabledReason={
+              isSubmittable(draft) ? undefined : 'Give the model a name and at least one dataset.'
+            }
+            onSave={save}
+          />
         ),
       }}
       blocked={blocked ? BLOCKED : undefined}

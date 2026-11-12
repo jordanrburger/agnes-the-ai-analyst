@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0451_standing_capture_telemetry"
+  ],
+  "stamp": "0452_issue_withdraw_sends"
+}

@@ -85,13 +85,39 @@ Decide how the app **reads data** before you share it widely:
 |---|---|
 | **Owner (you)** (default) | The app reads data as you, the owner. Everyone who opens the app sees what you are allowed to see, even people who could not query that data themselves. Choose this when the app shows the same numbers to everybody. |
 | **Viewer (each person)** | The app reads data as each person who opens it. Everyone sees only what they are allowed to see, and row-level rules apply to them personally. Choose this for personal or team reports. People without access to the data see less, or nothing. Available on instances that support it. |
+| **Service account** | The app reads data as a [service account](/documentation/service-accounts) an admin bound it to. Everyone who opens the app sees what the account may see, and the app keeps running when you leave. Only an admin chooses it (see *Running an app as a service account* below). Available where your admin has turned on **Service apps**. |
 
 On the app's page the **Data** block in the **Who sees what** panel has an (i) icon with the same explanation. If you can only view the app, or can edit it but not change its data identity, the panel shows a short sentence instead of the icon and the separate **Data identity** section is not shown. {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
 you to confirm before sharing an owner-mode app widely. Changing the mode
-restarts the app. A draft inherits its parent app's data identity when it is created and follows later changes to it.
+restarts the app. A draft inherits its parent app's data identity when it is created and follows later changes to it,
+except that a draft never runs as a service account: while its app does, the draft reads as the app's owner.
+
+### Running an app as a service account
+
+An app that keeps something in step for everyone, such as a nightly sync,
+should not depend on the person who built it. Ask your admin to run it as a
+[service account](/documentation/service-accounts). The admin picks
+**Service account** and the account in the app's **Data identity** section,
+or runs:
+
+```bash
+agnes app set-identity <slug> service_account:<account slug>
+```
+
+{{ brand }} redeploys a running app with a token that belongs to the account
+and revokes the tokens the app held before. The app's code then reads with
+the account's grants and keeps working when you leave or your account is
+deactivated, and an admin can hand it to a new owner without stopping it.
+The app's page shows which account it runs as. Only an admin
+binds an app to a service account or moves it back to **Owner** or
+**Viewer**; doing that revokes the account's tokens for the app. If an admin
+deactivates the account, the app cannot read data until the account is
+active again and the app is redeployed, or until an admin moves it off the
+account. The app reads its own tables only when the account has a data
+package that holds them.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
@@ -131,6 +157,7 @@ open** only lets people use the app; **Can edit** lets them build it.
 | Change who can open it | yes | yes | yes | no |
 | Add or remove collaborators | yes | yes | yes | no |
 | Change the data identity (whose data the app reads) | yes | yes | no | no |
+| Bind the app to a service account, or move it off one | no | yes | no | no |
 | Change the data packages the app is built on, while it reads the owner's data | yes | yes | no | no |
 
 A collaborator's name does not replace the owner's: the app still belongs to
@@ -140,8 +167,60 @@ its owner, who is shown as the owner. Apps you collaborate on appear under
 If the app runs as its owner (see *Sharing an app* above), a
 collaborator's code can read everything the owner can and show it to the app's
 viewers. {{ brand }} therefore asks the owner to confirm before adding a
-collaborator to such an app. Switch the app to viewer identity first if you
+collaborator to such an app, and to an app that runs as a service account,
+whose collaborators' code acts with that account's access. Switch the app to viewer identity first if you
 do not want that. Removing a collaborator takes effect immediately.
+
+## Your labels on apps
+
+**My labels** work on apps the way they do on [artifacts](/documentation/artifacts): a
+private word you put on an app to keep your own list in order. Nobody else
+sees your labels, the app's owner included, and anyone who can open the app
+can label it. A label is trimmed and lower-cased, 1 to 40 characters, and an
+app takes at most 20 of yours.
+
+In the Artifacts list, tick apps and use **Add my label** on the bar, just as
+for pages. A label on an app and the same label on a page are the same label: the
+**My labels** filter and its counts include both. From a terminal use
+`agnes app label`, and from an agent the `data_app_label` tool.
+
+While your administrator has this switched off, apps cannot be labelled and
+the filter lists only pages.
+
+## Alerts for your app
+
+When your administrator has turned **Alerts** on, the owner of an app is told
+when a production deploy succeeds or fails and when the app errors. Only the
+owner is told; collaborators and readers are not. Open the app's page and find
+**Alerts** (an admin sees it too). Everything is set per app.
+
+- **Alert me when**: Deploy succeeded, Deploy failed, App error. All three are on to
+  begin with. A failed manual deploy or rollback always reaches the Agnes bell. The
+  same app error, a failed wake of the app, or a repeat of the same deploy failure
+  alerts Telegram, Slack channels and webhooks once per cooldown (an hour unless
+  your administrator changed it), so a crashing app or a failing pipeline does not
+  flood them.
+- **Send to**: the Agnes bell (on to begin with) and My Telegram, which is offered
+  once you have linked Telegram on your profile page.
+- **Slack channels**: add as many as you like by channel ID or a link to the channel.
+  To find the ID, open the channel in Slack, choose the channel name at the top and
+  copy the ID at the bottom of the window (it starts with C or G). Invite the {{ brand }}
+  bot to the channel (`/invite` and the bot's name) or alerts will fail with a hint to do
+  so. A channel name cannot be used, and nothing is posted when you add a channel.
+- **Webhook**: an https address that receives a signed message. Its signing secret is
+  shown once; each request carries an `x-agnes-signature` header, `sha256=` and the
+  HMAC-SHA256 of the raw body made with that secret. A webhook gets the event, the app
+  and deployment details and a reason code, with no email address and no error text. It
+  is tried three times, a minute apart, and switched off after several failed deliveries
+  in a row, with a notice on the bell.
+- **Send test** sends one test alert to every place the app's alerts go and shows how
+  each went. The **Delivery log** lists the last 50 deliveries.
+
+When the app changes owner, its webhooks are switched off and its Telegram and Slack
+destinations are cleared; the new owner sets them again. Alerts are not available for
+drafts or linked apps.
+
+From a terminal use `agnes app alerts <slug>`, or `agnes app alerts show <slug>` when the slug is also a subcommand name (`show`, `set`, `log`, `test`, `slack`, `webhook`), and from an agent the `data_app_alerts` tools.
 
 ## Managing an app from its page
 
@@ -177,8 +256,36 @@ linked app (below) has no tabs because nothing runs here.
 
 An admin's list shows every app on the instance, with owner and state; the ones
 the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list` shows the same mark in its **VISIBILITY** column; apps you
+own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
+
+## Moving an app to trash
+
+Where your admin has turned it on, **Move to trash…** in the ⋯ menu of an app's page
+offers two choices, with what each does written in the dialog before you click.
+**Move to trash** stops the app and keeps its source code and its slug, so nobody
+else can create an app with that slug. People the app was shared with cannot open
+it until you restore it, and its drafts are deleted. **Delete permanently** removes
+the app as described under Collecting data below.
+
+Only the owner and admins see an app in trash, in the Trash view of Artifacts (admins also
+see it in Admin → Apps, marked "In trash"). **Restore from trash** on the app, or
+**Restore** in the list's ⋯ menu, brings it back as it was, with its code, settings, collaborators and
+sharing. An app that was running comes back stopped; deploy it to start it again, and an
+app that was never deployed is still not published. The tables the app collected stay in the
+catalog and stay readable while it is in trash, but it cannot add rows. An app
+left in trash is deleted permanently after 30 days unless your admin changed
+that in the server settings (`data_apps.trash_retention_days`, 0 keeps apps in
+trash until someone deletes them); the data it collected is never deleted that way.
+
+```bash
+agnes app trash <slug>          # move to trash
+agnes app list --scope trash        # what is in trash
+agnes app restore <slug>        # bring it back
+agnes app delete <slug> --yes   # delete permanently, live or in trash
+```
 
 ## Collecting data: app-owned tables
 
@@ -190,6 +297,11 @@ or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
 Find the tables your apps collect in the Library, or with `agnes catalog`.
 
+A new table, or a column added to one, takes a short while to become
+queryable: the app can save rows into it right away, and the rows show up in
+queries once {{ brand }} has refreshed its catalog. `agnes app tables show
+<slug> <table>` says when that refresh is still pending.
+
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
 the table from those packages first, then delete it.
@@ -199,10 +311,85 @@ groups like any other table. It is a server-only table: people who receive the
 package query it on the server, and `agnes pull` does not copy it to laptops.
 The app writes the table, so its columns can change under the package.
 
-Deleting an app also deletes the code {{ brand }} hosts for it with the whole git history, who it
-is shared with, and the tables it collected, so you can later create an app with the same name and start fresh. Whoever
-creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
+Deleting an app {{ brand }} hosts also deletes its code with the whole git history, who it
+is shared with, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
+creates an app with that name later gets an empty repository. While Move to trash is on, the tables the app collected stay in the catalog unless you also choose to delete them
+(the checkbox in the delete dialog, `--delete-tables` in the CLI, `delete_tables` in the API and MCP); while it is off, they are deleted with the app unless you pass `--keep-tables` (`keep_tables` in MCP, `delete_tables=false` in the API);
+until an admin deletes a kept table, an app created later with the same name cannot declare a table of the same name. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
+
+## Running jobs on a schedule
+
+When your admin has turned on **App jobs**, an app can also run commands on
+its own, without anyone having it open: a nightly import from another
+system into one of its tables, a report rebuilt every morning, a cleanup
+every hour. You
+declare them in the app's repository, in `agnes-config/jobs.json`:
+
+```json
+[
+  {"name": "sync", "command": "python sync.py", "schedule": "daily 05:00", "timeout_s": 1800},
+  {"name": "rebuild", "command": "python rebuild.py", "schedule": "manual"}
+]
+```
+
+Each job has a `name` (lowercase letters, digits, `-` and `_`, starting with a
+letter), the `command` to run, a `schedule`, and how long it may take
+(`timeout_s`, from 30 seconds to 6 hours; one hour if you leave it out). The
+schedule is written the way table refreshes are: `every 15m` or `every 2h`
+(never more often than every 5 minutes), `daily 05:00` or `daily 07:00,19:00`
+(UTC), a `cron` expression such as `cron 0 6 * * 1-5`, or `manual` for a job
+you only start by hand. An app can have up to 20 jobs.
+
+The jobs come with the code: each deploy reads the file of the version it
+deploys and replaces the app's jobs with the ones it lists, and rolling back
+brings back the jobs of the version you roll back to. A file {{ brand }} cannot
+use (broken JSON, a schedule more often than every 5 minutes, two jobs with one
+name) is reported when you deploy, and the app then has no jobs until a deploy
+fixes it; the deploy itself still goes ahead. An app with jobs still needs its
+web page, which is also a good place to show what its jobs did.
+
+Each run starts its own container from the app's deployed code, with the
+app's secrets and tokens made for that run only, under the same limits as the
+app. The tokens stop working at the run's time limit plus 10 minutes, and
+{{ brand }} deletes them as soon as the run ends. A job of an app an admin
+bound to a [service account](/documentation/service-accounts) works with that
+account's grants. Any other app runs its jobs as its owner, with the owner's
+grants, also when the app shows each viewer their own data, because a job has
+no viewer. A run's token reaches data and its own app's tables and files,
+never another app's, and stops working as soon as the run ends. A job of an
+app bound to a service account also gets the account's
+[job rights](/documentation/service-accounts#job-rights), if an admin gave it
+any, such as reporting a problem to every admin. The command runs in the app's code
+directory after the app's
+`keboola-config/setup.sh`. A run reaches the internet only through the same
+proxy as the app, which allows any public host and refuses private networks;
+a list of hosts for one app is not available yet.
+
+A job runs on its schedule while the app is running or asleep, not while it
+is stopped or failed, and **Run now** is refused then too. A new job first
+runs at its first scheduled time after the deploy that added it. Only one run of a job runs at a time, and a
+run that takes longer than its `timeout_s` is stopped and shows as **Failed**,
+stopped at its time limit.
+
+The **Jobs** section of the app's page lists the jobs with their last run
+(when, how it ended and the last line it printed, or why it was stopped) and
+a **Run now** button, and each job's runs show the exit code and the last
+64 KiB the run printed.
+The owner, collaborators and admins see them and start runs; people the app
+is only shared with do not. {{ brand }} keeps the last 50 runs of each job.
+The page of a service account shows the last run of the jobs of every app
+bound to it.
+
+When the last finished run of a job of an app bound to a service account
+failed, hit its time limit or lost its container, every admin gets a
+notification in their inbox, one per job. It closes when the job next runs
+well, when the job is removed from the file, when the app is moved off the
+account, or when the app is deleted. Jobs of other apps do not notify admins;
+check their runs on the app's page.
+
+If your admin turns **App jobs** off again, no new run starts, but a run that
+is already running finishes or is stopped at its time limit as usual.
 
 ## Query speed
 
@@ -266,6 +453,28 @@ history keeps the most recent deployments of each app (50 by default; an admin
 can change it) and goes away when the app is deleted. It is available when your
 {{ brand }} runs on the Postgres backend.
 
+## The deploy check
+
+Before a deploy goes live, {{ brand }} scans the app's code for a few common
+mistakes that expose more than the app means to. It is a quick pattern match
+over the files, a second look for a person rather than a security guarantee.
+By default a finding is only a warning and the deploy goes ahead; an admin can
+make findings block the deploy, or turn the check off. The findings show in
+the deployment's **Details** and in the output of `agnes app deploy`.
+
+| Finding | What it flags |
+|---|---|
+| `DA001` (JavaScript), `DA002` (Python) | A static-file server whose root is the whole project instead of a named subfolder, so it would serve your source and configuration files. |
+| `DA003` | An nginx `root` or `alias` that serves `/`, `/app` or a bare top-level folder, or `autoindex on`. |
+| `DA004` | The app's whole environment written into a response. |
+| `DA005` | One of the credentials {{ brand }} gives the app (`AGNES_TOKEN`, `AGNES_VIEWER_SECRET` or the `X-Agnes-Viewer-Token` header) echoed back in a response. |
+| `DA006` | Debug mode or raw error details left on, which would show stack traces to viewers (informational). |
+
+To fix a finding, serve static files from a dedicated folder such as
+`public/`, return only the values a page needs, and turn debug mode off. An
+app hosted outside {{ brand }} cannot be scanned, because its code never
+reaches {{ brand }}.
+
 ## Settings, secrets and environment variables
 
 An app's owner (or an admin) can change how a hosted app runs after it was
@@ -325,6 +534,24 @@ everyone who can see an app sees its number of opens and of different people in
 names are kept: **Who opened it** lists only opens counted while tracking was on,
 so nobody is named for opening an app whose tracking was off.
 
+While **Count opens of artifacts and apps** is on, the Usage section and
+`agnes app usage` also list each page of the app (for example `/tab-1` and `/tab-2`) with its opens,
+different people, the share of the app's people who opened it and when it was last opened, so you can
+see which pages are used and retire the rest. Only pages the app's own server serves successfully are
+counted: a view that the app switches in the browser, such as `#/tab-2`, is not seen. Query strings and
+fragments are not kept, and upper case is folded to lower case. Only the first part of the path counts, so `/customers/acme` is
+counted as `/customers`. A number or id shows as `:id`, and a part with anything other than letters, digits and `.-_~`
+(an e-mail address, say) shows as `:other`. {{ brand }} keeps at most 200 different pages per app, replacing the
+least opened when a new one arrives, and drops pages not opened for a year. Each page counts an open once per person
+per 15 minutes on its own, so the pages' opens can add up to more than the app's opens. Opens before the switch was
+turned on are not counted per page.
+
+When your administrator has turned on **Count opens of artifacts and apps**,
+they see opens, different people and last opened for every app on the Apps page
+of the Activity center, for the window chosen at the top of it. They can search
+that page, filter it by owner or by opened and not opened, and order it. It shows
+counts, not the names of the people.
+
 Separately from usage tracking, every signed-in visit to an app is written to the
 audit log, at most once per person per 15 minutes, whether the app is opened on
 its own address or under `/apps/<slug>/`.
@@ -338,11 +565,11 @@ The chat assistant can switch tracking on or off and read the numbers for you.
 
 ## Seeing what an app's queries cost
 
-When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows an estimated spend, how many queries the app ran (and how many failed), how much data they scanned, and a chart of spend by person. The owner, collaborators and admins see it.
+When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows how long the app's queries ran in total, how many queries it ran (and how many failed), how much data they scanned, and a chart of query time by person. For BigQuery it also shows how much data was billed. The owner, collaborators and admins see it.
 
-Estimated spend is the data BigQuery billed for the app's queries times a price per TiB. Admins see the price next to the number, with a link to change it in Server settings. It is an estimate: only BigQuery reports billed data, so queries on other sources count as $0, and it ignores any discount or flat-rate plan you have with your cloud provider.
+Query time, queries and data scanned are shown for every source. Data billed appears only when BigQuery billed data for the app's queries, because other sources do not report it. It is not a price: {{ brand }} shows consumption, not dollars, so multiply it by your own rate if you need a cost.
 
-The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its spend shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its usage shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
 
 The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
 
@@ -375,13 +602,21 @@ static site, an existing internal tool — so it appears in the Library with a
 description and the same sharing controls. {{ brand }} hosts nothing for a
 linked app; it only records where it lives and who may find it.
 
+Deleting a linked app removes it from the Library and removes its
+collaborators, but keeps the groups that can open it. Those groups get it
+back only when an MCP server lists the app again under the same name; an app
+you link again by hand under that name starts shared with nobody. To stop
+sharing it, remove those groups before you delete it.
+
 When a connected MCP server lists apps of its own, an admin can catalog all
 of them at once on [Linked apps](/admin/linked-apps): choose the server, read
 its app list (and, if {{ brand }} guessed the wrong columns, name which ones
 carry the app id, URL and name), turn off the apps that should stay out, pick
 the groups that get the rest, and publish them to the Library. Reading the
 list catalogs the apps but shares nothing; only the groups you grant see
-them. Reading again later keeps the apps you turned off turned off.
+them. Reading again later keeps the apps you turned off turned off. An MCP
+source's own page shows **Apps this server lists** when the server lists apps;
+**Publish its apps** opens Publish apps with that server already chosen.
 
 ## Best practices
 
@@ -407,6 +642,12 @@ them. Reading again later keeps the apps you turned off turned off.
 ```bash
 agnes app list                                  # apps you can see
 agnes app list sales dashboard                  # find apps by name or description
+agnes app list --label q3                       # apps you labelled "q3"
+agnes app label <slug> --add q3 --remove old    # your private labels on an app (--clear empties them)
+agnes app labels                                # every label you use, with how many apps carry it
+agnes app trash <slug>                          # move an app to trash (where your admin allows it)
+agnes app list --scope trash                        # the apps in trash
+agnes app restore <slug>                        # bring an app back from trash
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)
@@ -424,8 +665,13 @@ agnes app readiness <slug>                      # is the container up?
 agnes app share <slug> --group Sales            # replaces the whole audience
 agnes app share <slug> --private
 agnes app set-identity <slug> viewer            # or: owner
+agnes app set-identity <slug> service_account:sync-hr   # admin: run it as a service account
 agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
+agnes app jobs list <slug>                      # the app's jobs and their last run
+agnes app jobs run <slug> <job> --wait          # run one now and wait until it ends
+agnes app jobs runs <slug> <job>                # its recent runs
+agnes app jobs show <slug> <job> <run-id> --log # what one run printed
 agnes app files ls <slug>                       # the files the app stores
 agnes app files put <slug> logo.png --as brand/logo.png
 agnes app files rm <slug> brand/logo.png        # owner, collaborator or admin
@@ -456,6 +702,10 @@ credential instead. Git asks for credentials: the username can be anything,
 and the password is your Agnes personal access token, optionally stored in
 your git credential helper. You can also run `agnes app git-credential <slug>`
 in a terminal. Never paste your token into chat.
+
+An admin who does not own an app cannot get its push credential through a
+connector or the {{ brand }} chat engine, even if they are also a collaborator on
+it. Use `agnes app git-credential <slug>` or the browser instead.
 
 ## When the host is full
 

@@ -88,6 +88,8 @@ from pathlib import Path
 # Synchronous SessionStart entry that tells the model about a failing
 # background update. Matched by the "agnes statusline" marker below.
 SESSION_START_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
+CONTENT_POLICY_HOOK_MARKER = "agnes hook content-policy"
+CONTENT_POLICY_HOOK_CMD = f'bash -c "{CONTENT_POLICY_HOOK_MARKER} 2>/dev/null ; true"'
 SESSION_END_PUSH_HOOK_CMD = (
     'bash -c "( nohup agnes push --quiet --client claude-code --workspace . </dev/null >/dev/null 2>&1 & ) ; true"'
 )
@@ -103,6 +105,7 @@ _OUR_COMMAND_MARKERS = (
     "capture-session/stop-guard.sh",
     "agnes mark-private",
     "agnes statusline",
+    "agnes hook",
     "agnes init",
     "da sync",
 )
@@ -136,6 +139,24 @@ _AGNES_PERMISSION_ALLOW_RULES = (
     "Bash(agnes:*)",
     "Bash(agnes *)",
 )
+
+
+def _server_honours_content_export() -> bool:
+    from cli.lib.server_features import TELEMETRY_HONOURS_CONTENT_EXPORT, cached_server_features
+
+    try:
+        return TELEMETRY_HONOURS_CONTENT_EXPORT in cached_server_features()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def workspace_has_content_policy_hook(workspace: Path) -> bool:
+    try:
+        cfg = json.loads((workspace / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        entries = cfg["hooks"]["SessionStart"]
+        return any(CONTENT_POLICY_HOOK_MARKER in h.get("command", "") for e in entries for h in e.get("hooks", []))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def install_claude_hooks(workspace: Path) -> None:
@@ -244,6 +265,7 @@ def install_claude_hooks(workspace: Path) -> None:
         [
             'bash -c "( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true"',
             SESSION_START_CONTEXT_HOOK_CMD,
+            *([CONTENT_POLICY_HOOK_CMD] if _server_honours_content_export() else []),
         ],
     )
     # SessionEnd runs the detached push. Claude Code in `-p` (headless) mode

@@ -61,6 +61,12 @@ class DayFeedItem(BaseModel):
     description: str | None = Field(default=None, description="The agenda or issue text, plain, clipped.")
     status: Literal["todo", "in_progress", "blocked"] | None = None
     status_name: str | None = None
+    stage: Literal["backlog", "triage", "todo", "in_progress", "in_review", "blocked"] | None = Field(
+        default=None,
+        description="Where an issue stands: in_review is a started status named like review, QA or verify; backlog issues come last, listed for meeting matching.",
+    )
+    priority: int | None = Field(default=None, description="Linear priority: 1 urgent, 2 high, 3 medium, 4 low.")
+    updated_at: str | None = None
     labels: list[str] = []
     due: str | None = None
     project: str | None = None
@@ -77,6 +83,7 @@ class DayFeed(BaseModel):
     items: list[DayFeedItem] = []
     message: str | None = None
     more_url: str | None = Field(default=None, description="Where the full calendar or issue list lives.")
+    backlog_count: int | None = Field(default=None, description="Assigned issues in Backlog: counted, not listed.")
 
 
 SignIn = Literal["connected", "not_connected", "expired"]
@@ -137,7 +144,6 @@ def _arguments(kind: str, zone: ZoneInfo | None) -> dict[str, Any]:
             "orderBy": "updatedAt",
             "fields": [
                 "id",
-                "identifier",
                 "title",
                 "description",
                 "url",
@@ -148,6 +154,7 @@ def _arguments(kind: str, zone: ZoneInfo | None) -> dict[str, Any]:
                 "project",
                 "team",
                 "labels",
+                "updatedAt",
             ],
         }
     zone = zone or ZoneInfo("UTC")
@@ -290,13 +297,51 @@ def _task_status(issue: dict, labels: list[str]) -> Literal["todo", "in_progress
     return "in_progress" if _status_type(issue) == "started" else "todo"
 
 
+Stage = Literal["backlog", "triage", "todo", "in_progress", "in_review", "blocked"]
+
+REVIEW_WORDS = ("review", "qa", "verif")
+
+STAGE_ORDER: dict[str, int] = {"blocked": 0, "in_progress": 1, "triage": 2, "todo": 2, "in_review": 3, "backlog": 4}
+
+
+def _stage(issue: dict, labels: list[str]) -> Stage:
+    kind = _status_type(issue)
+    if kind == "backlog":
+        return "backlog"
+    if _task_status(issue, labels) == "blocked":
+        return "blocked"
+    if kind == "started":
+        name = (_status_name(issue) or "").lower()
+        return "in_review" if any(word in name for word in REVIEW_WORDS) else "in_progress"
+    return "triage" if kind == "triage" else "todo"
+
+
+def _open(issue: dict) -> bool:
+    return _status_type(issue) in OPEN_ISSUE_TYPES or not _status_type(issue)
+
+
+def backlog_count(data: Any) -> int:
+    return sum(1 for i in _rows(data, "issues") if _status_type(i) == "backlog")
+
+
 def parse_issues(data: Any) -> list[DayFeedItem]:
-    issues = [i for i in _rows(data, "issues") if _status_type(i) in OPEN_ISSUE_TYPES or not _status_type(i)]
-    issues.sort(key=lambda i: (i.get("dueDate") is None, i.get("dueDate") or "", _priority(i)))
+    issues = [(i, _labels(i)) for i in _rows(data, "issues") if _open(i)]
+    issues.sort(
+        key=lambda pair: (
+            _stage(*pair) != "blocked",
+            pair[0].get("dueDate") is None,
+            pair[0].get("dueDate") or "",
+            STAGE_ORDER[_stage(*pair)],
+            _priority(pair[0]),
+        )
+    )
+    groups: dict[str, list[tuple[dict, list[str]]]] = {"move": [], "in_review": [], "backlog": []}
+    for pair in issues:
+        stage = _stage(*pair)
+        groups[stage if stage in groups else "move"].append(pair)
     items = []
-    for issue in issues[:MAX_ITEMS]:
-        ref = str(issue.get("identifier") or issue.get("id") or "")
-        labels = _labels(issue)
+    for issue, labels in [pair for group in groups.values() for pair in group[:MAX_ITEMS]]:
+        ref = str(issue.get("id") or "")
         items.append(
             DayFeedItem(
                 id=ref,
@@ -304,6 +349,9 @@ def parse_issues(data: Any) -> list[DayFeedItem]:
                 url=_web(issue.get("url")),
                 status=_task_status(issue, labels),
                 status_name=_status_name(issue),
+                stage=_stage(issue, labels),
+                priority=_priority(issue) if _priority(issue) < 5 else None,
+                updated_at=_text(issue.get("updatedAt")),
                 labels=labels,
                 description=_plain(issue.get("description")),
                 due=issue.get("dueDate"),
@@ -324,15 +372,19 @@ class _Target(NamedTuple):
     tool: dict
 
 
-def _target(user: dict, kind: str) -> _Target | DayFeed:
+def _may_use(tool: dict, user: dict) -> bool:
     from app.api.mcp_policy import user_may_use_tool
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
 
+    return admin_reach(user) or user_may_use_tool(tool, user["id"])
+
+
+def _target(user: dict, kind: str) -> _Target | DayFeed:
     source, state = _source_for(user, kind)
     if source is None or state != "connected":
         return DayFeed(state="expired" if state == "expired" else "not_connected")
     tool = _tool_for(source, kind)
-    if tool is None or not (is_user_admin(user["id"]) or user_may_use_tool(tool, user["id"])):
+    if tool is None or not _may_use(tool, user):
         return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
     return _Target(source, tool)
 
@@ -386,7 +438,7 @@ async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None, 
     if kind == "meetings":
         return DayFeed(state="ready", items=parse_meetings(rows, zone), more_url=CALENDAR_URL)
     items = parse_issues(rows)
-    return DayFeed(state="ready", items=items, more_url=linear_my_issues(items))
+    return DayFeed(state="ready", items=items, more_url=linear_my_issues(items), backlog_count=backlog_count(rows))
 
 
 @router.get("/day/{kind}", response_model=DayFeed)
@@ -419,3 +471,193 @@ async def day_feed(kind: str, request: Request, user: dict, zone: ZoneInfo | Non
     else:
         _cache.invalidate(key)
     return feed
+
+
+ISSUE_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,7}$")
+LINEAR_TAG = re.compile(
+    r"</?(?:pull-request|issue|user|document|project|mention|cycle|team|initiative|milestone)\b[^>\n]*>"
+)
+COMMENTS_SHOWN = 3
+COMMENT_MAX = 600
+ISSUE_TEXT_MAX = 6000
+
+
+class LinearIssueRef(BaseModel):
+    key: str
+    title: str | None = None
+    status: str | None = None
+    url: str | None = None
+
+
+class LinearIssueLink(BaseModel):
+    title: str
+    url: str
+
+
+class LinearIssueComment(BaseModel):
+    author: str | None = None
+    body: str
+    created_at: str | None = None
+
+
+class LinearIssueDetail(BaseModel):
+    state: Literal["ready", "not_connected", "expired", "unavailable", "error"]
+    description: str | None = Field(default=None, description="Markdown with Linear's own tags removed, clipped.")
+    status_since: str | None = Field(default=None, description="When the issue entered its current status.")
+    parent: LinearIssueRef | None = None
+    blocked_by: list[LinearIssueRef] = []
+    links: list[LinearIssueLink] = Field(default=[], description="Pull requests and other attachments on the issue.")
+    comments: list[LinearIssueComment] = Field(default=[], description="The newest comments first.")
+    comment_count: int | None = Field(default=None, description="None when comments couldn't be read.")
+    more_comments: bool = Field(default=False, description="Linear holds more comments than were counted.")
+
+
+_issue_cache = TTLCache(maxsize=1024, ttl_seconds=120)
+
+
+def _markdown(value: Any, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r"\n{3,}", "\n\n", LINEAR_TAG.sub("", value)).strip()
+    return (text[:limit].rstrip() + "…" if len(text) > limit else text) or None
+
+
+def _issue_url(key: str, sibling: str | None) -> str | None:
+    match = LINEAR_URL.match(sibling or "")
+    return f"{match.group(1)}/issue/{key}" if match else None
+
+
+def _ref(value: Any, sibling: str | None) -> LinearIssueRef | None:
+    if isinstance(value, str):
+        return LinearIssueRef(key=value, url=_issue_url(value, sibling)) if ISSUE_KEY.fullmatch(value) else None
+    if not isinstance(value, dict):
+        return None
+    key = _text(value.get("identifier")) or _text(value.get("id"))
+    if not key or not ISSUE_KEY.fullmatch(key):
+        return None
+    return LinearIssueRef(
+        key=key,
+        title=_text(value.get("title")),
+        status=_text(value.get("status")) or _text(value.get("state")),
+        url=_web(value.get("url")) or _issue_url(key, sibling),
+    )
+
+
+def _status_since(issue: dict) -> str | None:
+    history = [h for h in issue.get("stateHistory") or [] if isinstance(h, dict)]
+    current = next((h for h in reversed(history) if not h.get("endedAt")), None)
+    return _text(current.get("startedAt")) if current else None
+
+
+def parse_issue_detail(issue: Any, comments: Any) -> LinearIssueDetail:
+    data = issue if isinstance(issue, dict) else {}
+    url = _web(data.get("url"))
+    relations = data.get("relations") if isinstance(data.get("relations"), dict) else {}
+    links = [
+        LinearIssueLink(title=title, url=link)
+        for a in data.get("attachments") or []
+        if isinstance(a, dict) and (title := _text(a.get("title"))) and (link := _web(a.get("url")))
+    ]
+    rows = sorted(
+        (c for c in _rows(comments, "comments") if isinstance(c.get("body"), str) and c["body"].strip()),
+        key=lambda c: str(c.get("createdAt") or ""),
+        reverse=True,
+    )
+    return LinearIssueDetail(
+        state="ready",
+        description=_markdown(data.get("description"), ISSUE_TEXT_MAX),
+        status_since=_status_since(data),
+        parent=_ref(data.get("parentId") or data.get("parent"), url),
+        blocked_by=[r for v in relations.get("blockedBy") or [] if (r := _ref(v, url))],
+        links=links,
+        comments=[
+            LinearIssueComment(
+                author=_text(c.get("author")),
+                body=_markdown(c.get("body"), COMMENT_MAX) or "",
+                created_at=_text(c.get("createdAt")),
+            )
+            for c in rows[:COMMENTS_SHOWN]
+        ],
+        comment_count=len(rows) if comments is not None else None,
+        more_comments=_next_cursor(comments) is not None,
+    )
+
+
+def _named_tool(source: dict, name: str, user: dict) -> dict | None:
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    tool = next(
+        (
+            t
+            for t in tool_registry_repo().list_for_source(source["id"])
+            if t.get("original_name") == name and t.get("mode") == PASSTHROUGH and t.get("enabled", True)
+        ),
+        None,
+    )
+    if tool is None or not _may_use(tool, user):
+        return None
+    return tool
+
+
+async def _issue_call(tool: dict, arguments: dict, request: Request, user: dict) -> Any:
+    from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
+
+    result = await invoke_passthrough_tool(tool["tool_id"], InvokeRequest(arguments=arguments), request, user)
+    return None if result.is_error else result.data
+
+
+async def read_issue(key: str, request: Request, user: dict) -> LinearIssueDetail:
+    target = _target(user, "tasks")
+    if isinstance(target, DayFeed):
+        return LinearIssueDetail(state="unavailable" if target.state == "unavailable" else target.state)
+    get_tool = _named_tool(target.source, "get_issue", user)
+    if get_tool is None:
+        return LinearIssueDetail(state="unavailable")
+    comment_tool = _named_tool(target.source, "list_comments", user)
+    try:
+        issue = await _issue_call(get_tool, {"id": key, "includeRelations": True}, request, user)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            return LinearIssueDetail(state="expired")
+        logger.info("home issue read failed with %s", exc.status_code)
+        return LinearIssueDetail(state="error")
+    if not isinstance(issue, dict):
+        logger.info("home issue read returned an error or an unreadable answer")
+        return LinearIssueDetail(state="error")
+    comments = None
+    if comment_tool is not None:
+        try:
+            comments = await _issue_call(
+                comment_tool, {"issueId": key, "limit": 250, "orderBy": "createdAt"}, request, user
+            )
+        except HTTPException as exc:
+            logger.info("home issue comments read failed with %s", exc.status_code)
+    return parse_issue_detail(issue, comments)
+
+
+@router.get("/day/tasks/{key}", response_model=LinearIssueDetail)
+async def get_issue_detail(
+    key: str,
+    request: Request,
+    fresh: bool = Query(default=False, description="Skip the two-minute cache."),
+    user: dict = Depends(get_current_user),
+) -> LinearIssueDetail:
+    """One of the caller's Linear issues in depth: description, how long it has
+    sat in its status, parent, blockers, linked pull requests and the newest
+    comments, read through the caller's own Linear connection."""
+    if not ISSUE_KEY.fullmatch(key):
+        raise HTTPException(status_code=422, detail={"error": "invalid_issue_key"})
+    cache_key = f"{user['id']}|{key.upper()}"
+    if isinstance(target := _target(user, "tasks"), DayFeed):
+        _issue_cache.invalidate(cache_key)
+        return LinearIssueDetail(state=target.state)
+    if _named_tool(target.source, "get_issue", user) is None:
+        _issue_cache.invalidate(cache_key)
+        return LinearIssueDetail(state="unavailable")
+    if not fresh and (cached := _issue_cache.get(cache_key)) is not None:
+        return cached
+    detail = await read_issue(key.upper(), request, user)
+    if detail.state == "ready":
+        _issue_cache.set(cache_key, detail)
+    return detail

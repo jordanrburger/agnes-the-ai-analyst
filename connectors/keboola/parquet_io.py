@@ -182,7 +182,18 @@ def _try_pandas_fallback(
     if is_string_src and pa.types.is_timestamp(target):
         try:
             series = col.to_pandas()
-            parsed = pd.to_datetime(series, errors="coerce", utc=True)
+            parsed = pd.to_datetime(series, errors="coerce", utc=True, format="mixed")
+            present = series.notna() & (series.astype(str).str.strip() != "")
+            unparsed = int((present & parsed.isna()).sum())
+            if unparsed and unparsed == int(present.sum()):
+                logger.warning(
+                    "Column %r: no value is parseable as %s; keeping the column as text",
+                    name,
+                    target,
+                )
+                return None
+            if unparsed:
+                logger.warning("Column %r: %d value(s) not parseable as %s -> NULL", name, unparsed, target)
             naive = parsed.dt.tz_convert(None)
             return pa.Array.from_pandas(naive, type=target)
         except Exception as e:
@@ -405,3 +416,47 @@ def csv_to_parquet(
         "columns": table.num_columns,
         "parquet_size_bytes": parquet_path.stat().st_size,
     }
+
+
+def all_null_timestamp_columns(parquet_path: Path, target: pa.Schema) -> List[str]:
+    try:
+        meta = pq.ParquetFile(parquet_path).metadata
+    except (OSError, pa.ArrowException):
+        return []
+    if meta.num_rows == 0 or meta.num_row_groups == 0:
+        return []
+    names = [meta.schema.column(i).name for i in range(meta.num_columns)]
+    wanted = {f.name for f in target if pa.types.is_timestamp(f.type)}
+    empty: List[str] = []
+    for index, name in enumerate(names):
+        if name not in wanted:
+            continue
+        nulls = 0
+        known = True
+        for group in range(meta.num_row_groups):
+            stats = meta.row_group(group).column(index).statistics
+            if stats is None or not stats.has_null_count:
+                known = False
+                break
+            nulls += stats.null_count
+        if known and nulls == meta.num_rows:
+            empty.append(name)
+    return empty
+
+
+def timestamp_reload_columns(marker: Path, parquet_files: List[Path], target: pa.Schema) -> List[str]:
+    from connectors.keboola.change_detection import TIMESTAMP_TYPES_REVISION
+
+    try:
+        if marker.read_text(encoding="utf-8").strip() == str(TIMESTAMP_TYPES_REVISION):
+            return []
+    except OSError:
+        pass
+    return sorted({column for path in parquet_files for column in all_null_timestamp_columns(path, target)})
+
+
+def mark_timestamp_checked(marker: Path) -> None:
+    from connectors.keboola.change_detection import TIMESTAMP_TYPES_REVISION
+
+    marker.write_text(str(TIMESTAMP_TYPES_REVISION), encoding="utf-8")
+

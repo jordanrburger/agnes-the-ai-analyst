@@ -587,3 +587,6 @@ def test_a_plain_message_resets_the_refusal_budget_too(world, monkeypatch):
     # Inside the window still — the plain message, not its expiry, cleared it.
     got, nacks = compose("q", [{"ref": "art_granted"}], "s-ok")
     assert got is not None and nacks == []
+    for i in range(3):
+        assert compose("   ", None, f"blank-{i}") == ("   ", [])
+    assert compose("   ", None, "blank-limited") == (None, ["rate_limit"])

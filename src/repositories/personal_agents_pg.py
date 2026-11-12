@@ -62,6 +62,21 @@ class PersonalAgentsPgRepository:
             {"uid": user_id, "aid": agent_id},
         )
 
+    def rebind(self, conn: Connection, user_id: str, agent_id: str) -> None:
+        conn.execute(
+            sa.text("UPDATE personal_agents SET agent_id = :aid, updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"),
+            {"uid": user_id, "aid": agent_id},
+        )
+
+    def set_about(self, user_id: str, about: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE personal_agents SET about = :about, updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"
+                ),
+                {"uid": user_id, "about": about or None},
+            )
+
     def set_state(self, user_id: str, state: str, reason: str | None = None) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             conn.execute(

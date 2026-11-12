@@ -35,7 +35,7 @@ class _StubAgentsRepo:
     def __init__(self, agent_row):
         self._row = agent_row
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         return self._row if agent_id == self._row.get("id") else None
 
 
@@ -594,7 +594,7 @@ def test_artifact_reach_on_includes_a_direct_user_grant(monkeypatch):
     captured = {}
 
     class _Repo:
-        def reachable_ids_for_user(self, user_id, group_ids, include_everyone=True):
+        def reachable_ids_for_user(self, user_id, group_ids, include_everyone):
             captured["args"] = (user_id, group_ids, include_everyone)
             return ["direct_grant_artifact"]
 

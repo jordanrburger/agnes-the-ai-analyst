@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_budget import CheckBudget
 from src.corporate_memory.check_judge import ClaimJudge, Judge
+from src.corporate_memory.check_recovery import FAILING_CHECK_KEY, NEEDS_RECHECK, recovery_on
 from src.corporate_memory.check_runner import (
     _BUDGET,
     _DEADLINE,
@@ -31,6 +32,7 @@ from src.corporate_memory.check_runner import (
     _knowledge_fingerprint,
     _parallel_attempts,
     _room_for_an_attempt,
+    _run_errors,
     _run_positions,
 )
 from src.corporate_memory.check_scoring import (
@@ -46,10 +48,10 @@ from src.corporate_memory.check_scoring import (
     run_verdict,
     score_recheck,
 )
-from src.corporate_memory.check_sessions import recheck_audience, runner_domain_ids
+from src.corporate_memory.check_sessions import not_checkable_reason, recheck_audience, runner_domain_ids
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo
-from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_RECHECK
+from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_RECHECK, NEEDS_PERSON_KEY
 from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED as PROPOSAL_UNVERIFIED
 from src.repositories.memory_items_pg import (
     ITEM_ACTIVE,
@@ -65,7 +67,6 @@ MAX_RECHECK_CHECKS = 20
 MAX_STALE_PROPOSALS_PER_TICK = 10
 RECHECK_ACTOR = "memory-recheck"
 RECHECK_SOURCE = "memory_check"
-REASON_NOT_CHECKABLE = "audience_not_checkable"
 UPDATE_REASON = "its memory check stopped passing: {question}"
 STALE_REASON = "not used and not re-verified in {days} days"
 NOT_CHECKABLE = "not_checkable"
@@ -219,6 +220,12 @@ def _propose_update(
             "conflict_item_ids": [],
             "reason": UPDATE_REASON.format(question=first["question"]),
         }
+        if recovery_on():
+            payload[NEEDS_PERSON_KEY] = NEEDS_RECHECK
+            payload[FAILING_CHECK_KEY] = {
+                "question": first["question"],
+                "result": _evidence(evaluation, first, failed[0])["evidence_quote"],
+            }
         return proposals.create(
             action="update",
             subject=current["title"],
@@ -234,15 +241,10 @@ def _propose_update(
 
 def _record_not_checkable(item: Mapping, moment: datetime) -> None:
     checks = memory_checks_repo()
+    reason = not_checkable_reason(item)
     latest = checks.latest_recheck(item["id"], reader=MemoryReader.organisation())
-    if not (
-        latest is not None
-        and latest.get("reason") == REASON_NOT_CHECKABLE
-        and latest.get("item_revision") == item["revision"]
-    ):
-        checks.record_recheck(
-            item_id=item["id"], item_revision=item["revision"], status=STATUS_UNVERIFIED, reason=REASON_NOT_CHECKABLE
-        )
+    if not (latest is not None and latest.get("reason") == reason and latest.get("item_revision") == item["revision"]):
+        checks.record_recheck(item_id=item["id"], item_revision=item["revision"], status=STATUS_UNVERIFIED, reason=reason)
     memory_items_repo().mark_checked(item["id"], verification=None, now=moment)
 
 
@@ -270,7 +272,7 @@ def _close_runs(evaluation: Mapping, runs: Mapping[tuple[str, str], dict]) -> li
             verdict=run_verdict(passes, len(counted), 0),
             passes=passes,
             attempts=len(counted),
-            detail={"errors": sum(1 for a in attempts if a["status"] == _ERROR)},
+            detail={"errors": _run_errors(attempts)},
             retrieval_set=sorted({i for a in counted for i in (a.get("detail") or {}).get("delivered_ids") or []}),
             attempts_detail=[
                 {"session_id": a["session_id"], "ordinal": a["ordinal"], "status": a["status"]} for a in attempts

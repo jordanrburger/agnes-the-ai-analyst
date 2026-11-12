@@ -20,9 +20,9 @@ if curl -fs "127.0.0.1:$PORT/json/version" >/dev/null; then
   echo "Chrome already listening on $PORT (profile $PROFILE)"
   exit 0
 fi
-nohup google-chrome --user-data-dir="$PROFILE" --remote-debugging-port="$PORT" --no-first-run \
-  --no-default-browser-check --new-window "${1:-about:blank}" >/dev/null 2>&1 &
-disown
+CHROME=$(command -v google-chrome || command -v google-chrome-stable)
+setsid -f "$CHROME" --user-data-dir="$PROFILE" --remote-debugging-port="$PORT" --no-first-run \
+  --no-default-browser-check --new-window "${1:-about:blank}" >/dev/null 2>&1
 for _ in $(seq 1 30); do
   if curl -fs "127.0.0.1:$PORT/json/version" >/dev/null; then
     echo "Chrome up on $PORT, profile $PROFILE"

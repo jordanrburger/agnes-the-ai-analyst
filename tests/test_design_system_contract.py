@@ -227,31 +227,6 @@ def test_legacy_primary_token_family_shimmed_in_dark_theme() -> None:
         )
 
 
-_NO_RAW_HEX_TEMPLATES = (
-    # Paper-theme rebrand sweep: page-local colours moved to --ds-* tokens.
-    # (marketplace_plugin_detail.html is intentionally excluded — its dark
-    # hero + terminal-mock retain fixed hex by design.)
-    "memory_domain_detail.html",
-)
-
-
-def test_swept_templates_use_no_raw_hex() -> None:
-    """The #419 follow-up sweep targets three templates that previously
-    inlined raw `#RRGGBB` color literals. After conversion every colour
-    must reference a `--ds-*` token instead — adding a new raw hex regress
-    the sweep silently otherwise."""
-    pattern = re.compile(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b")
-    offenders: dict[str, list[str]] = {}
-    for name in _NO_RAW_HEX_TEMPLATES:
-        text = (TEMPLATES / name).read_text(encoding="utf-8")
-        hexes = pattern.findall(text)
-        if hexes:
-            offenders[name] = hexes
-    assert not offenders, "raw hex literals found in swept templates:\n" + "\n".join(
-        f"  {n}: {hs}" for n, hs in offenders.items()
-    )
-
-
 def _relative_luminance(rgb: tuple[float, float, float]) -> float:
     def channel(c: float) -> float:
         c /= 255
@@ -419,18 +394,6 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
     )
 
 
-def test_app_js_referenced_by_base_only() -> None:
-    """app.js carries dropdown wiring scoped to the authed nav. base_login.html
-    has no nav, so it must NOT load app.js — that would let login pages call
-    window.appUI / window.appToast (defined later), which is not their
-    contract. The opposite (base.html missing app.js) would break the
-    Admin dropdown."""
-    base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
-    base_login = (TEMPLATES / "base_login.html").read_text(encoding="utf-8")
-    assert "app.js" in base, "base.html must load app.js"
-    assert "app.js" not in base_login, "base_login.html must not load app.js"
-
-
 # Helper-level unit tests for the class-tokenizer itself — keeps the
 # audit logic honest as the design-pass evolves.
 
@@ -568,21 +531,6 @@ def test_no_bare_root_block_in_leaf_templates() -> None:
     )
 
 
-def test_base_ds_carries_operator_custom_scripts() -> None:
-    """`base_ds.html` (and thus `base_page.html`) must fire all three operator
-    `custom_scripts` placements like `base.html` does. Without them every page
-    migrated onto the design-system base silently drops operator-injected
-    analytics / feedback widgets (#367 base_ds parity; surfaced during the #482
-    page migration). `test_custom_scripts_render.py` proves the loop mechanism
-    renders; this guard just keeps the loops present in base_ds."""
-    text = (TEMPLATES / "base_ds.html").read_text(encoding="utf-8")
-    missing = [p for p in ("head_start", "head_end", "body_end") if f"s.placement == '{p}'" not in text]
-    assert not missing, (
-        f"base_ds.html is missing operator custom_scripts loop(s): {missing} — "
-        "pages migrated onto base_ds will drop operator scripts"
-    )
-
-
 # Bases that legitimately own the <html>/<head>/<body> scaffold. Every other
 # page-level template must `{% extends %}` one of these (directly, or via the
 # base_page → base_ds chain) rather than ship its own standalone document.
@@ -591,6 +539,8 @@ _PAGE_SCAFFOLD_BASES = {
     "base_ds.html",
     "base_page.html",
     "base_login.html",
+    "spa_document.html",
+    "spa_document_bare.html",
 }
 
 # Leaf pages still on a standalone scaffold, pending migration onto the
@@ -1229,32 +1179,6 @@ def test_raw_hex_light_background_detector_ignores_dark_literals() -> None:
     assert raw_hex_light_background_offenders(css) == []
 
 
-def test_plugin_detail_chip_icons_are_sized_wherever_the_chip_renders() -> None:
-    """`buildInnerCardChip()` emits ONE chip into TWO structures — the legacy
-    photo card's body and the redesigned object row's trailing meta slot — so its
-    stylesheet must be scoped to the page, not to `.inner-card`.
-
-    The regression: the redesign moved the chip into `.detail-object__meta`,
-    outside `.inner-card`, and the whole rule block (including
-    `width: 13px; height: 13px` on the inline SVGs) stopped matching. Inline SVG
-    with a `viewBox` and no dimensions falls back to the intrinsic
-    replaced-element box, so each glyph rendered at ~160px — three of them across
-    the row, in a chip meant to be 13px punctuation.
-    """
-    src = (TEMPLATES / "marketplace_plugin_detail.html").read_text()
-    # The redesigned renderer really does put the chip outside `.inner-card` —
-    # if this changes, the rest of this test is asserting about nothing. Matched
-    # loosely (bare call or hoisted local) so this stays a check on WHERE the
-    # chip lands, not on how the renderer spells it.
-    assert re.search(r'class="detail-object__meta">\$\{\s*(?:chip|buildInnerCardChip\(it\))\s*\}', src), (
-        "the object-row renderer no longer wraps the chip in .detail-object__meta"
-    )
-    assert ".plugin-detail .inv-chip svg" in src, "the chip's SVG size rule is missing"
-    assert ".inner-card .inv-chip" not in src, (
-        "chip rules are scoped to .inner-card again — the object-row chip loses all of them, including the SVG size"
-    )
-
-
 # --------------------------------------------------------------------------- #
 # #497 §1 — native-dialog contract guard.
 #
@@ -1286,9 +1210,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #   - `_legacy`-suffixed templates are frozen byte-for-byte (repo
 #     convention) and stay grandfathered until the legacy page itself is
 #     retired, not "fixed" in place.
-#   - agents.html keeps exactly one `window.confirm(` on purpose —
-#     tests/test_ui_layout_theme.py asserts it is present on /agents — so it
-#     stays grandfathered here rather than converted.
 #   - A few entries (_app_scripts.html, admin_marketplaces.html,
 #     admin_tables.html, catalog_legacy.html) match only inside a `//` or
 #     `<!-- -->` comment that talks ABOUT confirm()/alert() rather than
@@ -1300,18 +1221,15 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #     guard exists to catch.
 _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "_app_scripts.html",
-    "admin_data_sources.html",
     # `admin_marketplaces.html` came off this list when the three-position
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
     # with `marketplace_plugins.is_system`.
-    "agents.html",
     "agents_legacy.html",
     "catalog_legacy.html",
     "data_app_detail_legacy.html",
     "library_detail_legacy.html",
     "me_connections_legacy.html",
-    "skills.html",
 }
 
 
@@ -1345,26 +1263,6 @@ def test_no_native_dialog_calls_in_templates() -> None:
     )
 
 
-def _native_dialog_check_text(name: str, path: "Path") -> str:
-    """The text this guard checks a grandfathered template against.
-
-    Almost always just the template's own content — except
-    ``admin_data_sources.html``, most of whose inline JS (including its
-    pre-existing native-dialog debt) moved into extracted static files
-    (perf follow-up, 2026-09-03; see ``tests/_admin_data_sources_source.py``).
-    Checking the template alone would read as "converted" and silently drop
-    the allowlist entry while the SAME native calls still live in the
-    extracted files, unaudited by ``test_no_native_dialog_calls_in_templates``
-    (which only walks ``_all_html()``) — exactly the masked-regression this
-    guard exists to prevent.
-    """
-    if name == "admin_data_sources.html":
-        from tests._admin_data_sources_source import read_admin_data_sources_source
-
-        return read_admin_data_sources_source()
-    return path.read_text(encoding="utf-8")
-
-
 def test_native_dialog_allowlist_has_no_stale_entries() -> None:
     """Every allowlist entry must still exist AND still carry a native call.
     A file deleted by a concurrent change is tolerated (skipped, not
@@ -1377,7 +1275,7 @@ def test_native_dialog_allowlist_has_no_stale_entries() -> None:
         path = TEMPLATES / name
         if not path.exists():
             continue
-        if not _native_dialog_offenders(_native_dialog_check_text(name, path)):
+        if not _native_dialog_offenders(path.read_text(encoding="utf-8")):
             stale.append(name)
     assert not stale, (
         f"stale _NATIVE_DIALOG_ALLOWLIST entr(ies) — no native dialog call left, drop from the allowlist: {stale}"

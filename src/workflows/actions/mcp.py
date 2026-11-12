@@ -4,10 +4,13 @@ import asyncio
 import hashlib
 import json
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Any
+
+from src.workflows.actions.errors import ActionBlocked
 
 CALL_TIMEOUT_SECONDS = 60
 TRANSPORT_GRACE_SECONDS = 5
@@ -43,12 +46,25 @@ class McpReply:
     digest: str
 
 
-def _call(source: dict[str, Any], tool: str, arguments: dict[str, Any], subject_user_id: str | None) -> Any:
+def _call(
+    source: dict[str, Any],
+    tool: str,
+    arguments: dict[str, Any],
+    subject_user_id: str | None,
+    recheck: Callable[[], None] | None = None,
+) -> Any:
     from connectors.mcp.client import call_tool_async
 
+    extra: dict[str, Any] = {}
+    if recheck is not None:
+
+        async def before_call() -> None:
+            recheck()
+
+        extra["before_call"] = before_call
     return asyncio.run(
         asyncio.wait_for(
-            call_tool_async(source, tool, arguments, caller_user_id=subject_user_id),
+            call_tool_async(source, tool, arguments, caller_user_id=subject_user_id, **extra),
             timeout=CALL_TIMEOUT_SECONDS + TRANSPORT_GRACE_SECONDS,
         )
     )
@@ -68,11 +84,19 @@ def _diagnosis(exc: BaseException) -> str:
 
 
 def call_connected_tool(
-    source: dict[str, Any], tool: str, arguments: dict[str, Any], *, subject_user_id: str | None
+    source: dict[str, Any],
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    subject_user_id: str | None,
+    recheck: Callable[[], None] | None = None,
 ) -> McpReply:
     from connectors.mcp.client import PerUserCredentialUnavailable, ReaderCredentialRequired
 
-    future = _call_pool().submit(_call, source, tool, arguments, subject_user_id)
+    call_args: tuple[Any, ...] = (source, tool, arguments, subject_user_id)
+    if recheck is not None:
+        call_args += (recheck,)
+    future = _call_pool().submit(_call, *call_args)
     failure: str | None = None
     not_sent = False
     timed_out = False
@@ -80,6 +104,8 @@ def call_connected_tool(
     result: Any = None
     try:
         result = future.result(timeout=CALL_TIMEOUT_SECONDS)
+    except ActionBlocked:
+        raise
     except (PerUserCredentialUnavailable, ReaderCredentialRequired):
         not_sent = True
     except FutureTimeout:
@@ -116,6 +142,22 @@ def first_value(item: Any, *names: str) -> Any:
     for name in names:
         if item.get(name) not in (None, ""):
             return item[name]
+    return None
+
+
+def strict_list(data: Any, *keys: str) -> list[Any] | None:
+    if isinstance(data, list):
+        return data
+    if not isinstance(data, dict) or data.get("error") or data.get("errors"):
+        return None
+    for key in (*keys, "nodes", "items", "results", "data"):
+        value = data.get(key)
+        if isinstance(value, list):
+            return value
+        if isinstance(value, dict):
+            inner = strict_list(value, *keys)
+            if inner is not None:
+                return inner
     return None
 
 

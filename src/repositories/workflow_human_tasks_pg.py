@@ -8,6 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.repositories.workflow_event_webhooks_pg import EVENT_WAITING, enqueue_run_event_in
 from src.workflows.errors import NotEligible, TaskClosed, new_id
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import lock_root
@@ -62,6 +63,8 @@ class WorkflowHumanTasksPgRepository:
                     "expires": expires_at,
                 },
             ).first()
+            if inserted is not None:
+                enqueue_run_event_in(conn, root_run_id, EVENT_WAITING)
             row = (
                 conn.execute(
                     sa.text("SELECT * FROM workflow_human_tasks WHERE step_run_id = :step_run"),

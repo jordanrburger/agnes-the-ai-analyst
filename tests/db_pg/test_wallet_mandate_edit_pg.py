@@ -319,56 +319,60 @@ def test_concurrent_edits_with_one_revision_apply_exactly_once(repo, wallet):  #
 
 def test_edit_racing_a_reservation_never_leaves_a_purchase_under_the_old_terms(repo, wallet, merchant):  # noqa: F811
     for _ in range(5):
-        mandate = _setup(repo, wallet, task="research")
-        seen = mandate["revision"]
-        barrier = threading.Barrier(2)
-        results: dict[str, object] = {}
+        _race_edit_against_reservation(repo, wallet, merchant)
 
-        def reserve() -> None:
-            barrier.wait()
-            try:
-                row, _ = repo.reserve_purchase(
-                    wallet_id=wallet["id"],
-                    mandate_id=mandate["id"],
-                    merchant_id=merchant["id"],
-                    funding_user_id="u1",
-                    idempotency_key=uuid.uuid4().hex,
-                    amount=USD,
-                    fields={
-                        "method": "GET",
-                        "url": "https://m.example/d",
-                        "request_sha256": uuid.uuid4().hex,
-                        "agent_id": "a1",
-                    },
-                    now=NOW,
-                    settings=SETTINGS,
-                    expected_mandate_revision=seen,
-                )
-                results["reserve"] = row
-            except WalletRefused as exc:
-                results["reserve"] = exc.code
 
-        def edit() -> None:
-            barrier.wait()
-            try:
-                _edit(repo, mandate, task="changed", widening=True)
-                results["edit"] = "ok"
-            except MandatePurchaseInFlight:
-                results["edit"] = "in_flight"
+def _race_edit_against_reservation(repo, wallet, merchant) -> None:
+    mandate = _setup(repo, wallet, task="research")
+    seen = mandate["revision"]
+    barrier = threading.Barrier(2)
+    results: dict[str, object] = {}
 
-        threads = [threading.Thread(target=reserve), threading.Thread(target=edit)]
-        [t.start() for t in threads]
-        [t.join() for t in threads]
-        reserved = isinstance(results["reserve"], dict)
-        edited = results["edit"] == "ok"
-        assert reserved != edited
-        if reserved:
-            assert results["edit"] == "in_flight"
-        else:
-            assert results["reserve"] is Refusal.mandate_changed
-        with repo._engine.begin() as conn:
-            conn.execute(sa.text("DELETE FROM wallet_purchases"))
-            conn.execute(sa.text("DELETE FROM spending_mandates"))
+    def reserve() -> None:
+        barrier.wait()
+        try:
+            row, _ = repo.reserve_purchase(
+                wallet_id=wallet["id"],
+                mandate_id=mandate["id"],
+                merchant_id=merchant["id"],
+                funding_user_id="u1",
+                idempotency_key=uuid.uuid4().hex,
+                amount=USD,
+                fields={
+                    "method": "GET",
+                    "url": "https://m.example/d",
+                    "request_sha256": uuid.uuid4().hex,
+                    "agent_id": "a1",
+                },
+                now=NOW,
+                settings=SETTINGS,
+                expected_mandate_revision=seen,
+            )
+            results["reserve"] = row
+        except WalletRefused as exc:
+            results["reserve"] = exc.code
+
+    def edit() -> None:
+        barrier.wait()
+        try:
+            _edit(repo, mandate, task="changed", widening=True)
+            results["edit"] = "ok"
+        except MandatePurchaseInFlight:
+            results["edit"] = "in_flight"
+
+    threads = [threading.Thread(target=reserve), threading.Thread(target=edit)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    reserved = isinstance(results["reserve"], dict)
+    edited = results["edit"] == "ok"
+    assert reserved != edited
+    if reserved:
+        assert results["edit"] == "in_flight"
+    else:
+        assert results["reserve"] is Refusal.mandate_changed
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM wallet_purchases"))
+        conn.execute(sa.text("DELETE FROM spending_mandates"))
 
 
 def _expire_now(mandate_id: str) -> None:

@@ -6,7 +6,7 @@ import pytest
 
 from src.corporate_memory.scope import MemoryReader
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 
 _PERSON_CREDENTIAL_REQUIRED = "This endpoint requires a signed-in person's session or their own personal access token"
@@ -280,6 +280,42 @@ def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     listed = {p["id"]: p for p in c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]}
     assert listed[team["id"]]["audience_hint"] == "team"
     assert listed[plain["id"]]["audience_hint"] is None
+
+
+def test_with_the_team_hint_switch_review_flags_one_person_reaching_everyone_and_offers_the_groups(api, monkeypatch):
+    from app import switches
+    from src.repositories import improvement_proposals_repo, resource_grants_repo, user_groups_repo
+
+    c, admin = api["client"], api["admin"]
+    everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+    resource_grants_repo().create(everyone["id"], "memory_domain", "md_finance", assigned_by="admin1")
+    wide = api["propose"](hint="org-wide")
+    restricted = api["propose"](domains=("md_data",), title="restricted lesson")
+    held = api["propose"](hint="team", title="team lesson")
+    choices = [{"id": api["curators_group"], "name": "Finance curators"}]
+    improvement_proposals_repo().set_payload_value(held["id"], "scope_held", True)
+    improvement_proposals_repo().set_payload_value(held["id"], "team_hint_choices", choices)
+
+    def listed():
+        return {p["id"]: p for p in c.get("/api/memory/proposals", headers=admin).json()["proposals"]}
+
+    off = listed()
+    assert (off[wide["id"]]["single_person_org_wide"], off[held["id"]]["team_hint_choices"]) == (False, [])
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
+    on = listed()
+    assert on[wide["id"]]["single_person_org_wide"] is True
+    assert on[restricted["id"]]["single_person_org_wide"] is False
+    assert on[held["id"]]["team_hint_choices"] == choices
+    decided = c.patch(
+        f"/api/memory/proposals/{held['id']}",
+        json={"decision": "approve", "scope": f"group:{api['curators_group']}"},
+        headers=admin,
+    )
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["item"]["scope"] == f"group:{api['curators_group']}"
+    detail = c.get(f"/api/memory/proposals/{held['id']}", headers=admin).json()
+    assert (detail["team_hint_choices"], detail["single_person_org_wide"]) == ([], False)
 
 
 def test_the_list_says_who_a_proposal_and_its_item_are_shared_with(api):
@@ -1017,11 +1053,11 @@ def test_proposals_filter_by_action_and_name_the_items_a_conflict_involves(api, 
     conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=("mem_y",))
     rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert [r["id"] for r in rows["proposals"]] == [conflict["id"]]
-    assert rows["proposals"][0]["conflict_items"] == []
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "improvement_five_tabs" or real(name))
-    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
     assert rows["proposals"][0]["conflict_items"] == [{"id": item_id, "title": title}, {"id": "mem_y", "title": None}]
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "improvement_five_tabs" and real(name))
+    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
+    assert rows["proposals"][0]["conflict_items"] == []
 
 
 def test_status_open_lists_every_waiting_proposal_past_the_limit_and_no_decided_one(api):

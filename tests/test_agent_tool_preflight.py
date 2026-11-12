@@ -311,7 +311,7 @@ def test_a_failing_agent_lookup_never_fails_the_finished_run_and_stays_visible(m
     from app.worker.kinds import _toolset_for_run
 
     class Broken:
-        def get_by_id(self, agent_id):
+        def get_by_id(self, agent_id, include_managed=False):
             raise RuntimeError("database away")
 
     monkeypatch.setattr("src.repositories.agents_repo", lambda: Broken())

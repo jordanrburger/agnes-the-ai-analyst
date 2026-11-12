@@ -38,12 +38,14 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
 from typing import Any
 
+from services.session_pipeline.lib import INJECTED_PROMPT_PREFIXES, LEADING_SYSTEM_REMINDERS
+from src.audit_events import names_owner_only_tool
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index_from_repos, lookup_bare_name
 from src.repositories import marketplace_plugins_repo, store_entities_repo
 
@@ -89,7 +91,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # attribution and usage_events.source / ref_id are populated per-event from
 # the live marketplace_plugins + store_entities tables.)
 # (v4: #293 user_id column; v3: #303 <command-name> slash extraction.)
-USAGE_PROCESSOR_VERSION = 15
+USAGE_PROCESSOR_VERSION = 16
 
 #: The event_types that are a tool invocation by the model — one Anthropic
 #: `tool_use` block each. `slash_command` is excluded: it is a user action,
@@ -127,28 +129,6 @@ def _user_text_parts(content: Any) -> list[str]:
     return []
 
 
-_INJECTED_PROMPT_PREFIXES = (
-    "<task-notification>",
-    "<local-command-stdout>",
-    "<local-command-stderr>",
-    "<local-command-caveat>",
-    "<bash-stdout>",
-    "<bash-stderr>",
-    "<ci-monitor-event>",
-    "<side-sessions-event>",
-    "<cross-session-message",
-    "<scheduled-task",
-    "<environment_context>",
-    "<user_instructions>",
-    "<recommended_plugins>",
-    "<turn_aborted>",
-    "# AGENTS.md instructions",
-    "[Request interrupted by user",
-    "This session is being continued from a previous conversation",
-)
-_LEADING_SYSTEM_REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.DOTALL)
-
-
 def is_typed_prompt(turn: dict) -> bool:
     if turn.get("type") != "user" or turn.get("isMeta") is True or turn.get("isCompactSummary") is True:
         return False
@@ -161,8 +141,20 @@ def is_typed_prompt(turn: dict) -> bool:
     origin = turn.get("origin")
     if isinstance(origin, dict):
         return origin.get("kind", "human") == "human"
-    text = _LEADING_SYSTEM_REMINDERS.sub("", "\n".join(parts)).lstrip()
-    return not text.startswith(_INJECTED_PROMPT_PREFIXES)
+    text = LEADING_SYSTEM_REMINDERS.sub("", "\n".join(parts)).lstrip()
+    return not text.startswith(INJECTED_PROMPT_PREFIXES)
+
+
+def _counts_as_new_prompt(turn: dict, seen: set[str]) -> bool:
+    if not is_typed_prompt(turn):
+        return False
+    prompt_id = _non_empty_str(turn.get("promptId"))
+    if prompt_id is None:
+        return True
+    if prompt_id in seen:
+        return False
+    seen.add(prompt_id)
+    return True
 
 
 def _typed_chat_command(text_parts: list[str]) -> str | None:
@@ -309,6 +301,8 @@ def iter_events(
 
                     tool_id = item.get("id", "")
                     tool_name = item.get("name") or ""
+                    if names_owner_only_tool(tool_name):
+                        continue
                     inp = item.get("input") or {}
                     is_error = error_map.get(tool_id, False)
 
@@ -605,6 +599,7 @@ class MessageUsage:
     model: str | None
     occurred_at: datetime | None
     counts: dict[str, int]
+    prompts: int = 0
 
 
 def _non_empty_str(value: Any) -> str | None:
@@ -631,10 +626,15 @@ def _is_first_line_of_its_message(turn: dict, msg: Any, counted: set[tuple[str, 
     return True
 
 
-def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
+def _message_usage(turns: list[dict], seen_prompts: set[str] | None) -> tuple[list[MessageUsage], int]:
     messages: list[MessageUsage] = []
     position_of: dict[tuple[str, str], int] = {}
+    pending = 0
     for turn in turns:
+        if turn.get("type") == "user":
+            if seen_prompts is not None:
+                pending += _counts_as_new_prompt(turn, seen_prompts)
+            continue
         if turn.get("type") != "assistant":
             continue
         msg = turn.get("message")
@@ -647,19 +647,49 @@ def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
             model=msg.get("model"),
             occurred_at=_parse_ts(turn.get("timestamp")),
             counts=counts,
+            prompts=pending,
         )
         message_key = _message_key(turn, msg)
-        if message_key is None:
-            messages.append(line)
-            continue
-        position = position_of.get(message_key)
+        position = None if message_key is None else position_of.get(message_key)
         if position is None:
-            position_of[message_key] = len(messages)
+            if message_key is not None:
+                position_of[message_key] = len(messages)
             messages.append(line)
+            pending = 0
         elif messages[position].turn_uuid is None and line.turn_uuid is not None:
             counted_once = messages[position]
-            messages[position] = replace(line, model=counted_once.model, counts=counted_once.counts)
-    yield from messages
+            messages[position] = replace(
+                line, model=counted_once.model, counts=counted_once.counts, prompts=counted_once.prompts
+            )
+    return messages, pending
+
+
+def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
+    yield from _message_usage(turns, None)[0]
+
+
+def turn_usage_rows(
+    turns: list[dict], *, seen_prompts: Iterable[str] = (), unanswered: int = 0
+) -> tuple[list[dict], int]:
+    messages, trailing = _message_usage(turns, set(seen_prompts))
+    rows: list[dict] = []
+    carried = unanswered
+    for usage in messages:
+        carried += usage.prompts
+        if usage.turn_uuid is None:
+            continue
+        rows.append(
+            {
+                "turn_uuid": usage.turn_uuid,
+                "parent_uuid": usage.parent_uuid,
+                "model": usage.model,
+                **usage.counts,
+                "occurred_at": usage.occurred_at,
+                "prompts": carried,
+            }
+        )
+        carried = 0
+    return rows, carried + trailing
 
 
 def iter_turn_usage(turns: list[dict]) -> Iterator[dict]:
@@ -682,16 +712,7 @@ def iter_turn_usage(turns: list[dict]) -> Iterator[dict]:
     into time windows, and stamping an unparseable timestamp with "now"
     would drag a backfilled session's tokens into today's totals.
     """
-    for usage in iter_message_usage(turns):
-        if usage.turn_uuid is None:
-            continue
-        yield {
-            "turn_uuid": usage.turn_uuid,
-            "parent_uuid": usage.parent_uuid,
-            "model": usage.model,
-            **usage.counts,
-            "occurred_at": usage.occurred_at,
-        }
+    yield from turn_usage_rows(turns)[0]
 
 
 _ACTIVE_GAP_SECONDS = 600
@@ -736,12 +757,8 @@ class SummaryFold:
         for t in turns:
             turn_type = t.get("type", "")
             if turn_type == "user":
-                if is_typed_prompt(t):
-                    prompt_id = _non_empty_str(t.get("promptId"))
-                    if prompt_id is None or prompt_id not in self.prompts:
-                        self.user_messages += 1
-                    if prompt_id is not None:
-                        self.prompts.add(prompt_id)
+                if _counts_as_new_prompt(t, self.prompts):
+                    self.user_messages += 1
             elif turn_type == "assistant":
                 msg = t.get("message", {}) or {}
                 if not _is_first_line_of_its_message(t, msg, counted):
@@ -928,20 +945,10 @@ def _aggregate_events(
     group_by_day: bool,
     bare_index: BareNameIndex | None = None,
 ):
-    """Walk raw event rows and produce aggregated buckets.
-
-    ``events_rows`` shape: (day, user_id, is_error, skill_name, subagent_type,
-    command_name, event_type). When ``group_by_day=True`` returns rows keyed
-    by (day, source, type, parent_plugin, name) — for daily fact. Else
-    aggregates across the whole window (source, type, parent_plugin, name).
-
-    Plugin-level aggregation (type='plugin' rows) is added by walking the
-    child results once and grouping by parent.
-    """
     # Bucket: key -> dict(count, users:set, errors)
     leaf: dict[tuple, dict] = {}
     for row in events_rows:
-        day, uid, is_err, sk, sa, cm, etype = row
+        day, uid, sk, sa, cm, etype, invocations, errors = row
         attributed = _attribute_event(curated_plugins, flea_entities, flea_plugins, sk, sa, cm, etype, bare_index)
         if attributed is None:
             continue
@@ -951,11 +958,10 @@ def _aggregate_events(
         else:
             key = (source, type_, parent, name)
         b = leaf.setdefault(key, {"count": 0, "users": set(), "errors": 0})
-        b["count"] += 1
+        b["count"] += invocations
         if uid:
             b["users"].add(uid)
-        if is_err:
-            b["errors"] += 1
+        b["errors"] += errors
 
     # Plugin-level rollup: curated AND flea invocations get a parent row,
     # summing the children. distinct_users at plugin level recomputed across

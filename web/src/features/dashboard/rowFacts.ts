@@ -3,10 +3,13 @@ import type { DayItem, MeetingTime } from './dayModel'
 
 export type RowFactTone = 'now' | 'late' | 'related'
 
+export type TaskFactKind = 'blocked' | 'overdue' | 'due-today' | 'meeting' | 'quiet'
+
 export interface RowFact {
   label: string
   tone: RowFactTone
   due?: boolean
+  kind?: TaskFactKind
 }
 
 type Meeting = Extract<DayItem, { kind: 'meeting' }>
@@ -34,19 +37,41 @@ export function meetingFact(item: Meeting, now: Date): RowFact | null {
   return null
 }
 
+export const QUIET_DAYS = 7
+
+export function quietDays(item: Task, now: Date): number | null {
+  const at = toDate(item.updatedAt)
+  if (!at) return null
+  const days = -daysFrom(at, now)
+  return days >= QUIET_DAYS ? days : null
+}
+
+function quietFact(item: Task, now: Date): RowFact | null {
+  if (item.stage !== 'in_progress' && item.stage !== 'in_review') return null
+  const days = quietDays(item, now)
+  if (days === null) return null
+  return { label: `No update in ${days} days`, tone: 'related', kind: 'quiet' }
+}
+
 export function taskFact(item: Task, now: Date): RowFact | null {
-  if (item.status === 'blocked') return { label: 'Blocked', tone: 'late' }
+  if (item.status === 'blocked') return { label: 'Blocked', tone: 'late', kind: 'blocked' }
   const due = toDate(item.due)
-  if (due && daysFrom(due, now) < 0) return { label: 'Overdue', tone: 'late', due: true }
-  if (due && daysFrom(due, now) === 0) return { label: 'Due today', tone: 'now', due: true }
+  if (due && daysFrom(due, now) < 0)
+    return { label: 'Overdue', tone: 'late', due: true, kind: 'overdue' }
+  if (due && daysFrom(due, now) === 0)
+    return { label: 'Due today', tone: 'now', due: true, kind: 'due-today' }
   const at = now.getTime()
   const meeting = (item.mentions ?? [])
     .map(span)
     .filter((s): s is { start: number; end: number } => !!s && s.end > at)
     .sort((a, b) => a.start - b.start)[0]
   return meeting
-    ? { label: `In the ${clock(new Date(meeting.start))} meeting`, tone: 'related' }
-    : null
+    ? {
+        label: `In the ${clock(new Date(meeting.start))} meeting`,
+        tone: 'related',
+        kind: 'meeting',
+      }
+    : quietFact(item, now)
 }
 
 export function canPrepare(item: Meeting, now: Date): boolean {

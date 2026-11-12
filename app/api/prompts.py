@@ -44,10 +44,11 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from jinja2 import TemplateError
 from pydantic import BaseModel, Field
 
@@ -151,7 +152,7 @@ def _reject_token_placeholder(content: str) -> None:
     """400 when install-prompt content references the retired ``{token}``.
 
     The renderer stopped substituting `{token}` when the PAT handoff moved
-    to the install guide's own login-token step (/how-it-works#cli, and
+    to the install guide's own login-token step (/home#cli, and
     /home's step 4): the token is saved to ~/.agnes/token before the prompt
     is generated, and the prompt body must stay token-free. Content still
     carrying the placeholder would emit the literal string `{token}` and
@@ -304,6 +305,7 @@ class BindGitRequest(BaseModel):
 
 class StatusResponse(BaseModel):
     status: str
+    reread_notice: Optional[Dict[str, Any]] = None
 
 
 class SourceResponse(BaseModel):
@@ -472,6 +474,10 @@ async def put_prompt(
         )
     _validate_template(kind, payload.content)
     repo.set(payload.content, updated_by=user["email"])
+    if kind == "facts-extraction":
+        from connectors.sharepoint.facts_counts import reread_notice
+
+        return {"status": "ok", "reread_notice": await run_in_threadpool(reread_notice)}
     return {"status": "ok"}
 
 

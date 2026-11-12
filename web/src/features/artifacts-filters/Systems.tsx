@@ -27,6 +27,16 @@ export function systemSel(item: SystemRow): string {
   return item.kind === 'design' ? designSystemSel(item.row) : contentSystemSel(item.row)
 }
 
+export function unlistedDesignSystemRef(
+  sel: string | undefined,
+  design: DesignSystemRow[],
+): string | undefined {
+  const [prefix, ...rest] = sel?.split(':') ?? []
+  const key = rest.join(':')
+  if (prefix !== 'design' || !key) return undefined
+  return design.some((row) => designSystemKey(row) === key) ? undefined : key
+}
+
 export function findSystem(
   sel: string | undefined,
   design: DesignSystemRow[],

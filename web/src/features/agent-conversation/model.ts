@@ -1,5 +1,4 @@
 import { shortDate, toDate } from '../../patterns'
-import type { AgentRun } from '../agents-list/api'
 import {
   agentStatusLabel,
   isRecipient,
@@ -10,40 +9,65 @@ import {
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { nextRunWords } from '../agents-list/when'
 import type { ScheduleRow } from '../agent-schedules/types'
-
-export const CONVERSATION_EVENT = 'agnes:agent-conversation'
-export const OPEN_SESSION_EVENT = 'agnes:open-session'
-export const OPEN_AGENT_EVENT = 'agnes:open-agent-conversation'
-export const PREFETCH_MESSAGE = 'agnes:prefetch'
-export const PREFETCH_HOVER_MS = 80
-export const OPEN_TOPIC_EVENT = 'agnes:open-topic'
-export const TOPIC_ACTION_EVENT = 'agnes:topic-action'
+import type { ConversationArtifact } from '../chat/model'
+import type { SavedEntry } from '../chat/useLibrarySaves'
+import type { SessionFile } from './api'
 
 export const PANEL_MESSAGE = 'agnes:agent-panel'
 export const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
 export const PANEL_READY_MESSAGE = 'agnes:agent-panel-ready'
 export const PANEL_FOCUS_MESSAGE = 'agnes:agent-panel-focus'
 export const AGENT_CONTEXT_MESSAGE = 'agnes:agent-context'
-export const LIST_SHOWN_MESSAGE = 'agnes:agent-list-shown'
 export const SESSION_MESSAGE = 'agnes:agent-conversation-session'
 export const SAVE_TEMPLATE_MESSAGE = 'agnes:agent-save-template'
 export const SHARE_MESSAGE = 'agnes:agent-share'
 export const DUPLICATE_MESSAGE = 'agnes:agent-duplicate'
 export const DELETE_MESSAGE = 'agnes:agent-delete'
 export const LOOK_MESSAGE = 'agnes:agent-look'
+export const SCHEDULES_CHANGED_MESSAGE = 'agnes:agent-schedules-changed'
+export const AGENT_CREATED_MESSAGE = 'agnes:agent-created'
 export const HEADER_SHOWN_MESSAGE = 'agnes:agent-header-shown'
+export const ARTIFACTS_MESSAGE = 'agnes:agent-conversation-artifacts'
+export const FILE_ACTION_MESSAGE = 'agnes:agent-conversation-file-action'
+
+export type PanelFileAction =
+  | { action: 'preview' | 'save' | 'publish'; file: SessionFile }
+  | { action: 'beside'; artifactId: string; shareId: string | null }
+
+export interface PanelConversation {
+  sessionId: string | null
+  artifacts: readonly ConversationArtifact[]
+  beside: boolean
+  saves: readonly SavedEntry[]
+}
+
+const isSavedEntry = (value: unknown): value is SavedEntry => {
+  if (typeof value !== 'object' || value === null) return false
+  const state: unknown = Reflect.get(value, 'state')
+  if (typeof state !== 'object' || state === null) return false
+  const status = Reflect.get(state, 'status')
+  return (
+    typeof Reflect.get(value, 'path') === 'string' &&
+    typeof Reflect.get(value, 'stamp') === 'string' &&
+    (status === 'saving' || (status === 'saved' && typeof Reflect.get(state, 'url') === 'string'))
+  )
+}
+
+const isArtifactRow = (value: unknown): value is ConversationArtifact =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof Reflect.get(value, 'artifact_id') === 'string' &&
+  Array.isArray(Reflect.get(value, 'roles'))
+
+export const panelConversationOf = (message: Record<string, unknown>): PanelConversation => ({
+  sessionId: typeof message.sessionId === 'string' ? message.sessionId : null,
+  artifacts: Array.isArray(message.artifacts) ? message.artifacts.filter(isArtifactRow) : [],
+  beside: message.beside === true,
+  saves: Array.isArray(message.saves) ? message.saves.filter(isSavedEntry) : [],
+})
 export const PANEL_DOCK_QUERY = '(min-width: 1280px)'
 export const PANEL_DOCK_QUERY_NEXT = '(min-width: 1440px)'
 const PANEL_KEY = 'agnes.agent-conversation.panel'
-
-export interface ConversationDetail {
-  agentId: string
-  agentSlug: string | null
-  sessionId: string | null
-  readOnly: boolean
-  liveSessionId: string | null
-  topic: { title: string; closed: boolean } | null
-}
 
 export interface TopicItem {
   session_id: string
@@ -69,32 +93,9 @@ export interface ConversationList {
   items: ConversationListItem[]
 }
 
-export type PanelTab = 'runs' | 'files' | 'about'
+export type PanelTab = 'runs' | 'files' | 'about' | 'handoffs'
 
-const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
-
-function asTopic(raw: unknown): ConversationDetail['topic'] {
-  if (typeof raw !== 'object' || raw === null) return null
-  const t = raw as Record<string, unknown>
-  return { title: str(t.title) ?? 'Untitled topic', closed: t.closed === true }
-}
-
-export function asConversationDetail(detail: unknown): ConversationDetail | null {
-  if (typeof detail !== 'object' || detail === null) return null
-  const d = detail as Record<string, unknown>
-  const agentId = str(d.agentId)
-  if (!agentId) return null
-  return {
-    agentId,
-    agentSlug: str(d.agentSlug),
-    sessionId: str(d.sessionId),
-    readOnly: d.readOnly === true,
-    liveSessionId: str(d.liveSessionId),
-    topic: asTopic(d.topic),
-  }
-}
-
-export function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
+function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
   return (
     schedules
       .filter((s) => s.enabled && s.next_run_at)
@@ -102,6 +103,9 @@ export function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
       .sort()[0] ?? null
   )
 }
+
+export const withLiveWork = (agent: AgentIndexRow, working: boolean): AgentIndexRow =>
+  working && !agent.running ? { ...agent, running: true } : agent
 
 export function statusLine(
   agent: AgentIndexRow,
@@ -120,9 +124,6 @@ export function statusLine(
   const when = next ? nextRunWords(next, now) : ''
   return [word, when || null].filter(Boolean).join(' · ')
 }
-
-export const isLiveRun = (r: Pick<AgentRun, 'status'>) =>
-  r.status === 'running' || r.status === 'queued'
 
 export function historyLabel(item: ConversationListItem): string {
   if (item.live) return 'Current'
@@ -155,37 +156,6 @@ export function tellParent(message: Record<string, unknown>) {
   } catch {
     return
   }
-}
-
-export function openSession(sessionId: string, agentId?: string, archived?: boolean) {
-  window.dispatchEvent(
-    new CustomEvent(OPEN_SESSION_EVENT, { detail: { sessionId, agentId, archived } }),
-  )
-}
-
-export function openTopic(agentId: string, topic: TopicItem) {
-  window.dispatchEvent(
-    new CustomEvent(OPEN_TOPIC_EVENT, {
-      detail: {
-        sessionId: topic.session_id,
-        agentId,
-        title: topic.title,
-        messageCount: topic.message_count,
-      },
-    }),
-  )
-}
-
-export function topicAction(action: 'close' | 'reopen' | 'rename') {
-  window.dispatchEvent(new CustomEvent(TOPIC_ACTION_EVENT, { detail: { action } }))
-}
-
-export function topicsEnabled(): boolean {
-  return document.body.dataset.agentTopics === '1'
-}
-
-export function openLive(agentId: string) {
-  window.dispatchEvent(new CustomEvent(OPEN_AGENT_EVENT, { detail: { agentRef: agentId } }))
 }
 
 export const SHOW_RUN_MESSAGE = 'agnes:show-run'

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import re
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 _ROOTS = ("src", "app", "cli", "connectors", "services")

@@ -1,14 +1,7 @@
-import { Checkbox, Label, PasswordInput, Select, TextInput } from '@keboola/design'
+import { FormGroup, Checkbox, Label, PasswordInput } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, CopyValue, Note, ResultDialog, StateView } from '../../patterns'
-import type {
-  AdminGroup,
-  AdminUser,
-  CreatedToken,
-  LinkResult,
-  ServiceAccount,
-  TokenKind,
-} from './types'
+import type { AdminGroup, AdminUser, LinkResult, ServiceAccount } from './types'
 
 export const MIN_PASSWORD_LENGTH = 8
 
@@ -26,7 +19,13 @@ interface FormDialogProps {
   onSubmit: () => void
 }
 
-function FormDialog({ submitLabel, disabled, onSubmit, children, ...rest }: FormDialogProps) {
+export function FormDialog({
+  submitLabel,
+  disabled,
+  onSubmit,
+  children,
+  ...rest
+}: FormDialogProps) {
   return (
     <ConfirmAction
       {...rest}
@@ -40,7 +39,7 @@ function FormDialog({ submitLabel, disabled, onSubmit, children, ...rest }: Form
   )
 }
 
-function ErrorLine({ message }: { message: string | null }) {
+export function ErrorLine({ message }: { message: string | null }) {
   return message ? <StateView state="failed" message={message} /> : null
 }
 
@@ -82,13 +81,15 @@ export function SetPasswordDialog({
       onCancel={onCancel}
       onSubmit={submit}
     >
-      <Label htmlFor="set-password-input">{`New password (min ${MIN_PASSWORD_LENGTH} chars)`}</Label>
-      <PasswordInput
-        id="set-password-input"
-        value={password}
-        onValueChange={setPassword}
-        autoComplete="new-password"
-      />
+      <FormGroup>
+        <Label htmlFor="set-password-input">{`New password (min ${MIN_PASSWORD_LENGTH} chars)`}</Label>
+        <PasswordInput
+          id="set-password-input"
+          value={password}
+          onValueChange={setPassword}
+          autoComplete="new-password"
+        />
+      </FormGroup>
     </FormDialog>
   )
 }
@@ -117,192 +118,6 @@ export function LinkDialog({
       )}
       <CopyValue label="Link" value={result.url} />
     </ResultDialog>
-  )
-}
-
-function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-}
-
-export function CreateServiceAccountDialog({
-  open,
-  busy,
-  error,
-  onCancel,
-  onSubmit,
-}: {
-  open: boolean
-  busy: boolean
-  error: string | null
-  onCancel: () => void
-  onSubmit: (body: { name: string; slug: string }) => void
-}) {
-  const [name, setName] = useState('')
-  const [slug, setSlug] = useState('')
-  const [slugTouched, setSlugTouched] = useState(false)
-  useEffect(() => {
-    if (open) {
-      setName('')
-      setSlug('')
-      setSlugTouched(false)
-    }
-  }, [open])
-  return (
-    <FormDialog
-      open={open}
-      title="New service account"
-      body={
-        <>
-          Headless identity for CI and integrations. Give it access to data in{' '}
-          <a href="/admin/access">Access</a>.
-        </>
-      }
-
-      initialFocusId="sa-name"
-      busy={busy}
-      submitLabel="Create"
-      busyLabel="Creating…"
-      onCancel={onCancel}
-      disabled={!name.trim() || !slug.trim()}
-      onSubmit={() => onSubmit({ name: name.trim(), slug: slug.trim() })}
-    >
-      <Label htmlFor="sa-name">Name</Label>
-      <TextInput
-        id="sa-name"
-        value={name}
-        placeholder="CI Bot"
-        autoComplete="off"
-        onValueChange={(value) => {
-          setName(value)
-          if (!slugTouched) setSlug(slugify(value))
-        }}
-      />
-      <Label htmlFor="sa-slug">Slug</Label>
-      <TextInput
-        id="sa-slug"
-        value={slug}
-        placeholder="ci-bot"
-        autoComplete="off"
-        onValueChange={(value) => {
-          setSlugTouched(true)
-          setSlug(value)
-        }}
-      />
-      <small>{`Its address will be ${slug || '<slug>'}@service.local`}</small>
-      <ErrorLine message={error} />
-    </FormDialog>
-  )
-}
-
-const KIND_ITEMS = [
-  { value: 'general', label: 'General (expires in 90 days)' },
-  {
-    value: 'telemetry',
-    label: 'Session telemetry (never expires; can only send Claude Code and Codex sessions)',
-  },
-]
-
-export function telemetrySetup(origin: string, token: string): string {
-  return [
-    'Claude Code (env in managed-settings.json):',
-    `OTEL_EXPORTER_OTLP_ENDPOINT=${origin}/api/otlp`,
-    `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer ${token}`,
-    '',
-    'Codex (config.toml):',
-    '[otel.exporter.otlp-http]',
-    `endpoint = "${origin}/api/otlp/v1/logs"`,
-    'protocol = "binary"',
-    `headers = { "Authorization" = "Bearer ${token}" }`,
-  ].join('\n')
-}
-
-export function MintTokenDialog({
-  account,
-  busy,
-  error,
-  minted,
-  kind: mintedKind,
-  onCancel,
-  onSubmit,
-}: {
-  account: ServiceAccount | null
-  busy: boolean
-  error: string | null
-  minted: CreatedToken | null
-  kind: TokenKind
-  onCancel: () => void
-  onSubmit: (name: string, kind: TokenKind) => void
-}) {
-  const label = account ? account.name || account.email : ''
-  const [name, setName] = useState('')
-  const [kind, setKind] = useState<TokenKind>('general')
-  const [missing, setMissing] = useState(false)
-  useEffect(() => {
-    if (account) {
-      setName('')
-      setKind('general')
-      setMissing(false)
-    }
-  }, [account])
-  if (account && minted) {
-    return (
-      <ResultDialog title="Token minted" closeLabel="Done" onClose={onCancel}>
-        <p>{`For ${label}`}</p>
-        <p>This secret is shown once — copy it now.</p>
-        <CopyValue label="Token" value={minted.token} secret />
-        {mintedKind === 'telemetry' && (
-          <>
-            <CopyValue label="Setup" value={telemetrySetup(window.location.origin, minted.token)} />
-            <small>
-              Claude Code also needs the telemetry switches (CLAUDE_CODE_ENABLE_TELEMETRY and the
-              exporter settings) and Codex the [otel] table, as listed in the administrator guide
-              for managed machines. Each machine also sets
-              OTEL_RESOURCE_ATTRIBUTES=agnes.user=&lt;that person&apos;s e-mail&gt; so its sessions
-              are attributed to them.
-            </small>
-          </>
-        )}
-      </ResultDialog>
-    )
-  }
-  const submit = () => {
-    if (!name.trim()) {
-      setMissing(true)
-      return
-    }
-    onSubmit(name.trim(), kind)
-  }
-  return (
-    <FormDialog
-      open={account !== null}
-      title="Mint token"
-      body={`For ${label}`}
-
-      initialFocusId="mint-name"
-      busy={busy}
-      submitLabel="Mint token"
-      busyLabel="Minting…"
-      onCancel={onCancel}
-      onSubmit={submit}
-    >
-      <Label htmlFor="mint-name">Token name</Label>
-      <TextInput id="mint-name" value={name} autoComplete="off" onValueChange={setName} />
-      <Label htmlFor="mint-kind">Kind</Label>
-      <Select
-        id="mint-kind"
-        items={KIND_ITEMS}
-        value={kind}
-        onValueChange={(value) => {
-          const next = value as TokenKind
-          setKind(next)
-          if (next === 'telemetry' && !name.trim()) setName(`telemetry · ${label}`)
-        }}
-      />
-      <ErrorLine message={missing && !name.trim() ? 'A token name is required.' : error} />
-    </FormDialog>
   )
 }
 

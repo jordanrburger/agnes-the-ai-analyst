@@ -40,6 +40,18 @@ export function NotificationResolve({
         </Button>
       </span>
     )
+  if (kind === 'confirm')
+    return (
+      <Button
+        type="button"
+        variant="secondary"
+        size="small"
+        aria-label={`Confirm: ${item.title}`}
+        onClick={() => resolve.confirmDecision(item)}
+      >
+        Confirm
+      </Button>
+    )
   if (kind === 'answer')
     return (
       <Button

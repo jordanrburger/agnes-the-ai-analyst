@@ -413,10 +413,13 @@ def resolve_viewer_principal(
     if not isinstance(lineage, list) or not all(isinstance(token_id, str) and token_id for token_id in lineage):
         return None, "invalid_token"
 
-    from app.auth.pat_resolver import credential_anchor_refusal, lineage_refusal
+    from app.auth.pat_resolver import credential_anchor_refusal, lineage_refusal, token_ancestry
     from src.repositories import access_token_repo, data_apps_repo, users_repo
 
-    lineage_refused = lineage_refusal(access_token_repo(), lineage)
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return None, "invalid_token"
+    lineage_refused = lineage_refusal(access_token_repo(), [*lineage, *ancestry])
     if lineage_refused:
         return None, lineage_refused
 

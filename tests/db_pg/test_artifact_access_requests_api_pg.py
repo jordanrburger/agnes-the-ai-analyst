@@ -234,7 +234,7 @@ def test_decline_then_mine_state_declined(env, notified):
     c = env["c"]
     mine_url = f"/api/artifacts/access-requests/mine?share_id={env['sid']}"
     first = c.get(mine_url, headers=env["req"]["req1"])
-    assert first.json() == {"state": "form", "request": None, "reader_url": None}
+    assert first.json() == {"state": "form", "request": None, "reader_url": None, "context": None}
     assert first.headers["cache-control"] == "no-store" and first.headers["referrer-policy"] == "no-referrer"
     rid = _ask(env).json()["id"]
     pending = c.get(mine_url, headers=env["req"]["req1"]).json()
@@ -247,6 +247,91 @@ def test_decline_then_mine_state_declined(env, notified):
     assert after["state"] == "declined" and after["request"]["id"] == rid
     assert [row["id"] for row in notified["declined"]] == [rid]
     assert c.get(f"/api/artifacts/{env['pid']}", headers=env["req"]["req1"]).status_code == 404
+
+
+def _mine(env, who="req1"):
+    return env["c"].get(f"/api/artifacts/access-requests/mine?share_id={env['sid']}", headers=env["req"][who])
+
+
+@pytest.fixture
+def context_on(env):
+    saved = env["c"].post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"artifact_access_request_context": True}}},
+        headers=env["admin"],
+    )
+    assert saved.status_code == 200, saved.text
+
+
+def _owner_id(env):
+    return env["c"].get(f"/api/artifacts/{env['pid']}", headers=env["owner"]).json()["owner_user_id"]
+
+
+@pytest.mark.pg_only
+def test_mine_context_null_while_switch_off(env, monkeypatch):
+    def _no_lookup(artifact):
+        raise AssertionError("owner looked up while the switch is off")
+
+    monkeypatch.setattr("src.artifacts.access_requests.page_context", _no_lookup)
+    assert _mine(env).json()["context"] is None
+
+
+@pytest.mark.pg_only
+def test_mine_context_names_owner_without_email(env, context_on):
+    from src.repositories import users_repo
+
+    oid = _owner_id(env)
+    owner_email = users_repo().get_by_id(oid)["email"]
+    users_repo().update(oid, name="  Olga Owner ")
+    for state_call in (lambda: None, lambda: _ask(env)):
+        state_call()
+        response = _mine(env)
+        context = response.json()["context"]
+        assert context["owner_name"] == "Olga Owner" and context["recipient"] == "owner"
+        assert context["updated_at"]
+        assert owner_email not in response.text
+
+
+@pytest.mark.pg_only
+def test_mine_read_is_audited_without_link_or_owner_name(env, context_on):
+    from src.repositories import audit_repo, users_repo
+
+    users_repo().update(_owner_id(env), name="Olga Owner")
+    assert _mine(env).status_code == 200
+    rows, _ = audit_repo().query(action_prefix="artifact.access_request.view", limit=10)
+    assert "artifact.access_request.view" in {r["action"] for r in rows}
+    assert env["sid"] not in repr(rows) and "Olga Owner" not in repr(rows)
+
+
+@pytest.mark.pg_only
+@pytest.mark.parametrize("name", ["", "   ", "olga@example.com"])
+def test_mine_context_hides_unusable_owner_name(env, context_on, name):
+    from src.repositories import users_repo
+
+    oid = _owner_id(env)
+    users_repo().update(oid, name=name)
+    response = _mine(env)
+    assert response.json()["context"]["owner_name"] is None
+    assert users_repo().get_by_id(oid)["email"] not in response.text
+
+
+@pytest.mark.pg_only
+def test_mine_context_recipient_is_admins_when_owner_cannot_decide(env, context_on):
+    from src.repositories import users_repo
+
+    oid = _owner_id(env)
+    users_repo().update(oid, active=False)
+    assert _mine(env).json()["context"]["recipient"] == "admins"
+    users_repo().update(oid, active=True, email="scheduler@system.local")
+    assert _mine(env).json()["context"]["recipient"] == "admins"
+
+
+@pytest.mark.pg_only
+def test_page_context_for_missing_owner(env):
+    from src.artifacts import access_requests
+
+    context = access_requests.page_context({"owner_user_id": "ghost-user", "updated_at": None})
+    assert context["owner_name"] is None and context["recipient"] == "admins"
 
 
 @pytest.mark.pg_only
@@ -316,7 +401,58 @@ def test_duckdb_501(state_backend, seeded_app_both):
 def test_mine_exposes_reader_url_only_for_has_access(env):
     mine_url = f"/api/artifacts/access-requests/mine?share_id={env['sid']}"
     form = env["c"].get(mine_url, headers=env["req"]["req1"])
-    assert form.json() == {"state": "form", "request": None, "reader_url": None}
+    assert form.json() == {"state": "form", "request": None, "reader_url": None, "context": None}
     owner = env["c"].get(mine_url, headers=env["owner"]).json()
     assert owner["state"] == "has_access" and owner["reader_url"]
     assert "Secret Plan" not in str(owner) and "analyst" not in str(owner).lower().replace("reader_url", "")
+
+
+@pytest.mark.pg_only
+def test_quick_share_reads_request_and_approves_with_a_role(env, notified):
+    c = env["c"]
+    rid = _ask(env).json()["id"]
+    url = f"/api/artifacts/access-requests/{rid}"
+    as_commenter = {"decision": "approve", "level": "commenter"}
+    assert c.get(url, headers=env["owner"]).status_code == 404
+    refused = c.post(f"{url}/decision", json=as_commenter, headers=env["owner"])
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "level_not_available"
+    saved = c.post(
+        "/api/admin/server-config",
+        json={"sections": {"features": {"artifact_quick_share": True}}},
+        headers=env["admin"],
+    )
+    assert saved.status_code == 200, saved.text
+    assert c.get(url, headers=env["req"]["req2"]).status_code == 404
+    shown = c.get(url, headers=env["owner"])
+    assert shown.status_code == 200 and shown.headers["cache-control"] == "no-store"
+    body = shown.json()
+    assert body["status"] == "pending" and body["artifact_title"] == "Secret Plan"
+    assert body["requester"]["email"] == "req1@test.com" and body["message"] == "please"
+    bad = c.post(f"{url}/decision", json={"decision": "approve", "level": "owner"}, headers=env["owner"])
+    assert bad.status_code == 422 and bad.json()["detail"]["error"] == "invalid_level"
+    approved = c.post(f"{url}/decision", json=as_commenter, headers=env["owner"])
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["granted_level"] == "contribute"
+    after = c.get(url, headers=env["owner"]).json()
+    assert after["status"] == "approved" and after["granted_level"] == "contribute"
+    grants = c.get(f"/api/sharing/artifact/{env['pid']}", headers=env["owner"]).json()
+    assert {(u["email"], u["level"]) for u in grants["users"]} == {("req1@test.com", "contribute")}
+
+
+@pytest.mark.pg_only
+def test_quick_share_owner_email_links_each_role_and_decline(env, monkeypatch):
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr("src.artifacts.access_requests.quick_share_enabled", lambda: True)
+    monkeypatch.setattr(
+        "src.artifacts.share_notify.send_user_email", lambda user, subject, text, body: sent.append((text, body))
+    )
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_chat", lambda *a, **k: None)
+    rid = _ask(env, message="<b>hi</b>").json()["id"]
+    from src.artifacts import access_request_notify
+
+    access_request_notify._notify_owner(rid)
+    [(text, body)] = sent
+    for query in ("role=reader", "role=commenter", "role=editor", "decision=decline"):
+        assert f"/artifacts/access-requests/{rid}?{query}" in body and f"?{query}" in text
+    assert "<b>hi</b>" not in body and "&lt;b&gt;hi&lt;/b&gt;" in body
+    assert f"/artifacts/{env['pid']}#pd-access" in body

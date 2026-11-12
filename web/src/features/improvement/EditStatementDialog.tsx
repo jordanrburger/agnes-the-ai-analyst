@@ -46,7 +46,14 @@ export function EditStatementDialog({
           </Button>
           <Button
             onClick={() => onSave(statementEditBody(base, draft, discardOriginal))}
-            disabled={busy || blocked}
+            disabled={busy}
+            disabledReason={
+              draft.statement.trim() === ''
+                ? 'Enter the statement.'
+                : blocked
+                  ? 'Change the statement first.'
+                  : undefined
+            }
           >
             {busy ? 'Saving…' : 'Save and re-check'}
           </Button>

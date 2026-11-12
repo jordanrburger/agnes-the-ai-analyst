@@ -1,4 +1,4 @@
-import { Button, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
+import { Button, ButtonInline, Label, MessageBubble, ThinkingIndicator } from '@keboola/design'
 import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
 import {
@@ -12,14 +12,24 @@ import {
 } from 'react'
 import { parseEmphasis } from './emphasis'
 import {
+  DIFF_ADDED_STYLE as ADDED_STYLE,
+  DIFF_REMOVED_STYLE as REMOVED_STYLE,
+  wordDiff,
+  type DiffLine,
+} from '../../../patterns/lineDiff'
+import type { EditRow } from './blockEdit'
+import { editShown, focusEditBlock } from './editPreview'
+import {
+  CollapsibleList,
   Composer,
+  ConfirmAction,
   InfoTip,
   Note,
   StateView,
   Timestamp,
   type ComposerHandle,
 } from '../../../patterns'
-import { toast } from '../../../patterns/toast'
+import { copyText } from '../../../patterns/useCopy'
 import type { EditorSlotContext } from '../slots'
 import { readSelection } from './selection'
 import { slideBreaksShown } from './slides'
@@ -31,6 +41,7 @@ import {
   type DiagramProposal,
   type TranscriptEntry,
 } from './store'
+import { pluralize } from '../../../patterns/pluralize'
 
 const CHIP_CHARS = 90
 const CONTEXT_CHARS = 80
@@ -46,14 +57,11 @@ function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length
 }
 
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast.success('Copied to the clipboard')
-  } catch {
-    toast.error('Could not copy. Select the text above and copy it by hand.')
-  }
-}
+const copyProposal = (text: string) =>
+  copyText(text, {
+    copied: 'Copied to the clipboard',
+    failed: 'Could not copy. Select the text above and copy it by hand.',
+  })
 
 const COST_NOTE_AFTER_S = 20
 
@@ -244,7 +252,128 @@ function FailureNote({ failure }: { failure: AssistantFailure }) {
   )
 }
 
-function Turn({ entry, live, editor }: { entry: TranscriptEntry; live: boolean; editor: Editor }) {
+const OUTCOME_TEXT: Record<string, string> = {
+  dismissed: 'Dismissed',
+  superseded: 'Replaced by a newer proposal',
+}
+
+const BODY_STYLE = {
+  fontSize: 13,
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+} as const
+
+function Marked({ parts, side }: { parts: DiffLine[]; side: 'added' | 'removed' }) {
+  return (
+    <>
+      {parts.map((part, index) => {
+        if (part.kind === 'same') return <Fragment key={index}>{part.text}</Fragment>
+        if (part.kind !== side) return null
+        return side === 'added' ? (
+          <ins key={index} style={ADDED_STYLE}>
+            {part.text}
+          </ins>
+        ) : (
+          <del key={index} style={REMOVED_STYLE}>
+            {part.text}
+          </del>
+        )
+      })}
+    </>
+  )
+}
+
+function DiffText({ before, after }: { before: string; after: string }) {
+  const parts = wordDiff(before, after)
+  return (
+    <div
+      data-testid="assistant-edit-diff"
+      style={{ ...BODY_STYLE, display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}
+    >
+      <div>
+        <Label>Before</Label>
+        <div>{parts ? <Marked parts={parts} side="removed" /> : before}</div>
+      </div>
+      <div>
+        <Label>After</Label>
+        <div>{parts ? <Marked parts={parts} side="added" /> : after}</div>
+      </div>
+    </div>
+  )
+}
+
+function RowDetail({ row, editor }: { row: EditRow; editor: Editor }) {
+  const where = (label: string, value: string | null) =>
+    value === null ? null : (
+      <span style={{ fontSize: 13 }}>
+        <strong>{label}:</strong> {value}
+      </span>
+    )
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+      {row.kind === 'replace' && <DiffText before={row.before ?? ''} after={row.added ?? ''} />}
+      {row.kind === 'delete' && (
+        <del
+          data-testid="assistant-edit-removed"
+          style={{ ...BODY_STYLE, ...REMOVED_STYLE, display: 'block' }}
+        >
+          {row.removed}
+        </del>
+      )}
+      {row.kind === 'insert' && (
+        <div data-testid="assistant-edit-added" style={{ ...BODY_STYLE, ...ADDED_STYLE }}>
+          {row.added}
+        </div>
+      )}
+      {row.kind === 'move' && (
+        <>
+          {where('From', row.from)}
+          {where('To', row.to)}
+        </>
+      )}
+      <div>
+        <ButtonInline color="link" onClick={() => focusEditBlock(editor, row.index ?? 0)}>
+          Show in the document
+        </ButtonInline>
+      </div>
+    </div>
+  )
+}
+
+const OPEN_ROWS = 3
+
+function EditChanges({ rows, editor }: { rows: EditRow[]; editor: Editor }) {
+  return (
+    <div data-testid="assistant-edit-changes">
+      <CollapsibleList
+        label="Proposed changes"
+        initialCount={rows.length}
+        wrap
+        items={rows.map((row) => ({
+          id: row.id,
+          summary: row.title,
+          detail: <RowDetail row={row} editor={editor} />,
+          defaultOpen: rows.length <= OPEN_ROWS,
+        }))}
+      />
+    </div>
+  )
+}
+
+function Turn({
+  entry,
+  live,
+  editor,
+  onAskAgain,
+  changes,
+}: {
+  entry: TranscriptEntry
+  live: boolean
+  editor: Editor
+  onAskAgain: () => void
+  changes?: ReactNode
+}) {
+  const settled = entry.proposal !== null && entry.outcome ? OUTCOME_TEXT[entry.outcome] : undefined
   return (
     <div
       data-testid="assistant-turn"
@@ -256,7 +385,9 @@ function Turn({ entry, live, editor }: { entry: TranscriptEntry; live: boolean; 
       {entry.placement && (
         <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>{entry.placement}</span>
       )}
-      {entry.diagram ? (
+      {changes ? (
+        changes
+      ) : entry.diagram ? (
         <DiagramCard diagram={entry.diagram} live={live} />
       ) : (
         entry.proposal !== null && (
@@ -264,6 +395,19 @@ function Turn({ entry, live, editor }: { entry: TranscriptEntry; live: boolean; 
             {entry.proposal}
           </ProposalText>
         )
+      )}
+      {settled && <Note tone="neutral">{settled}</Note>}
+      {entry.stored === true && entry.proposal !== null && entry.outcome === 'open' && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Note tone="neutral">
+            Not applied. The proposal cannot be accepted after the editor was closed.
+          </Note>
+          {entry.kind !== 'slides' && entry.kind !== 'summary' && (
+            <Button type="button" variant="secondary" size="small" onClick={onAskAgain}>
+              Ask again
+            </Button>
+          )}
+        </div>
       )}
       {entry.failure && <FailureNote failure={entry.failure} />}
     </div>
@@ -307,11 +451,18 @@ export function AssistantPanel({
     editor: context.editor,
     selector: () => store.diagramLive(context),
   })
+  const editOpen = useEditorState({
+    editor: context.editor,
+    selector: ({ editor }) => editShown(editor),
+  })
   const rewriteState = useEditorState({
     editor: context.editor,
     selector: ({ editor }) => store.rewriteStatus(editor),
   })
   const [message, setMessage] = useState('')
+  const [confirmNew, setConfirmNew] = useState(false)
+  const [historyHint, setHistoryHint] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const composer = useRef<ComposerHandle | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -326,6 +477,14 @@ export function AssistantPanel({
   }, [store, editor, reading])
 
   useEffect(() => () => store.endThread(editor), [store, editor])
+
+  const latest = useRef(context)
+  useEffect(() => {
+    latest.current = context
+  })
+  useEffect(() => {
+    store.loadChat(latest.current)
+  }, [store, context.workingCopyId])
 
   useEffect(() => {
     store.syncThread(context)
@@ -386,6 +545,7 @@ export function AssistantPanel({
     if (!canAsk || !text.trim()) return
     stuck.current = true
     setMessage('')
+    setHistoryHint(false)
     store.sendRouted(context, {
       message: text,
       onRefused: () => setMessage((current) => (current.trim() === '' ? text : current)),
@@ -408,7 +568,7 @@ export function AssistantPanel({
   } else if (reading.ok) {
     const flat = chipText(reading.text)
     const shown = flat.length > CONTEXT_CHARS ? `${flat.slice(0, CONTEXT_CHARS)}…` : flat
-    contextLine = `On “${shown}” (${words} ${words === 1 ? 'word' : 'words'})`
+    contextLine = `On “${shown}” (${pluralize(words, 'word')})`
   }
 
   const label = summarizing
@@ -470,6 +630,46 @@ export function AssistantPanel({
             gap: 'var(--space-3)',
           }}
         >
+          {(state.transcript.length > 0 || pending) && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                onClick={() => setConfirmNew(true)}
+              >
+                New conversation
+              </Button>
+            </div>
+          )}
+          {state.chatStatus === 'loading' && state.transcript.length === 0 && (
+            <ThinkingIndicator label="Loading the conversation" />
+          )}
+          {state.chatStatus === 'failed' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Note tone="warn">Could not load the conversation.</Note>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => store.loadChat(context)}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
+          {historyHint && (
+            <Note tone="neutral">
+              Edit the request if needed and send it. Select text first if it should apply to a
+              selection.
+            </Note>
+          )}
+          {state.saveNotice && (
+            <Note tone="warn">
+              This answer could not be saved to the conversation. It will be missing after you
+              reload.
+            </Note>
+          )}
           {empty && (
             <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
               Tell Agnes what you want: ask about the document, ask her to add something, or select
@@ -480,10 +680,22 @@ export function AssistantPanel({
 
           {state.transcript.map((entry, index) => (
             <Turn
-              key={index}
+              key={entry.turnId ?? index}
               entry={entry}
               live={index === state.liveEntry}
               editor={context.editor}
+              onAskAgain={() => {
+                const text = store.askFromHistory(index)
+                if (text === null) return
+                setMessage(text)
+                setHistoryHint(true)
+                focusInput()
+              }}
+              changes={
+                index === state.liveEntry && state.phase === 'edit' && state.edit ? (
+                  <EditChanges rows={state.edit.rows} editor={context.editor} />
+                ) : undefined
+              }
             />
           ))}
 
@@ -505,7 +717,7 @@ export function AssistantPanel({
                 variant="secondary"
                 size="small"
                 onClick={() => {
-                  store.reset(context.editor)
+                  store.reject(context)
                   focusInput()
                 }}
               >
@@ -533,7 +745,12 @@ export function AssistantPanel({
                       type="button"
                       variant="secondary"
                       size="small"
-                      disabled={!canAsk}
+                      disabled={pending}
+                      disabledReason={
+                        canAsk || pending
+                          ? undefined
+                          : 'Apply or discard the current suggestion first.'
+                      }
                       onClick={() => store.followUp(context, { action: item.value })}
                     >
                       {item.label}
@@ -595,7 +812,7 @@ export function AssistantPanel({
                       variant={state.canInsertBelow ? 'secondary' : 'primary'}
                       size="small"
                       onClick={() => {
-                        void copyText(state.proposal ?? '')
+                        void copyProposal(state.proposal ?? '')
                         focusInput()
                       }}
                     >
@@ -656,13 +873,57 @@ export function AssistantPanel({
             </>
           )}
 
+          {!pending && state.phase === 'edit' && state.edit !== null && (
+            <>
+              {!editOpen && !state.applyNote && (
+                <Note tone="warn">The document changed, so these changes no longer fit.</Note>
+              )}
+              {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {state.canApply && editOpen ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={() => {
+                      store.accept(context)
+                      if (store.get().phase !== 'applied') focusInput()
+                    }}
+                  >
+                    {state.edit.rows.length === 1
+                      ? 'Accept the change'
+                      : `Accept all ${state.edit.rows.length} changes`}
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="small"
+                    onClick={() => store.askAgain(context)}
+                  >
+                    Ask again
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  onClick={() => {
+                    store.reject(context)
+                    focusInput()
+                  }}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </>
+          )}
+
           {state.phase === 'slides' && state.slides && (
             <>
               <span style={{ fontSize: 13 }}>
-                Agnes marked{' '}
-                {state.slides.breaks === 1 ? '1 page break' : `${state.slides.breaks} page breaks`}{' '}
-                in the document, which makes {state.slides.slides} slides. Accepting also switches
-                the page to Slides.
+                Agnes marked {pluralize(state.slides.breaks, 'page break')} in the document, which
+                makes {state.slides.slides} slides. Accepting also switches the page to Slides.
               </span>
               {!breaksShown && !state.applyNote && (
                 <Note tone="warn">The document changed, so these page breaks no longer fit.</Note>
@@ -716,6 +977,12 @@ export function AssistantPanel({
             </span>
           )}
 
+          {state.phase === 'applied' && state.appliedEdit && (
+            <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+              Changes applied. Undo reverts all of them at once.
+            </span>
+          )}
+
           {state.phase === 'applied' && state.appliedSlides && (
             <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
               Split into slides. Undo removes the page breaks. The page stays in Slides mode: use
@@ -727,6 +994,7 @@ export function AssistantPanel({
             !state.appliedSlides &&
             !state.appliedSummary &&
             !state.appliedInsert &&
+            !state.appliedEdit &&
             !state.appliedDiagram && (
               <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
                 Applied. Undo brings the original text back.
@@ -770,7 +1038,10 @@ export function AssistantPanel({
                 type="button"
                 variant="secondary"
                 size="small"
-                disabled={!canAsk}
+                disabled={pending}
+                disabledReason={
+                  canAsk || pending ? undefined : 'Apply or discard the current suggestion first.'
+                }
                 onClick={() => store.send(context, { action: item.value })}
               >
                 {item.label}
@@ -789,7 +1060,12 @@ export function AssistantPanel({
             type="button"
             variant="secondary"
             size="small"
-            disabled={pending || !canSummarize}
+            disabled={pending}
+            disabledReason={
+              canSummarize
+                ? undefined
+                : 'Write a few paragraphs first; there is nothing to summarise yet.'
+            }
             onClick={() => store.sendSummary(context)}
           >
             Add a summary at the top
@@ -798,7 +1074,12 @@ export function AssistantPanel({
             type="button"
             variant="secondary"
             size="small"
-            disabled={pending || !(message.trim() || reading.ok || hasSelection)}
+            disabled={pending}
+            disabledReason={
+              message.trim() || reading.ok || hasSelection
+                ? undefined
+                : 'Describe the diagram or select the text it should show.'
+            }
             onClick={() => {
               stuck.current = true
               store.sendDiagram(context, { message })
@@ -818,9 +1099,10 @@ export function AssistantPanel({
                 or embedded blocks. You accept the text before it is added.
               </span>
               <span>
-                A message you type: Agnes reads it with your selection and the text of the whole
-                document, without code, diagrams, link targets and image contents. You accept what
-                she proposes before it is added.
+                A message you type: Agnes reads it with your selection and the whole document as
+                text, including the addresses of links and images but not the contents of embedded
+                drawings and images. She can propose to move, delete or change any part of it. You
+                see every change and accept it before anything in the document changes.
               </span>
               <span>
                 Diagram: Agnes draws it from what you type or from the selected text, and also reads
@@ -835,6 +1117,28 @@ export function AssistantPanel({
           </span>
         )}
       </div>
+      <ConfirmAction
+        open={confirmNew}
+        title="Start a new conversation?"
+        body="This erases the conversation saved with your working copy. Your document is not changed."
+        confirmLabel="Start a new conversation"
+        busyLabel="Starting"
+        tone="primary"
+        busy={clearing}
+        onCancel={() => {
+          if (!clearing) setConfirmNew(false)
+        }}
+        onConfirm={() => {
+          setClearing(true)
+          void store.newConversation(context).then((ok) => {
+            setClearing(false)
+            if (ok) {
+              setConfirmNew(false)
+              focusInput()
+            }
+          })
+        }}
+      />
       <div style={{ flex: 'none', padding: '0 var(--space-3) var(--space-5)' }}>
         <Composer
           ref={composer}

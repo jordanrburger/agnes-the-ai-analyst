@@ -17,12 +17,45 @@ export const NEW_REPORT_PATH = `/chat?q=${encodeURIComponent(NEW_REPORT_PROMPT)}
 export const WATCHES_PATH = '/me/artifact-watches?from=artifacts'
 
 const CONTENT_SYSTEMS_PAGE = 200
+const DESIGN_SYSTEMS_PAGE = 200
+
+type DesignSystemsList = components['schemas']['DesignSystemsListResponse']
+type DesignSystemRow = DesignSystemsList['data'][number]
+
+const newestFirst = (a: DesignSystemRow, b: DesignSystemRow) =>
+  Date.parse(b.updated_at ?? '') - Date.parse(a.updated_at ?? '') ||
+  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+export async function listAllDesignSystems(api: ApiClient): Promise<DesignSystemsList> {
+  const page = (after?: string) =>
+    unwrap(
+      api.GET('/api/design-systems', {
+        params: { query: { order: 'id', limit: DESIGN_SYSTEMS_PAGE, after } },
+      }),
+    )
+  const first = await page()
+  const rows = [...first.data]
+  let last = first.data
+  let cursor = last.at(-1)?.id
+  const seen = new Set(rows.map((row) => row.id))
+  while (cursor && last.length >= DESIGN_SYSTEMS_PAGE) {
+    last = (await page(cursor)).data
+    const fresh = last.filter((row) => !seen.has(row.id))
+    if (last.length && !fresh.length)
+      throw new Error('The server did not page the design system list; reload the page.')
+    for (const row of fresh) seen.add(row.id)
+    rows.push(...fresh)
+    cursor = last.at(-1)?.id
+  }
+  return { ...first, data: rows.sort(newestFirst) }
+}
 
 export const KEYS = {
   all: ['artifacts-filters'] as const,
   list: (query: ListQuery) => ['artifacts-filters', 'list', query] as const,
   facets: (query: FacetQuery) => ['artifacts-filters', 'facets', query] as const,
   designSystems: ['artifacts-filters', 'design-systems'] as const,
+  designSystem: (ref: string) => ['artifacts-filters', 'design-system', ref] as const,
   contentSystems: ['artifacts-filters', 'content-systems'] as const,
   contentSystem: (ref: string) => ['artifacts-filters', 'content-system', ref] as const,
   designSystemExamples: ['artifacts-filters', 'design-system-examples'] as const,
@@ -52,6 +85,10 @@ export function artifactsFiltersApi(api: ApiClient) {
     trash: async (id: string): Promise<void> => {
       await unwrap(api.DELETE('/api/artifacts/{artifact_id}', artifactPath(id)))
     },
+    spaceMembers: (id: string): Promise<{ data: { id: string; title: string }[] }> =>
+      unwrap(api.GET('/api/artifacts/{artifact_id}/space-members', artifactPath(id))) as Promise<{
+        data: { id: string; title: string }[]
+      }>,
     restore: (id: string) =>
       unwrap(api.POST('/api/artifacts/{artifact_id}/restore', artifactPath(id))),
     watch: (id: string): Promise<ArtifactWatchData> =>
@@ -80,7 +117,9 @@ export function artifactsFiltersApi(api: ApiClient) {
       )) as { codes?: Record<string, string> }
       return res.codes?.[String(version)] ?? null
     },
-    designSystems: () => unwrap(api.GET('/api/design-systems')),
+    designSystems: () => listAllDesignSystems(api),
+    designSystem: (ref: string) =>
+      unwrap(api.GET('/api/design-systems/{ref}', { params: { path: { ref } } })),
     superAdmins: () => unwrap(api.GET('/api/me/super-admins')),
     contentSystems: async () => {
       const byRef = new Map<string, components['schemas']['ContentSystemSummary']>()

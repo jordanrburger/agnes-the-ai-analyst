@@ -147,9 +147,9 @@ def test_pipeline_strip_counts_documents_extract_facts_edges(tmp_path, monkeypat
     )
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    cells = _source_pipelines(user=_admin_user())[conn_id]
+    cells = source_pipelines(user=_admin_user())[conn_id]
     fs = cells["file_source"]
 
     assert fs["crawl"]["documents"] == 3
@@ -274,9 +274,9 @@ def test_pipeline_strip_counts_documents_with_no_facts_ingest_run_at_all(tmp_pat
     )
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
 
     assert fs["crawl"]["documents"] == 3
     assert fs["extract"] == {"indexed": 2, "processing": 1}
@@ -289,9 +289,9 @@ def test_error_badges_from_the_last_run_report_are_categorized(tmp_path, monkeyp
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     last_run = fs["last_run"]
     assert last_run is not None
     assert len(last_run["rejected_quotes"]) == 1
@@ -337,9 +337,9 @@ def test_meaningfulness_floor_rejection_joins_the_rejected_quotes_badge(tmp_path
         review_items=[],
     )
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     last_run = fs["last_run"]
     rejected_reasons = {r["reason"] for r in last_run["rejected_quotes"]}
     assert rejected_reasons == {"quote_not_meaningful"}
@@ -373,9 +373,9 @@ def test_source_urls_rejected_badge_is_populated_from_the_last_run(tmp_path, mon
         source_urls_rejected=[{"doc_id": "d4", "reason": "not_https"}],
     )
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     rejected = fs["last_run"]["source_urls_rejected"]
     assert len(rejected) == 1
     assert rejected[0]["reason"] == "not_https"
@@ -403,9 +403,9 @@ def test_rejection_rows_resolve_doc_id_to_file_name_and_collection(tmp_path, mon
         corpus_file_id="cf_a1", corpus_id=CORPUS_A, source_stable_id="stable-1", source_doc_id="d1"
     )
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     rejected = fs["last_run"]["rejected_quotes"]
     assert len(rejected) == 1
     assert rejected[0]["doc_id"] == "d1"  # raw field untouched
@@ -423,9 +423,9 @@ def test_rejection_rows_degrade_to_unresolved_when_doc_id_is_unknown(tmp_path, m
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     protocol_errors = fs["last_run"]["protocol_errors"]
     assert len(protocol_errors) == 1
     assert protocol_errors[0]["doc_id"] == "d2"
@@ -441,9 +441,9 @@ def test_identity_row_counts_matched_groups_and_ungranted_collections(tmp_path, 
     )
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     # CORPUS_A is granted (1 group), CORPUS_B is not — fail-closed, counted.
     # `group_names` (source-card redesign §8) names the matched group(s) —
     # what the head's `Shared with` tile reads without a second fetch.
@@ -488,9 +488,9 @@ def test_anonymization_distinguishes_requested_declared_and_pending(tmp_path, mo
     )
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     assert fs["anonymization"] == {
         "requested": [CORPUS_A, CORPUS_B],
         "declared": [CORPUS_A],
@@ -525,9 +525,9 @@ def test_scopes_cell_lists_each_confirmed_scope_with_its_resolved_collection_and
     )
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     assert fs["scopes_total"] == 2
 
     from app.api.admin_sharepoint import list_scopes
@@ -551,9 +551,9 @@ def test_anonymization_empty_when_no_scope_requests_it(tmp_path, monkeypatch, pg
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY")
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     assert fs["anonymization"] == {"requested": [], "declared": [], "pending": []}
 
 
@@ -564,9 +564,9 @@ def test_certificate_row_shows_origin_and_never_the_value(tmp_path, monkeypatch,
         "SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nsecret-value\n-----END PRIVATE KEY-----"
     )
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     cert = fs["certificate"]
     assert cert["origin"] == "env"
     assert cert["env_name"] == "SHAREPOINT_CERT_PRIVATE_KEY"
@@ -577,9 +577,9 @@ def test_certificate_row_shows_origin_and_never_the_value(tmp_path, monkeypatch,
 def test_no_sharepoint_connection_renders_no_file_source_cell(tmp_path, monkeypatch, pg_engine_at_head):
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    cells = _source_pipelines(user=_admin_user())
+    cells = source_pipelines(user=_admin_user())
     for row in cells.values():
         assert "file_source" not in row
 
@@ -616,9 +616,9 @@ def test_scopes_total_is_exact_and_not_capped(tmp_path, monkeypatch, pg_engine_a
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_many_scopes(60))
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     assert "scopes" not in fs
     assert "scopes_truncated" not in fs
     assert fs["scopes_total"] == 60
@@ -628,9 +628,9 @@ def test_scopes_total_is_exact_for_a_small_connection(tmp_path, monkeypatch, pg_
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_many_scopes(3))
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     assert fs["scopes_total"] == 3
 
 
@@ -649,15 +649,15 @@ def test_source_pipelines_payload_size_does_not_scale_with_scope_count(tmp_path,
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_many_scopes(60))
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    small = _source_pipelines(user=_admin_user())
+    small = source_pipelines(user=_admin_user())
     small_bytes = len(json.dumps(small))
 
     from src.repositories import source_connections_repo
 
     source_connections_repo().update(conn_id, config={"tenant_id": "tenant-1", "scopes": _many_scopes(180)})
-    large = _source_pipelines(user=_admin_user())
+    large = source_pipelines(user=_admin_user())
     large_bytes = len(json.dumps(large))
 
     # 60 -> 180 scopes is a 3x growth in the underlying config; the payload
@@ -698,7 +698,7 @@ def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, m
     _create_sharepoint_connection(scopes=_many_scopes(180))
 
     import src.db_pg as db_pg
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
     statements: list = []
 
@@ -708,7 +708,7 @@ def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, m
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        _source_pipelines(user=_admin_user())
+        source_pipelines(user=_admin_user())
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
@@ -726,12 +726,6 @@ def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, m
 def test_admin_data_sources_page_route_issues_no_claims_statements(
     tmp_path, monkeypatch, pg_engine_at_head, shared_app
 ):
-    """The literal live regression: `GET /admin/data-sources`, driven through
-    a real `TestClient` (not just the inner `_source_pipelines()` function),
-    must never touch `claims` — the table the fact/edge visibility CTEs scan
-    — regardless of how many SharePoint connections or scopes exist. Eight
-    connections x 50 scopes each is the shape of the live instance that
-    surfaced this."""
     import sqlalchemy as sa
     from fastapi.testclient import TestClient
 
@@ -755,31 +749,19 @@ def test_admin_data_sources_page_route_issues_no_claims_statements(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/api/admin/data-sources/overview")
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
     assert resp.status_code == 200, resp.text
     claims_statements = [s for s in statements if "claims" in s]
     assert not claims_statements, (
-        f"GET /admin/data-sources issued {len(claims_statements)} statement(s) touching `claims` "
+        f"GET /api/admin/data-sources/overview issued {len(claims_statements)} statement(s) touching `claims` "
         f"across 8 connections x 50 scopes — the page route must issue ZERO: {claims_statements[:3]!r}"
     )
 
 
 def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch, pg_engine_at_head, shared_app):
-    """The other half of the same live regression: the raw HTML response for
-    `GET /admin/data-sources` must stay small regardless of scope count.
-
-    Before this fix (measured on the deployed merge commit of the FIRST
-    perf PR, already carrying the 50-scope cap): 8 connections x 50 scopes
-    rendered ~343 KB — ~171 KB of it the inlined `SOURCE_PIPELINES` JSON's
-    per-scope enriched rows (path, collection, group grants), which nothing
-    on first paint reads (`app.web.router._sharepoint_pipeline_cell` only
-    keeps the cheap `scopes_total` count now; the enriched list is fetched
-    lazily by the card on expand, `GET .../scopes`). Target (coordinator,
-    2026-09-03): well under 200 KB.
-    """
     from fastapi.testclient import TestClient
 
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
@@ -792,11 +774,11 @@ def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch,
     token = create_access_token("admin1", "admin1@test.com")
     client.cookies.set("access_token", token)
 
-    resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
+    resp = client.get("/api/admin/data-sources/overview")
     assert resp.status_code == 200, resp.text
     size = len(resp.content)
     assert size < 200_000, (
-        f"GET /admin/data-sources returned {size} bytes for 8 connections x 50 scopes — "
+        f"GET /api/admin/data-sources/overview returned {size} bytes for 8 connections x 50 scopes — "
         f"expected well under 200 000 (200 KB)"
     )
     # The enriched per-scope rows (path, collection badges) must not be
@@ -988,9 +970,9 @@ def test_source_card_carries_the_last_crawl_of_a_finished_connection(tmp_path, m
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     run_id = _finished_crawl(conn_id)
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    fs = _source_pipelines(user=_admin_user())[conn_id]["file_source"]
+    fs = source_pipelines(user=_admin_user())[conn_id]["file_source"]
     last_crawl = fs["last_crawl"]
     assert last_crawl is not None, "a connection with a finished crawl must not render as never run"
     assert last_crawl["id"] == run_id
@@ -1007,9 +989,9 @@ def test_source_card_last_crawl_is_none_when_the_connection_never_ran(tmp_path, 
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"] is None
+    assert source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"] is None
 
 
 def test_source_card_last_crawl_reports_a_live_run_as_running(tmp_path, monkeypatch, pg_engine_at_head):
@@ -1022,9 +1004,9 @@ def test_source_card_last_crawl_reports_a_live_run_as_running(tmp_path, monkeypa
 
     run_id = extraction_runs_repo().start(connection_id=conn_id, job_id="job-live")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    last_crawl = _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
+    last_crawl = source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
     assert last_crawl["id"] == run_id
     assert last_crawl["status"] == "running"
     assert last_crawl["finished_at"] is None
@@ -1038,9 +1020,9 @@ def test_source_card_last_crawl_reports_a_failure_as_failed(tmp_path, monkeypatc
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     _finished_crawl(conn_id, files_done=3, status="failed")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]["status"] == "failed"
+    assert source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]["status"] == "failed"
 
 
 def test_source_card_last_crawl_is_the_newest_run_per_connection(tmp_path, monkeypatch, pg_engine_at_head):
@@ -1053,9 +1035,9 @@ def test_source_card_last_crawl_is_the_newest_run_per_connection(tmp_path, monke
     newest_a = _finished_crawl(conn_a, files_done=22)
     run_b = _finished_crawl(conn_b, files_done=33)
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    cells = _source_pipelines(user=_admin_user())
+    cells = source_pipelines(user=_admin_user())
     assert cells[conn_a]["file_source"]["last_crawl"]["id"] == newest_a
     assert cells[conn_a]["file_source"]["last_crawl"]["files_done"] == 22
     assert cells[conn_b]["file_source"]["last_crawl"]["id"] == run_b
@@ -1078,9 +1060,9 @@ def test_source_card_last_crawl_ignores_shard_children(tmp_path, monkeypatch, pg
     repo.finish(child, status="done", files_done=5)
     repo.finish(parent, status="done", files_done=5)
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]["id"] == parent
+    assert source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]["id"] == parent
 
 
 def test_extraction_status_answers_last_completed_with_no_next_run(tmp_path, monkeypatch, pg_engine_at_head):
@@ -1127,9 +1109,9 @@ def test_last_crawl_costs_one_batched_query_for_the_whole_page(tmp_path, monkeyp
 
     monkeypatch.setattr(ExtractionRunsPgRepository, "list_latest_for_connections", _counting)
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    cells = _source_pipelines(user=_admin_user())
+    cells = source_pipelines(user=_admin_user())
 
     assert len(calls) == 1, f"expected ONE batched read for four connections, got {len(calls)}: {calls}"
     assert sorted(calls[0]) == [f"sp-conn-{n}" for n in range(4)]
@@ -1146,11 +1128,11 @@ def test_last_crawl_falls_back_to_a_scoped_read_for_an_isolated_call(tmp_path, m
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     run_id = _finished_crawl(conn_id, files_done=7)
 
-    from app.web.router import _sharepoint_pipeline_cell
+    from app.web.source_state import sharepoint_pipeline_cell
     from src.repositories import source_connections_repo
 
     conn = source_connections_repo().get(conn_id)
-    cell = _sharepoint_pipeline_cell(conn, _admin_user())
+    cell = sharepoint_pipeline_cell(conn, _admin_user())
     assert cell["last_crawl"]["id"] == run_id
     assert cell["last_crawl"]["files_done"] == 7
 
@@ -1169,9 +1151,9 @@ def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch,
 
     monkeypatch.setattr(ExtractionRunsPgRepository, "list_latest_for_connections", _boom)
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    cells = _source_pipelines(user=_admin_user())
+    cells = source_pipelines(user=_admin_user())
     assert cells[conn_id]["file_source"]["last_crawl"] is None
     # …and the rest of the cell is still there.
     assert cells[conn_id]["file_source"]["crawl"]["documents"] == 0
@@ -1180,46 +1162,22 @@ def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch,
 def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(
     tmp_path, monkeypatch, pg_engine_at_head, shared_app
 ):
-    """#2595, end to end over HTTP, the way the report was made: `GET
-    /admin/data-sources` as an admin, on a Postgres-backed instance whose
-    SharePoint connection has one finished crawl and NO configured sweep.
-
-    The reporter read this response's HTML directly and found "Never run".
-    The response must now carry the run — inside the inlined
-    `SOURCE_PIPELINES` the card's first paint reads — so the card is right
-    before any poll, and the browser-side ladder (pinned in
-    `tests/test_admin_data_sources_page.py::TestSharePointStateChipLadder`)
-    has the data it needs to say so."""
-    import json
-
     from fastapi.testclient import TestClient
 
     pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.delenv("SCHEDULER_EXTRACTION_SCHEDULE", raising=False)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
-    run_id = _finished_crawl(conn_id)
+    _finished_crawl(conn_id)
 
     from app.auth.jwt import create_access_token
 
     client = TestClient(shared_app)
     client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
-    resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
+    resp = client.get("/api/admin/data-sources/overview")
     assert resp.status_code == 200, resp.text
 
-    # `SOURCE_PIPELINES` is inlined as `{{ source_pipelines | tojson }}`; pull
-    # the object back out and assert on the DATA, not on incidental
-    # formatting of the surrounding HTML.
-    marker = "let SOURCE_PIPELINES = "
-    start = resp.text.index(marker) + len(marker)
-    end = resp.text.index("\n", start)
-    pipelines = json.loads(resp.text[start:end].rstrip(";"))
-
-    last_crawl = pipelines[conn_id]["file_source"]["last_crawl"]
-    assert last_crawl is not None, "the page must not serve a finished connection as never run"
-    assert last_crawl["id"] == run_id
-    assert last_crawl["status"] == "done"
-    assert last_crawl["files_done"] == 292_279
-    assert last_crawl["finished_at"]
+    card = next(c for c in resp.json()["sources"] if c["id"] == conn_id)
+    assert card["file_source"]["crawl_status"] == "done", "the page must not serve a finished connection as never run"
 
 
 def test_admin_data_sources_page_costs_one_extraction_runs_statement(
@@ -1250,14 +1208,14 @@ def test_admin_data_sources_page_costs_one_extraction_runs_statement(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/api/admin/data-sources/overview")
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
     assert resp.status_code == 200, resp.text
     run_statements = [s for s in statements if "extraction_runs" in s]
     assert len(run_statements) == 1, (
-        f"GET /admin/data-sources issued {len(run_statements)} statement(s) against `extraction_runs` "
+        f"GET /api/admin/data-sources/overview issued {len(run_statements)} statement(s) against `extraction_runs` "
         f"for 8 connections — expected exactly 1 batched read: {run_statements[:3]!r}"
     )
 
@@ -1292,9 +1250,9 @@ def test_last_crawl_reports_a_quiet_running_row_as_stalled(tmp_path, monkeypatch
             {"id": run_id},
         )
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    last_crawl = _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
+    last_crawl = source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
     assert last_crawl["status"] == "stalled", "a quiet `running` row must not render as live work"
     # The stored value is never rewritten — the DERIVATION is the reader's job,
     # and the row keeps saying what it actually says.
@@ -1311,9 +1269,9 @@ def test_last_crawl_still_reports_a_fresh_running_row_as_running(tmp_path, monke
 
     extraction_runs_repo().start(connection_id=conn_id, job_id="job-live")
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    last_crawl = _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
+    last_crawl = source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
     assert last_crawl["status"] == "running"
     assert last_crawl["stored_status"] == "running"
 
@@ -1347,7 +1305,7 @@ def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/api/admin/data-sources/overview")
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
@@ -1399,9 +1357,9 @@ def test_rejected_facts_last_pass_is_this_connections_own_newest_run(tmp_path, m
     _ingest_run([CORPUS_A], rejected=[], age_minutes=60)
     run_b = _ingest_run([CORPUS_B], rejected=[], age_minutes=1)
 
-    from app.web.router import _source_pipelines
+    from app.web.source_state import source_pipelines
 
-    cells = _source_pipelines(user=_admin_user())
+    cells = source_pipelines(user=_admin_user())
     last_a = cells[conn_a]["file_source"]["last_run"]
     assert last_a is not None and last_a["id"] == run_a
     assert len(last_a["rejected_quotes"]) == 1
@@ -1418,8 +1376,8 @@ def test_rejected_facts_last_pass_fallback_is_scoped_too(tmp_path, monkeypatch, 
     run_a = _ingest_run([CORPUS_A, CORPUS_B], rejected=[], age_minutes=30)
     _ingest_run([CORPUS_B], rejected=[], age_minutes=1)
 
-    from app.web.router import _sharepoint_pipeline_cell
+    from app.web.source_state import sharepoint_pipeline_cell
     from src.repositories import source_connections_repo
 
-    cell = _sharepoint_pipeline_cell(source_connections_repo().get(conn_id), _admin_user())
+    cell = sharepoint_pipeline_cell(source_connections_repo().get(conn_id), _admin_user())
     assert cell["last_run"]["id"] == run_a
