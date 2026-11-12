@@ -62,6 +62,7 @@ import {
 } from './model'
 import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
 import { ReachCard } from './ReachCard'
+import { useRecordOpen } from './recentlyOpened'
 import { SharingEditor } from './SharingEditor'
 import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { SharingSummary } from './SharingSummary'
@@ -222,6 +223,10 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
+  const navigationKey = useRouterState({
+    select: (state) => state.location.state.__TSR_key ?? state.location.href,
+  })
+  useRecordOpen(artifactId, navigationKey, page.isSuccess, client.opened)
   const panelMode = page.data?.context.data_panel
     ? dataModeOf(page.data.context.data_panel)
     : 'none'

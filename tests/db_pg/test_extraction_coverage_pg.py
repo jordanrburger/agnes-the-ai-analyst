@@ -57,9 +57,7 @@ def stored(coverage_env):
     _seed_corpus_file(corpus_id="col_closed", file_id="cf_closed")
     repo = extraction_coverage_repo()
     for file_id in ("cf_open", "cf_closed"):
-        repo.record(
-            connection_id="conn1", file_id=file_id, content_sha256="sha1", job_id="job1", manifest=_manifest()
-        )
+        repo.record(connection_id="conn1", file_id=file_id, content_sha256="sha1", job_id="job1", manifest=_manifest())
     return repo
 
 
@@ -87,3 +85,14 @@ def test_a_flag_carrying_text_is_refused(stored):
     manifest["flags"] = [{**manifest["flags"][0], "start": "C. Eriksen"}]
     with pytest.raises(CoverageNotOffsets):
         stored.record(connection_id="conn1", file_id="cf_open", content_sha256="sha2", job_id="job1", manifest=manifest)
+
+
+def test_a_new_extraction_replaces_the_documents_older_manifest(stored, pg_engine_at_head):
+    import sqlalchemy as sa
+
+    stored.record(connection_id="conn1", file_id="cf_open", content_sha256="sha2", job_id="job2", manifest=_manifest())
+    with pg_engine_at_head.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT job_id FROM extraction_coverage WHERE file_id = 'cf_open' AND connection_id = 'conn1'")
+        ).all()
+    assert [row[0] for row in rows] == ["job2"]
