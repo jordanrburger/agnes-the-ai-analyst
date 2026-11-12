@@ -152,7 +152,8 @@ describe('Recently opened', () => {
     expect(historyReads()).toBe(0)
   })
 
-  it('shows a row you can no longer open as a dead row that only offers removal', async () => {
+  it('shows a row you can no longer open as a dead row that only offers removal, after asking', async () => {
+    const user = userEvent.setup()
     mount(true, '/artifacts?view=recent')
     const open = await screen.findByText('Pricing review')
     expect(open.closest('a')).toHaveAttribute('href', '/artifacts/a-open')
@@ -166,6 +167,12 @@ describe('Recently opened', () => {
     ).toEqual(['Remove “Old board deck” from history'])
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(screen.queryByRole('search')).not.toBeInTheDocument()
+    await user.click(within(gone).getByRole('button'))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Remove “Old board deck” from your history?',
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(0)
   })
 
   it('Clear history asks first, then deletes the history and reads it again', async () => {
@@ -256,6 +263,8 @@ describe('Recently opened', () => {
     await waitFor(() => expect(first).toBeDisabled())
     expect(second).toBeEnabled()
     await user.click(second)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(second).toBeDisabled())
     await user.click(first)
     const removed = async () =>

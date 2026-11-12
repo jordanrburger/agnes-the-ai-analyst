@@ -18,7 +18,7 @@ import {
   StateView,
   type OverflowMenuItem,
 } from '../../patterns'
-import { relativeAgo } from '../../patterns/moment'
+import { Timestamp } from '../../patterns/Timestamp'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import {
@@ -48,7 +48,11 @@ function RecentRow({
   onRemove: (row: RecentArtifact) => void
 }) {
   const title = rowTitle(row)
-  const meta = `Opened ${relativeAgo(row.last_opened_at)}`
+  const meta = (
+    <>
+      Opened <Timestamp value={row.last_opened_at} focusable={false} />
+    </>
+  )
   const action = (
     <IconButton
       variant="invisible"
@@ -224,6 +228,7 @@ export function useRecentlyOpened(
   const [confirming, setConfirming] = useState(false)
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set())
+  const [forgetting, setForgetting] = useState<RecentArtifact | null>(null)
   const clear = useMutation({
     mutationFn: api.clearHistory,
     meta: { errorShownInline: true },
@@ -329,7 +334,9 @@ export function useRecentlyOpened(
                   row={row}
                   removing={removing.has(row.artifact_id)}
                   onRemove={(target) => {
-                    if (!removing.has(target.artifact_id)) remove.mutate(target)
+                    if (removing.has(target.artifact_id)) return
+                    if (target.accessible) remove.mutate(target)
+                    else setForgetting(target)
                   }}
                 />
               </div>
@@ -353,6 +360,18 @@ export function useRecentlyOpened(
           onClose={() => setEditing(false)}
         />
       ) : null}
+      <ConfirmAction
+        open={forgetting !== null}
+        title={forgetting ? `Remove “${rowTitle(forgetting)}” from your history?` : ''}
+        body="You no longer have access to this artifact, so it cannot come back to this list. The artifact itself is not touched."
+        confirmLabel="Remove"
+        busy={false}
+        onCancel={() => setForgetting(null)}
+        onConfirm={() => {
+          if (forgetting && !removing.has(forgetting.artifact_id)) remove.mutate(forgetting)
+          setForgetting(null)
+        }}
+      />
       <ConfirmAction
         open={confirming}
         title="Clear your Recently opened history?"
