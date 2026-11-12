@@ -122,6 +122,7 @@ def run_without_request_timing(fn, /, *args, **kwargs):
 
     def _cleared():
         _request_started.set(None)
+        _request_started_wall.set(None)
         return fn(*args, **kwargs)
 
     return ctx.run(_cleared)
@@ -272,6 +273,7 @@ def _reset_for_tests() -> None:
     ACROSS-test boundary.
     """
     _request_started.set(None)
+    _request_started_wall.set(None)
     _request_meta.set(None)
     _client_kind.set(None)
     _audit_identity.set(None)

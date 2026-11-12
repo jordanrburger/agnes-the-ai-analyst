@@ -369,8 +369,7 @@ def _agent_page(
     )
     more = len(entries) > limit
     entries = entries[:limit]
-    readable = _readable_rows(caller, [str(e["artifact_id"]) for e in entries])
-    items = [_item(e, readable[str(e["artifact_id"])], None) for e in entries if str(e["artifact_id"]) in readable]
+    items = [_item(entry, entry, None) for entry in entries]
     return items, (entries[-1] if more and entries else None)
 
 

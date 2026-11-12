@@ -12,6 +12,7 @@ PRIVATE_HISTORY_TOOL_NAMES = frozenset(
     {"artifact_recent", "artifact_recent_remove", "artifact_recent_clear", "artifact_recent_settings"}
 )
 PRIVATE_HISTORY_READ_TOOL_NAMES = frozenset({"artifact_recent"})
+AGNES_TOOL_PREFIXES = ("", "mcp__agnes-foundation__", "agnes-foundation-", "mcp__host__")
 TITLE_MAX = 300
 RECORDED_READER_SOURCES = frozenset({"page", "review"})
 INTERACTIVE_ORIGINS = frozenset({"session", "dev"})
@@ -28,7 +29,12 @@ def enabled() -> bool:
 
 
 def is_private_history_tool(name: Any) -> bool:
-    return isinstance(name, str) and name.rsplit("__", 1)[-1] in PRIVATE_HISTORY_TOOL_NAMES
+    if not isinstance(name, str):
+        return False
+    for prefix in AGNES_TOOL_PREFIXES:
+        if name.startswith(prefix) and name[len(prefix) :] in PRIVATE_HISTORY_TOOL_NAMES:
+            return True
+    return False
 
 
 def valid_artifact_id(value: Any) -> bool:

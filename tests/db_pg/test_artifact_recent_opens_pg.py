@@ -680,3 +680,25 @@ def test_an_open_without_request_timing_is_not_recorded(env, pg_engine, monkeypa
     monkeypatch.setattr("src.audit_context.request_started_at", lambda: None)
     assert env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"]).status_code == 204
     assert _rows(pg_engine, READER_ID) == []
+
+
+def test_the_agent_cursor_always_names_an_entry_it_returned(env, pg_engine, as_principal, monkeypatch):
+    import base64
+
+    from app.api import artifact_recent_opens as api
+    from src.personal_agent.provisioning import ensure_personal_agent
+
+    newer, older = _create(env), _create(env)
+    now = datetime.now(UTC)
+    _record(OWNER_ID, newer["id"], now)
+    _record(OWNER_ID, older["id"], now - timedelta(minutes=1))
+    monkeypatch.setattr(api, "_readable_rows", lambda caller, ids: {})
+    binding = ensure_personal_agent(OWNER_ID)
+    as_principal(_agent_principal(str(binding["agent_id"]), OWNER_ID, {newer["id"], older["id"]}))
+    body = _list(env, "owner", limit=1)
+    returned = [i["artifact_id"] for i in body["items"]]
+    assert returned == [newer["id"]]
+    assert body["items"][0]["title"] == "Travel policy" and body["items"][0]["owner_name"]
+    cursor = body["next_cursor"]
+    decoded = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+    assert decoded.endswith("|" + returned[-1])

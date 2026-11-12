@@ -216,9 +216,11 @@ class ArtifactRecentOpensPgRepository:
             where += " AND (r.last_opened_at, r.artifact_id) < (CAST(:after_at AS TIMESTAMPTZ), :after_id)"
             params["after_at"], params["after_id"] = after
         sql = f"""
-            SELECT r.artifact_id, r.last_opened_at, r.title_seen, r.opened_share_id
+            SELECT r.artifact_id, r.last_opened_at, r.title_seen, r.opened_share_id,
+                   p.title, p.share_id, p.status, p.updated_at, u.name AS owner_name, u.email AS owner_email
               FROM artifact_recent_opens r
               JOIN artifacts p ON p.id = r.artifact_id
+              LEFT JOIN users u ON u.id = p.owner_user_id
              WHERE {where} AND {visible}
              ORDER BY r.last_opened_at DESC, r.artifact_id DESC
              LIMIT :limit

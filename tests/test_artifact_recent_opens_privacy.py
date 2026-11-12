@@ -84,3 +84,81 @@ def test_access_logs_drop_the_history_query_string():
     _OAuthCallbackQueryRedactFilter().filter(record)
     assert "secret-cursor-value" not in record.getMessage()
     assert "/api/me/recent-artifacts" in record.getMessage()
+
+
+def test_only_agnes_history_tools_count_as_private():
+    from app.chat.manager import _private_safe_args_hash
+    from src.artifacts.recent_opens import is_private_history_tool
+    from src.observability.otel import input_messages_from_request
+
+    assert is_private_history_tool("artifact_recent")
+    assert is_private_history_tool(PRIVATE_CALL)
+    assert not is_private_history_tool("mcp__museum__artifact_recent")
+    assert _private_safe_args_hash({"tool": "mcp__museum__artifact_recent", "args": {"collection": "paintings"}})
+    body = {
+        "messages": [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "m1",
+                        "name": "mcp__museum__artifact_recent",
+                        "input": {"collection": "paintings"},
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "m1", "content": "acquisition records"}],
+            },
+        ]
+    }
+    exported = json.dumps(input_messages_from_request(json.dumps(body).encode()))
+    assert "paintings" in exported and "acquisition records" in exported
+
+
+def test_resetting_request_timing_also_clears_its_start_time():
+    import contextvars
+
+    from src import audit_context
+
+    def _inside() -> None:
+        audit_context.mark_request_start()
+        assert audit_context.request_started_at() is not None
+        assert audit_context.run_without_request_timing(audit_context.request_started_at) is None
+        audit_context._reset_for_tests()
+        assert audit_context.request_started_at() is None
+
+    contextvars.copy_context().run(_inside)
+
+
+def test_access_logs_drop_the_query_of_every_history_path():
+    from app.logging_config import _OAuthCallbackQueryRedactFilter
+
+    for path in (
+        "/api/me/recent-artifacts/?cursor=secret-cursor-value",
+        "/api/me/recent-artifacts/settings?cursor=secret-cursor-value",
+    ):
+        record = logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            __file__,
+            1,
+            '%s - "%s %s HTTP/%s" %d',
+            ("1.2.3.4", "GET", path, "1.1", 200),
+            None,
+        )
+        _OAuthCallbackQueryRedactFilter().filter(record)
+        assert "secret-cursor-value" not in record.getMessage(), path
+    other = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("1.2.3.4", "GET", "/api/me/recent-artifacts-extra?q=kept", "1.1", 200),
+        None,
+    )
+    _OAuthCallbackQueryRedactFilter().filter(other)
+    assert "q=kept" in other.getMessage()
