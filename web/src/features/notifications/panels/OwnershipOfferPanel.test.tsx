@@ -73,7 +73,9 @@ describe('OwnershipOfferPanel', () => {
     const user = userEvent.setup()
     mount()
     await user.click(await screen.findByRole('button', { name: 'Accept' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/already answered, cancelled or replaced/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /already answered, cancelled or replaced/,
+    )
     expect(screen.queryByText('You are now the owner of this artifact.')).toBeNull()
   })
 })
