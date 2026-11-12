@@ -1,7 +1,7 @@
 """workflow_job_grants: the one service app job an instance workflow may start.
 
-Revision ID: 0530_workflow_job_grants
-Revises: 0529_data_app_trash
+Revision ID: 0531_workflow_job_grants
+Revises: 0530_owned_groups
 Create Date: 2026-11-12
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0530_workflow_job_grants"
-down_revision: str | Sequence[str] | None = "0529_data_app_trash"
+revision: str = "0531_workflow_job_grants"
+down_revision: str | Sequence[str] | None = "0530_owned_groups"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
