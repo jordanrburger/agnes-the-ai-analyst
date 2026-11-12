@@ -379,6 +379,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="person_initials_avatars",
+        purpose="rollout",
+        issue=7252,
+        introduced="2026-11-11",
+        config_keys=("features", "person_initials_avatars"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person without a profile photo shows their initials on a soft tint from the identity palette, hashed "
+            "from their email so they keep one colour on every page; a sign-in photo or Gravatar shows over it. "
+            "Off: the design system's generated face. Read on every page load."
+        ),
+    ),
+    Switch(
         name="quick_search",
         purpose="rollout",
         issue=6992,
@@ -4453,7 +4471,8 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("features", "artifact_static_previews"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
+        default_on_since="2026-11-11",
         effect="live",
         category="product",
         editable=True,

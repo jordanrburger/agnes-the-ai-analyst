@@ -1,5 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Avatar, Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
   Bot,
@@ -39,6 +40,7 @@ import { Snippet } from './Snippet'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
+import { artifactCount } from '../artifact-detail/InSpaces'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const EXPIRY_WARNING_DAYS = 14
@@ -296,13 +298,10 @@ function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32
 }
 
 export function spaceFacts(row: ArtifactRowData): string | null {
-  if (row.is_space) {
-    const n = row.space_member_count ?? 0
-    return n === 0 ? 'No artifacts yet' : pluralize(n, 'artifact')
-  }
+  if (row.is_space) return artifactCount(row.space_member_count ?? 0, row.space_locked_count ?? 0)
   const spaces = row.spaces ?? []
   if (spaces.length === 0) return null
-  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(', ')}`
+  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(' and ')}`
   return `In ${spaces[0]?.title} and ${spaces.length - 1} more spaces`
 }
 
@@ -404,10 +403,12 @@ function SummaryLine({
   row,
   summary = true,
   search = false,
+  compact = false,
 }: {
   row: ArtifactRowData
   summary?: boolean
   search?: boolean
+  compact?: boolean
 }) {
   const facts = spaceFacts(row)
   const clamp = search ? 'tw:line-clamp-2' : 'tw:line-clamp-1'
@@ -420,7 +421,7 @@ function SummaryLine({
   const text =
     facts || body ? (
       <span
-        className={`${clamp} tw:text-sm`}
+        className={`${clamp} ${compact ? 'artifact-card__facts' : 'tw:text-sm'}`}
         title={!row.search_snippet && body ? (row.head_summary ?? undefined) : undefined}
         style={{ color: T.textSecondary }}
       >
@@ -820,6 +821,7 @@ function PreviewLink({
     <AppLink
       href={opens}
       external
+      externalMark={false}
       tabIndex={-1}
       aria-hidden
       data-row-actions
@@ -980,7 +982,9 @@ export function columns(
 
 function cardStatus(row: ArtifactRowData): ReactNode {
   if (row.app) {
-    if (isUnpublished(row.app)) return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    if (!row.app.trashed_at && isUnpublished(row.app)) {
+      return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    }
     const mark = appStatus(row.app)
     return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
   }
@@ -1008,10 +1012,10 @@ function CoverCard({
             key: 'owner',
             node: (
               <span className="artifact-card__owner" title={owner}>
-                <Avatar
+                <PersonAvatar
                   aria-hidden
                   user={{ name: row.owner_name || owner, email: row.owner_email ?? undefined }}
-                  size={16}
+                  size={18}
                 />
                 <span>{owner}</span>
               </span>
@@ -1062,7 +1066,19 @@ function CoverCard({
           </span>
         )}
         {(seen(ctx, 'summary') || spaceFacts(row)) && (
-          <SummaryLine row={row} summary={seen(ctx, 'summary')} search={ctx.searchMode === true} />
+          <span className="artifact-card__row">
+            {spaceFacts(row) && (
+              <span className="artifact-card__lead" aria-hidden>
+                <LayersIcon size={13} />
+              </span>
+            )}
+            <SummaryLine
+              row={row}
+              summary={seen(ctx, 'summary')}
+              search={ctx.searchMode === true}
+              compact
+            />
+          </span>
         )}
         {flags.length + tags.length > 0 && (
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">

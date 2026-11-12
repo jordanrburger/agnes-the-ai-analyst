@@ -7,11 +7,14 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+
 from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
 from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
-from src.workflows.engine.evaluate import Scope, output_problems, resolve
+from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
 from src.workflows.engine.executors import (
     ExecutorRegistry,
     StepBlocked,
@@ -24,7 +27,10 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
+    FEATURE_DISABLED,
+    RUN_TIME_LIMIT,
     SWITCH_OFF_ERROR,
+    WORKFLOW_PAUSED,
     ActivationInactive,
     NestingTooDeep,
     RunCancelled,
@@ -33,6 +39,8 @@ from src.workflows.errors import (
 from src.workflows.fence import Fence, LeaseLost
 
 logger = logging.getLogger(__name__)
+
+RETRIED_BY_THE_SWEEP = (LeaseLost, OperationalError, InterfaceError, PoolTimeout, ConnectionError, TimeoutError)
 
 OPEN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
 TERMINAL_STATES = ("rejected", "failed", "cancelled", "succeeded")
@@ -316,7 +324,11 @@ class Coordinator:
         if row["version_digest"] != row["definition_digest"]:
             return S.failed("the saved definition no longer matches the activation's digest")
         if row["paused_at"] is not None:
-            return S.blocked(f"the workflow is paused ({row['paused_reason']})", self.after(S.BLOCKED_RECHECK_SECONDS))
+            return S.blocked(
+                f"the workflow is paused ({row['paused_reason']})",
+                self.after(S.BLOCKED_RECHECK_SECONDS),
+                WORKFLOW_PAUSED,
+            )
         if (
             row["activation_state"] != "active"
             or row["activation_epoch"] != row["current_epoch"]
@@ -360,10 +372,25 @@ class Coordinator:
 
     def tick(self, root_run_id: str) -> TickResult:
         try:
-            return self.run_tick(root_run_id)
+            try:
+                return self.run_tick(root_run_id)
+            except (CancelPending, *RETRIED_BY_THE_SWEEP):
+                raise
+            except Exception as exc:
+                logger.exception("workflow run %s: the tick raised, the run is failed", root_run_id)
+                return self.fail_unprocessable(root_run_id, exc)
         except CancelPending:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
+
+    def fail_unprocessable(self, root_run_id: str, exc: Exception) -> TickResult:
+        run = self.engine.get_run(root_run_id)
+        if run is None:
+            return TickResult(True, None, "missing")
+        if run["state"] in TERMINAL_STATES:
+            return TickResult(True, None, run["state"])
+        reason = f"the engine could not process this run: {type(exc).__name__}: {str(exc)[:200]}"
+        return self.conclude(root_run_id, run, S.failed(reason))
 
     def run_tick(self, root_run_id: str) -> TickResult:
         run = self.engine.get_run(root_run_id)
@@ -381,6 +408,7 @@ class Coordinator:
                 OPEN_STATES,
                 "blocked",
                 error=SWITCH_OFF_ERROR,
+                error_code=FEATURE_DISABLED,
                 fence=self.fence,
             )
             return TickResult(False, self.after(S.SWITCH_OFF_RECHECK_SECONDS), "blocked")
@@ -408,14 +436,14 @@ class Coordinator:
             info.run = run
         exhausted = self.time_budget_problem(info)
         if exhausted:
-            return self.conclude(root_run_id, run, S.failed(exhausted))
+            return self.conclude(root_run_id, run, S.failed(exhausted, RUN_TIME_LIMIT))
         result = Walk(self, info).execute()
         return self.conclude(root_run_id, run, result)
 
     def time_budget_problem(self, info: RunInfo) -> str | None:
         minutes = (info.definition.get("budget") or {}).get("minutes")
-        started = info.run["started_at"]
-        if minutes and started and self.now() > started + timedelta(minutes=int(minutes)):
+        deadline = S.deadline_after(info.run["started_at"], minutes)
+        if deadline is not None and self.now() > deadline:
             return f"the run used its {minutes} minute budget"
         return None
 
@@ -452,6 +480,7 @@ class Coordinator:
             OPEN_STATES,
             target,
             error=result.reason if target in ("failed", "rejected", "blocked", "outcome_unknown") else None,
+            error_code=result.code if target in ("failed", "blocked") else None,
             clear_error=target in ("running", "waiting_for_approval"),
             fence=self.fence,
         )
@@ -476,7 +505,11 @@ class Coordinator:
             self.release_leftovers(root_run_id, confirmed=True)
             return TickResult(True, None, "succeeded" if applied or fresh["state"] == "succeeded" else fresh["state"])
         if result.kind == "unknown":
+            if applied:
+                self.count_failure(run["artifact_id"])
             return TickResult(True, None, "outcome_unknown")
+        if result.kind == "blocked" and applied and (run["state"], run.get("error_code")) != ("blocked", result.code):
+            self.count_failure(run["artifact_id"])
         wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
         return TickResult(False, wake, "blocked" if result.kind == "blocked" else "running")
 
@@ -710,6 +743,10 @@ class Coordinator:
                 "the nested workflow is not active at its pinned digest", self.after(S.BLOCKED_RECHECK_SECONDS)
             )
         try:
+            resolved_input = resolve(body.get("input") or {}, scope)
+        except EvaluationError as exc:
+            return walk.fail_step(sr, str(exc))
+        try:
             child, _ = self.runs.create_child_run(
                 parent_run_id=walk.run["id"],
                 parent_invocation_key=walk.full_key(sr),
@@ -725,7 +762,6 @@ class Coordinator:
         except ActivationInactive as exc:
             return S.blocked(exc.message, self.after(S.BLOCKED_RECHECK_SECONDS))
         root = walk.root_id
-        resolved_input = resolve(body.get("input") or {}, scope)
         marker = self.engine.ensure_step(root, child["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
         if marker["finished_at"] is None:
             self.engine.finish_step(
@@ -764,7 +800,12 @@ class Coordinator:
             walk.finish(
                 sr,
                 "failed",
-                {"child_run_id": child["id"], "error": result.reason, "rejected": result.kind == "rejected"},
+                {
+                    "child_run_id": child["id"],
+                    "error": result.reason,
+                    "error_code": result.code,
+                    "rejected": result.kind == "rejected",
+                },
             )
             return result
         return result

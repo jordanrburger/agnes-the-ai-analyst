@@ -1588,8 +1588,34 @@ def test_space_preview_names_only_members_the_caller_can_open_in_space_order(mon
     svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
     rows = [{"id": "s"}]
     api._add_space_fields(object(), rows, svc)
-    assert rows[0]["space_member_count"] == 4
+    assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (5, 1)
     assert rows[0]["space_preview"] == ["Budget", "Travel", "Expenses"]
+
+
+def test_space_member_count_includes_locked_members_and_says_how_many(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "s": {"id": "s", "title": "Handbook", "status": "final"},
+        "open": {"id": "open", "title": "Travel", "status": "final"},
+        "locked": {"id": "locked", "title": "Salaries", "status": "final"},
+        "gone": {"id": "gone", "title": "Old", "status": "trashed"},
+    }
+    summary = {"spaces": {"s"}, "counts": {"s": ["open", "locked", "gone", "deleted"]}, "memberships": {}}
+    monkeypatch.setattr(
+        "src.repositories.artifact_spaces_repo", lambda: SimpleNamespace(list_summaries=lambda ids: summary)
+    )
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "locked" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    rows = [{"id": "s"}, {"id": "open"}]
+    api._add_space_fields(object(), rows, svc)
+    assert (rows[0]["space_member_count"], rows[0]["space_locked_count"]) == (2, 1)
+    assert (rows[1]["space_member_count"], rows[1]["space_locked_count"]) == (None, None)
 
 
 def test_space_counts_only_name_spaces_the_caller_can_read(monkeypatch):

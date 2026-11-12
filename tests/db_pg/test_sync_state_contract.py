@@ -740,3 +740,20 @@ def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine_at_hea
     assert state["hash"] == "live"
     assert state["rows"] == 5
     assert len(repo.get_sync_history("sales")) == 1
+
+
+def test_merge_wait_state_stamps_a_waiting_row_and_never_undoes_a_sync(sync_repo):
+    repo, _, backend = sync_repo
+    wait_until = datetime.now(timezone.utc) + timedelta(minutes=5)
+
+    repo.set_skipped("bucket.orders", "waiting_for_disk: x", wait_until=wait_until, wait_state={"step": 0})
+    repo.update_sync(table_id="bucket.items", rows=1, file_size_bytes=10, hash="h1")
+    repo.merge_wait_state(["bucket.orders", "bucket.items"], {"alerted_at": "2026-11-12T10:00:00+00:00"})
+    if backend != "pg":
+        return
+
+    waiting = repo.get_table_state("bucket.orders")
+    assert waiting["wait_state"] == {"step": 0, "alerted_at": "2026-11-12T10:00:00+00:00"}
+    assert waiting["status"] == "skipped" and waiting["error"] == "waiting_for_disk: x"
+    synced = repo.get_table_state("bucket.items")
+    assert synced["status"] == "ok" and synced["wait_state"] is None

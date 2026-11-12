@@ -1664,6 +1664,16 @@ CATALOG: dict[str, AuditEvent] = {
         "The worker dispatched and ran one claimed job (any kind) — one row per "
         "job run, regardless of kind, written by the single dispatch-level wrapper.",
     ),
+    "job.waiting_for_disk": AuditEvent(
+        "job.waiting_for_disk",
+        "system",
+        "A table sync started waiting because the data disk is below the disk floor.",
+    ),
+    "job.disk_wait_cleared": AuditEvent(
+        "job.disk_wait_cleared",
+        "system",
+        "A table that was waiting for disk synced successfully once space returned.",
+    ),
     "run_bq_metadata_refresh": AuditEvent(
         "run_bq_metadata_refresh", "system", "The scheduled BigQuery metadata-cache refresh ran."
     ),

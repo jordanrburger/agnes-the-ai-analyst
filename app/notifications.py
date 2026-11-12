@@ -81,6 +81,7 @@ _REASONS: dict[str, str] = {
     "sharepoint_crawl_overdue": "You are an admin on this instance",
     "service_account_token_expiry": "You are an admin on this instance",
     "service_problem": "You are an admin on this instance",
+    "disk_guard_waiting": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",

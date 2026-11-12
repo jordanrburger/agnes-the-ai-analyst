@@ -278,6 +278,7 @@ class ArtifactListItem(ArtifactDetail):
     owner_email: str | None = None
     is_space: bool | None = None
     space_member_count: int | None = None
+    space_locked_count: int | None = None
     space_preview: list[str] | None = None
     spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None
@@ -298,6 +299,10 @@ class ArtifactListItem(ArtifactDetail):
         description="With a search term and semantic search on: the section of the current document that matched best.",
     )
     webhook_count: int | None = None
+    head_source_type: str | None = Field(
+        default=None,
+        description="How the head version was written: 'markdown' for a document, 'html' for a page; null without one.",
+    )
     shared_directly: bool | None = None
     new_for_me: bool | None = None
     head_topics: list[str] | None = Field(

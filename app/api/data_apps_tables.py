@@ -182,7 +182,7 @@ async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(
 @router.get("/{slug}/tables/{table}")
 async def get_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug, user=user)
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
     _authorize(request, user, row, slug, allow_viewer=False)
     decl = await run_in_threadpool(tables_service.get_table, row["id"], table)
     if decl is None:
