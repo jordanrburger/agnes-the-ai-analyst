@@ -202,9 +202,6 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          fetch-tags: true
 
       - name: Pull Docker Hub images while logged in
         if: env.DOCKERHUB_USER != ''
@@ -282,9 +279,9 @@ jobs:
           # Retry up to 5 times if another CI run took our N.
           TAG_CLAIMED=false
           for ATTEMPT in 1 2 3 4 5; do
-            git fetch --tags --force
+            REMOTE_TAGS=$(git ls-remote --tags --refs origin "*-${YEAR_MONTH}.*")
             # Use max(N) not count — safe even if tags are deleted
-            MAX_N=$(git tag -l "*-${YEAR_MONTH}.*" | sed 's/.*\.//' | sort -n | tail -1)
+            MAX_N=$(printf '%s\n' "$REMOTE_TAGS" | sed 's/.*\.//' | sort -n | tail -1)
             N=$(( ${MAX_N:-0} + 1 ))
             VERSION="${YEAR_MONTH}.${N}"
             TAG="${CHANNEL}-${VERSION}"
