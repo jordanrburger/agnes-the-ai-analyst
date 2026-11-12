@@ -377,6 +377,7 @@ FIELDS: dict[str, _Field] = {
             "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
             "vertex": ["Google Vertex AI", "Claude in your Google Cloud project, set up on the server"],
             "gateway": ["Your LLM gateway", "The gateway address below, with the gateway's own key"],
+            "main": ["The main provider", "The AI area's main provider, with its key or its Google Cloud project"],
         },
     },
     "chat.llm.gateway.base_url": {

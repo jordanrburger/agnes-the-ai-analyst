@@ -50317,6 +50317,22 @@ export interface components {
             /** Status Code */
             status_code?: number | null;
         };
+        /** ChatMain */
+        ChatMain: {
+            /** Blocked */
+            blocked?: ("chat_main_provider_not_claude" | "chat_main_provider_workload_identity" | "chat_main_provider_dispatcher" | "chat_main_provider_no_key" | "chat_main_provider_no_project") | null;
+            /** Following */
+            following: boolean;
+            /** Main Label */
+            main_label: string;
+            /**
+             * Own Key Stored
+             * @default false
+             */
+            own_key_stored: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /**
          * ChatMessage
          * @description One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.
@@ -50455,6 +50471,11 @@ export interface components {
             anthropic_api_key_source: "page" | "server" | "unset";
             /** Enabled */
             enabled: boolean;
+            /**
+             * Follows Main
+             * @default false
+             */
+            follows_main: boolean;
             /** Llm Provider */
             llm_provider: string;
             llm_runtime?: components["schemas"]["ChatLlmRuntime"] | null;
@@ -78829,6 +78850,7 @@ export interface components {
         /** ServerConfigOverviewResponse */
         ServerConfigOverviewResponse: {
             ai_chat?: components["schemas"]["ChatModels"] | null;
+            ai_chat_main?: components["schemas"]["ChatMain"] | null;
             /** Ai Providers */
             ai_providers?: components["schemas"]["AiProviderRow"][] | null;
             /** Areas */

@@ -833,6 +833,21 @@ an **AI providers** list instead of its Connections, with one card each for:
   Chat area says, with its own key, so this card shows it apart from the main
   provider. It is read-only here and links to the Chat area.
 
+Chat can use the main provider instead of its own. **Use the main provider…**
+on the **Chat's provider** card asks first and says what changes: chat's Claude
+calls go to the main provider with its key, or in its Google Cloud project, and
+the chat key stays stored but is no longer used. After that, the main
+provider's card says it is used by {{ brand }}'s own AI calls and chat's Claude
+calls, and there is no separate card for chat. **Give chat its own provider…**
+on the main provider's card switches back to Anthropic with the chat key. Both
+apply after {{ brand }} restarts; use the banner at the top of the page. The
+action is unavailable, and says why, when the main provider can't run chat:
+it is not Anthropic or Google Cloud (Vertex AI), it has no key or project yet,
+or the server signs chat in to Anthropic in a way that can't use it. While chat
+uses the main provider, the AI company can only be changed to another
+provider that serves Claude. If you later turn **Show AI providers as one list**
+off, chat keeps using the main provider.
+
 Each card says what kind of provider it is (Anthropic, Google Cloud (Vertex
 AI), OpenAI, Google Gemini or another compatible service) and what uses it:
 {{ brand }}'s own calls, a model tier or route that names one of its models,
