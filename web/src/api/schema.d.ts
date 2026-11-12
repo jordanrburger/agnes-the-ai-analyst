@@ -88400,6 +88400,13 @@ export interface components {
             head_version?: number | null;
             home?: components["schemas"]["WorkingCopyPageReceipt"] | null;
             /**
+             * Notices
+             * @description Things the author should know about this publish, such as an embedded Google file readers only see as a link (embeds_google_hidden).
+             */
+            notices?: {
+                [key: string]: string;
+            }[];
+            /**
              * Page Id
              * @description The page that was published; null when the home page (the artifact) was.
              */
