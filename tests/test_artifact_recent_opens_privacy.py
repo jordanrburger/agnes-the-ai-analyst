@@ -93,6 +93,8 @@ def test_only_agnes_history_tools_count_as_private():
 
     assert is_private_history_tool("artifact_recent")
     assert is_private_history_tool(PRIVATE_CALL)
+    assert is_private_history_tool("mcp__agnes__artifact_recent")
+    assert not _private_safe_args_hash({"tool": "mcp__agnes__artifact_recent", "args": {"cursor": "SECRET"}})
     assert not is_private_history_tool("mcp__museum__artifact_recent")
     assert _private_safe_args_hash({"tool": "mcp__museum__artifact_recent", "args": {"collection": "paintings"}})
     body = {
