@@ -20,7 +20,12 @@ from src.identifier_validation import (
     validate_identifier,
     validate_quoted_identifier,
 )
-from src.parquet_publish import atomic_publish, atomic_publish_finalize, atomic_publish_temp_path
+from src.parquet_publish import (
+    atomic_publish,
+    atomic_publish_finalize,
+    claim_publish_temp,
+    discard_publish_temp,
+)
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -484,22 +489,6 @@ def _retype_best_effort(tmp_parquet: Path, storage_client, full_table_id: str) -
             )
 
 
-def _count_and_hash_parquet(path: Path) -> tuple[int, str, int]:
-    import hashlib
-
-    safe_path = str(path).replace("'", "''")
-    cnt_conn = _open_consolidation_conn()
-    try:
-        row_count = cnt_conn.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_path}')").fetchone()[0]
-    finally:
-        cnt_conn.close()
-    h = hashlib.md5()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
-    return row_count, h.hexdigest(), path.stat().st_size
-
-
 def materialize_query(
     table_id: str,
     *,
@@ -544,6 +533,7 @@ def materialize_query(
         BQ branch returns, so ``app/api/sync.py:_run_materialized_pass``
         downstream code stays uniform.
     """
+    import hashlib
     import json
     import re
 
@@ -647,16 +637,6 @@ def materialize_query(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     parquet_path = output_dir / f"{table_id}.parquet"
-    # Published atomically (#1359) via `atomic_publish_temp_path` +
-    # `atomic_publish_finalize` — the manual two-step form, since this
-    # function's several branches (slice consolidation, empty placeholder,
-    # CSV path, one retry) all write into the same temp before the single
-    # commit at the end, too spread out to nest inside `atomic_publish`'s
-    # `with` block. Per-process naming replaces the previous shared
-    # `<id>.parquet.tmp` name, which raced two writers (#1274); the final
-    # commit chmods 0644, which a restrictive umask needs (#203).
-    tmp_parquet = atomic_publish_temp_path(parquet_path)
-
     # Per-call temp dir for the intermediate file (CSV or parquet) —
     # separates concurrent exports cleanly without the os.chdir() race
     # the kbcstorage SDK has. ``ignore_cleanup_errors=True`` keeps
@@ -676,6 +656,7 @@ def materialize_query(
         dir=get_temp_root(),
         ignore_cleanup_errors=True,
     )
+    tmp_parquet = claim_publish_temp(parquet_path)
     try:
         with _tmp_ctx as tmpdir, hold_scratch_owner_lock(tmpdir):
             full_table_id = f"{bucket}.{source_table}"
@@ -871,7 +852,7 @@ def materialize_query(
         # one cleanup point every failure path needs, replacing the
         # per-branch `except Exception: tmp_parquet.unlink(); raise` this
         # used to duplicate.
-        tmp_parquet.unlink(missing_ok=True)
+        discard_publish_temp(tmp_parquet)
         raise
     finally:
         warn_if_scratch_survived(_tmp_ctx.name)
@@ -880,11 +861,24 @@ def materialize_query(
     # sometimes omits totalRowsCount on small results, and the parquet is
     # the authoritative count we'll be serving downstream anyway.
     try:
-        row_count, md5, size = _count_and_hash_parquet(tmp_parquet)
-        atomic_publish_finalize(tmp_parquet, parquet_path)
+        safe_tmp = str(tmp_parquet).replace("'", "''")
+        cnt_conn = _open_consolidation_conn()
+        try:
+            row_count = cnt_conn.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp}')").fetchone()[0]
+        finally:
+            cnt_conn.close()
+
+        h = hashlib.md5()
+        with open(tmp_parquet, "rb") as f:
+            for chunk in iter(lambda: f.read(8192), b""):
+                h.update(chunk)
+        md5 = h.hexdigest()
+        size = tmp_parquet.stat().st_size
     except BaseException:
-        tmp_parquet.unlink(missing_ok=True)
+        discard_publish_temp(tmp_parquet)
         raise
+
+    atomic_publish_finalize(tmp_parquet, parquet_path)
 
     if row_count == 0:
         logger.warning(

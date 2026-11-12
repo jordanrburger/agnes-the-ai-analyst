@@ -1845,6 +1845,21 @@ def _run_sync(
                 flush=True,
             )
 
+        try:
+            from connectors.keboola.storage_api import scratch_max_age_seconds
+            from src.parquet_publish import sweep_orphaned_publish_temps
+
+            sweep_orphaned_publish_temps(
+                Path(data_dir) / "extracts",
+                staged_max_age_seconds=scratch_max_age_seconds(),
+            )
+        except Exception as _sweep_exc:
+            print(
+                f"[SYNC] orphaned publish-temp sweep skipped: {_sweep_exc}",
+                file=_sys.stderr,
+                flush=True,
+            )
+
         # Read table configs in main process (has shared DuckDB connection)
         # Track whether the REGISTRY (not the post-filter/post-lookup list)
         # was empty. Auto-discovery must only fire on a truly empty
