@@ -7,11 +7,12 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
 from typing import Any
 
 from services.teams_bot import binding, sender
+from services.teams_bot.cards import PROMPT_MARKER
 from services.teams_bot.config import teams_settings
 from services.teams_bot.sink import AWAITING_TURN_TYPING_SECONDS, TYPING_INTERVAL_SECONDS, TeamsSinkBridge
 
@@ -29,9 +30,64 @@ _BLANK_RUNS = re.compile(r"\n{3,}")
 NEW_COMMAND_TTL_SECONDS = 86400
 CREATE_LOCK_TTL_SECONDS = 30
 CREATE_LOCK_WAIT_SECONDS = 10.0
-PREPARING_TYPING_MAX_SECONDS = 60.0
+LIVE_WAIT_SECONDS = 120.0
+PREPARING_TYPING_MAX_SECONDS = LIVE_WAIT_SECONDS
 NEW_COMMANDS = frozenset({"new", "/new"})
+STOP_COMMANDS = frozenset({"stop", "/stop"})
 _background_tasks: set[asyncio.Task[None]] = set()
+_sink_locks: dict[str, tuple[asyncio.Lock, list[int]]] = {}
+
+
+@contextlib.asynccontextmanager
+async def _sink_lock(chat_id: str) -> AsyncIterator[None]:
+    lock, users = _sink_locks.setdefault(chat_id, (asyncio.Lock(), [0]))
+    users[0] += 1
+    try:
+        async with lock:
+            yield
+    finally:
+        users[0] -= 1
+        if users[0] == 0:
+            _sink_locks.pop(chat_id, None)
+
+
+class _WorkingNote:
+    def __init__(self, activity: TeamsActivity, brand: str, receipt: str, holder: str) -> None:
+        self._activity = activity
+        self._receipt = receipt
+        self._holder = holder
+        self._task = asyncio.get_running_loop().create_task(self._post(brand))
+        self._adopted = False
+
+    @classmethod
+    async def start(cls, activity: TeamsActivity, brand: str) -> _WorkingNote | None:
+        receipt = f"teams:ack:{activity.conversation_id}:{activity.activity_id}" if activity.activity_id else ""
+        holder = uuid.uuid4().hex
+        if receipt and not await _lease(receipt, holder, NEW_COMMAND_TTL_SECONDS):
+            return None
+        return cls(activity, brand, receipt, holder)
+
+    async def _post(self, brand: str) -> str | None:
+        activity = self._activity
+        note = sender.text_activity(working_message(brand))
+        working_id = await sender.post_activity(activity.service_url, activity.conversation_id, note)
+        if working_id is None and self._receipt:
+            await _release(self._receipt, self._holder)
+        return working_id
+
+    def hand_to(self, sink: TeamsSinkBridge) -> None:
+        self._adopted = sink.adopt_working(self._task)
+
+    async def withdraw(self) -> None:
+        if self._adopted:
+            return
+        try:
+            working_id = await self._task
+        except Exception:
+            logger.warning("Teams working note could not be posted", exc_info=True)
+            return
+        if working_id is not None:
+            await sender.delete_activity(self._activity.service_url, self._activity.conversation_id, working_id)
 
 
 @dataclass(frozen=True)
@@ -49,7 +105,8 @@ class TeamsActivity:
     conversation_type: str = PERSONAL
     place_id: str = ""
     bot_id: str = ""
-    mentioned: bool = False
+    addressed: bool = False
+    prompt_chat_id: str = ""
 
     @property
     def shared(self) -> bool:
@@ -113,6 +170,7 @@ def parse_activity(payload: dict[str, Any]) -> TeamsActivity | None:
     members = payload.get("membersAdded")
     mentions = _bot_mentions(payload, bot_id)
     conversation_id = _text(conversation.get("id"))
+    prompt_chat_id = _text(_dict(payload.get("value")).get(PROMPT_MARKER))
     activity = TeamsActivity(
         type=_text(payload.get("type")),
         service_url=_text(payload.get("serviceUrl")),
@@ -129,7 +187,8 @@ def parse_activity(payload: dict[str, Any]) -> TeamsActivity | None:
         conversation_type=conversation_type,
         place_id=_place_id(conversation_type, conversation_id, channel_data),
         bot_id=bot_id,
-        mentioned=bool(mentions),
+        addressed=bool(mentions or prompt_chat_id),
+        prompt_chat_id=prompt_chat_id,
     )
     if not (activity.service_url and activity.conversation_id and activity.tenant_id and activity.aad_object_id):
         return None
@@ -155,6 +214,10 @@ def chat_unavailable_message() -> str:
     return "Chat is not available right now. Try again in a few minutes."
 
 
+def working_message(brand: str) -> str:
+    return f"_{brand} is working on it…_"
+
+
 def starting_message(brand: str) -> str:
     return f"{brand} is still starting up. Please resend your message in a few seconds."
 
@@ -172,12 +235,30 @@ def at_capacity_message() -> str:
 
 
 SENDER_LIMIT_MESSAGES = {
-    "message_too_long": "This message is too long. Upload longer documents as files.",
+    "message_too_long": "This message is too long. Shorten it and send it again.",
     "message_empty": "Type a message to get an answer.",
     "daily_budget_exhausted": "Your daily spend cap is reached. Try again tomorrow.",
     "max_session_tokens_exhausted": "This conversation has reached its token budget. Send new to start a new one.",
     "rate_limit_exceeded": "You are sending too many messages right now. Try again in a few minutes.",
 }
+
+
+def sender_limit_message(kind: str, activity: TeamsActivity) -> str | None:
+    if kind == "max_session_tokens_exhausted" and activity.conversation_type == CHANNEL:
+        return "This conversation has reached its token budget. Mention me in a new post to start a new one."
+    return SENDER_LIMIT_MESSAGES.get(kind)
+
+
+def stale_prompt_message() -> str:
+    return "These suggestions belong to another conversation, so I didn't send it. Ask your question directly instead."
+
+
+def nothing_to_stop_message() -> str:
+    return "Nothing is running right now."
+
+
+def not_yours_to_stop_message() -> str:
+    return "Only the person who started this conversation can stop it."
 
 
 def throttled_message() -> str:
@@ -241,6 +322,9 @@ async def _with_display_name(activity: TeamsActivity) -> TeamsActivity | None:
 
 
 async def _send_bind_prompt(activity: TeamsActivity, public_url: str, brand: str) -> None:
+    receipt = f"teams:bind:{activity.conversation_id}:{activity.activity_id}"
+    if activity.activity_id and not await _lease(receipt, uuid.uuid4().hex, NEW_COMMAND_TTL_SECONDS):
+        return
     named = await _with_display_name(activity)
     if named is None:
         await _tell(activity, lookup_failed_message())
@@ -266,7 +350,7 @@ def handles(activity: TeamsActivity) -> bool:
     if activity.type == "conversationUpdate":
         wanted = activity.bot_added and not activity.shared
     else:
-        wanted = activity.type == "message" and (activity.mentioned or not activity.shared)
+        wanted = activity.type == "message" and (activity.addressed or not activity.shared)
     if not wanted:
         return False
     if not _tenant_allowed(activity.tenant_id):
@@ -286,7 +370,7 @@ def _client_msg_id(activity: TeamsActivity) -> str | None:
 
 
 def _conversation_sink(mgr: Any, chat_id: str, conversation_id: str) -> TeamsSinkBridge | None:
-    return next((s for s in _teams_sinks(mgr, chat_id) if s.conversation_id == conversation_id), None)
+    return next((s for s in _teams_sinks(mgr, chat_id) if s.conversation_id == conversation_id and not s.closed), None)
 
 
 def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
@@ -301,9 +385,9 @@ def _teams_sinks(mgr: Any, chat_id: str) -> list[TeamsSinkBridge]:
     return sinks
 
 
-async def _drop_other_conversations(mgr: Any, chat_id: str, conversation_id: str) -> None:
+async def _drop_other_sinks(mgr: Any, chat_id: str, keep: TeamsSinkBridge) -> None:
     for sink in _teams_sinks(mgr, chat_id):
-        if sink.conversation_id == conversation_id:
+        if sink is keep or (sink.conversation_id == keep.conversation_id and not sink.closed):
             continue
         await mgr.detach_sink(chat_id, sink)
         await sink.close()
@@ -377,23 +461,31 @@ def _audit_message(user_id: str, activity: TeamsActivity) -> None:
 
 async def _send_or_explain(app: Any, activity: TeamsActivity, make_send: Callable[[], Awaitable[Any]]) -> bool:
     from app.chat.claim_retry import send_retrying_claim_busy
-    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
+    from app.chat.manager import ChatShuttingDown, ConcurrencyCapHit, SessionRuntimeUnavailable
 
     try:
         await send_retrying_claim_busy(app, make_send)
         return True
-    except ConcurrencyCapHit:
-        await _tell(activity, at_capacity_message())
-        return False
-    except SessionRuntimeUnavailable as exc:
-        await _tell(activity, str(exc))
-        return False
-    except RuntimeError as exc:
-        message = SENDER_LIMIT_MESSAGES.get(str(exc))
+    except (ChatShuttingDown, ConcurrencyCapHit, SessionRuntimeUnavailable, RuntimeError) as exc:
+        message = refusal_message(exc, activity)
         if message is None:
             raise
         await _tell(activity, message)
         return False
+
+
+def refusal_message(exc: BaseException, activity: TeamsActivity) -> str | None:
+    from app.chat.manager import ChatShuttingDown, ConcurrencyCapHit, SessionRuntimeUnavailable
+
+    if isinstance(exc, ChatShuttingDown):
+        return chat_unavailable_message()
+    if isinstance(exc, ConcurrencyCapHit):
+        return at_capacity_message()
+    if isinstance(exc, SessionRuntimeUnavailable):
+        return str(exc)
+    if isinstance(exc, RuntimeError):
+        return sender_limit_message(str(exc), activity)
+    return None
 
 
 def _thread_sessions(conversation_id: str) -> list[Any]:
@@ -408,6 +500,25 @@ async def _current_session_id(app: Any, activity: TeamsActivity, email: str) -> 
         return existing.id if existing is not None else None
     sessions = await asyncio.to_thread(_thread_sessions, activity.conversation_id)
     return next((s.chat_id for s in reversed(sessions) if s.user_email == email), None)
+
+
+async def _stop_conversation(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> None:
+    from app.chat import inbound
+    from app.chat.manager import CANCEL_NO_RUNNER, CANCEL_NOT_RUNNING
+
+    chat_id = await _current_session_id(app, activity, email)
+    if chat_id is None:
+        taken = activity.shared and bool(await asyncio.to_thread(_thread_sessions, activity.conversation_id))
+        await _tell(activity, not_yours_to_stop_message() if taken else nothing_to_stop_message())
+        return
+    try:
+        outcome = await mgr.cancel(chat_id, running_only=True)
+    except inbound.InboundPublishFailed:
+        logger.warning("Teams stop for %s could not reach the gateway that runs it", chat_id)
+        await _tell(activity, chat_unavailable_message())
+        return
+    if outcome in (CANCEL_NO_RUNNER, CANCEL_NOT_RUNNING):
+        await _tell(activity, nothing_to_stop_message())
 
 
 async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, email: str) -> None:
@@ -436,7 +547,7 @@ async def _start_new_conversation(app: Any, mgr: Any, activity: TeamsActivity, e
     await _reply(activity, new_conversation_message())
 
 
-async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: str) -> bool:
+async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: str) -> TeamsSinkBridge | None:
     from app.instance_config import get_instance_brand, get_public_url
 
     sink = TeamsSinkBridge(
@@ -447,10 +558,30 @@ async def _attach_sink(mgr: Any, activity: TeamsActivity, chat_id: str, email: s
         web_base=get_public_url() or "",
         brand=get_instance_brand(),
     )
-    schedule(mgr.attach(chat_id, sink))
-    if not await mgr.wait_until_live(chat_id):
-        await _tell(activity, starting_message(get_instance_brand()))
-        return False
+    failures: list[BaseException] = []
+    attach = schedule(_attach(mgr, chat_id, sink, failures))
+    if not await _seated(mgr, chat_id, sink, attach):
+        await sink.close()
+        refusal = refusal_message(failures[0], activity) if failures else None
+        await _tell(activity, refusal or starting_message(get_instance_brand()))
+        return None
+    return sink
+
+
+async def _attach(mgr: Any, chat_id: str, sink: TeamsSinkBridge, failures: list[BaseException]) -> None:
+    try:
+        await mgr.attach(chat_id, sink)
+    except Exception as exc:
+        failures.append(exc)
+        raise
+
+
+async def _seated(mgr: Any, chat_id: str, sink: TeamsSinkBridge, attach: asyncio.Task[None]) -> bool:
+    deadline = time.monotonic() + LIVE_WAIT_SECONDS
+    while not any(s is sink for s in _teams_sinks(mgr, chat_id)):
+        if attach.done() or time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.05)
     return True
 
 
@@ -483,19 +614,38 @@ async def _handle_message(app: Any, activity: TeamsActivity, user_id: str) -> No
         logger.warning("Teams message could not be answered: this process runs no chat manager")
         await _tell(activity, chat_unavailable_message())
         return
-    if text.strip().lower() in NEW_COMMANDS and activity.conversation_type != CHANNEL:
+    if activity.prompt_chat_id and activity.prompt_chat_id != await _current_session_id(app, activity, email):
+        await _tell(activity, stale_prompt_message())
+        return
+    command = text.strip().lower()
+    if command in STOP_COMMANDS:
+        await _stop_conversation(app, mgr, activity, email)
+        return
+    if command in NEW_COMMANDS and activity.conversation_type != CHANNEL:
         await _start_new_conversation(app, mgr, activity, email)
         return
+    note = None
+    if activity.conversation_type == CHANNEL and await _thread_open_to(activity, email):
+        note = await _WorkingNote.start(activity, get_instance_brand())
     stop = asyncio.Event()
     typing = asyncio.create_task(_keep_typing(activity, stop))
     try:
-        await _deliver(app, mgr, activity, email, text)
+        await _deliver(app, mgr, activity, email, text, note)
     finally:
         stop.set()
         await asyncio.gather(typing, return_exceptions=True)
+        if note is not None:
+            await note.withdraw()
+
+
+async def _thread_open_to(activity: TeamsActivity, email: str) -> bool:
+    sessions = await asyncio.to_thread(_thread_sessions, activity.conversation_id)
+    return not sessions or any(s.user_email == email for s in sessions)
 
 
 async def _keep_typing(activity: TeamsActivity, stop: asyncio.Event) -> None:
+    if activity.conversation_type == CHANNEL:
+        return
     deadline = time.monotonic() + PREPARING_TYPING_MAX_SECONDS
     while not stop.is_set() and time.monotonic() < deadline:
         await sender.send_typing(activity.service_url, activity.conversation_id)
@@ -547,7 +697,9 @@ async def _session_id(app: Any, mgr: Any, activity: TeamsActivity, email: str) -
     return str(session.id)
 
 
-async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text: str) -> None:
+async def _deliver(
+    app: Any, mgr: Any, activity: TeamsActivity, email: str, text: str, note: _WorkingNote | None = None
+) -> None:
     from app.chat.manager import ConcurrencyCapHit
 
     try:
@@ -567,21 +719,26 @@ async def _deliver(app: Any, mgr: Any, activity: TeamsActivity, email: str, text
             ),
         )
         return
-    attached = any(s.conversation_id == activity.conversation_id for s in _teams_sinks(mgr, chat_id))
-    if not attached and not await _attach_sink(mgr, activity, chat_id, email):
-        return
-    await _drop_other_conversations(mgr, chat_id, activity.conversation_id)
-    sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
-    if sink is not None:
-        sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
+    async with _sink_lock(chat_id):
+        sink = _conversation_sink(mgr, chat_id, activity.conversation_id)
+        if sink is None:
+            sink = await _attach_sink(mgr, activity, chat_id, email)
+            if sink is None:
+                return
+        await _drop_other_sinks(mgr, chat_id, sink)
+    if note is not None:
+        note.hand_to(sink)
+    sink.start_typing(for_seconds=AWAITING_TURN_TYPING_SECONDS)
     sent = False
     try:
-        sent = await _send_or_explain(
-            app, activity, lambda: mgr.send_user_message(chat_id, text, client_msg_id=client_msg_id)
-        )
+        with sink.explaining_limits():
+            sent = await _send_or_explain(
+                app, activity, lambda: mgr.send_user_message(chat_id, text, client_msg_id=client_msg_id)
+            )
     finally:
-        if not sent and sink is not None:
+        if not sent:
             await sink.stop_typing()
+            await sink.withdraw_working()
 
 
 def _place_enabled(place_id: str) -> bool:

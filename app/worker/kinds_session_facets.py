@@ -60,7 +60,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
-from app.switches import switch_value
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.agent_runs import UNATTENDED_TRIGGER_KINDS, end_reason
 from src.corporate_memory.capture import (
@@ -120,10 +119,15 @@ def walk_watermark_name(version: int) -> str:
 
 
 ENDING_KEPT_WATERMARK = "session_facets:ending_kept"
+CORRECT_REFUSAL_SINCE_WATERMARK = "session_facets:correct_refusal_since"
 
 
 def note_ending_kept_rendering() -> None:
     export_watermarks_repo().set_if_absent(ENDING_KEPT_WATERMARK, datetime.now(UTC), "")
+
+
+def note_correct_refusal_cutover() -> None:
+    export_watermarks_repo().set_if_absent(CORRECT_REFUSAL_SINCE_WATERMARK, datetime.now(UTC), "")
 
 
 #: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
@@ -368,6 +372,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
             content=str(m.get("content") or ""),
             by_other_person=bool(m.get("by_other_person")),
             author_user_id=m.get("author_user_id") or None,
+            turn_id=str(m.get("turn_id") or ""),
         )
         for m in raw_messages
         if isinstance(m, dict)
@@ -472,6 +477,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
                 tool_name=str(t.get("tool_name") or "unknown"),
                 output=tool_text(t.get("output")),
                 input=tool_text(t.get("input")),
+                turn_id=str(t.get("turn_id") or ""),
             )
             for t in tool_calls
             if isinstance(t, dict)
@@ -485,8 +491,6 @@ def with_public_host(records: list[ConversationRecord]) -> list[ConversationReco
 
 
 def with_run_ends(records: list[ConversationRecord]) -> list[ConversationRecord]:
-    if not switch_value("session_analysis_run_end"):
-        return records
     try:
         runs = agent_runs_repo().latest_run_ends([record.thread_id for record in records])
     except RequiresPostgresBackend:
@@ -569,6 +573,7 @@ def run_session_facets(payload: dict) -> dict:
     except RequiresPostgresBackend:
         # DuckDB app-state instance: this feature does not exist there.
         return _skipped("requires the Postgres app-state backend")
+    note_correct_refusal_cutover()
     if personal_signals:
         note_ending_kept_rendering()
 
@@ -893,11 +898,13 @@ def correct_refusal_extractor() -> tuple[Any, str]:
     return extractor, extractor_model(extractor) or model or "unknown"
 
 
-def check_correct_refusals(*, limit: int, dry_run: bool, deadline: float | None = None) -> dict[str, Any]:
+def check_correct_refusals(
+    *, limit: int, dry_run: bool, deadline: float | None = None, extracted_since: datetime | None = None
+) -> dict[str, Any]:
     from src.session_analysis.correct_refusal import classify
 
     facets_repo = session_facets_repo()
-    rows = facets_repo.pending_correct_refusal_checks(limit)
+    rows = facets_repo.pending_correct_refusal_checks(limit, extracted_since=extracted_since)
     if not rows:
         return {"model": None, "checked": 0, "marked": 0, "results": []}
     extractor, model = correct_refusal_extractor()
@@ -919,10 +926,17 @@ def check_correct_refusals(*, limit: int, dry_run: bool, deadline: float | None 
 
 def _sweep_correct_refusals(deadline: float) -> int:
     cfg = get_session_analysis_config()
-    if cfg is None or not switch_value("session_analysis_correct_refusal"):
+    if cfg is None:
         return 0
     try:
-        outcome = check_correct_refusals(limit=cfg["max_conversations_per_run"], dry_run=False, deadline=deadline)
+        note_correct_refusal_cutover()
+        since = export_watermarks_repo().get(CORRECT_REFUSAL_SINCE_WATERMARK)
+        outcome = check_correct_refusals(
+            limit=cfg["max_conversations_per_run"],
+            dry_run=False,
+            deadline=deadline,
+            extracted_since=since[0] if since else datetime.now(UTC),
+        )
     except RequiresPostgresBackend:
         return 0
     return outcome["checked"]

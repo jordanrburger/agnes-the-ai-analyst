@@ -255,14 +255,14 @@ pg_restore_canary() {
     shift 2
     local rc=0
 
-    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$canary_db" >/dev/null 2>&1 || true
+    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$canary_db" >/dev/null 2>&1 || true
 
     if ! docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$canary_db"; then
         return 1
     fi
 
     if ! pg_restore_from_dump "$dump_file" -U agnes -d "$canary_db" --no-owner "$@"; then
-        docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$canary_db" >/dev/null 2>&1 || true
+        docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$canary_db" >/dev/null 2>&1 || true
         return 1
     fi
 
@@ -272,7 +272,7 @@ pg_restore_canary() {
         rc=1
     fi
 
-    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$canary_db" >/dev/null 2>&1 || true
+    docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$canary_db" >/dev/null 2>&1 || true
     return "$rc"
 }
 

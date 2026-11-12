@@ -96,6 +96,7 @@ from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import alerts as app_alerts
 from src.data_apps import files, query_cost, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
@@ -115,10 +116,10 @@ from src.data_apps.packages import (
     declared_package_ids_of,
 )
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
+from src.data_apps.slug_check import slug_conflict, slug_format_refusal
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
     EGRESS_PROXY_URL,
-    RESERVED_SLUGS,
     SLUG_RE,
     build_config_json,
     build_container_spec,
@@ -632,14 +633,14 @@ def _finish_deployment(
     sha: str | None = None,
     error: str = "",
     deploy_check: dict | None = None,
-) -> None:
+) -> bool:
     if deployment_id is None:
-        return
+        return False
     from src.data_apps import deployments
     from src.repositories import data_app_deployments_repo
 
     try:
-        data_app_deployments_repo().finish(
+        finished = data_app_deployments_repo().finish(
             deployment_id,
             state=state,
             sha=deployments.cap_sha(sha) if sha is not None else None,
@@ -649,6 +650,9 @@ def _finish_deployment(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not record deployment result for data app %s: %s", row.get("slug"), exc)
+        return False
+    app_alerts.emit_deploy_result(row, finished)
+    return True
 
 
 def _op_lease_held(slug: str) -> bool:
@@ -674,15 +678,16 @@ def _finish_pending_deployment(row: dict) -> None:
         logger.warning("could not finalize pending deployment for data app %s: %s", row.get("slug"), exc)
 
 
-def _fail_pending_deployment(row: dict, error: str) -> None:
+def _fail_pending_deployment(row: dict, error: str) -> bool:
     from src.repositories import data_app_deployments_repo
 
     try:
         latest = data_app_deployments_repo().latest(row["id"])
         if latest is not None and latest["state"] == "deploying":
-            _finish_deployment(latest["id"], row, state="failed", error=error)
+            return _finish_deployment(latest["id"], row, state="failed", error=error)
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not fail pending deployment for data app %s: %s", row.get("slug"), exc)
+    return False
 
 
 @contextlib.contextmanager
@@ -691,7 +696,8 @@ def recorded_deployment(row: dict, *, sha: str, trigger: str, triggered_by: str)
 
     deployment_id = _begin_deployment(row, sha=sha, trigger=trigger, triggered_by=triggered_by)
     try:
-        yield
+        with app_alerts.deploy_scope(deployment_id is not None):
+            yield
     except BaseException as exc:
         _finish_deployment(deployment_id, row, state="failed", error=deployments.failure_text(exc))
         raise
@@ -707,6 +713,39 @@ def _purge_app_deployments(app_id: str) -> None:
         return
     except Exception as exc:  # noqa: BLE001
         logger.warning("_purge_app_deployments: delete failed for app %s: %s", app_id, exc)
+
+
+def _purge_app_jobs(row: dict) -> int:
+    from app.services import data_app_jobs
+
+    try:
+        return data_app_jobs.purge_for_app(row)
+    except Exception as exc:
+        logger.warning("_purge_app_jobs: purge failed for app %s: %s", row.get("slug"), exc)
+        return 0
+
+
+def _stop_job_runs(row: dict) -> None:
+    from app.services import data_app_jobs
+
+    try:
+        data_app_jobs.stop_running_runs(row)
+    except Exception as exc:
+        logger.warning("_stop_job_runs: stopping runs failed for app %s: %s", row.get("slug"), exc)
+
+
+def _revoke_job_credentials(row: dict) -> None:
+    from app.services.data_app_jobs import revoke_running_run_credentials
+
+    revoke_running_run_credentials(row)
+
+
+def _apply_jobs(row: dict, payload: DeployRequest, sha: str, deployment_id: str | None, actor_id: str) -> dict:
+    from app.services import data_app_jobs
+
+    return data_app_jobs.apply_on_deploy(
+        row, dev_mode=payload.mode == "dev", sha=sha, deployment_id=deployment_id, actor_id=actor_id
+    )
 
 
 def _purge_app_collaborators(app_id: str) -> None:
@@ -858,10 +897,28 @@ def _role_from_parts(user_id: str, row: dict, is_admin: bool, collaborates: bool
     return "collaborator" if collaborates else "viewer"
 
 
-def _get_row_or_404(slug: str, *, allow_hidden: bool = False) -> dict:
-    row = data_apps_repo().get_by_slug(slug)
+def _trash_visible_to(user: dict | None, row: dict) -> bool:
+    from app.auth.elevation import admin_reach
+
+    if not isinstance(user, dict):
+        return False
+    return user["id"] == row["owner_user_id"] or admin_reach(user)
+
+
+def _get_row_or_404(
+    slug: str, *, allow_hidden: bool = False, user: dict | None = None, allow_trashed: bool = False
+) -> dict:
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
     if not row:
         raise HTTPException(status_code=404, detail="data_app_not_found")
+    if row.get("trashed_at") is not None:
+        if not _trash_visible_to(user, row):
+            raise HTTPException(status_code=404, detail="data_app_not_found")
+        if not allow_trashed:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "data_app_trashed", "message": "The app is in trash. Restore it first."},
+            )
     # A soft-deleted linked app (its upstream config disappeared) is hidden from
     # the list; keep it hidden from every by-slug surface too (detail, PATCH,
     # and the hosted-only op endpoints, which linked rows never reach anyway),
@@ -875,6 +932,19 @@ def _get_row_or_404(slug: str, *, allow_hidden: bool = False) -> dict:
     if row.get("state") == "linked_hidden" and not allow_hidden:
         raise HTTPException(status_code=404, detail="data_app_not_found")
     return row
+
+
+def _trash_gate() -> None:
+    from app.instance_config import get_data_app_trash_enabled
+
+    if not get_data_app_trash_enabled():
+        raise HTTPException(status_code=404, detail="data_app_trash_disabled")
+    _require_trash_backend()
+
+
+def _require_trash_backend() -> None:
+    if not use_pg():
+        raise HTTPException(status_code=501, detail="postgres_backend_required")
 
 
 def _reject_linked(row: dict) -> None:
@@ -1148,7 +1218,15 @@ def _clamp_files_cache_ttl(value: int | None) -> int | None:
     return value
 
 
-_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "files_cache_ttl_s", "criticality", "size", "env", "unset_env")
+_RUNTIME_SETTING_FIELDS = (
+    "idle_timeout_s",
+    "sleep_mode",
+    "files_cache_ttl_s",
+    "criticality",
+    "size",
+    "env",
+    "unset_env",
+)
 
 
 def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
@@ -1382,7 +1460,14 @@ def _mint_service_token(slug: str, holder: dict) -> tuple[str, str]:
     return token_id, jwt_token
 
 
-def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tuple[str, str]:
+def _mint_container_git_token(
+    repo_slug: str,
+    app_slug: str,
+    owner: dict,
+    *,
+    lifetime: timedelta | None = None,
+    name: str | None = None,
+) -> tuple[str, str]:
     """Mint the credential the CONTAINER clones its repo with.
 
     This has to exist separately from `_mint_service_token`, and the deploy
@@ -1403,7 +1488,7 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
       the parent's repo. Callers pass `repo_slug`, already resolved.
     """
     token_id = str(uuid.uuid4())
-    ttl = timedelta(days=MAX_PAT_TTL_DAYS)
+    ttl = lifetime or timedelta(days=MAX_PAT_TTL_DAYS)
     expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
         user_id=owner["id"],
@@ -1416,7 +1501,7 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
     access_token_repo().create(
         id=token_id,
         user_id=owner["id"],
-        name=_container_git_token_name(repo_slug, app_slug),
+        name=name or _container_git_token_name(repo_slug, app_slug),
         token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
         prefix=token_id.replace("-", "")[:8],
         expires_at=expires_at,
@@ -1867,7 +1952,7 @@ def revoke_preview_tokens_for_user(user_id: str) -> None:
 
 def _handle_runner_failure(repo, app_id: str, exc: Exception) -> None:
     detail = getattr(exc, "detail", None) or str(exc)
-    repo.set_state(app_id, "error", plain_text_line(detail))
+    app_alerts.mark_error(repo, app_id, plain_text_line(detail), reason_code="runner_failure")
 
 
 def _runner_http_error(exc: Exception) -> HTTPException:
@@ -2258,6 +2343,7 @@ class DataAppSerialized(BaseModel):
     description_override: str | None = None
     last_request_at: datetime | None = None
     last_deploy_at: datetime | None = None
+    trashed_at: datetime | None = None
     data_identity: Literal["owner", "viewer", "service_account"] = Field(
         description="Whose grants the app reads data with: its owner's, each viewer's, or those of the service "
         "account an admin bound it to (named in `service_account`)."
@@ -2341,6 +2427,7 @@ class DataAppDetailOut(DataAppOut):
     drafts: list[DataAppDraftOut] | None = None
     visibility: Literal["private", "shared", "workspace"]
     last_deployment: DataAppLastDeploymentOut | None = None
+    alerts_available: bool | None = None
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -2361,7 +2448,21 @@ class DataAppDeployOut(BaseModel):
     ready: bool
     deployed_sha: str
     tables: dict[str, Any]
+    jobs: dict[str, Any] | None = Field(
+        default=None,
+        description="What the deploy did with the app's `agnes-config/jobs.json`: `status` `applied`, `skipped` "
+        "(no file, an external repository or a draft) or `error` (the file was refused and the app has no jobs), "
+        "the jobs it now has and which were added, changed, removed or left unchanged, and `enabled`, whether new "
+        "job runs start on this instance.",
+    )
     deploy_check: dict[str, Any] | None = None
+
+
+class DataAppTrashOut(BaseModel):
+    """Body of `POST /api/data-apps/{slug}/trash` and `POST /api/data-apps/{slug}/restore`."""
+
+    slug: str
+    trashed_at: datetime | None = None
 
 
 class DataAppStopOut(BaseModel):
@@ -2374,6 +2475,14 @@ class DataAppLogsOut(BaseModel):
     """Body of `GET /api/data-apps/{slug}/logs`."""
 
     logs: str
+
+
+def _refuse_taken_slug(slug: str, user: dict, repo: Any) -> None:
+    from app.auth.elevation import admin_reach
+
+    code = slug_conflict(slug, repo=repo, viewer_id=user["id"], viewer_is_admin=admin_reach(user))
+    if code:
+        raise HTTPException(status_code=409, detail=code)
 
 
 def _draft_slug(parent_slug: str, branch: str) -> str:
@@ -2463,8 +2572,11 @@ async def list_data_apps(
     q: str | None = None,
     view: str | None = None,
     label: str | None = None,
+    trashed: bool = False,
 ):
     _feature_gate()
+    if trashed:
+        _trash_gate()
     wanted_label: str | None = None
     if label:
         _labels_gate()
@@ -2495,7 +2607,9 @@ async def list_data_apps(
     collaborating_ids = _collaborating_app_ids(user)
     personal_scope = caller_is_admin and view in ("mine", "shared")
     granted_slugs = _granted_data_app_slugs(user["id"]) if caller_is_admin else set()
-    if kind == "linked":
+    if trashed:
+        rows = repo.list(include_drafts=False, trashed_only=True)
+    elif kind == "linked":
         # Filter in SQL, not post-fetch: linked rows are created per upstream
         # app by the ingest reconciler, so their count is data-driven and can
         # exceed list()'s page cap — post-filtering a capped page could return
@@ -2515,6 +2629,8 @@ async def list_data_apps(
     for r in rows:
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
+        if trashed and not _trash_visible_to(user, r):
+            continue
         collaborates = r["id"] in collaborating_ids
         mine = collaborates or r["owner_user_id"] == user["id"]
         if view == "mine" and not mine:
@@ -2524,7 +2640,7 @@ async def list_data_apps(
         if personal_scope:
             if not (mine or r["slug"] in granted_slugs):
                 continue
-        elif not (collaborates or _can_view(user, r)):
+        elif not trashed and not (collaborates or _can_view(user, r)):
             continue
         serialized = _serialize(r, cfg)
         if kind is not None and serialized["kind"] != kind:
@@ -2619,12 +2735,24 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
     except (OwnerNotFoundError, ServiceAccountUnavailableError, DraftParentMissingError, ValueError) as exc:
         # These leave the row's state untouched — but a container still
         # running the old mode IS the failure here, so record it.
-        repo.set_state(row["id"], "error", f"data_identity redeploy failed: {exc}")
+        await run_in_threadpool(
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            f"data_identity redeploy failed: {exc}",
+            reason_code="data_identity_redeploy_failed",
+        )
         return {"triggered": True, "ok": False, "detail": str(exc)}
     repo.set_state(row["id"], "deploying", "starting")
     readiness = await run_in_threadpool(_await_container_ready, row["slug"], _deploy_wait_seconds())
     if readiness == "failed":
-        repo.set_state(row["id"], "error", "container exited during redeploy")
+        await run_in_threadpool(
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            "container exited during redeploy",
+            reason_code="container_exited_during_redeploy",
+        )
         return {"triggered": True, "ok": False, "detail": "app_failed_to_start"}
     if readiness == "ready":
         repo.set_state(row["id"], "running")
@@ -2724,7 +2852,7 @@ async def patch_data_app(
     ``PUT /{slug}/secrets/{name}`` for credentials.
     """
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     if (
         payload.description is None
@@ -3000,7 +3128,7 @@ async def patch_data_app(
         if op_lease_holder is not None:
             release_op_lease(slug, op_lease_holder)
 
-    fresh = _get_row_or_404(slug)
+    fresh = _get_row_or_404(slug, user=user)
     out = _serialize(fresh, include_env=True)
     if redeploy is not None:
         out["redeploy"] = redeploy
@@ -3033,10 +3161,9 @@ async def create_data_app(
     and the hosted-only create fields are refused here by name.
     """
     _feature_gate()
-    if not SLUG_RE.match(payload.slug):
-        raise HTTPException(status_code=400, detail="invalid_slug")
-    if payload.slug in RESERVED_SLUGS:
-        raise HTTPException(status_code=400, detail="reserved_slug")
+    format_refusal = slug_format_refusal(payload.slug)
+    if format_refusal:
+        raise HTTPException(status_code=400, detail=format_refusal)
     payload.name = _validated_name(payload.name)
     payload.description = _validated_description(payload.description)
     if payload.repo_mode not in ("internal", "external", "linked"):
@@ -3082,6 +3209,7 @@ async def create_data_app(
                 raise HTTPException(status_code=403, detail="app_quota_exceeded")
 
         repo = data_apps_repo()
+        _refuse_taken_slug(payload.slug, user, repo)
         if linked:
             try:
                 app_id = repo.create_linked(
@@ -3211,7 +3339,7 @@ async def set_my_app_labels(slug: str, body: DataAppLabelsUpdate, user: dict = D
     _feature_gate()
     _labels_gate()
     person_id = require_person(user)
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     if not _can_view(user, row):
         raise HTTPException(status_code=404, detail="data_app_not_found")
     try:
@@ -3230,8 +3358,8 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     from app.services.library_sharing import visibility_for
 
     _feature_gate()
-    row = _get_row_or_404(slug)
-    if not _can_view(user, row):
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
+    if row.get("trashed_at") is None and not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
     out = _serialize(row, include_env=_can_edit(user, row))
     out["my_role"] = _my_role(user, row)
@@ -3247,6 +3375,14 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
+    if (
+        out["kind"] == "hosted"
+        and not row.get("is_draft")
+        and out["my_role"] in ("owner", "admin")
+        and use_pg()
+        and app_alerts.enabled()
+    ):
+        out["alerts_available"] = True
     # Drafts are hidden from the list endpoint (`include_drafts=False`);
     # this is where they surface instead — inlined on their PROD parent's
     # detail response. Empty for a draft's own detail (drafts don't have
@@ -3282,7 +3418,7 @@ async def deploy_data_app(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
@@ -3315,16 +3451,18 @@ async def run_recorded_deploy(
         rollback_of=rollback_of,
     )
     try:
-        result = await _deploy_locked(
-            slug,
-            payload,
-            user,
-            conn,
-            row,
-            holder,
-            audit_action,
-            {"rollback_of": rollback_of} if rollback_of else {},
-        )
+        with app_alerts.deploy_scope(deployment_id is not None):
+            result = await _deploy_locked(
+                slug,
+                payload,
+                user,
+                conn,
+                row,
+                holder,
+                audit_action,
+                {"rollback_of": rollback_of} if rollback_of else {},
+                deployment_id=deployment_id,
+            )
     except BaseException as exc:
         detail = getattr(exc, "detail", None)
         failed_check = detail.get("deploy_check") if isinstance(detail, dict) else None
@@ -3359,6 +3497,8 @@ async def _deploy_locked(
     holder: str,
     audit_action: str,
     audit_params: dict,
+    *,
+    deployment_id: str | None = None,
 ) -> dict | JSONResponse:
     try:
         repo = data_apps_repo()
@@ -3467,9 +3607,11 @@ async def _deploy_locked(
                     limits=tables_service.TableLimits.from_config(_effective_config()),
                     may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
-            except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
+            except Exception as exc:
                 logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
                 tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
+
+        jobs_result = await run_in_threadpool(_apply_jobs, row, payload, sha, deployment_id, user["id"])
 
         try:
             # OFF the event loop. `redeploy_current` ends in a synchronous
@@ -3499,7 +3641,13 @@ async def _deploy_locked(
         repo.set_state(row["id"], "deploying", "starting")
         readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
         if readiness == "failed":
-            repo.set_state(row["id"], "error", "container exited during deploy")
+            await run_in_threadpool(
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                "container exited during deploy",
+                reason_code="container_exited_during_deploy",
+            )
             _audit(
                 conn, user["id"], audit_action, f"data_app:{slug}", {"sha": sha, "outcome": "failed", **audit_params}
             )
@@ -3518,6 +3666,7 @@ async def _deploy_locked(
             "ready": readiness == "ready",
             "deployed_sha": sha,
             "tables": tables_result,
+            "jobs": jobs_result,
         }
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
@@ -3562,7 +3711,7 @@ async def mint_git_credential(
     not the gate that grants it.
     """
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     if _my_role(user, row) == "admin":
         refuse_agent_surface_credential(request)
@@ -3597,7 +3746,7 @@ async def create_preview_grant(
     `_EXEMPT` in `tests/test_documentation_api_triple_surface.py`.
     """
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
     _reject_linked(row)
@@ -3674,7 +3823,7 @@ async def create_draft(
     a dangling draft behind either.
     """
     _feature_gate()
-    parent = _get_row_or_404(slug)
+    parent = _get_row_or_404(slug, user=user)
     _require_app_editor(user, parent)
     _reject_linked(parent)
     if parent.get("is_draft"):
@@ -3693,6 +3842,7 @@ async def create_draft(
     draft_slug = _draft_slug(slug, payload.branch)
 
     repo = data_apps_repo()
+    _refuse_taken_slug(draft_slug, user, repo)
     try:
         draft_id = repo.create_draft(
             parent_app_id=parent["id"],
@@ -3702,6 +3852,13 @@ async def create_draft(
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
+    latest_parent = repo.get_by_slug(slug, include_trashed=True)
+    if latest_parent is None or latest_parent.get("trashed_at") is not None:
+        repo.delete(draft_id)
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "data_app_trashed", "message": "The app is in trash. Restore it first."},
+        )
     try:
         await run_in_threadpool(_claim_fresh_slug, draft_slug)
     except Exception:
@@ -3753,7 +3910,14 @@ async def create_draft(
     return {"id": draft_id, "slug": draft_slug, "branch": payload.branch, "git_clone_url": git_url}
 
 
-async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.DuckDBPyConnection, actor_id: str) -> None:
+async def _teardown_draft(
+    repo,
+    parent_slug: str,
+    draft: dict,
+    conn: duckdb.DuckDBPyConnection,
+    actor_id: str,
+    held_holder: str | None = None,
+) -> None:
     """Shared draft-teardown body: best-effort container stop, service-token
     revoke, draft-branch delete on the PARENT repo, registry row delete,
     and config-dir cleanup. Used by both ``delete_draft`` (single draft) and
@@ -3774,7 +3938,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     there runs on the single event loop.
     """
     draft_slug = draft["slug"]
-    holder = require_op_lease(draft_slug)
+    holder = held_holder or require_op_lease(draft_slug)
     try:
         current = repo.get_by_slug(draft_slug)
         if current is None or current["id"] != draft["id"]:
@@ -3805,7 +3969,8 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
         repo.delete(draft["id"])
         _rmtree_config_dir(draft_slug)
     finally:
-        release_op_lease(draft_slug, holder)
+        if held_holder is None:
+            release_op_lease(draft_slug, holder)
     await run_in_threadpool(_purge_app_files, draft["id"])
     await run_in_threadpool(_purge_app_deployments, draft["id"])
 
@@ -3833,7 +3998,7 @@ async def delete_draft(
     delete, row delete, config-dir cleanup.
     """
     _feature_gate()
-    parent = _get_row_or_404(slug)
+    parent = _get_row_or_404(slug, user=user)
     _require_app_editor(user, parent)
 
     repo = data_apps_repo()
@@ -3853,7 +4018,7 @@ async def stop_data_app(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
@@ -3868,7 +4033,7 @@ async def stop_data_app(
         try:
             await run_in_threadpool(_runner().stop, slug, "recreate")
         except (RunnerUnavailable, RunnerError) as exc:
-            _handle_runner_failure(repo, row["id"], exc)
+            await run_in_threadpool(_handle_runner_failure, repo, row["id"], exc)
             raise _runner_http_error(exc)
 
         repo.set_state(row["id"], "stopped")
@@ -3878,10 +4043,122 @@ async def stop_data_app(
         # the app isn't coming back on its own; the credential goes with it.
         _revoke_service_token(row)
         repo.update(row["id"], service_token_id="")
+        _revoke_job_credentials(row)
         _audit(conn, user["id"], "data_app.stop", f"data_app:{slug}")
         return {"state": "stopped"}
     finally:
         release_op_lease(slug, holder)
+
+
+def _apps_repo():
+    return data_apps_repo()
+
+
+def _trashed_rows() -> list[dict]:
+    return data_apps_repo().list(include_drafts=False, trashed_only=True, limit=100000)
+
+
+@router.post("/{slug}/trash", response_model=DataAppTrashOut)
+async def trash_data_app(
+    slug: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    _feature_gate()
+    _trash_gate()
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
+    _require_owner_or_admin(user, row)
+    if row.get("is_draft"):
+        raise HTTPException(status_code=400, detail="use_draft_delete_route")
+    if row.get("trashed_at") is not None:
+        return {"slug": slug, "trashed_at": row["trashed_at"]}
+
+    repo = await run_in_threadpool(_apps_repo)
+    holder = require_op_lease(slug)
+    draft_holders: dict[str, str] = {}
+    try:
+        current = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
+        if current is None or current["id"] != row["id"]:
+            raise HTTPException(status_code=404, detail="data_app_not_found")
+        if current.get("trashed_at") is not None:
+            return {"slug": slug, "trashed_at": current["trashed_at"]}
+        if current.get("repo_mode") != "linked":
+            drafts = await run_in_threadpool(repo.list_drafts, current["id"])
+            for draft in drafts:
+                draft_holders[draft["slug"]] = await run_in_threadpool(require_op_lease, draft["slug"])
+            never_ran = current.get("state") == "created" and not current.get("deployed_sha")
+            if not never_ran and current.get("state") != "stopped":
+                try:
+                    await run_in_threadpool(_runner().stop, slug, "recreate")
+                except (RunnerUnavailable, RunnerError) as exc:
+                    raise _runner_http_error(exc)
+            await run_in_threadpool(_stop_job_runs, current)
+            _revoke_service_token(current)
+            await run_in_threadpool(repo.update, current["id"], service_token_id="")
+            _rmtree_config_dir(slug)
+            if not never_ran:
+                await run_in_threadpool(repo.set_state, current["id"], "stopped")
+            for draft in drafts:
+                await _teardown_draft(repo, slug, draft, conn, user["id"], draft_holders[draft["slug"]])
+        if not await run_in_threadpool(repo.trash, current["id"], user["id"]):
+            raise HTTPException(status_code=409, detail="operation_in_progress")
+        if current.get("repo_mode") != "linked":
+            for draft in await run_in_threadpool(repo.list_drafts, current["id"]):
+                await _teardown_draft(repo, slug, draft, conn, user["id"])
+        _audit(conn, user["id"], "data_app.trash", f"data_app:{slug}")
+        trashed = await run_in_threadpool(repo.get_by_slug, slug, include_trashed=True)
+        return {"slug": slug, "trashed_at": trashed["trashed_at"] if trashed else None}
+    finally:
+        for draft_slug, draft_holder in draft_holders.items():
+            release_op_lease(draft_slug, draft_holder)
+        release_op_lease(slug, holder)
+
+
+@router.post("/{slug}/restore", response_model=DataAppTrashOut)
+def restore_data_app(
+    slug: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    _feature_gate()
+    _require_trash_backend()
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
+    _require_owner_or_admin(user, row)
+    if row.get("trashed_at") is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "data_app_not_trashed", "message": "The app is not in trash."},
+        )
+    from app.auth.elevation import admin_reach
+
+    reach = admin_reach(user)
+    create_held = False
+    create_lease = create_holder = ""
+    if not reach:
+        create_held, create_lease, create_holder = _acquire_create_lease(row["owner_user_id"])
+    holder = None
+    try:
+        holder = require_op_lease(slug)
+        latest = data_apps_repo().get_by_slug(slug, include_trashed=True)
+        if latest is None or latest["id"] != row["id"]:
+            raise HTTPException(status_code=404, detail="data_app_not_found")
+        if latest.get("trashed_at") is None:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "data_app_not_trashed", "message": "The app is not in trash."},
+            )
+        if not reach:
+            live = data_apps_repo().list(owner_user_id=row["owner_user_id"], include_drafts=False)
+            if len(live) >= _effective_config()["max_apps_per_user"]:
+                raise HTTPException(status_code=403, detail="app_quota_exceeded")
+        data_apps_repo().restore(row["id"])
+        _audit(conn, user["id"], "data_app.restore", f"data_app:{slug}")
+    finally:
+        if holder is not None:
+            release_op_lease(slug, holder)
+        if create_held:
+            _release_create_lease(create_lease, create_holder)
+    return {"slug": slug, "trashed_at": None}
 
 
 @router.delete("/{slug}", status_code=204)
@@ -3889,7 +4166,7 @@ async def delete_data_app(
     slug: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    delete_tables: bool = True,
+    delete_tables: bool | None = None,
 ):
     """Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.
 
@@ -3927,14 +4204,35 @@ async def delete_data_app(
     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
     draft down correctly.
 
-    ``delete_tables=false`` keeps the app-owned tables: their data and
-    declarations stay in the catalog as orphans an admin can still read and
-    purge, so deleting the app does not delete what it collected.
+    Without ``delete_tables`` the app-owned tables are kept while the
+    ``data_app_trash`` switch is on (their data and declarations stay in the
+    catalog as orphans an admin can still read and purge) and deleted with the
+    app while it is off. ``delete_tables=true`` or ``false`` decides either way.
     """
     _feature_gate()
+    from app.instance_config import get_data_app_trash_enabled
+
+    purge_tables = delete_tables if delete_tables is not None else not (get_data_app_trash_enabled() and use_pg())
+    await _delete_data_app_row(slug, user, conn, purge_tables, require_trashed=False)
+
+
+def _aware_utc(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.max.replace(tzinfo=UTC)
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def _delete_data_app_row(
+    slug: str,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    delete_tables: bool,
+    require_trashed: bool,
+    trashed_before: datetime | None = None,
+) -> None:
     # allow_hidden: a retired linked row (and its lingering grants) is exactly
     # what an admin needs to purge — see _get_row_or_404.
-    row = _get_row_or_404(slug, allow_hidden=True)
+    row = _get_row_or_404(slug, allow_hidden=True, user=user, allow_trashed=True)
     _require_owner_or_admin(user, row)
     if row.get("is_draft"):
         raise HTTPException(status_code=400, detail="use_draft_delete_route")
@@ -3949,15 +4247,26 @@ async def delete_data_app(
     # row under the same deterministic slug, grants intact — a harmless no-op
     # loop rather than data loss (Devin Review on #1116).
     if row.get("repo_mode") == "linked":
-        repo.delete(row["id"])
-        await run_in_threadpool(_purge_app_collaborators, row["id"])
-        _audit(
-            conn,
-            user["id"],
-            "data_app.delete",
-            f"data_app:{slug}",
-            {"linked": True, "source_ref": row.get("source_ref")},
-        )
+        linked_holder = require_op_lease(slug) if require_trashed else None
+        try:
+            if require_trashed:
+                latest = repo.get_by_slug(slug, include_trashed=True)
+                if latest is None or latest["id"] != row["id"] or latest.get("trashed_at") is None:
+                    raise HTTPException(status_code=409, detail="data_app_not_trashed")
+                if trashed_before is not None and _aware_utc(latest["trashed_at"]) > trashed_before:
+                    raise HTTPException(status_code=409, detail="data_app_not_trashed")
+            repo.delete(row["id"])
+            await run_in_threadpool(_purge_app_collaborators, row["id"])
+            _audit(
+                conn,
+                user["id"],
+                "data_app.delete",
+                f"data_app:{slug}",
+                {"linked": True, "source_ref": row.get("source_ref")},
+            )
+        finally:
+            if linked_holder is not None:
+                release_op_lease(slug, linked_holder)
         return
     # Drafts live on the parent's repo and have their own containers/branches;
     # tear them down first so deleting a prod app can't strand them.
@@ -3966,9 +4275,13 @@ async def delete_data_app(
 
     holder = require_op_lease(slug)
     try:
-        current = repo.get_by_slug(slug)
+        current = repo.get_by_slug(slug, include_trashed=True)
         if current is None or current["id"] != row["id"]:
             raise HTTPException(status_code=404, detail="data_app_not_found")
+        if require_trashed and current.get("trashed_at") is None:
+            raise HTTPException(status_code=409, detail="data_app_not_trashed")
+        if trashed_before is not None and _aware_utc(current.get("trashed_at")) > trashed_before:
+            raise HTTPException(status_code=409, detail="data_app_not_trashed")
         # Best-effort: a dead runner must not block deleting the registry row
         # (there'd otherwise be no way to remove an app whose container host is
         # gone).
@@ -3978,6 +4291,7 @@ async def delete_data_app(
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
         _revoke_service_token(current)
+        await run_in_threadpool(_purge_app_jobs, current)
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])
@@ -3999,6 +4313,7 @@ async def delete_data_app(
                 "repo_dir_left_on_disk": not repo_removed,
                 "tables_deleted": tables_deleted,
                 "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
+                "trashed": row.get("trashed_at") is not None,
             },
         )
     finally:
@@ -4013,7 +4328,7 @@ async def set_data_app_secrets(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
@@ -4047,7 +4362,7 @@ async def set_data_app_secrets(
 @router.get("/{slug}/logs", response_model=DataAppLogsOut)
 async def get_data_app_logs(slug: str, tail: int = 200, user: dict = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
@@ -4185,7 +4500,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     user, via_preview, _credential_claims = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
     if user is None:
         raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     # `via_preview` is already pinned to THIS slug by the resolver's scope
     # check, which is what makes skipping the grant check safe here.
     if not via_preview and not _can_view(user, row):
@@ -4329,7 +4644,12 @@ def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str
                                 current = repo.get(row["id"])
                                 if current and current["state"] in ("deploying", "error"):
                                     if _container_confirmed_dead(row["slug"]):
-                                        repo.set_state(row["id"], "error", "credential rotation failed")
+                                        app_alerts.mark_error(
+                                            repo,
+                                            row["id"],
+                                            "credential rotation failed",
+                                            reason_code="credential_rotation_failed",
+                                        )
                                     else:
                                         repo.set_state(row["id"], "running", "credential rotation failed")
                                 raise
@@ -4372,6 +4692,53 @@ def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str
         except Exception:
             logger.exception("credential expiry audit failed for data app %s", row["slug"])
     return counts
+
+
+class DataAppTrashCleanupOut(BaseModel):
+    """Body of `POST /api/data-apps/purge-trash`."""
+
+    skipped: bool
+    retention_days: int
+    deleted: list[str] = []
+    failed: list[dict[str, str]] = []
+
+
+@router.post("/purge-trash", response_model=DataAppTrashCleanupOut)
+async def purge_trashed_data_apps(
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    _feature_gate()
+    from app.instance_config import get_data_app_trash_enabled
+    from src.data_apps.trash import retention_days
+
+    days = retention_days()
+    if not get_data_app_trash_enabled() or not use_pg() or days <= 0:
+        return DataAppTrashCleanupOut(skipped=True, retention_days=days)
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    deleted: list[str] = []
+    failed: list[dict[str, str]] = []
+    for row in await run_in_threadpool(_trashed_rows):
+        trashed_at = row["trashed_at"]
+        if trashed_at.tzinfo is None:
+            trashed_at = trashed_at.replace(tzinfo=UTC)
+        if trashed_at > cutoff:
+            continue
+        try:
+            await _delete_data_app_row(row["slug"], user, conn, False, require_trashed=True, trashed_before=cutoff)
+            deleted.append(row["slug"])
+        except HTTPException as exc:
+            failed.append({"slug": row["slug"], "error": str(exc.detail)})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("purge-trash: could not delete %s: %s", row["slug"], exc)
+            failed.append({"slug": row["slug"], "error": "internal_error"})
+    log_safe(
+        user_id=user["id"],
+        action="data_app.trash_cleanup",
+        resource="data_app:*",
+        params={"retention_days": days, "automatic": True, "deleted": deleted, "failed": [f["slug"] for f in failed]},
+    )
+    return DataAppTrashCleanupOut(skipped=False, retention_days=days, deleted=deleted, failed=failed)
 
 
 @router.post("/reap-idle")
@@ -4428,7 +4795,13 @@ async def reap_idle_data_apps(
             stopped = True
         except (RunnerUnavailable, RunnerError) as exc:
             detail = getattr(exc, "detail", None) or str(exc)
-            repo.set_state(row["id"], "error", f"reap-idle stop failed: {detail}")
+            await run_in_threadpool(
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                f"reap-idle stop failed: {detail}",
+                reason_code="reap_idle_stop_failed",
+            )
             logger.warning("reap-idle: runner stop failed for %s: %s", row["slug"], detail)
         finally:
             # The state write must happen while still holding the lease —
@@ -4469,14 +4842,21 @@ async def reap_idle_data_apps(
             logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
         if ready:
             repo.set_state(row["id"], "running")
-            _finish_pending_deployment(row)
+            await run_in_threadpool(_finish_pending_deployment, row)
             logger.info("reap-idle: %s was actually ready; recovered to running", row["slug"])
             recovered.append(row["slug"])
             continue
         if not stale:
             continue
-        repo.set_state(row["id"], "error", "wake/deploy timed out")
-        _fail_pending_deployment(row, "wake/deploy timed out")
+        reported = await run_in_threadpool(_fail_pending_deployment, row, "wake/deploy timed out")
+        await run_in_threadpool(
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            "wake/deploy timed out",
+            reason_code="start_timeout",
+            reported_by_deploy=reported,
+        )
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
 
@@ -4617,7 +4997,13 @@ async def reap_idle_data_apps(
                     container,
                 )
                 continue
-            repo.set_state(row["id"], "error", f"container {container} while state=running")
+            await run_in_threadpool(
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                f"container {container} while state=running",
+                reason_code="container_not_running",
+            )
             logger.warning("reap-idle: %s state=running but container %s; marked error", row["slug"], container)
             reconciled.append(row["slug"])
         finally:

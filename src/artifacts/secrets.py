@@ -102,6 +102,10 @@ ASSET_TOKEN_TYPE = "artasset"
 
 ENGAGEMENT_TOKEN_TYPE = "artengage"
 ENGAGEMENT_TOKEN_TTL_SECONDS = 24 * 60 * 60
+PRESENCE_TOKEN_TYPE = "artpresence"
+PRESENCE_TOKEN_TTL_SECONDS = 15 * 60
+PRESENCE_TICKET_TYPE = "artpresticket"
+PRESENCE_TICKET_TTL_SECONDS = 30
 
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
@@ -409,6 +413,48 @@ def mint_engagement_token(
 
 def read_engagement_token(value: str) -> dict[str, Any] | None:
     return _payload(value, ENGAGEMENT_TOKEN_TYPE)
+
+
+def mint_presence_token(
+    artifact: dict,
+    *,
+    user_id: str,
+    version_number: int,
+    page_id: str | None,
+    binding: dict[str, Any],
+) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "usr": str(user_id),
+        "ver": int(version_number),
+        "pag": page_id or "",
+        "bnd": dict(binding),
+    }
+    return create_access_token(
+        "", "", timedelta(seconds=PRESENCE_TOKEN_TTL_SECONDS), typ=PRESENCE_TOKEN_TYPE, extra_claims=claims
+    )
+
+
+def read_presence_token(value: str) -> dict[str, Any] | None:
+    return _payload(value, PRESENCE_TOKEN_TYPE)
+
+
+def mint_presence_ticket(claims: dict[str, Any]) -> str:
+    return create_access_token(
+        "",
+        "",
+        timedelta(seconds=PRESENCE_TICKET_TTL_SECONDS),
+        token_id=_secrets.token_urlsafe(18),
+        typ=PRESENCE_TICKET_TYPE,
+        extra_claims=dict(claims),
+    )
+
+
+def read_presence_ticket(value: str) -> dict[str, Any] | None:
+    return _payload(value, PRESENCE_TICKET_TYPE)
 
 
 def read_asset_token(value: str, host: str) -> dict[str, Any] | None:

@@ -585,6 +585,7 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
+#   check_fair_scoring: false     # flag give-away checks; reliable neighbours fail a proposal only by the margin
 
 # company_decisions:
 #   enabled: false
@@ -1240,6 +1241,13 @@ ai:
 # Min 60 (1 minute), max 604800 (7 days). Configurable via /admin/server-config UI.
 materialize:
   lock_ttl_seconds: 86400
+
+disk_guard:
+  floor_gib: 2
+  floor_pct: 10
+  transient_backoff_minutes: ["5", "15", "60"]
+  max_wait_minutes: 60
+  alert_reminder_hours: 24
 
 # --- Rolling state-DB recovery snapshot (optional) ---
 # system.duckdb.pre-migrate is captured once per migration transition and
@@ -2627,6 +2635,10 @@ studio:
 #     default_days: 14                # lead time (1-365) for artifacts that keep the default
 #     enforce: false                  # true = every artifact uses default_days; owners
 #                                      # cannot change or turn off the lead time
+#   access_end_reminder_hours: 72     # hours before an access end date (docs/artifacts.md →
+#                                      # "Access end dates") the artifact's owner is reminded,
+#                                      # once per date; 0 = off. Editable in /admin/server-config,
+#                                      # read per run (no restart)
 #   usage_telemetry:
 #     # Workspace usage telemetry: how artifacts are used, sent as OTLP/HTTP
 #     # JSON logs to one collector (docs/artifacts.md → "Workspace usage
@@ -2638,6 +2650,9 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   handover:                         # bulk reassign of a leaver's artifacts; editable in
+#                                     # /admin/server-config, read per call
+#     request_budget_s: 20            # seconds one request keeps starting new artifacts
 #   engagement:                       # time and scroll on public links of artifacts with Access
 #                                     # analytics on; editable in /admin/server-config, read per call
 #     idle_seconds: 60                # no input for this long stops active time

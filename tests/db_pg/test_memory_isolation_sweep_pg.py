@@ -248,7 +248,7 @@ def _urls(path, world):
     agent_ids = world.agent_ids if "{agent_id}" in path else (world.ids["agent_id"],)
     for agent_id in agent_ids:
         values = {**world.ids, "agent_id": agent_id}
-        yield re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), "missing"), path)
+        yield re.sub(r"\{(\w+)\}", lambda m, values=values: values.get(m.group(1), "missing"), path)
 
 
 def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world, monkeypatch):
@@ -400,6 +400,7 @@ def _argument(name, world, conn):
         "source": "chat",
         "thread_id": "t-secret",
         "thread_ids": ["t-secret"],
+        "keys": [("chat", "t-secret")],
         "owner_user_id": "analyst1",
         "agent_id": world.agent["id"],
         "content_hash": "h-secret",
@@ -408,8 +409,10 @@ def _argument(name, world, conn):
         "now": datetime.now(UTC),
         "idle_before": datetime.now(UTC) + timedelta(days=1),
         "updated_before": datetime.now(UTC) + timedelta(days=1),
+        "before": datetime.now(UTC) + timedelta(days=1),
         "limit": 100,
         "waiting_reason": "budget_exhausted",
+        "no_checks_reason": "no_checks",
         "max_evaluations": 3,
         "prompt_version": 5,
         "people": ["analyst1"],
@@ -427,6 +430,7 @@ def _argument(name, world, conn):
         "target_id": "mi_personal",
         "action": "create",
         "target_kind": "memory",
+        "target_kinds": ["memory", "semantic_model", "skill"],
         "key": "scope",
         "value": "user:analyst1",
         "interval_days": 0,

@@ -174,7 +174,7 @@ def test_unique_constraint_rejects_second_file_same_stable_id(pg_engine_at_head,
     first = _add_file(cf_repo, sha256="s1")
     second = _add_file(cf_repo, sha256="s2")
     repo.upsert(corpus_file_id=first, corpus_id=CORPUS_ID, source_stable_id="graph:dup")
-    with pytest.raises(Exception):
+    with pytest.raises(sa.exc.IntegrityError):
         repo.upsert(corpus_file_id=second, corpus_id=CORPUS_ID, source_stable_id="graph:dup")
 
 

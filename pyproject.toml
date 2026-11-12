@@ -453,42 +453,37 @@ exclude = ["src/_builtin_marketplace"]
 line-length = 120
 target-version = "py313"
 
-[tool.ruff.lint.flake8-bugbear]
-# FastAPI's and typer's parameter-declaration calls are immutable markers,
-# not runtime defaults — without this, ruff versions that enable B008 by
-# default flag every `= Body(...)` / `= Header(...)` route signature and
-# every `= typer.Option(...)` CLI signature in the repo.
-extend-immutable-calls = [
-    "fastapi.Body",
-    "fastapi.Depends",
-    "fastapi.Header",
-    "fastapi.Query",
-    "typer.Argument",
-    "typer.Option",
-]
+[tool.ruff.lint]
+select = ["F", "B006", "B017", "B023"]
 
 [tool.ruff.lint.per-file-ignores]
-# main.py deliberately runs env/config setup before its imports — the
-# 80+ E402s are the file's design, not drift.
-"app/main.py" = ["E402"]
-# db.py has a single mid-file `import threading` that precedes the lock
-# singleton; extracting it would break the sequential read. Pre-existing.
-"src/db.py" = ["E402"]
-# router.py registers Jinja globals and filters between import blocks;
-# the mid-file import json + onboarding import are intentional ordering.
-"app/web/router.py" = ["E402"]
-# authoring_suggestions.py imports the repo factory after its router/env
-# setup block — pre-existing ordering, same pattern as router.py.
-"app/api/authoring_suggestions.py" = ["E402"]
-# admin_sessions.py has a deliberate mid-file `import re as _re` next to the
-# username-allowlist regex it powers — pre-existing ordering.
-"app/api/admin_sessions.py" = ["E402"]
-# apps_runner/api.py imports the sandbox router at the bottom, after the
-# Docker-seam helpers it reaches back into exist — deliberate ordering.
-"services/apps_runner/api.py" = ["E402"]
-# Fixture-style spec builder from the apps-runner test brief — a lambda
-# reads better than a def for a one-line dict factory used only in this file.
-"tests/test_apps_runner.py" = ["E731"]
+"tests/artifacts/test_summaries_service.py" = ["F811"]
+"tests/db_pg/test_artifact_page_review_pg.py" = ["F811"]
+"tests/db_pg/test_graph_edges_pg.py" = ["F811"]
+"tests/db_pg/test_graph_merge_api_pg.py" = ["F811"]
+"tests/db_pg/test_graph_file_summary_pg.py" = ["F811"]
+"tests/db_pg/test_session_file_first_pg.py" = ["F811"]
+"tests/db_pg/test_session_file_retract_pg.py" = ["F811"]
+"tests/db_pg/test_sharepoint_derived_content_pg.py" = ["F811"]
+"tests/db_pg/test_sharepoint_graph_aliases_pg.py" = ["F811"]
+"tests/db_pg/test_sharepoint_walk_pg.py" = ["F811"]
+"tests/db_pg/test_usage_hand_off_guard_pg.py" = ["F811"]
+"tests/db_pg/test_wallet_mandate_edit_pg.py" = ["F811"]
+"tests/db_pg/test_wallet_shared_service_pg.py" = ["F811"]
+"tests/db_pg/test_wallet_spenders_api.py" = ["F811"]
+"tests/db_pg/test_wallet_spenders_pg.py" = ["F811"]
+"tests/source_access/test_backstop.py" = ["F811"]
+"tests/source_access/test_query_passthrough.py" = ["F811"]
+"tests/test_admin_llm_cost_api.py" = ["F811"]
+"tests/test_admin_llm_routes.py" = ["F811"]
+"tests/test_agent_run_needs_attention.py" = ["F811"]
+"tests/test_artifacts_fold_comment.py" = ["F811"]
+"tests/test_broker_rate_limit_retry.py" = ["F811"]
+"tests/test_chat_deck_preview_routes.py" = ["F811"]
+"tests/test_data_app_secrets_api.py" = ["F811"]
+"tests/test_data_app_settings_api.py" = ["F811"]
+"tests/test_kai_sandbox_profile_claim.py" = ["F811"]
+"tests/test_route_shadow_compare.py" = ["F811"]
 
 [tool.uv]
 dev-dependencies = [

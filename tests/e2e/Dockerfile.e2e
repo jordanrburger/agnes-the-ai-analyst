@@ -56,11 +56,10 @@ WORKDIR /app
 # Provision the venv with third-party deps first so the layer caches
 # across source edits. README.md must ride along — pyproject's
 # `readme = "README.md"` makes metadata generation fail without it.
-# `-r pyproject.toml` installs only the dependencies (the project itself
-# is linked editable after COPY below, once its source exists).
-COPY pyproject.toml README.md ./
+COPY pyproject.toml uv.lock README.md ./
+COPY scripts/ci/install-from-lock.sh scripts/ci/install-from-lock.sh
 RUN uv venv /opt/venv \
-    && VIRTUAL_ENV=/opt/venv uv pip install -r pyproject.toml --extra dev --extra server
+    && INSTALL_PYTHON=/opt/venv/bin/python scripts/ci/install-from-lock.sh --no-project dev server
 
 # Copy the rest of the source. `.dockerignore` should keep .venv and
 # .git out — the compose file uses repo root as the build context.

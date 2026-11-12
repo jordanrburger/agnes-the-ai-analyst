@@ -171,12 +171,14 @@ def test_list_for_user_covers_owner_and_granted_groups(repo):
             ),
             {"rid": shared["id"]},
         )
-    ids = {r["id"] for r in repo.list_for_user("u1", group_ids=["g1"])}
+    ids = {r["id"] for r in repo.list_for_user("u1", group_ids=["g1"], include_everyone=True)}
     assert mine["id"] in ids and shared["id"] in ids and theirs["id"] not in ids
     # No groups at all -> owner rows only.
-    assert {r["id"] for r in repo.list_for_user("u1", group_ids=[])} == {mine["id"]}
+    assert {r["id"] for r in repo.list_for_user("u1", group_ids=[], include_everyone=True)} == {mine["id"]}
     # The title filter is applied on top, case-insensitively.
-    assert [r["id"] for r in repo.list_for_user("u1", group_ids=["g1"], q="shared")] == [shared["id"]]
+    assert [r["id"] for r in repo.list_for_user("u1", group_ids=["g1"], include_everyone=True, q="shared")] == [
+        shared["id"]
+    ]
 
 
 def test_list_all_and_status_filter(repo):
@@ -699,7 +701,8 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     with repo.engine.connect() as conn:
         assert (
             conn.execute(
-                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'"), {"id": parent["id"]}
+                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'"),
+                {"id": parent["id"]},
             ).scalar_one()
             == 0
         )
@@ -719,7 +722,9 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     with repo.engine.connect() as conn:
         pending = dict(
             conn.execute(
-                sa.text("SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' AND head_version IS NULL"),
+                sa.text(
+                    "SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' AND head_version IS NULL"
+                ),
                 {"id": parent["id"]},
             ).all()
         )

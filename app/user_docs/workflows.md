@@ -234,6 +234,8 @@ The owner finds a **Start** form on the workflow page instead of **Run now**. Ev
 
 {{ brand }} keeps an eye on the workflows you own. When a run fails, is blocked or stops with an unknown outcome, you get a notice in your inbox for the batch of problems (at most two workflows in each notice, so none is cut off) (the people named as deputies on the workflow get it too). If your personal agent is on, the notice says in plain words what went wrong and what to check; if you have paused it, the notice carries the recorded error only. The agent may also save a draft fix as a new version. A draft is never turned on: you read it, test it and activate it yourself, and it cannot change who the workflow acts for, where it sends, its schedule or budget, or add a new kind of action.
 
+A run that {{ brand }} itself cannot process also ends as failed: its error starts with "the engine could not process this run" and an administrator finds the details in the server log.
+
 After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
 
 ## Start from a BPMN diagram

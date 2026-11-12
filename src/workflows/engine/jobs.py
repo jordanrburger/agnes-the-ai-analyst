@@ -207,7 +207,7 @@ def close_approval_notices() -> int:
 
 
 def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
     from src.repositories import use_pg, workflow_approvals_repo, workflow_engine_repo, workflow_human_tasks_repo
 
     if not use_pg():
@@ -215,7 +215,7 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     now = datetime.now(UTC)
     engine = workflow_engine_repo()
     summary: dict[str, Any] = {"scheduled": 0, "expired": 0, "kicked": 0, "reconciled": 0}
-    if get_agent_workflows_enabled():
+    if get_agent_workflows_works():
         summary["scheduled"] = start_due_schedules(now)
         summary["expired"] = workflow_approvals_repo().expire_due(now)
         summary["tasks_expired"] = workflow_human_tasks_repo().expire_due(now)

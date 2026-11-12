@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import unquote_to_bytes
 
+from config.loader import InstanceConfigNotFoundError
 from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.agent_findings import (
@@ -335,12 +336,16 @@ def _load_instance_config(*, strict: bool = False) -> dict:
 
     # Static base — strict validation lives in config.loader.
     base: dict = {}
+    missing_static: InstanceConfigNotFoundError | None = None
     try:
         from config.loader import load_instance_config as _load
 
         base = normalize_renamed_feature_keys(_load() or {})
         _static_config_error = None
         logger.info("Loaded instance.yaml base from config/")
+    except InstanceConfigNotFoundError as e:
+        _static_config_error = str(e)
+        missing_static = e
     except Exception as e:
         # ERROR, not WARNING: the app keeps serving, but on built-in
         # defaults — wrong instance name, wrong data source, wrong auth
@@ -379,6 +384,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     # decide whether to prefer `_last_good_config` over the plain static
     # `base` this attempt produced — see there.
     overlay_degraded = False
+    overlay_applied = False
     if overlay_path.exists():
         try:
             raw = overlay_path.read_text()
@@ -418,6 +424,8 @@ def _load_instance_config(*, strict: bool = False) -> dict:
             # that already loaded a good config is not about to do that. So it
             # refuses only when nothing good has ever been loaded, and
             # otherwise keeps serving on the config it has, loudly.
+            if missing_static is not None:
+                _log_missing_static_config(missing_static, overlay_path, overlay_applied=False)
             if not strict and _last_good_config is not None:
                 # `_last_good_config`, NOT `_instance_config` — the latter is
                 # guaranteed None here, because the function returns early
@@ -494,6 +502,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
 
             overlay = normalize_renamed_feature_keys(resolve_overlay_env_refs(overlay))
             base = _deep_merge(base, overlay)
+            overlay_applied = bool(overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:
             logger.exception(
@@ -503,6 +512,9 @@ def _load_instance_config(*, strict: bool = False) -> dict:
                 overlay_path,
             )
             overlay_degraded = True
+
+    if missing_static is not None:
+        _log_missing_static_config(missing_static, overlay_path, overlay_applied=overlay_applied)
 
     if overlay_degraded and _last_good_config is not None:
         # Same reasoning as the OSError-unreadable branch above, one failure
@@ -539,6 +551,21 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     _overlay_cache_fingerprint = current_fingerprint
     _last_built_instance_config_id = id(_instance_config)
     return _instance_config
+
+
+def _log_missing_static_config(error: Exception, overlay_path: Any, *, overlay_applied: bool) -> None:
+    if overlay_applied:
+        logger.info(
+            "No static instance.yaml; configuration comes from the writable overlay at %s "
+            "and built-in defaults for every section it does not cover",
+            overlay_path,
+        )
+        return
+    logger.error(
+        "Could not load static instance.yaml and the writable overlay at %s supplied no settings on this read: %s",
+        overlay_path,
+        error,
+    )
 
 
 def _apply_config_endpoint_locks(config: dict) -> dict:
@@ -1290,6 +1317,26 @@ def get_data_app_labels_enabled() -> bool:
     return bool(switch_value("data_app_labels"))
 
 
+def get_data_app_trash_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_trash"))
+def get_data_app_alert_cooldown_minutes() -> int:
+    raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
+
+
+def get_data_app_alert_tests_per_hour() -> int:
+    raw = get_value("data_apps", "alerts", "tests_per_hour", default=10)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 1000 else 10
+
+
+def get_data_app_owner_alerts_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_owner_alerts"))
+
+
 def get_data_app_discuss_chat_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1300,6 +1347,12 @@ def get_unsaved_changes_guard_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("unsaved_changes_guard"))
+
+
+def get_learned_check_results_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("learned_check_results"))
 
 
 def get_admin_apps_status_marks_enabled() -> bool:
@@ -1458,10 +1511,10 @@ def get_onboarding_enabled() -> bool:
     return bool(switch_value("onboarding"))
 
 
-def get_agent_workflows_enabled() -> bool:
-    from app.switches import switch_value
+def get_agent_workflows_works() -> bool:
+    from src.workflows import exposure
 
-    return bool(switch_value("agent_workflows"))
+    return exposure.engine_on()
 
 
 def get_workflow_jira_actions_enabled() -> bool:
@@ -3618,6 +3671,12 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "viewer_results_per_query": 5,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,
+    "max_fetches_per_artifact": 10,
+    "max_fetch_pages": 10,
+    "max_fetch_rows": 10000,
+    "max_fetch_bytes": 5242880,
+    "max_fetch_run_bytes": 20971520,
+    "max_fetch_calls_per_day": 20000,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
@@ -3719,6 +3778,12 @@ def artifacts_config() -> dict:
             _expiry_reminders_default_days = 14
     except (TypeError, ValueError):
         _expiry_reminders_default_days = 14
+    try:
+        _access_end_reminder_hours = int(raw.get("access_end_reminder_hours"))
+        if not (0 <= _access_end_reminder_hours <= 8760):
+            _access_end_reminder_hours = 72
+    except (TypeError, ValueError):
+        _access_end_reminder_hours = 72
     _telemetry_raw = raw.get("usage_telemetry") if isinstance(raw.get("usage_telemetry"), dict) else {}
     _telemetry_endpoint = str(_telemetry_raw.get("endpoint") or "").strip()
     _telemetry_scope = _telemetry_raw.get("scope")
@@ -3775,6 +3840,7 @@ def artifacts_config() -> dict:
         # call by `ArtifactsService.effective_reminder_days`.
         "expiry_reminders_default_days": _expiry_reminders_default_days,
         "expiry_reminders_enforce": coerce_flag_value(_expiry_reminders_raw.get("enforce"), default=False),
+        "access_end_reminder_hours": _access_end_reminder_hours,
         # Workspace usage telemetry (OTLP/HTTP logs, design
         # 2026-09-26 §2). The auth headers are a vault secret
         # (``artifacts/usage_telemetry_headers``), never here. Read per
@@ -3829,6 +3895,13 @@ def artifacts_origin(host: str | None = None) -> str:
         return f"https://{name}"
     scheme = parts.scheme if parts.scheme in ("http", "https") else "https"
     return f"{scheme}://{name}" + (f":{port}" if port else "")
+
+
+def artifacts_mcp_fetch_tools() -> frozenset[str]:
+    raw = get_value("artifacts", "mcp_fetch_tools", default=None)
+    if not isinstance(raw, list):
+        return frozenset()
+    return frozenset(item.strip() for item in raw if isinstance(item, str) and item.strip())
 
 
 def artifact_chat_enabled() -> bool:
@@ -4387,11 +4460,7 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
 
 
 def session_analysis_quiet_minutes() -> int:
-    from app.switches import switch_value
-
     default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
-    if not switch_value("session_analysis_quiet_window"):
-        return default
     return clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
 
 
@@ -4464,6 +4533,7 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
+        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
     }
 
 
@@ -4656,10 +4726,6 @@ SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
 
 def get_session_analysis_findings_config() -> FindingThresholds | None:
     if get_session_analysis_config() is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_topic_findings"):
         return None
     defaults = FindingThresholds()
     ints = {

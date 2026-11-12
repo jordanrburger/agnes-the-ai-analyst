@@ -368,7 +368,12 @@ collaborator, system groups (`Admin`, `Everyone`) cannot be one, and on an app
 in `owner` data identity adding a collaborator needs
 `confirm_owner_data_access` because their code runs with the owner's data
 access (audited as `data_app.collaborator_add`). A collaborator also reads the
-app's own tables, below.
+app's own tables, below, and, like the owner and an Admin, lists the app's
+jobs, starts a run of one and reads what a run printed
+(`/api/data-apps/{slug}/jobs*`, `403` for anyone the app is only shared with);
+the app's own token reaches none of those routes, and a run executes with the
+app's data identity (the bound service account, otherwise the owner), not with
+the identity of whoever started it.
 
 ### App-owned tables: a `data_app` grant does not carry to its tables
 
@@ -672,6 +677,18 @@ routes are unaffected, because the stamping middleware is
 connections read the contextvar default (elevated). Each case fails toward
 the historical behavior and none can grant a non-admin anything.
 
+Agents ask it too, with the caller's id. `_load_agent`
+(`app/api/agents_admin.py`), which every `/api/v1/agents/{agent_id}` route
+passes through, the agent panel, the usage and runs fallback
+(`require_agent_usage_principal`) and the voice and instruction settings all
+decide with `admin_reach`, so a paused admin reaches another person's agent
+only as far as it is shared with them, gets `404 agent_not_found` otherwise
+like anyone else, and cannot manage a system-owned profile. Run cancel asks
+it too: a paused admin stops a run they started or a run of their own agent,
+and gets `404 run_not_found` for any other. The card's `management` block reads `AuthContext.admin_elevated`, so
+it never offers what the route refuses. A `surface='stack'` credential keeps
+the agent metadata it had.
+
 Artifacts follow the same rule. On a `surface='stack'` credential an admin has
 no Admin level on an artifact (`app/artifacts/access.py::admin_sees_every_artifact`,
 which `effective_level`, the list and the facets all ask): they reach what they
@@ -920,7 +937,8 @@ does not close them for a super admin's implicit right.
 | Protected accounts (including a service account that holds a right): reset or set password, delete, deactivate, activate, revoke tokens or sessions, mint a service-account token, view-as, ownership transfers away from them | refused | Super admin |
 | Code on the server: `POST /api/scripts/run`, `/deploy` and `/{id}/run`, stdio MCP sources (create, and changing what one launches), `POST /api/admin/db/migrate` and its cancel | refused | Super admin |
 | Other people's private content: artifacts (no admin level on someone else's artifact, so no readership, no every comment thread and no `view=instance` list), collections and their files, collection- and data-app-derived tables (and adding such a table to a data package), data apps (tables, files, logs, repository), store items and agent templates that are not approved (private, pending or archived), another person's agent (detail, memories, instructions, voice settings, runs' prompt and outcome, panel, reach), and sharing or granting any of those to a group | the admin is treated like any other person: owner, grantee or collaborator only; items owned by a service account or the platform stay manageable | Super admin |
-| Ownership transfer of an agent, artifact or data app | refused | Super admin |
+| Ownership transfer of an agent or data app | refused | Super admin |
+| Ownership transfer of an artifact (`POST /api/admin/artifacts/{id}/transfer-ownership`, `POST /api/admin/artifacts/reassign`) | a content admin may hand over the artifacts of a deactivated owner, to anyone including themselves, and sees their titles, status and warnings; an active owner's artifact is refused (`403 super_admin_required`) and its title and details stay hidden unless the admin can read it; a protected account's artifacts are always refused | Super admin for an active or protected owner |
 | Ops export setup and its Storage token | refused | Super admin |
 | Grants of `memory_domain_curation`, and the members of a group that holds one | refused | Super admin |
 
@@ -1430,7 +1448,9 @@ Behind the rollout switch `service_accounts_v2` (default off):
   was off.
 - **Detail.** `GET /api/admin/service-accounts/{id}` (`agnes admin
   service-account show`) lists the owner, purpose, groups, every grant those
-  groups hold and the tokens with their token scopes.
+  groups hold, the tokens with their token scopes, its job rights
+  (`job_scopes`), and the apps bound to the account with the last run of each
+  of their jobs.
 
 #### Token scopes
 
@@ -1446,10 +1466,12 @@ narrow: RBAC still runs on the account's own grants.
 | Token scope | Admits |
 |---|---|
 | `read:data` | reads only (`GET`, plus `POST` on the query and scan endpoints) on the hosted-app read surface without the app's own tables and files: `/api/query`, the catalog, v2 catalog, scan, schema and sample, data downloads, metrics, glossary, read-only semantic-model members |
-| `write:sync-groups` | `/api/sync/groups` and below: the Power BI sync job keeps the `pbi:` groups of the models it owns (see `docs/api-reference.md`). Server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
-| `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). Server-minted only (`SERVER_MINTED_SCOPES`), like `write:sync-groups` |
+| `write:own-groups` | `/api/own-groups` and below: a job creates owned groups and changes the ones its account owns (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
+| `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
+| `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
+| `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
-Only `read:data` can be minted by hand; anything else, the server-minted scopes included, is `422 token_scope_invalid`,
+Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
 and `scopes` on `POST /auth/tokens` (a person's own token) is `422
 token_scopes_service_accounts_only`. Audit rows of a request made with a
 scoped token carry `token_scopes` in `params`. A service account's token
@@ -1458,6 +1480,39 @@ minted without an expiry lasts `service_accounts.default_token_ttl_days`
 admin one inbox item `service_accounts.expiry_warning_days` (14, 1–90)
 before such a token expires (`personal_access_tokens.expiry_warned_at`
 records it; revoking the token resolves the item).
+
+#### Job rights and the job run token
+
+A service account's job rights are the list `users.job_scopes` (JSONB,
+default empty), only values of `SERVER_MINTED_SCOPES`: `write:own-groups`,
+`read:user-lookup` and `write:service-problems`. An admin sets them with `job_scopes` on `POST
+/api/admin/service-accounts` and `PATCH /api/admin/service-accounts/{id}`
+(CLI `--job-right`, `--no-job-rights`; the **Job rights** checkboxes of the
+create and edit dialogs). They need the `data_app_jobs` switch (`409
+data_app_jobs_disabled`); any other value is `422 job_scope_invalid`. Only a
+`kind='service'` account holds them, and the `user.service_account_create` and
+`user.service_account_update` audit rows carry `job_scopes`. They never reach
+a hand-minted token. Changing them deletes the tokens of the jobs that are running
+for apps bound to the account (the audit row names those apps in
+`job_runs_revoked`), so a removed right stops working at once; the run's
+container keeps going until it ends but can no longer call Agnes.
+
+Every job run token carries `scopes` = `data-app:<slug>` plus the job rights
+of the service account the app is bound to (none for an app that runs as its
+owner), and a `job_run` claim with the run id. A token with `scopes` reaches
+only what they admit, so a job run token reaches the app's data surface, its
+own tables and files, and the routes its job rights name. The resolver
+refuses it (`401 pat_scope_forbidden`) as soon as its run is no longer
+`running` or belongs to another app, checked against `data_app_job_runs` on
+every request, and it stops working when the app's identity changes. The
+web container's runtime token carries no `scopes` and is checked as before.
+Audit rows of the `/api/own-groups` writes (`user_group.*`) and of `PUT
+/api/service-problems` (`service_problem.report`) made with a job run token
+carry `data_app_slug` and `job_run_id`.
+
+Job rights belong to the account, not to one app: two apps bound to the same
+service account get the same job rights. Keeping them apart, with one account
+per app, is the admin's job.
 
 ---
 

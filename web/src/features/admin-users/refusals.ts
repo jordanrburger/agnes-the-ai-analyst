@@ -27,8 +27,15 @@ export function syncGroupsRefusal(error: Error): string | null {
   const detail = error.detail
   if (!detail || typeof detail !== 'object') return null
   const { code, message } = detail as { code?: unknown; message?: unknown }
-  if (code !== 'owns_sync_groups') return null
-  return typeof message === 'string'
-    ? message
-    : 'This service account manages Power BI sync groups.'
+  if (code !== 'owns_groups') return null
+  return typeof message === 'string' ? message : 'This account owns owned groups.'
+}
+
+export function ownedGroupRefusal(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null
+  const detail = error.detail
+  if (!detail || typeof detail !== 'object') return null
+  const { code, message } = detail as { code?: unknown; message?: unknown }
+  if (code !== 'group_owned') return null
+  return typeof message === 'string' ? message : 'Another admin owns this group.'
 }

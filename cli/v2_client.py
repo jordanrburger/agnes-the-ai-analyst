@@ -65,7 +65,7 @@ def _send(method: str, send: Callable[[float | None], httpx.Response]) -> httpx.
     return r
 
 
-def _raise_for_status(r: httpx.Response) -> None:
+def _raise_for_status(r: httpx.Response, request: httpx.Request | None = None) -> None:
     """Turn a non-success response into a V2ClientError — or, for a 401, one
     of the two typed credential errors (`cli/auth_errors.py`, spec §5.2).
 
@@ -87,9 +87,10 @@ def _raise_for_status(r: httpx.Response) -> None:
     if is_redirect(r.status_code):
         raise V2ClientError(status_code=r.status_code, body=redirect_body(r, get_server_url()))
     if r.status_code == 401:
-        from cli.auth_errors import classify_401
+        from cli.auth_errors import classify_401, response_request
 
-        raise classify_401(_parse_error_body(r))
+        sent = request if request is not None else response_request(r)
+        raise classify_401(_parse_error_body(r), request=sent)
     if r.status_code >= 400:
         raise V2ClientError(status_code=r.status_code, body=_parse_error_body(r))
 
@@ -249,9 +250,12 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
             body = b"".join(r.iter_bytes())
             headers = {k: v for k, v in r.headers.items() if k.lower() not in ("content-encoding", "content-length")}
             buffered = httpx.Response(r.status_code, content=body, headers=headers)
+            from cli.auth_errors import response_request
+
+            sent_request = response_request(r)
             if maintenance.is_maintenance_response(buffered):
                 raise V2MaintenanceError("GET", buffered)
-            _raise_for_status(buffered)
+            _raise_for_status(buffered, sent_request)
         if not isinstance(dest, str):
             total = 0
             for chunk in r.iter_bytes():

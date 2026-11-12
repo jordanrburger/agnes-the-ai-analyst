@@ -15,6 +15,19 @@ from sqlalchemy.engine import Connection, Engine
 from src.service_accounts import SERVICE_ACCOUNT_KIND, refuse_service_account_right
 
 
+def _group_meta_row(r: Any) -> dict[str, Any]:
+    return {
+        "group_id": r[0],
+        "id": r[0],
+        "name": r[1],
+        "description": r[2],
+        "is_system": bool(r[3]),
+        "created_by": r[4],
+        "source": r[5],
+        "added_at": r[6],
+    }
+
+
 class UserGroupMembersPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -245,7 +258,10 @@ class UserGroupMembersPgRepository:
         / ``replace_microsoft_sync_groups`` — mirrors the DuckDB sibling."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE user_id = :u AND source = :s"),
+                sa.text(
+                    "DELETE FROM user_group_members WHERE user_id = :u AND source = :s "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"u": user_id, "s": source},
             )
             for group_id in group_ids:
@@ -253,7 +269,7 @@ class UserGroupMembersPgRepository:
                     sa.text(
                         """INSERT INTO user_group_members
                            (user_id, group_id, source, added_by)
-                           VALUES (:u, :g, :s, :b)
+                           SELECT :u, id, :s, :b FROM user_groups WHERE id = :g AND owner_id IS NULL
                            ON CONFLICT (user_id, group_id) DO NOTHING"""
                     ),
                     {"u": user_id, "g": group_id, "s": source, "b": added_by},
@@ -265,7 +281,10 @@ class UserGroupMembersPgRepository:
         (the group-oriented transpose of ``replace_synced_groups``)."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE group_id = :g AND source = :s"),
+                sa.text(
+                    "DELETE FROM user_group_members WHERE group_id = :g AND source = :s "
+                    "AND group_id NOT IN (SELECT id FROM user_groups WHERE owner_id IS NOT NULL)"
+                ),
                 {"g": group_id, "s": source},
             )
             for user_id in user_ids:
@@ -273,7 +292,7 @@ class UserGroupMembersPgRepository:
                     sa.text(
                         """INSERT INTO user_group_members
                            (user_id, group_id, source, added_by)
-                           VALUES (:u, :g, :s, :b)
+                           SELECT :u, id, :s, :b FROM user_groups WHERE id = :g AND owner_id IS NULL
                            ON CONFLICT (user_id, group_id) DO NOTHING"""
                     ),
                     {"u": user_id, "g": group_id, "s": source, "b": added_by},
@@ -377,19 +396,26 @@ class UserGroupMembersPgRepository:
                 ),
                 {"u": user_id},
             ).all()
-        return [
-            {
-                "group_id": r[0],
-                "id": r[0],
-                "name": r[1],
-                "description": r[2],
-                "is_system": bool(r[3]),
-                "created_by": r[4],
-                "source": r[5],
-                "added_at": r[6],
-            }
-            for r in rows
-        ]
+        return [_group_meta_row(r) for r in rows]
+
+    def list_groups_with_meta_for_users(self, user_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        ids = list(dict.fromkeys(user_ids))
+        out: dict[str, list[dict[str, Any]]] = {uid: [] for uid in ids}
+        if not ids:
+            return out
+        stmt = sa.text(
+            """SELECT g.id, g.name, g.description, g.is_system,
+                      g.created_by, m.source, m.added_at, m.user_id
+               FROM user_group_members m
+               JOIN user_groups g ON g.id = m.group_id
+               WHERE m.user_id IN :ids
+               ORDER BY m.user_id, g.is_system DESC, g.name"""
+        ).bindparams(sa.bindparam("ids", expanding=True))
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt, {"ids": ids}).all()
+        for r in rows:
+            out[r[7]].append(_group_meta_row(r))
+        return out
 
     def list_google_sync_groups_for_user(self, user_id: str) -> List[Dict[str, Any]]:
         """Return the user's ``source='google_sync'`` groups for the

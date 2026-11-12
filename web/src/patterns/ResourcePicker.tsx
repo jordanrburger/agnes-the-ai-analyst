@@ -307,6 +307,7 @@ export function ResourcePicker({
 
   const searchable =
     Boolean(current?.search) || server.active || rows.length > QUICK_FILTER_THRESHOLD || term !== ''
+  const firstOpen = rows.find((item) => !unavailable?.(item))
 
   return (
     <DialogShell
@@ -315,7 +316,9 @@ export function ResourcePicker({
       title={title}
       error={error}
       onDismiss={busy ? () => {} : close}
-      initialFocusId={searchable ? SEARCH_ID : undefined}
+      initialFocusId={
+        searchable ? SEARCH_ID : firstOpen ? `pick-${pickerKey(firstOpen)}` : undefined
+      }
       actions={
         <>
           <Button variant="invisible" onClick={close} disabled={busy}>
@@ -373,7 +376,7 @@ export function ResourcePicker({
           </div>
         </div>
       )}
-      {chosen.length > 0 && (
+      {(showAll || searchable) && chosen.length > 0 && (
         <div className="resource-picker__tray" aria-label="Chosen" role="group">
           {chosen.map((item) => (
             <Badge key={pickerKey(item)} variant="tag" color="gray-inverse">

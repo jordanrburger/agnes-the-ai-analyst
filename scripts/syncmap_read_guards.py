@@ -45,7 +45,7 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "set_missing_embeddings",
     )
 )
-_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora",))
+_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
 _CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
     (
         "count_for_corpora",
@@ -63,6 +63,7 @@ _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
         "pending_extraction_candidates",
         "resolve",
         "resolve_doc_labels",
+        "source_modified_at_for",
     )
 )
 

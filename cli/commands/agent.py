@@ -174,6 +174,7 @@ _MEMORY_STATUS_VALUES = ("pending", "active", "archived")
 # help text only (the server applies this default when `--event` is
 # omitted; not re-implemented here).
 _DEFAULT_WEBHOOK_EVENTS = ("job.completed", "job.failed")
+_DEFAULT_WEBHOOK_EVENTS_LIST = ", ".join(_DEFAULT_WEBHOOK_EVENTS)
 
 # Server default (`CreateAgentTokenRequest.expires_in_days = 90`) mirrored
 # here so the CLI's own default matches what omitting the flag would give
@@ -527,10 +528,12 @@ def duplicate_agent(
 ):
     """Make your own copy of an agent you can use, including one shared with you.
 
-    Keeps the role, instructions, tone, greeting and the data you have access to.
+    Keeps the role, instructions, tone, greeting, the data you have access to and
+    the plugins, connections, tables and memory scope modes (`all` reaches what you can).
     Schedules and sharing are never copied. Works with your own personal token
     when the instance has chat agent setup on; otherwise it needs an
-    interactive (web) sign-in.
+    interactive (web) sign-in. An agent with an `all` mode needs a full-surface
+    personal token or the web UI.
     """
     agent_ref = _resolve_runtime_ref(slug)
     rows = _list_accessible_agents() or []
@@ -2207,7 +2210,7 @@ def webhooks_add(
     event: list[str] = typer.Option(
         [],
         "--event",
-        help=f"Event to subscribe (repeatable); default: {', '.join(_DEFAULT_WEBHOOK_EVENTS)}",
+        help=f"Event to subscribe (repeatable); default: {_DEFAULT_WEBHOOK_EVENTS_LIST}",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

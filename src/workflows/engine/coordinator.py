@@ -7,11 +7,14 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+
 from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
 from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
-from src.workflows.engine.evaluate import Scope, output_problems, resolve
+from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
 from src.workflows.engine.executors import (
     ExecutorRegistry,
     StepBlocked,
@@ -33,6 +36,8 @@ from src.workflows.errors import (
 from src.workflows.fence import Fence, LeaseLost
 
 logger = logging.getLogger(__name__)
+
+RETRIED_BY_THE_SWEEP = (LeaseLost, OperationalError, InterfaceError, PoolTimeout, ConnectionError, TimeoutError)
 
 OPEN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
 TERMINAL_STATES = ("rejected", "failed", "cancelled", "succeeded")
@@ -271,9 +276,9 @@ class Coordinator:
     def switch_on(self) -> bool:
         if self._switch is not None:
             return self._switch()
-        from app.instance_config import get_agent_workflows_enabled
+        from app.instance_config import get_agent_workflows_works
 
-        return get_agent_workflows_enabled()
+        return get_agent_workflows_works()
 
     def budget_port(self, run: dict[str, Any]) -> RunBudget:
         return RunBudget(self.budgets, run["root_run_id"], run["id"], self.fence)
@@ -360,10 +365,25 @@ class Coordinator:
 
     def tick(self, root_run_id: str) -> TickResult:
         try:
-            return self.run_tick(root_run_id)
+            try:
+                return self.run_tick(root_run_id)
+            except (CancelPending, *RETRIED_BY_THE_SWEEP):
+                raise
+            except Exception as exc:
+                logger.exception("workflow run %s: the tick raised, the run is failed", root_run_id)
+                return self.fail_unprocessable(root_run_id, exc)
         except CancelPending:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
+
+    def fail_unprocessable(self, root_run_id: str, exc: Exception) -> TickResult:
+        run = self.engine.get_run(root_run_id)
+        if run is None:
+            return TickResult(True, None, "missing")
+        if run["state"] in TERMINAL_STATES:
+            return TickResult(True, None, run["state"])
+        reason = f"the engine could not process this run: {type(exc).__name__}: {str(exc)[:200]}"
+        return self.conclude(root_run_id, run, S.failed(reason))
 
     def run_tick(self, root_run_id: str) -> TickResult:
         run = self.engine.get_run(root_run_id)
@@ -414,8 +434,8 @@ class Coordinator:
 
     def time_budget_problem(self, info: RunInfo) -> str | None:
         minutes = (info.definition.get("budget") or {}).get("minutes")
-        started = info.run["started_at"]
-        if minutes and started and self.now() > started + timedelta(minutes=int(minutes)):
+        deadline = S.deadline_after(info.run["started_at"], minutes)
+        if deadline is not None and self.now() > deadline:
             return f"the run used its {minutes} minute budget"
         return None
 
@@ -710,6 +730,10 @@ class Coordinator:
                 "the nested workflow is not active at its pinned digest", self.after(S.BLOCKED_RECHECK_SECONDS)
             )
         try:
+            resolved_input = resolve(body.get("input") or {}, scope)
+        except EvaluationError as exc:
+            return walk.fail_step(sr, str(exc))
+        try:
             child, _ = self.runs.create_child_run(
                 parent_run_id=walk.run["id"],
                 parent_invocation_key=walk.full_key(sr),
@@ -725,7 +749,6 @@ class Coordinator:
         except ActivationInactive as exc:
             return S.blocked(exc.message, self.after(S.BLOCKED_RECHECK_SECONDS))
         root = walk.root_id
-        resolved_input = resolve(body.get("input") or {}, scope)
         marker = self.engine.ensure_step(root, child["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
         if marker["finished_at"] is None:
             self.engine.finish_step(

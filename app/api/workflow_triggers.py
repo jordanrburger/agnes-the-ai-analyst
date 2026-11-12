@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.api.workflows import require_workflows_enabled
+from app.api.workflows import require_workflows_surface
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.client_ip import trusted_client_ip
@@ -50,7 +50,7 @@ def require_artifacts(user: Any = Depends(get_current_user)) -> None:
     pub_access.ensure_artifacts_enabled()
 
 
-router = APIRouter(tags=["workflows"], dependencies=[Depends(require_artifacts), Depends(require_workflows_enabled)])
+router = APIRouter(tags=["workflows"], dependencies=[Depends(require_artifacts), Depends(require_workflows_surface)])
 public_router = APIRouter(prefix="/api/v1/workflow-triggers", tags=["workflows"])
 
 _require_manage = require_artifact_level("manage")
@@ -500,9 +500,9 @@ async def _admit_jira(
 @public_router.post("/{artifact_id}/fire", status_code=202, response_model=WebhookFireOut)
 async def fire_workflow_trigger(artifact_id: str, request: Request):
     """Receive one signed delivery and start a live run of the workflow. The answer is a status and a run id, never the run's output."""
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
-    if not get_agent_workflows_enabled():
+    if not get_agent_workflows_works():
         raise _not_found()
     from src.repositories import workflow_triggers_repo
 

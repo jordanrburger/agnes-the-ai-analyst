@@ -13,6 +13,10 @@ const reminderAgentList = z.union([
 ])
 
 export type ArtifactDetail = components['schemas']['ArtifactDetail']
+export type SpaceListRow = components['schemas']['ArtifactListItem']
+export type SpacePlace = components['schemas']['SpaceMemberInput']
+const SPACES_PAGE = 200
+const SPACES_MAX = 2000
 export type PageContext = components['schemas']['ArtifactPageContext']
 export type ArtifactVersion = components['schemas']['ArtifactVersion']
 export type VersionsResponse = components['schemas']['ArtifactVersionsResponse']
@@ -49,6 +53,7 @@ export type DataSettings = components['schemas']['ArtifactDataSettings']
 export type DataSettingsUpdate = components['schemas']['DataSettingsUpdate']
 export type DataManifest = components['schemas']['ArtifactDataResponse']
 export type DataQuery = components['schemas']['ArtifactDataQuery']
+export type DataFetch = components['schemas']['ArtifactDataFetch']
 export type CodeReview = components['schemas']['ArtifactCodeReview']
 export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
 export type ShareState = components['schemas']['ShareStateResponse']
@@ -164,13 +169,34 @@ export const artifactDetailApi = (api: ApiClient) => ({
   spaces: (id: string) => unwrap(api.GET('/api/artifacts/{artifact_id}/spaces', path(id))),
   setSpace: (id: string, enabled: boolean) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/space', { ...path(id), body: { enabled } })),
-  addSpaceMember: (id: string, memberId: string) =>
+  addSpaceMember: (id: string, memberId: string, place: SpacePlace = {}) =>
     unwrap(
       api.PUT('/api/artifacts/{artifact_id}/space-members/{member_id}', {
         params: { path: { artifact_id: id, member_id: memberId } },
-        body: {},
+        body: place,
       }),
     ),
+  allSpaces: async (): Promise<SpaceListRow[]> => {
+    const spaces: SpaceListRow[] = []
+    while (spaces.length < SPACES_MAX) {
+      const page = await unwrap(
+        api.GET('/api/artifacts', {
+          params: {
+            query: {
+              is_space: true,
+              include_trashed: false,
+              limit: SPACES_PAGE,
+              offset: spaces.length,
+            },
+          },
+        }),
+      )
+      const rows = (page.data ?? []).filter(Boolean)
+      spaces.push(...rows)
+      if (rows.length < SPACES_PAGE || spaces.length >= (page.total ?? 0)) break
+    }
+    return spaces
+  },
   removeSpaceMember: (id: string, memberId: string) =>
     unwrap(
       api.DELETE('/api/artifacts/{artifact_id}/space-members/{member_id}', {
@@ -214,6 +240,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
         id: item.id,
         kind: 'artifact',
         name: item.title ?? 'Untitled',
+        isSpace: item.is_space === true,
       })),
       total: result.total,
       nextOffset:
@@ -336,11 +363,20 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ),
   searchPeople: async (q: string): Promise<PersonMatch[]> =>
     (await unwrap(api.GET('/api/artifacts/people', { params: { query: { q, limit: 10 } } }))).data,
-  setVisibility: (id: string, visibility: 'instance' | 'public', password?: string) =>
+  setVisibility: (
+    id: string,
+    visibility: 'instance' | 'public',
+    password?: string,
+    endsAt?: string | null,
+  ) =>
     unwrap(
       api.PUT('/api/artifacts/{artifact_id}/visibility', {
         ...path(id),
-        body: password ? { visibility, password } : { visibility },
+        body: {
+          visibility,
+          ...(password ? { password } : {}),
+          ...(endsAt !== undefined ? { ends_at: endsAt } : {}),
+        },
       }),
     ),
   updateSettings: (id: string, body: SettingsUpdate) =>

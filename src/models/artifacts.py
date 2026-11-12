@@ -181,6 +181,7 @@ class Artifact(Base):
     # Validated by ``ArtifactsService.update_settings``, offered as one-click
     # chips on the Ask page and in a Discuss conversation.
     chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    live_cursors: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     cover_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -1654,6 +1655,35 @@ class ArtifactAgentContentGrant(Base):
     agent_id: Mapped[str] = mapped_column(String, ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
     granted_by: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactAccessEnd(Base):
+    __tablename__ = "artifact_access_ends"
+    __table_args__ = (
+        CheckConstraint(
+            "target_kind IN ('public_link', 'everyone', 'group', 'user')", name="ck_artifact_access_ends_kind"
+        ),
+        CheckConstraint(
+            "(target_kind IN ('public_link', 'everyone')) = (target_id = '')", name="ck_artifact_access_ends_target"
+        ),
+        CheckConstraint(
+            "ends_at > '-infinity'::timestamptz AND ends_at < 'infinity'::timestamptz",
+            name="ck_artifact_access_ends_finite",
+        ),
+        Index("ix_artifact_access_ends_ends_at", "ends_at"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    target_kind: Mapped[str] = mapped_column(String, primary_key=True)
+    target_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    schedule_id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), nullable=False)
+    set_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    ended_recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 for _table, _statements in (

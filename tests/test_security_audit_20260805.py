@@ -442,6 +442,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "artifact page-link marker: an html.escape(quote=True) title in an HTML attribute, not a SQL identifier",
     ),
     (
+        r'app/artifacts/headers\.py:\d+:.*allowlist = " "\.join\(f\'"\{origin\}"\' for origin in player_origins\)',
+        "embed player Permissions-Policy: registry player origins quoted in an HTTP header allowlist, not a SQL identifier",
+    ),
+    (
         r'app/artifacts/asset_delivery\.py:\d+:.*return f\'"\{sha256\}"\'',
         "asset ETag: a quoted hex digest in an HTTP header value, not a SQL identifier",
     ),

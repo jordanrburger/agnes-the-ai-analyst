@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from src.product_events.active import ACTIVE_WEEK_SQL, active_people_by_week, is_active_week
+from src.product_events.active import active_people_by_week, is_active_week
 
 
 def _ev(**kw):

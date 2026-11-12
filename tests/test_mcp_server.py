@@ -241,7 +241,7 @@ class TestQueryLocalTool:
         with duckdb.connect(str(db_path)) as conn:
             conn.execute("CREATE TABLE t (x INTEGER)")
 
-        with patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}), pytest.raises(Exception):
+        with patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}), pytest.raises(duckdb.ParserException):
             srv.query_local("SELECT x FROM t; SELECT 1;")
 
     def test_table_miss_hints_at_query_tool(self, tmp_path):

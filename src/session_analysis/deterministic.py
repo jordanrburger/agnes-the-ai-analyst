@@ -281,7 +281,7 @@ _TOOL_OUTPUT_SIGNATURES: dict[str, re.Pattern[str]] = {
     "not_declared_read_only": re.compile(r"is not declared read-only, so it can change state"),
     "upload_missing": re.compile(r"\buploads/[^\n]*?: No such file or directory"),
     "source_401": re.compile(
-        r"(?:your sign-in for this source was|the source) rejected (?:the shared credential )?\(HTTP 40[13]\)"
+        r"(?:your sign-in for this source was|the source) rejected (?:the shared credential )?\(HTTP 401\)"
     ),
     "source_not_connected": re.compile(
         r"You are not connected to (?:'[^'\n]{1,200}'|\"[^\"\n]{1,200}\")\. (?:Open|Run) "
@@ -303,9 +303,13 @@ _NO_TOOL_RE = re.compile(
     r"|nevidím (?:\w+ )?nástroj"
     r"|nástroj\w* (?:[\w-]+ ){0,4}(?:není|nejsou) (?:k dispozici|dostupn)"
     r"|nástroj\w* (?:[\w-]+ ){0,4}v mém seznamu (?:není|nejsou)"
+    r"|none of (?:my|the) (?:[\w-]+ ){0,2}tools? (?:(?:is|are) (?:able|available|enabled|connected)|can|could"
+    r"|lets?|allows?|supports?|handles?|touch(?:es)?|covers?|reach(?:es)?|does|do|offers?|provides?|works?)\b"
+    r"|(?:can't|cannot|can’t) open (?:that|this|the) link from here\b"
     r")",
     re.IGNORECASE,
 )
+_TOOL_SEARCH = "ToolSearch"
 
 
 def _matches(code: str, result: ToolResult) -> bool:
@@ -345,18 +349,25 @@ def _has_foreign_link(record: ConversationRecord) -> bool:
     )
 
 
-def _claims_no_tool(record: ConversationRecord) -> bool:
-    return any(message.role == "assistant" and _NO_TOOL_RE.search(message.content) for message in record.messages)
+def _claims_no_tool(record: ConversationRecord, explained_turns: set[str]) -> bool:
+    searched = {result.turn_id for result in record.tool_results if result.tool_name == _TOOL_SEARCH}
+    skipped = searched | explained_turns
+    return any(
+        message.role == "assistant" and message.turn_id not in skipped and _NO_TOOL_RE.search(message.content)
+        for message in record.messages
+    )
 
 
 def failure_signatures(record: ConversationRecord) -> dict[str, tuple[str, ...]]:
     found: dict[str, set[str]] = {}
+    explained_turns: set[str] = set()
     for result in record.tool_results:
         for code in _TOOL_OUTPUT_SIGNATURES:
             if _matches(code, result):
                 found.setdefault(code, set()).add(result.tool_name)
+                explained_turns.add(result.turn_id)
     if record.source == "chat" and _has_foreign_link(record):
         found.setdefault("foreign_link_host", set())
-    if record.source == "chat" and _claims_no_tool(record):
+    if record.source == "chat" and _claims_no_tool(record, explained_turns):
         found.setdefault("claimed_no_tool", set())
     return {code: tuple(sorted(found[code])) for code, _files in FAILURE_SIGNATURES if code in found}

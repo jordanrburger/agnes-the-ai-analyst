@@ -8,6 +8,8 @@ the shape of the process, the goal and everything the workflow may do outside
 are written in the definition.
 
 Off by default (`features.agent_workflows`, see [`feature-flags.md`](feature-flags.md)).
+`features.agent_workflows_engine` runs workflows without showing them; see
+[Engine only](#engine-only-agent_workflows_engine).
 Needs Artifacts and the Postgres app-state backend. The decision record is
 [ADR 0016](adr/0016-workflows-are-artifacts-with-a-typed-definition.md).
 
@@ -384,7 +386,9 @@ A run is one root run (plus nested runs sharing its root) driven by the durable 
 | Effects | A `call` step goes plan, claim, mark sent, send, receipt through the dispatch API. The claim re-checks cancel, pause, epoch and approvals; the receipt and the step's result are written in one transaction. A send that raises is unknown for a write and rejected for a read. A keyed write may resend after a definite refusal with the same key and never consumes its approval again. |
 | Authority | The executor builds the authority operation (it knows the contract) and answers `authorize(plan, ctx)`; the engine asks right before planning and again before every claim, and before an agent starts. A missing, empty or failing answer blocks the step as `authority_unavailable`; a denial or `ActionBlocked` blocks it with the reason. The credential subject and consent are stored on the invocation. |
 | Retry | `retry` on an agent step or a read call: a failed attempt is an attempt of the same step, with `backoff_seconds` between attempts. Executors must treat `run` and `send` as idempotent for one invocation key and attempt. |
-| Deadlines | A step `budget.minutes` and the run's `budget.minutes` are durable: they are checked on every tick, so a restart does not extend them. |
+| Deadlines | A step `budget.minutes` and the run's `budget.minutes` are durable: they are checked on every tick, so a restart does not extend them. A number of minutes too large to be a date sets no deadline. |
+| Errors | A tick that raises an error the engine does not expect fails the run with `the engine could not process this run: <error>` and writes the traceback to the server log, so the watcher counts the run and a schedule goes on to its next slot. A lost lease, a pending cancel and a database or network error are left to the next tick. |
+| Expansion | The references of one step expand to at most 8 MB of text (`RESOLVED_LIMIT_CHARS`), counted while they are replaced; a step past that fails before anything is planned. |
 | Wake | A waiting run returns a wake time to the queue; the sweep also wakes every open run each minute, so a lost wake delays a run by at most a minute. |
 | Switch off | A running run becomes `blocked` and sends nothing; turning the switch on resumes it. Cancel and inspect keep working. |
 | Cancel | `request_cancel` marks the whole tree. The next tick asks agent executors to stop, cancels open approvals and settles reservations (released only when every executor confirmed it stopped, otherwise kept as unknown and counted), and only then finishes every run, step and planned invocation. A crash in between repeats the cleanup. A cancel that arrives while a step finishes wins: no step or run reaches `succeeded` or `failed` once a cancel is pending. A failed run stops its other open steps the same way. An attempt in flight is unknown. |
@@ -870,6 +874,46 @@ a binding, and the trigger needs only `agent_workflows` (it does not depend on t
   `project_key`, `issue_type`, `summary`, `description` (plain text from the Atlassian document or string, up to 8 KB,
   cut with a marker), `reporter`, `created` and `url`. It is untrusted content like any `$run.input`.
 - The run kind stays `webhook`; nobody is its initiator and the owner's rights apply.
+
+## Engine only (`agent_workflows_engine`)
+
+Two switches decide whether workflows work and whether people see them:
+
+| `agent_workflows` | `agent_workflows_engine` | Mode |
+|---|---|---|
+| off | off | off: nothing runs; cancellation and cleanup of runs keep going |
+| off | on | engine only |
+| on | either | full: works and is visible, as before the split |
+
+Engine only runs everything the engine does in full mode: schedules, the
+coordinator, actions, authority checks, approval and task expiry, the watcher,
+telemetry, run events and the signed webhook trigger
+(`POST /api/v1/workflow-triggers/{id}/fire`). What people see:
+
+| Surface | Non-admin | Admin |
+|---|---|---|
+| `GET /api/workflows` | `404 feature_disabled` | Instance Workflows only |
+| Routes under `/api/workflows/{id}` gated today | `404` | an Instance Workflow only; any other `404` |
+| Create, `dsl`, `validate`, `bpmn-drafts`, `/api/workflow-tasks*`, `/api/workflow-approvals*`, the reply mailbox | `404` | `404` |
+| `agnes workflow` | follows REST | follows REST |
+| `workflow_*` MCP tools that author or start runs | hidden | hidden |
+| `/workflows`, `/workflows/{id}` pages and the menu entry | not found, hidden | shown |
+| `/workflow-tasks/{id}`, `/workflow-approvals/{id}` pages | not found | not found |
+| Designer, its skill, the workflow user docs | off | off |
+
+Unchanged in every mode, because they are how a person stops something: pause,
+deactivate and withdraw a consent, run cancel and reconcile, run reads
+(`GET /api/workflows/{id}/runs`, `GET /api/workflow-runs/{id}`), the settle page
+and the run-view MCP tools, all by artifact access. A workflow is still an
+Artifact, so artifact lists, search and inbox notices follow artifact access.
+
+An Instance Workflow is one whose owner is the Agnes system identity
+(`agnes@system.local`, a system user). Until that identity exists, engine only
+shows admins an empty list. Engine only does not stop people's own active
+workflows: turning `agent_workflows` off on an instance with workflows keeps
+them running, with their owners able only to pause them and read runs. Pause
+them first if they should stop. Approvals and tasks of such workflows wait
+until they expire, since their routes answer `404`.
 
 ## Not built yet
 

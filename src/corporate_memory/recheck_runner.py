@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_budget import CheckBudget
 from src.corporate_memory.check_judge import ClaimJudge, Judge
+from src.corporate_memory.check_recovery import FAILING_CHECK_KEY, NEEDS_RECHECK, recovery_on
 from src.corporate_memory.check_runner import (
     _BUDGET,
     _DEADLINE,
@@ -50,7 +51,7 @@ from src.corporate_memory.check_scoring import (
 from src.corporate_memory.check_sessions import not_checkable_reason, recheck_audience, runner_domain_ids
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo
-from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_RECHECK
+from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_RECHECK, NEEDS_PERSON_KEY
 from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED as PROPOSAL_UNVERIFIED
 from src.repositories.memory_items_pg import (
     ITEM_ACTIVE,
@@ -219,6 +220,12 @@ def _propose_update(
             "conflict_item_ids": [],
             "reason": UPDATE_REASON.format(question=first["question"]),
         }
+        if recovery_on():
+            payload[NEEDS_PERSON_KEY] = NEEDS_RECHECK
+            payload[FAILING_CHECK_KEY] = {
+                "question": first["question"],
+                "result": _evidence(evaluation, first, failed[0])["evidence_quote"],
+            }
         return proposals.create(
             action="update",
             subject=current["title"],
