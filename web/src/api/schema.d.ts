@@ -14559,6 +14559,11 @@ export interface paths {
          *     for ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one
          *     origin (``person``, ``agent``, ``confluence``, ``notion``); it answers
          *     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
+         *     With Spaces on, ``space`` keeps the members of one space (each still under
+         *     its own access) and ``is_space`` keeps or drops spaces; each row adds
+         *     ``is_space``, ``space_member_count``, ``space_preview`` (the titles of a
+         *     space's first three members the caller can read, in the space's order) and
+         *     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
          */
         get: operations["list_artifacts_api_artifacts_get"];
         put?: never;
@@ -14692,7 +14697,9 @@ export interface paths {
          *     and is ``null`` for an agent or shared-session credential. ``report`` keeps
          *     only reports, as on the list. ``origins`` counts each origin over the same
          *     rows except that it ignores ``origin``; it is absent while the
-         *     ``confluence_import`` switch is off.
+         *     ``confluence_import`` switch is off. ``spaces`` does the same for
+         *     ``space``: rows per space the caller can read, as ``{space, title, count}``,
+         *     absent while Spaces are off.
          */
         get: operations["list_facets_api_artifacts_facets_get"];
         put?: never;
@@ -44743,6 +44750,15 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** ArtifactFacetSpace */
+        ArtifactFacetSpace: {
+            /** Count */
+            count: number;
+            /** Space */
+            space: string;
+            /** Title */
+            title: string;
+        };
         /** ArtifactFacetStatus */
         ArtifactFacetStatus: {
             /** Draft */
@@ -44777,6 +44793,11 @@ export interface components {
             origins?: components["schemas"]["ArtifactFacetOrigin"][] | null;
             /** Owners */
             owners: components["schemas"]["ArtifactFacetOwner"][];
+            /**
+             * Spaces
+             * @description Rows per space the caller can read, ignoring the space filter; absent while Spaces are off.
+             */
+            spaces?: components["schemas"]["ArtifactFacetSpace"][] | null;
             status: components["schemas"]["ArtifactFacetStatus"];
             /** Topics */
             topics: components["schemas"]["ArtifactFacetTopic"][];
@@ -45386,6 +45407,8 @@ export interface components {
             } | null;
             /** Instance Audience */
             instance_audience?: string | null;
+            /** Is Space */
+            is_space?: boolean | null;
             /**
              * Last Edited At
              * @description The last real publish after an import; absent until one happens.
@@ -45472,6 +45495,12 @@ export interface components {
              * @description Set by some publish paths; absent otherwise.
              */
             source_type?: string | null;
+            /** Space Member Count */
+            space_member_count?: number | null;
+            /** Space Preview */
+            space_preview?: string[] | null;
+            /** Spaces */
+            spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             /** Status */
             status?: string | null;
             /** Title */
@@ -46117,6 +46146,13 @@ export interface components {
             name: string;
             /** User Id */
             user_id: string;
+        };
+        /** ArtifactSpaceRef */
+        ArtifactSpaceRef: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** ArtifactStarter */
         ArtifactStarter: {
@@ -118423,6 +118459,8 @@ export interface operations {
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
+                space?: string | null;
+                is_space?: boolean | null;
                 sort?: ("updated" | "created" | "opens" | "title" | "relevance") | null;
                 limit?: number;
                 offset?: number;
@@ -118779,6 +118817,8 @@ export interface operations {
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
+                space?: string | null;
+                is_space?: boolean | null;
             };
             header?: {
                 authorization?: string | null;

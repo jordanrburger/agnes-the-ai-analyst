@@ -673,6 +673,8 @@ def list_artifacts(
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
+    space: str | None = Query(default=None, max_length=200),
+    is_space: bool | None = None,
     sort: ListSort | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
@@ -723,6 +725,11 @@ def list_artifacts(
     for ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one
     origin (``person``, ``agent``, ``confluence``, ``notion``); it answers
     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
+    With Spaces on, ``space`` keeps the members of one space (each still under
+    its own access) and ``is_space`` keeps or drops spaces; each row adds
+    ``is_space``, ``space_member_count``, ``space_preview`` (the titles of a
+    space's first three members the caller can read, in the space's order) and
+    ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
     """
     route_wall = time.perf_counter()
     route_cpu = time.thread_time()
@@ -736,6 +743,8 @@ def list_artifacts(
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        return {"data": [], "total": 0, "limit": limit, "offset": offset, "view": view}
     governed = instance_config.get_metric_governance_enabled()
     from app.switches import switch_value
 
@@ -749,6 +758,8 @@ def list_artifacts(
         "owner": owner,
         "agent": agent,
         "artifact_id": id,
+        "space": space if _spaces_on() else None,
+        "is_space": is_space if _spaces_on() else None,
         **filters,
     }
     outcome = None
@@ -788,6 +799,8 @@ def list_artifacts(
         }
         if not edits:
             _drop_manager_only(row)
+    if _spaces_on():
+        _add_space_fields(user, rows, svc)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     body = {
@@ -814,6 +827,61 @@ def list_artifacts(
     return body
 
 
+def _spaces_on() -> bool:
+    from src.artifacts.spaces import reader_enabled
+
+    return reader_enabled()
+
+
+SPACE_PREVIEW_SIZE = 3
+
+
+def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo
+
+    summary = artifact_spaces_repo().list_summaries([row["id"] for row in rows])
+    parent_ids = {space for ids in summary["memberships"].values() for space in ids}
+    member_ids = {member for ids in summary["counts"].values() for member in ids}
+    related = svc.repo.get_many(sorted(parent_ids | member_ids)) if parent_ids or member_ids else {}
+    live = {key: row for key, row in related.items() if row.get("status") != "trashed"}
+    keys = sorted(live)
+    levels: dict[str, str | None] = {}
+    for start in range(0, len(keys), 1000):
+        chunk = {key: live[key] for key in keys[start : start + 1000]}
+        levels.update(effective_levels(user, chunk, repo=svc.repo))
+
+    def readable(artifact_id: str) -> bool:
+        return artifact_id in live and levels.get(artifact_id) is not None
+
+    for row in rows:
+        row["is_space"] = row["id"] in summary["spaces"]
+        opened = [member for member in summary["counts"].get(row["id"], []) if readable(member)]
+        row["space_member_count"] = len(opened) if row["is_space"] else None
+        row["space_preview"] = (
+            [str(live[member].get("title") or "Untitled artifact") for member in opened[:SPACE_PREVIEW_SIZE]]
+            if row["is_space"]
+            else None
+        )
+        row["spaces"] = [
+            {"id": space, "title": str(live[space].get("title") or "Untitled space")}
+            for space in summary["memberships"].get(row["id"], [])
+            if readable(space)
+        ]
+
+
+def _readable_space(user: Any, svc: Any, space: str | None) -> bool:
+    if not space:
+        return True
+    from app.artifacts.access import effective_level
+    from src.repositories import artifact_spaces_repo
+
+    artifact = svc.repo.get(space)
+    if artifact is None or artifact.get("status") == "trashed" or artifact_spaces_repo().get(space) is None:
+        return False
+    return effective_level(user, artifact) is not None
+
+
 @router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)
 def list_facets(
     view: ListView = "all",
@@ -829,6 +897,8 @@ def list_facets(
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
+    space: str | None = Query(default=None, max_length=200),
+    is_space: bool | None = None,
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -842,12 +912,16 @@ def list_facets(
     and is ``null`` for an agent or shared-session credential. ``report`` keeps
     only reports, as on the list. ``origins`` counts each origin over the same
     rows except that it ignores ``origin``; it is absent while the
-    ``confluence_import`` switch is off.
+    ``confluence_import`` switch is off. ``spaces`` does the same for
+    ``space``: rows per space the caller can read, as ``{space, title, count}``,
+    absent while Spaces are off.
     """
     uid = human_id(user)
     filters = _list_filters(
         user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents, origin=origin
     )
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        space = "-unreadable-"
     facets = svc.repo.list_view_facets(
         uid,
         report=report and instance_config.get_metric_governance_enabled(),
@@ -857,11 +931,45 @@ def list_facets(
         has_live_data=has_live_data,
         owner=owner,
         agent=agent,
+        space=space if _spaces_on() else None,
+        is_space=is_space if _spaces_on() else None,
+        count_spaces=_spaces_on(),
         **filters,
     )
     if not page_tree.enabled():
         facets.pop("origins", None)
+    space_counts = facets.pop("spaces", [])
+    if _spaces_on():
+        facets["spaces"] = _readable_space_counts(user, svc, _with_chosen_space(space_counts, space))
     return facets
+
+
+def _with_chosen_space(counts: list[dict], space: str | None) -> list[dict]:
+    if not space or space == "-unreadable-" or any(row["space"] == space for row in counts):
+        return counts
+    return [*counts, {"space": space, "count": 0}]
+
+
+def _readable_space_counts(user: Any, svc: Any, counts: list[dict]) -> list[dict]:
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo
+
+    ids = sorted({row["space"] for row in counts})
+    if not ids:
+        return []
+    spaces = artifact_spaces_repo().list_summaries(ids)["spaces"]
+    live = {key: row for key, row in svc.repo.get_many(ids).items() if row.get("status") != "trashed" and key in spaces}
+    levels = effective_levels(user, live, repo=svc.repo) if live else {}
+    shown = [
+        {
+            "space": row["space"],
+            "title": str(live[row["space"]].get("title") or "Untitled space"),
+            "count": row["count"],
+        }
+        for row in counts
+        if levels.get(row["space"]) is not None
+    ]
+    return sorted(shown, key=lambda x: (-x["count"], x["title"].lower(), x["space"]))
 
 
 @router.get("/tags", response_model=ArtifactTagsResponse, response_model_exclude_unset=True)

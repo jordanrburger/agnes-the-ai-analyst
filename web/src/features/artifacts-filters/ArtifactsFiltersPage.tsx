@@ -95,6 +95,7 @@ import {
   APP,
   KIND_HINTS,
   PAGE,
+  SPACE,
   appDetailsHref,
   appInPlace,
   appLabelsOn,
@@ -104,7 +105,7 @@ import {
   mergeTagCounts,
 } from './appRows'
 import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
-import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
+import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
 import { SearchModeBadge } from './SearchModeBadge'
 import {
@@ -115,6 +116,7 @@ import {
   SEARCH_VISIBLE,
 } from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
+import { AddToSpaceDialog, canEditSomeSpace, useSpaces } from './AddToSpaceDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -156,6 +158,7 @@ import {
   isSentToMe,
   listQuery,
   originFacetQuery,
+  spaceFacetQuery,
   ownerIdsToNames,
   YOU,
   REPORT,
@@ -272,6 +275,16 @@ function useWidth(ref: { current: HTMLElement | null }): number | null {
     return () => observer.disconnect()
   }, [ref])
   return width
+}
+
+export function spaceLabel(
+  id: string,
+  counted: readonly { space: string; title: string }[] | null | undefined,
+  known?: (id: string) => string,
+): string {
+  const title = counted?.find((s) => s.space === id)?.title ?? known?.(id)
+  if (title && title !== id) return title
+  return counted ? 'A space you can’t open' : id
 }
 
 function useFacets(api: FiltersApi, query: FacetQuery, enabled = true) {
@@ -451,10 +464,16 @@ export function ArtifactsFiltersPage({
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
 
   const originOn = instanceSettings?.confluence_import_enabled === true
-  const effective = originOn ? search : { ...search, origin: undefined }
+  const isLibrary = place === 'systems'
+  const spacesOn = instanceSettings?.space_reader_enabled === true && !isLibrary
+  const effective = {
+    ...search,
+    origin: originOn ? search.origin : undefined,
+    space: spacesOn ? search.space : undefined,
+  }
   const query = listQuery(effective)
   const originCounts = useFacets(api, originFacetQuery(query), originOn)
-  const isLibrary = place === 'systems'
+  const spaceCounts = useFacets(api, spaceFacetQuery(query), spacesOn)
   const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
   const legacySel = !isLibrary ? search.sel : undefined
   const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
@@ -632,9 +651,14 @@ export function ArtifactsFiltersPage({
   const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
   const appsOff = !appsMerged || apps.data?.enabled === false
-  const itemNoun = appsMerged ? 'page' : 'artifact'
+  const itemNoun = 'artifact'
   const kinds = lookNext || appsMerged
-  const kindOptions = [PAGE, ...(reportsOn ? [REPORT] : []), ...(appsOff ? [] : [APP])]
+  const kindOptions = [
+    PAGE,
+    ...(spacesOn ? [SPACE] : []),
+    ...(reportsOn ? [REPORT] : []),
+    ...(appsOff ? [] : [APP]),
+  ]
   const facets = rowFacets(
     me,
     place,
@@ -651,7 +675,7 @@ export function ArtifactsFiltersPage({
   )
     .filter(
       (f) =>
-        !(appsOff && !reportsOn && f.key === 'kind') &&
+        !(appsOff && !reportsOn && !spacesOn && f.key === 'kind') &&
         !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
     )
     .filter((f) => originOn || f.key !== 'origin')
@@ -664,7 +688,15 @@ export function ArtifactsFiltersPage({
               (originCounts.data?.origins ?? []).map((o) => [o.origin, o.count]),
             ),
           }
-        : f,
+        : f.key === 'space'
+          ? {
+              ...f,
+              counts: Object.fromEntries(
+                (spaceCounts.data?.spaces ?? []).map((s) => [s.space, s.count]),
+              ),
+              display: (id: string) => spaceLabel(id, spaceCounts.data?.spaces, f.display),
+            }
+          : f,
     )
   const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
   for (const row of baseRows) {
@@ -679,6 +711,8 @@ export function ArtifactsFiltersPage({
     vocabulary: {
       kinds: {
         page: PAGE,
+        artifact: PAGE,
+        ...(spacesOn ? { space: SPACE } : {}),
         report: reportsOn ? REPORT : PAGE,
         deck: PAGE,
         document: PAGE,
@@ -854,6 +888,9 @@ export function ArtifactsFiltersPage({
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
   const [newSpaceOpen, setNewSpaceOpen] = useState(false)
+  const [spacing, setSpacing] = useState<ArtifactRowData[] | null>(null)
+  const spaceList = useSpaces(client, spacesOn)
+  const canAddToSpace = spacesOn && (!spaceList.isSuccess || canEditSomeSpace(spaceList.data))
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -1224,6 +1261,7 @@ export function ArtifactsFiltersPage({
     modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
+    onAddToSpace: canAddToSpace ? (rows) => setSpacing(rows) : undefined,
   }
 
   const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
@@ -1270,7 +1308,7 @@ export function ArtifactsFiltersPage({
     if (place === 'mine')
       return {
         title: 'You haven’t made any artifacts yet',
-        message: 'Reports, decks and pages you or your agents publish land here.',
+        message: 'Reports, decks and other artifacts you or your agents publish land here.',
         action: (
           <>
             <NewReportButton />
@@ -1772,6 +1810,27 @@ export function ArtifactsFiltersPage({
                 >
                   Watch
                 </Button>
+                {canAddToSpace && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={
+                      bulk.isPending ||
+                      !checkedRows.some((row) => !row.app && row.status !== 'trashed')
+                    }
+                    disabledReason={
+                      checkedRows.some((row) => !row.app && row.status !== 'trashed')
+                        ? undefined
+                        : 'Apps and artifacts in the trash can’t go in a space.'
+                    }
+                    onClick={() =>
+                      setSpacing(checkedRows.filter((row) => !row.app && row.status !== 'trashed'))
+                    }
+                  >
+                    Add to space…
+                  </Button>
+                )}
                 {anyEditable && (
                   <Button
                     type="button"
@@ -2035,7 +2094,7 @@ export function ArtifactsFiltersPage({
                     hint: 'Opens a chat that drafts a report page with you.',
                   },
                   {
-                    label: appsMerged ? 'New page' : 'New artifact',
+                    label: 'New artifact',
                     onClick: openNewArtifactDialog,
                     hint: KIND_HINTS[PAGE],
                   },
@@ -2477,6 +2536,9 @@ export function ArtifactsFiltersPage({
             window.location.assign(`/apps/detail/${encodeURIComponent(slug)}`)
           }}
         />
+        {spacing && (
+          <AddToSpaceDialog api={client} artifacts={spacing} onDone={() => setSpacing(null)} />
+        )}
         {newSpaceOpen && instanceSettings?.space_reader_enabled && (
           <NewSpaceDialog
             client={client}
@@ -2507,8 +2569,6 @@ export function ArtifactsFiltersPage({
     </TooltipProvider>
   )
   return (
-    <NewArtifactContext.Provider value={openNewArtifactDialog}>
-      <PageWordsContext.Provider value={appsMerged}>{page}</PageWordsContext.Provider>
-    </NewArtifactContext.Provider>
+    <NewArtifactContext.Provider value={openNewArtifactDialog}>{page}</NewArtifactContext.Provider>
   )
 }

@@ -98,6 +98,10 @@
       "kind": "reversible",
       "reason": "Stops the person's own watch on one artifact; Watch on that artifact starts it again."
     },
+    "features/artifacts-filters/AddToSpaceDialog.tsx": {
+      "kind": "undo",
+      "reason": "Unticking a space removes the artifact from it only when you save; the row says \"Will be removed\" first and the toast offers Undo, which adds it back."
+    },
     "features/artifacts-filters/ArtifactsFiltersPage.tsx": {
       "kind": "undo",
       "reason": "Move to trash and Stop watching each show a toast with Undo; a trashed artifact is also restorable from Trash."
@@ -1646,6 +1650,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/artifacts-filters/AddToSpaceDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search filters the spaces inside the Add to space dialog, which closes when you save."
     },
     "features/artifacts-filters/SearchBox.tsx": {
       "kind": "url-backed",
