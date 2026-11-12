@@ -1,5 +1,5 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ConfirmAction, FactList, Note, type Fact } from '../../patterns'
 import type { FormSections } from '../../patterns/FormPage'
@@ -173,45 +173,53 @@ function TelegramControl({ profile, api }: { profile: Profile; api: MeProfileApi
   )
 }
 
-function googleChatState(profile: Profile, brand: string): string {
-  switch (profile.google_chat) {
-    case 'ready':
-      return 'On'
-    case 'opted_out':
-      return 'Off'
-    case 'not_configured':
-      return profile.is_admin
-        ? 'On, but Google Chat is not set up on this instance yet.'
-        : 'On, but Google Chat is not set up on this instance yet. Ask your admin.'
-    default:
-      return profile.is_admin
-        ? `On, but ${brand} can't reach you in Google Chat. A test message from the Google Chat card in the integrations settings says why.`
-        : `On, but ${brand} can't reach you in Google Chat. Ask your admin.`
-  }
+function googleChatLabel(on: boolean, profile: Profile): string {
+  if (!on) return 'Off'
+  if (profile.google_chat === 'not_configured') return 'On, not set up yet'
+  if (profile.google_chat === 'not_reachable') return "On, can't reach you"
+  return 'On'
+}
+
+function googleChatNote(on: boolean, profile: Profile, brand: string): string | null {
+  if (!on) return null
+  if (profile.google_chat === 'not_configured')
+    return profile.is_admin
+      ? "Google Chat isn't set up on this instance yet. Store the service account key on the Google Chat card in the integrations settings."
+      : `Google Chat isn't set up on this instance yet. Ask your admin if you'd like ${brand} to reach you there.`
+  if (profile.google_chat === 'not_reachable')
+    return profile.is_admin
+      ? `${brand} can't reach you in Google Chat. Send a test message from the Google Chat card in the integrations settings to see why.`
+      : `${brand} can't reach you in Google Chat. Ask your admin to check the Google Chat setup.`
+  return null
 }
 
 function GoogleChatControl({
   profile,
   api,
-  brand,
+  saved,
 }: {
   profile: Profile
   api: MeProfileApi
-  brand: string
+  saved: { on: boolean | undefined; failed: boolean }
 }) {
   const queryClient = useQueryClient()
-  const on = profile.google_chat !== 'opted_out'
   const change = useMutation({
     mutationFn: (next: boolean) => api.setGoogleChatNotifications(next),
-    onSuccess: async (_data, next) => {
-      toast.success(next ? 'Google Chat messages turned on' : 'Google Chat messages turned off')
-      await queryClient.invalidateQueries({ queryKey: profileKeys.profile })
-    },
+    onSuccess: (_data, next) =>
+      toast.success(next ? 'Google Chat messages turned on' : 'Google Chat messages turned off'),
     onError: () => toast.error('Changing Google Chat messages failed.'),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: profileKeys.googleChat }),
+        queryClient.invalidateQueries({ queryKey: profileKeys.profile }),
+      ]),
   })
+  if (saved.on === undefined)
+    return <span>{saved.failed ? "Couldn't load your Google Chat setting." : null}</span>
+  const on = saved.on
   return (
     <span className="tw:flex tw:items-center tw:gap-3">
-      <span>{googleChatState(profile, brand)}</span>
+      <span>{googleChatLabel(on, profile)}</span>
       <Button
         variant="secondary"
         size="small"
@@ -236,6 +244,16 @@ export function NotificationsBody({
   api: MeProfileApi
   brand: string
 }) {
+  const googleChat = useQuery({
+    queryKey: profileKeys.googleChat,
+    queryFn: api.googleChatNotifications,
+    enabled: !!profile.google_chat,
+  })
+  const googleChatSaved = { on: googleChat.data, failed: googleChat.isError }
+  const googleChatHint =
+    profile.google_chat && googleChat.data !== undefined
+      ? googleChatNote(googleChat.data, profile, brand)
+      : null
   const facts: Fact[] = []
   if (profile.telegram.bot_username || profile.telegram.linked)
     facts.push({
@@ -247,7 +265,7 @@ export function NotificationsBody({
     facts.push({
       key: 'google-chat',
       label: 'Google Chat',
-      value: <GoogleChatControl profile={profile} api={api} brand={brand} />,
+      value: <GoogleChatControl profile={profile} api={api} saved={googleChatSaved} />,
     })
   if (hasNotificationApi())
     facts.push({ key: 'browser', label: 'This browser', value: <BrowserControl /> })
@@ -260,6 +278,7 @@ export function NotificationsBody({
             : `Telegram isn't set up on this instance. Ask your admin if you'd like ${brand} to reach you there.`}
         </Note>
       )}
+      {googleChatHint ? <Note tone="neutral">{googleChatHint}</Note> : null}
       <FactList facts={facts} layout="columns" />
     </div>
   )

@@ -431,6 +431,7 @@ function GoogleChatCard({ api }: { api: ApiClient }) {
         stored: has_key,
         multiline: true,
         placeholder: 'Paste the JSON key file from Google Cloud',
+        hint: 'Saving or replacing the key sends you a test message in Google Chat.',
         validate: (v) => {
           try {
             const parsed = JSON.parse(v) as { type?: unknown }
