@@ -28,7 +28,7 @@
 - **A service account can give its apps' jobs job rights.** With App jobs on, an admin ticks **Job rights** when
   creating or editing a service account (`job_scopes` on `POST` and `PATCH /api/admin/service-accounts`,
   `agnes admin service-account create|update --job-right <right>`, `--no-job-rights` to clear): **Manage its own
-  groups** (`write:sync-groups`) and **Report service problems** (`write:service-problems`). None is given by default,
+  groups** (`write:own-groups`) and **Report service problems** (`write:service-problems`). None is given by default,
   and the change is audited. Each job run's token now carries the token scopes `data-app:<slug>` (data and the app's
   own tables and files, never another app's) plus the job rights of the service account the app is bound to, and
   stops working as soon as its run ends. Two apps bound to the same account get the same job rights. Audit rows of

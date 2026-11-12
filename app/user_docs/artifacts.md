@@ -127,6 +127,14 @@ prefer to start from scratch. A design system's short name for links uses
 lower-case letters, digits and hyphens; `resolve` is reserved and refused,
 whether you create a design system or fork one.
 
+For agents and CLI users, `agnes design-system register <starter.json>` and
+`design_system_create` with a bundle create the design system and its first
+version together. A refused bundle or failed storage write leaves no empty
+design system holding the short name. Against an older server, the CLI and
+MCP tool use two calls instead; if the upload fails, inspect it with
+`agnes design-system show <slug>` before retrying. Upgrade the server for
+atomic registration.
+
 ### Embedding a video, a design or a Google file
 
 Where your administrator has turned on embeds, an HTML page can show a video,
@@ -559,6 +567,25 @@ Large branches have links to explore more in the full-screen map. The current
 view says when more items remain. Ordinary links between loaded Artifacts can
 be shown separately and start hidden. This view uses the existing Artifact
 reference index; it does not claim to include links written inside Pages.
+
+### Spaces in the Artifacts list
+
+Spaces sit in the [Artifacts](/artifacts) list next to everything else. A
+space's cover shows a small stack of the first artifacts in it, and its row
+says how many of its artifacts you can open. An artifact's row names the
+spaces it sits in.
+
+Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
+what one space holds. To change which spaces an artifact is in, choose
+**Add to space…** from its row's menu, or tick several rows and use the
+selection bar. The dialog lists the spaces you can edit. The ones it is already
+in come first, ticked: tick a space to add it, untick one to remove it. When
+several artifacts are selected, a space that holds only some of them shows a
+dash; click it to put all of them in, again to take them all out. Each row
+says what saving will do, the button names the change, and the confirmation
+offers **Undo**. **New space** at the bottom names a new space; it is made
+when you save. Adding or removing never changes who can open an artifact. If
+you can't edit any space, the action isn't shown.
 
 ### Publishing a space homepage
 
@@ -1232,7 +1259,9 @@ with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
 (shared).
 
-The author sets how often the data may be refreshed. Until the next refresh
+The author sets how often the data may be refreshed, no more often than the
+floor an admin sets for the instance (every 60 seconds by default); a shorter
+interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time.
@@ -1459,6 +1488,12 @@ document follows) and writing styles (how its sentences read) you can use,
 built in and from the Store, each with a link to its guide.
 **Trash** holds what you moved to the trash.
 
+The public design-system gallery on the reader host shows the most recently
+updated systems first, up to 200 at a time. Select **Next page** to browse
+older systems. A system edited while you browse moves to the first page;
+start again from the gallery if you need to see those changes. If a later
+page has no more systems, select **Back to the gallery** to start again.
+
 #### Saving a view
 
 The filters you apply sit together in one bar under the search box. When you
@@ -1503,8 +1538,9 @@ document, the matching passage is shown under the title.
 **Filter** (or press F) works like the filter on the [Library](/library). It
 lists the things you can filter by: **My labels** (your own, private; they
 can be put on apps too, see [data apps](/documentation/data-apps)),
-**Kind** (page, report or app; report only when your instance has metric
-governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
+**Kind** (artifact, space, report or app; space only when your instance has
+Spaces on, report only when it has metric governance on), **In space** (the
+spaces an artifact sits in), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
 your labels; where the web editor is on, clicking a tag on an artifact's page
 or in the list filters the list by it, and clicking it in the list again

@@ -2257,6 +2257,9 @@ def _repl(
     turn's completion could not be confirmed (connection lost, stream cut):
     the session is kept so `agnes chat transcript <id>` can show what it saved.
     """
+    if once is not None and not once.replace("\ufeff", "").strip():
+        typer.echo("Nothing to send: the --once message is empty.", err=True)
+        raise typer.Exit(2)
     if topic is not None:
         if slug is None or session is not None or new:
             typer.echo("Error: --topic needs an agent slug and cannot be combined with --session or --new.", err=True)

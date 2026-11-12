@@ -9,7 +9,7 @@ def _client(tmp_path, monkeypatch, pg_engine):
     from app import instance_config
 
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    overlay = {"features": {"service_accounts_v2": True, "synced_row_rules": True}}
+    overlay = {"features": {"service_accounts_v2": True, "data_app_jobs": True}}
     (tmp_path / "state" / "instance.yaml").write_text(yaml.dump(overlay))
     instance_config._instance_config = None
     return client, {"Authorization": f"Bearer {admin_token}"}
@@ -49,21 +49,21 @@ def test_a_job_tells_admins_once_per_outage_and_closes_what_it_no_longer_reports
     posts: list[str] = []
     monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/x")
     monkeypatch.setattr("services.telegram_bot.sender.post_webhook", lambda url, body: posts.append(body["text"]))
-    job = _job_token(client, admin, "pbi-sync")
+    job = _job_token(client, admin, "group-sync")
     other = _job_token(client, admin, "other-job")
 
-    first = _report(client, job, ["run_failed", "role_left_out"])
+    first = _report(client, job, ["run_failed", "table_skipped"])
     assert first.status_code == 200, first.text
-    assert first.json()["new"] == ["role_left_out", "run_failed"]
-    assert _report(client, job, ["run_failed", "role_left_out"]).json()["new"] == []
+    assert first.json()["new"] == ["run_failed", "table_skipped"]
+    assert _report(client, job, ["run_failed", "table_skipped"]).json()["new"] == []
     assert len(posts) == 1
 
     assert _report(client, other, []).json() == {"open": [], "new": [], "handled": []}
     assert _report(client, job, [], complete=False).json()["handled"] == []
-    assert _open_problems(client, admin) == ["role_left_out", "run_failed"]
+    assert _open_problems(client, admin) == ["run_failed", "table_skipped"]
 
-    assert _report(client, job, ["role_left_out"]).json()["handled"] == ["run_failed"]
-    assert _report(client, job, []).json()["handled"] == ["role_left_out"]
+    assert _report(client, job, ["table_skipped"]).json()["handled"] == ["run_failed"]
+    assert _report(client, job, []).json()["handled"] == ["table_skipped"]
     assert _open_problems(client, admin) == []
 
     assert _report(client, job, ["run_failed"]).json()["new"] == ["run_failed"]

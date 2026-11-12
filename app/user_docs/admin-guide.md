@@ -93,6 +93,27 @@ three kinds of table:
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
 
+A Keboola **Whole table (Storage API export)** (`materialized`) is exported
+by Keboola to parquet on every sync, which stays fast for tables of tens of
+millions of rows; the Add source flow and the Register panel pick it by
+default. **Direct extract
+(extension)** (`local`) is for incremental, partitioned and filtered tables; a
+plain full refresh there reads the table row by row through the DuckDB Keboola
+extension, so registering a large table that way returns a warning. The row
+count that triggers it is the `Warn when a large Keboola table is registered as
+Direct extract` setting on [Instance settings](/admin/server-config). With the
+`Read Keboola Direct extract tables through the Storage API export` setting on,
+a Direct extract full refresh uses the export as well, so there is no warning,
+and a full-refresh table with a bucket and no row filters registered through the
+API or `agnes admin register-table` without a query mode becomes a Whole table.
+
+The day settings of an incremental or partitioned table have ranges: the
+incremental window from 0 days, the first-sync history from 1 to 36500 days
+and the initial-load chunk from 1 day. A value outside them is refused when
+you register or edit the table. A value saved before these ranges existed is
+kept as it is; if it already made the table's sync fail, the sync keeps
+failing until you edit the table.
+
 A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
 floating point, so large values can lose digits. When the `Mark partitioned
 Keboola tables whose numbers lose precision` setting on
@@ -104,6 +125,33 @@ once the table has synced again.
 A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;
 to remove it, delete the file from its collection and the table goes with it.
+
+### Stop a sync that is running
+
+When a sync takes too long or uses too much memory, for example after you
+registered a very large table, open [Sync](/admin/sync) and choose **Cancel
+sync** while it shows **Syncing**. From a terminal, `agnes admin sync-cancel`
+does the same. The server notices the cancel within about two minutes with the
+default settings; a run that finishes before then is kept. A Keboola extraction
+is then stopped; a materialized query, custom connector or table profile that
+is already running finishes first, and the rest of the run is skipped. Tables
+the run had not reached keep the data of their last finished sync, and the
+stopped extraction's temporary database, download folders and half-written
+table files are removed. One exception: when a sync of every table
+on an instance with several Keboola connections is cancelled after the first
+connection finished, the tables of the later connections are missing from the
+catalog until the next sync brings them back, as after a sync that timed out.
+
+The server starts a new sync on a fixed interval (every 15 minutes by default),
+so the same tables will most likely sync again on the next run. To keep a table from syncing, set its sync
+schedule to manual on [Tables](/admin/tables). A custom connector mounted on the
+server is the exception: it runs whenever any table in the `local` query mode
+is due, so stop it in its own configuration. Switching a large table to the
+`materialized` query mode with a narrower query makes each sync smaller, but
+it still runs on its own schedule.
+
+The **Cancel sync** action needs the `Cancel a running data sync` setting on
+[Instance settings](/admin/server-config).
 
 ### Retire a table that another one replaces
 
@@ -392,6 +440,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   offered with no arguments. The schema must be a JSON object whose
   `properties` describe each argument and whose `required` lists only names
   from `properties`; argument names may not start with `__`.
+  A tool's `--rate-limit-pm` is calls per minute per person, 0 for no limit;
+  a negative value is refused.
   To change a registered tool without registering it again,
   `agnes admin mcp tool update <tool_id>` takes `--mutating` or
   `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and

@@ -959,6 +959,28 @@
           "origin": {
             "title": "Origin"
           },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "super_admin_only": {
             "default": false,
             "title": "Super Admin Only",
@@ -4165,6 +4187,29 @@
             "default": 0,
             "title": "Tables",
             "type": "integer"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
+          "trashed_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed By Email"
           },
           "usage_tracking": {
             "default": false,
@@ -15456,6 +15501,47 @@
         "title": "ArtifactErrorConnection",
         "type": "object"
       },
+      "ArtifactErrorDetail": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "ArtifactErrorDetail",
+        "type": "object"
+      },
+      "ArtifactErrorResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ArtifactErrorDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ArtifactErrorResponse",
+        "type": "object"
+      },
       "ArtifactFacetAgent": {
         "properties": {
           "agent_id": {
@@ -15550,6 +15636,29 @@
         "title": "ArtifactFacetOwner",
         "type": "object"
       },
+      "ArtifactFacetSpace": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "space": {
+            "title": "Space",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "space",
+          "title",
+          "count"
+        ],
+        "title": "ArtifactFacetSpace",
+        "type": "object"
+      },
       "ArtifactFacetStatus": {
         "properties": {
           "draft": {
@@ -15640,6 +15749,21 @@
             },
             "title": "Owners",
             "type": "array"
+          },
+          "spaces": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactFacetSpace"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rows per space the caller can read, ignoring the space filter; absent while Spaces are off.",
+            "title": "Spaces"
           },
           "status": {
             "$ref": "#/components/schemas/ArtifactFacetStatus"
@@ -17907,6 +18031,17 @@
             ],
             "title": "Instance Audience"
           },
+          "is_space": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Space"
+          },
           "last_edited_at": {
             "anyOf": [
               {
@@ -18308,6 +18443,45 @@
             ],
             "description": "Set by some publish paths; absent otherwise.",
             "title": "Source Type"
+          },
+          "space_member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space Member Count"
+          },
+          "space_preview": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space Preview"
+          },
+          "spaces": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactSpaceRef"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spaces"
           },
           "status": {
             "anyOf": [
@@ -20583,6 +20757,24 @@
           "level"
         ],
         "title": "ArtifactSharedPerson",
+        "type": "object"
+      },
+      "ArtifactSpaceRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ArtifactSpaceRef",
         "type": "object"
       },
       "ArtifactStarter": {
@@ -26419,6 +26611,72 @@
           "cancelled"
         ],
         "title": "CancelResponse",
+        "type": "object"
+      },
+      "CancelSyncRequest": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "title": "CancelSyncRequest",
+        "type": "object"
+      },
+      "CancelSyncResponse": {
+        "properties": {
+          "cancelled": {
+            "items": {
+              "$ref": "#/components/schemas/CancelledSyncJob"
+            },
+            "title": "Cancelled",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "const": "cancelled",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "cancelled",
+          "message"
+        ],
+        "title": "CancelSyncResponse",
+        "type": "object"
+      },
+      "CancelledSyncJob": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "was": {
+            "enum": [
+              "queued",
+              "running"
+            ],
+            "title": "Was",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "was"
+        ],
+        "title": "CancelledSyncJob",
         "type": "object"
       },
       "CantAnswerReportBody": {
@@ -40649,12 +40907,14 @@
           "refresh_min_interval_s": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Minimum seconds between refreshes. Must be at least the instance floor `artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`.",
             "title": "Refresh Min Interval S"
           },
           "remote_allowed": {
@@ -40947,6 +41207,12 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "owned": {
+            "default": false,
+            "description": "You own the group: only you change it; other admins must confirm a change.",
+            "title": "Owned",
+            "type": "boolean"
           }
         },
         "required": [
@@ -41483,7 +41749,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
             "title": "Job Scopes"
           },
           "name": {
@@ -41841,7 +42107,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -43820,6 +44086,18 @@
             "title": "State Label",
             "type": "string"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -45127,6 +45405,18 @@
             "title": "State Label",
             "type": "string"
           },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -45589,6 +45879,18 @@
           "state_label": {
             "title": "State Label",
             "type": "string"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
           },
           "updated_at": {
             "anyOf": [
@@ -46085,6 +46387,70 @@
           "status"
         ],
         "title": "DataAppTestResultOut",
+        "type": "object"
+      },
+      "DataAppTrashCleanupOut": {
+        "description": "Body of `POST /api/data-apps/purge-trash`.",
+        "properties": {
+          "deleted": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "failed": {
+            "default": [],
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "skipped",
+          "retention_days"
+        ],
+        "title": "DataAppTrashCleanupOut",
+        "type": "object"
+      },
+      "DataAppTrashOut": {
+        "description": "Body of `POST /api/data-apps/{slug}/trash` and `POST /api/data-apps/{slug}/restore`.",
+        "properties": {
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "trashed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trashed At"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "title": "DataAppTrashOut",
         "type": "object"
       },
       "DataAppUsageDay": {
@@ -47267,12 +47633,14 @@
           "refresh_min_interval_s": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Minimum seconds between refreshes. Must be at least the instance floor `artifacts.limits.min_refresh_interval_s` (60 by default); a lower value answers 400 `invalid_content`.",
             "title": "Refresh Min Interval S"
           },
           "remote_allowed": {
@@ -50085,6 +50453,18 @@
       },
       "DesignSystemCreate": {
         "properties": {
+          "bundle": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle"
+          },
           "description": {
             "anyOf": [
               {
@@ -50113,6 +50493,211 @@
           "name"
         ],
         "title": "DesignSystemCreate",
+        "type": "object"
+      },
+      "DesignSystemCreated": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.",
+            "title": "Font Links"
+          },
+          "forked_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forked From"
+          },
+          "guide_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rendered style guide on the reader host; null when no reader host is configured.",
+            "title": "Guide Url"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "next_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Version"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "swatches": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.",
+            "title": "Swatches"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesignSystemVersionCreated"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "DesignSystemCreated",
         "type": "object"
       },
       "DesignSystemDetail": {
@@ -61673,6 +62258,24 @@
               }
             ],
             "title": "Slugs"
+          },
+          "trash": {
+            "default": false,
+            "title": "Trash",
+            "type": "boolean"
+          },
+          "trash_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trash Days"
           }
         },
         "title": "GcRequest",
@@ -63537,6 +64140,28 @@
             "default": "custom",
             "title": "Origin",
             "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
           },
           "super_admin_only": {
             "default": false,
@@ -73074,6 +73699,11 @@
           "skipped": {
             "default": 0,
             "title": "Skipped",
+            "type": "integer"
+          },
+          "slug_conflicts": {
+            "default": 0,
+            "title": "Slug Conflicts",
             "type": "integer"
           },
           "updated": {
@@ -90626,6 +91256,123 @@
         "title": "OverviewTableMode",
         "type": "object"
       },
+      "OwnGroup": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "default": 0,
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "title": "OwnGroup",
+        "type": "object"
+      },
+      "OwnGroupCreate": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "OwnGroupCreate",
+        "type": "object"
+      },
+      "OwnGroupMemberList": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "title": "OwnGroupMemberList",
+        "type": "object"
+      },
+      "OwnGroupMembers": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20000,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "title": "OwnGroupMembers",
+        "type": "object"
+      },
+      "OwnGroupMembersResult": {
+        "properties": {
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Ids that are not an active person's account.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "title": "OwnGroupMembersResult",
+        "type": "object"
+      },
       "OwnPolicyBody": {
         "properties": {
           "accept_from": {
@@ -101107,7 +101854,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -101120,7 +101867,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -101132,8 +101879,8 @@
           "max_history_days": {
             "anyOf": [
               {
-                "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "maximum": 36500.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -113965,7 +114712,7 @@
             "title": "Body"
           },
           "key": {
-            "description": "Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.",
+            "description": "Stable id of the problem within this job, e.g. run_failed or table_skipped:<table>.",
             "maxLength": 100,
             "title": "Key",
             "type": "string"
@@ -126670,203 +127417,6 @@
         "title": "SupportSecretsStatus",
         "type": "object"
       },
-      "SyncGroupMembers": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Shown to admins; used only when the group is created.",
-            "title": "Description"
-          },
-          "members": {
-            "description": "Entra object IDs of the people who should be in the group.",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 20000,
-            "title": "Members",
-            "type": "array"
-          },
-          "name": {
-            "description": "pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.",
-            "maxLength": 300,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "SyncGroupMembers",
-        "type": "object"
-      },
-      "SyncGroupOutcome": {
-        "properties": {
-          "added": {
-            "title": "Added",
-            "type": "integer"
-          },
-          "created": {
-            "title": "Created",
-            "type": "boolean"
-          },
-          "deleted": {
-            "title": "Deleted",
-            "type": "boolean"
-          },
-          "group_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Group Id"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "removed": {
-            "title": "Removed",
-            "type": "integer"
-          },
-          "unmatched": {
-            "title": "Unmatched",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "name",
-          "group_id",
-          "created",
-          "deleted",
-          "added",
-          "removed",
-          "unmatched"
-        ],
-        "title": "SyncGroupOutcome",
-        "type": "object"
-      },
-      "SyncGroupSummary": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "member_count": {
-            "title": "Member Count",
-            "type": "integer"
-          },
-          "model_id": {
-            "title": "Model Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "description",
-          "model_id",
-          "member_count"
-        ],
-        "title": "SyncGroupSummary",
-        "type": "object"
-      },
-      "SyncGroupsDelete": {
-        "properties": {
-          "names": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 2000,
-            "title": "Names",
-            "type": "array"
-          },
-          "read_at": {
-            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
-            "format": "date-time",
-            "title": "Read At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "read_at",
-          "names"
-        ],
-        "title": "SyncGroupsDelete",
-        "type": "object"
-      },
-      "SyncGroupsResult": {
-        "properties": {
-          "groups": {
-            "items": {
-              "$ref": "#/components/schemas/SyncGroupOutcome"
-            },
-            "title": "Groups",
-            "type": "array"
-          }
-        },
-        "required": [
-          "groups"
-        ],
-        "title": "SyncGroupsResult",
-        "type": "object"
-      },
-      "SyncGroupsWrite": {
-        "properties": {
-          "groups": {
-            "items": {
-              "$ref": "#/components/schemas/SyncGroupMembers"
-            },
-            "maxItems": 2000,
-            "title": "Groups",
-            "type": "array"
-          },
-          "identity": {
-            "description": "The linked identity the members are matched by: entra_oidc:<tenant GUID>.",
-            "title": "Identity",
-            "type": "string"
-          },
-          "read_at": {
-            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
-            "format": "date-time",
-            "title": "Read At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "read_at",
-          "identity",
-          "groups"
-        ],
-        "title": "SyncGroupsWrite",
-        "type": "object"
-      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -126884,6 +127434,11 @@
       "SyncStatusResponse": {
         "description": "Whether a sync is currently in flight on this app process.",
         "properties": {
+          "cancel_enabled": {
+            "default": false,
+            "title": "Cancel Enabled",
+            "type": "boolean"
+          },
           "locked": {
             "title": "Locked",
             "type": "boolean"
@@ -136028,7 +136583,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
             "title": "Job Scopes"
           },
           "owner_group_id": {
@@ -136172,7 +136727,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -136185,7 +136740,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -136197,8 +136752,8 @@
           "max_history_days": {
             "anyOf": [
               {
-                "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "maximum": 36500.0,
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -136541,7 +137096,7 @@
             "anyOf": [
               {
                 "maximum": 2147483647.0,
-                "minimum": -2147483648.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -137227,6 +137782,62 @@
           "action"
         ],
         "title": "UserActivityRow",
+        "type": "object"
+      },
+      "UserLookup": {
+        "properties": {
+          "by": {
+            "enum": [
+              "id",
+              "email",
+              "identity"
+            ],
+            "title": "By",
+            "type": "string"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With by=identity: the linked identity, e.g. entra_oidc:<tenant>.",
+            "title": "Identity"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "by",
+          "values"
+        ],
+        "title": "UserLookup",
+        "type": "object"
+      },
+      "UserLookupResult": {
+        "properties": {
+          "matches": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Each value that matched one active person, to that user's id.",
+            "title": "Matches",
+            "type": "object"
+          }
+        },
+        "required": [
+          "matches"
+        ],
+        "title": "UserLookupResult",
         "type": "object"
       },
       "UserMembershipRefreshJob": {
@@ -157327,6 +157938,18 @@
             }
           },
           {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -157442,6 +158065,18 @@
             "schema": {
               "title": "Group Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
             }
           },
           {
@@ -157585,6 +158220,18 @@
             }
           },
           {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -157665,6 +158312,18 @@
             "schema": {
               "title": "User Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
             }
           },
           {
@@ -186537,6 +187196,18 @@
             }
           },
           {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -186618,6 +187289,18 @@
             "schema": {
               "title": "Group Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
             }
           },
           {
@@ -189072,7 +189755,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count``, ``space_preview`` (the titles of a\nspace's first three members the caller can read, in the space's order) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -189284,6 +189967,39 @@
               "default": true,
               "title": "Include Trashed",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Space"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_space",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Space"
             }
           },
           {
@@ -189835,7 +190551,7 @@
     },
     "/api/artifacts/facets": {
       "get": {
-        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential. ``report`` keeps\nonly reports, as on the list. ``origins`` counts each origin over the same\nrows except that it ignores ``origin``; it is absent while the\n``confluence_import`` switch is off.",
+        "description": "Counts for the list's sidebar, over exactly the rows ``GET /api/artifacts`` would page.\n\nTakes the same filters as the list. Every count (topics, owners, agents,\n``made_by_my_agents``, ``my_labels``, ``total``) honours all of them; the\n``status`` counts ignore ``status`` and ``include_trashed`` so every state\nshows at once. Topics are the head version's keywords, normalized, top 20,\ncounted per distinct artifact. ``my_labels`` is the caller's private labels\nand is ``null`` for an agent or shared-session credential. ``report`` keeps\nonly reports, as on the list. ``origins`` counts each origin over the same\nrows except that it ignores ``origin``; it is absent while the\n``confluence_import`` switch is off. ``spaces`` does the same for\n``space``: rows per space the caller can read, as ``{space, title, count}``,\nabsent while Spaces are off.",
         "operationId": "list_facets_api_artifacts_facets_get",
         "parameters": [
           {
@@ -190030,6 +190746,39 @@
               "default": true,
               "title": "Include Trashed",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Space"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_space",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Space"
             }
           },
           {
@@ -194281,6 +195030,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactErrorResponse"
+                }
+              }
+            },
+            "description": "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the instance floor `artifacts.limits.min_refresh_interval_s`."
           },
           "401": {
             "description": "Not authenticated"
@@ -207219,6 +207978,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "trashed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Trashed",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -207444,6 +208213,61 @@
         ]
       }
     },
+    "/api/data-apps/purge-trash": {
+      "post": {
+        "operationId": "purge_trashed_data_apps_api_data_apps_purge_trash_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashCleanupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Trashed Data Apps",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/reap-idle": {
       "post": {
         "description": "Admin-only idle sweep (called by the scheduler, whose synthetic user\nis Admin). `idle_timeout_s` is per-app, so each `running` row is\ncompared, in Python, against its *own* configured threshold rather than\none shared value \u2014 a single `repo.list(state=\"running\", ...)` scan\n(`list_idle` stays on the repo for callers that want SQL-side filtering\nagainst one shared threshold \u2014 e.g. any future admin/ops tooling \u2014 and\nremains contract-tested, but reap-idle itself no longer calls it per row).\n\nA runner failure on one app is recorded (state -> \"error\",\nstate_detail carries the runner's message) and does not abort the rest\nof the sweep \u2014 one dead container must not wedge every other reap.\n\nAlso checks `deploying` rows stuck longer than `_DEPLOY_STALE_TIMEOUT_S`\n(a wake or operator-deploy that never finished \u2014 e.g. the ingress\nproxy's backgrounded `_spawn_wake` task died without anything left to\nobserve it, or a `POST .../deploy` request process crashed mid-flight)\nagainst the runner before declaring the app dead: if the runner reports\nthe container is actually up and ready, the row is recovered to\n`running` (reported as `recovered`) rather than errored out from under\na deploy that in fact succeeded; only when the runner says otherwise\n(or can't be reached) is the row flipped to `error` (reported as\n`timed_out`).",
@@ -207619,7 +208443,7 @@
     },
     "/api/data-apps/{slug}": {
       "delete": {
-        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nA linked app (``repo_mode='linked'``) only loses its registry row and its\ncollaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``\ngrants (the groups that can open it) are kept, so a lister sync that\nlists it again under the same slug shares it with the same groups; a\nlinked app created again under the slug through ``POST /api/data-apps``\ndrops them and starts shared with nobody.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
+        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nA linked app (``repo_mode='linked'``) only loses its registry row and its\ncollaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``\ngrants (the groups that can open it) are kept, so a lister sync that\nlists it again under the same slug shares it with the same groups; a\nlinked app created again under the slug through ``POST /api/data-apps``\ndrops them and starts shared with nobody.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\nWithout ``delete_tables`` the app-owned tables are kept while the\n``data_app_trash`` switch is on (their data and declarations stay in the\ncatalog as orphans an admin can still read and purge) and deleted with the\napp while it is off. ``delete_tables=true`` or ``false`` decides either way.",
         "operationId": "delete_data_app_api_data_apps__slug__delete",
         "parameters": [
           {
@@ -207636,9 +208460,15 @@
             "name": "delete_tables",
             "required": false,
             "schema": {
-              "default": true,
-              "title": "Delete Tables",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Tables"
             }
           },
           {
@@ -210167,6 +210997,70 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/restore": {
+      "post": {
+        "operationId": "restore_data_app_api_data_apps__slug__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/secrets": {
       "get": {
         "description": "Names of the secrets stored for an app, never their values \u2014 owner, Admin or collaborator.",
@@ -210874,6 +211768,70 @@
           }
         },
         "summary": "Append Data App Table Rows",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/trash": {
+      "post": {
+        "operationId": "trash_data_app_api_data_apps__slug__trash_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppTrashOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trash Data App",
         "tags": [
           "data-apps"
         ]
@@ -213102,7 +214060,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DesignSystemOut"
+                  "$ref": "#/components/schemas/DesignSystemCreated"
                 }
               }
             },
@@ -233251,6 +234209,403 @@
         ]
       }
     },
+    "/api/own-groups": {
+      "get": {
+        "description": "The owned groups this service account owns, with member counts.",
+        "operationId": "list_own_groups_api_own_groups_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OwnGroup"
+                  },
+                  "title": "Response List Own Groups Api Own Groups Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Own Groups",
+        "tags": [
+          "own-groups"
+        ]
+      },
+      "post": {
+        "description": "Create an owned group this service account owns; 409 when a group of that name exists.",
+        "operationId": "create_own_group_api_own_groups_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnGroupCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnGroup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Own Group",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
+    "/api/own-groups/{group_id}": {
+      "delete": {
+        "description": "Delete one of this account's groups with its members and grants. Rules that name it stay.",
+        "operationId": "delete_own_group_api_own_groups__group_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Own Group",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
+    "/api/own-groups/{group_id}/members": {
+      "get": {
+        "description": "The user ids in one of this account's groups.",
+        "operationId": "list_own_group_members_api_own_groups__group_id__members_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnGroupMemberList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Own Group Members",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
+    "/api/own-groups/{group_id}/members/add": {
+      "post": {
+        "description": "Add people by user id; never removes. Ids of service accounts, deactivated or unknown accounts are skipped.",
+        "operationId": "add_own_group_members_api_own_groups__group_id__members_add_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnGroupMembers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnGroupMembersResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Own Group Members",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
+    "/api/own-groups/{group_id}/members/remove": {
+      "post": {
+        "description": "Remove people by user id; never adds.",
+        "operationId": "remove_own_group_members_api_own_groups__group_id__members_remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnGroupMembers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnGroupMembersResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Own Group Members",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
     "/api/page-data/artifacts": {
       "get": {
         "description": "The instance's Artifact settings the Artifact pages and the editor assistant read.",
@@ -239350,10 +240705,9 @@
         ]
       }
     },
-    "/api/sync/groups": {
-      "get": {
-        "description": "The groups this service account manages for the Power BI sync, with member counts.",
-        "operationId": "list_sync_groups_api_sync_groups_get",
+    "/api/sync/cancel": {
+      "post": {
+        "operationId": "cancel_sync_api_sync_cancel_post",
         "parameters": [
           {
             "in": "header",
@@ -239372,82 +240726,29 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SyncGroupSummary"
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CancelSyncRequest"
                   },
-                  "title": "Response List Sync Groups Api Sync Groups Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Sync Groups",
-        "tags": [
-          "sync-groups"
-        ]
-      }
-    },
-    "/api/sync/groups/add-members": {
-      "post": {
-        "description": "Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.",
-        "operationId": "add_sync_group_members_api_sync_groups_add_members_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncGroupsWrite"
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SyncGroupsResult"
+                  "$ref": "#/components/schemas/CancelSyncResponse"
                 }
               }
             },
@@ -239470,141 +240771,9 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Add Sync Group Members",
+        "summary": "Cancel Sync",
         "tags": [
-          "sync-groups"
-        ]
-      }
-    },
-    "/api/sync/groups/delete": {
-      "post": {
-        "description": "Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.",
-        "operationId": "delete_sync_groups_api_sync_groups_delete_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncGroupsDelete"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncGroupsResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Sync Groups",
-        "tags": [
-          "sync-groups"
-        ]
-      }
-    },
-    "/api/sync/groups/remove-members": {
-      "post": {
-        "description": "Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.",
-        "operationId": "remove_sync_group_members_api_sync_groups_remove_members_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncGroupsWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncGroupsResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove Sync Group Members",
-        "tags": [
-          "sync-groups"
+          "sync"
         ]
       }
     },
@@ -241424,6 +242593,72 @@
         ]
       }
     },
+    "/api/users/lookup": {
+      "post": {
+        "description": "Find active people by exact id, email or linked identity; returns their user ids only.",
+        "operationId": "lookup_users_api_users_lookup_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserLookupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lookup Users",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
     "/api/users/summary": {
       "get": {
         "description": "Headline numbers for the /admin/users page: total accounts, the\nsign-in domains the instance allows, and how many groups the Google\nWorkspace sync owns.",
@@ -241504,14 +242739,14 @@
             }
           },
           {
-            "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+            "description": "Also delete the owned groups this account owns, with their members and grants.",
             "in": "query",
-            "name": "delete_sync_groups",
+            "name": "delete_owned_groups",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
-              "title": "Delete Sync Groups",
+              "description": "Also delete the owned groups this account owns, with their members and grants.",
+              "title": "Delete Owned Groups",
               "type": "boolean"
             }
           },
@@ -246792,7 +248027,7 @@
     },
     "/api/v1/agents/{agent_id}/duplicate": {
       "post": {
-        "description": "Make your own copy of an agent you can use.\n\nThe copy is named \"<name> (copy)\" and keeps the role, instructions, tone,\ngreeting and model. Attached data, memory domains, plugins and connections\nare copied only where you have access yourself; the rest are left out,\ncounted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the\naction policy are never copied. Any user who can use the agent may copy it;\nthe default agent cannot be copied (`default_agent_not_duplicable`).",
+        "description": "Make your own copy of an agent you can use.\n\nThe copy is named \"<name> (copy)\" and keeps the role, instructions, tone,\ngreeting and model, and the plugins, connections, tables and memory scope\nmodes: an `all` mode on the copy reaches what you can reach yourself.\nAttached data, memory domains, plugins and connections\nare copied only where you have access yourself; the rest are left out,\ncounted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the\naction policy are never copied. Any user who can use the agent may copy it;\nthe default agent cannot be copied (`default_agent_not_duplicable`). A\nstack-surface or connector credential cannot copy an agent with an `all`\nmode (`full_surface_credential_required`).",
         "operationId": "duplicate_agent_api_v1_agents__agent_id__duplicate_post",
         "parameters": [
           {

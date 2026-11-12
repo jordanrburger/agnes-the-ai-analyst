@@ -628,6 +628,7 @@ CATALOG: dict[str, AuditEvent] = {
         "store.upload.security_blocked", "mutation", "A store upload was blocked by a security check."
     ),
     "sync.trigger": AuditEvent("sync.trigger", "mutation", "A manual sync was triggered."),
+    "sync.cancel": AuditEvent("sync.cancel", "mutation", "An admin cancelled a queued or running data sync."),
     "unregister_table": AuditEvent("unregister_table", "mutation", "A table was unregistered."),
     "update_table": AuditEvent("update_table", "mutation", "A table's registration was updated."),
     "usage.prune": AuditEvent("usage.prune", "mutation", "Admin-triggered pruning of usage session data."),
@@ -3387,6 +3388,14 @@ CATALOG: dict[str, AuditEvent] = {
         "and the app needs a redeploy. Params carry the previous and new owner ids and whether the "
         "owner-identity data access was confirmed.",
     ),
+    "data_app.trash": AuditEvent("data_app.trash", "mutation", "An owner or Admin moved an app to trash."),
+    "data_app.restore": AuditEvent("data_app.restore", "mutation", "An owner or Admin restored an app from trash."),
+    "data_app.trash_cleanup": AuditEvent(
+        "data_app.trash_cleanup",
+        "mutation",
+        "The daily cleanup deleted apps that stayed in trash past data_apps.trash_retention_days; params carry "
+        "the retention, the slugs deleted and those that failed. The data the apps collected is never deleted.",
+    ),
     "data_app.gc_run": AuditEvent(
         "data_app.gc_run",
         "mutation",
@@ -5159,6 +5168,11 @@ CATALOG: dict[str, AuditEvent] = {
         "user.service_account_read",
         "read",
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
+    ),
+    "user.lookup": AuditEvent(
+        "user.lookup",
+        "read",
+        "A service account with the Find users right looked up user ids by id, email or linked identity.",
     ),
 }
 

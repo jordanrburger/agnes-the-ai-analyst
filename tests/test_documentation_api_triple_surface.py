@@ -496,6 +496,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/secrets": ("app secrets ls", "data_app_secrets_list"),
     "/api/data-apps/{slug}/secrets/{name}": ("app secrets unset", "data_app_secret_unset"),
     "/api/data-apps/{slug}/stop": ("app stop", "data_app_stop"),
+    "/api/data-apps/{slug}/trash": ("app trash", "data_app_trash"),
+    "/api/data-apps/{slug}/restore": ("app restore", "data_app_restore"),
     "/api/data-apps/{slug}/readiness": ("app readiness", "data_app_readiness"),
     "/api/data-apps/{slug}/files/{path}": ("app files put", "data_app_file_put"),
     "/api/data-apps/{slug}/deployments": ("app deployments ls", "data_app_deployments_list"),
@@ -2581,25 +2583,40 @@ _EXEMPT: dict[str, str] = {
         "already lists, served without the service accounts v2 gate so the web "
         "warning works while only Service apps is on"
     ),
-    "/api/sync/groups": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/sync/cancel": (
+        "admin operations action on the instance's own data sync (#6955), on REST and "
+        "`agnes admin sync-cancel` like its sibling /api/sync/trigger, which has no MCP "
+        "tool either: stopping a sync is not an agent task"
     ),
-    "/api/sync/groups/add-members": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
-    "/api/sync/groups/delete": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups/{group_id}": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
-    "/api/sync/groups/remove-members": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups/{group_id}/members": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
+    ),
+    "/api/own-groups/{group_id}/members/add": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
+    ),
+    "/api/own-groups/{group_id}/members/remove": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
+    ),
+    "/api/users/lookup": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted read:user-lookup job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
     "/api/service-problems": (
         "machine endpoint of service app jobs (TEAG-1344 W23): only a service "
@@ -5148,6 +5165,11 @@ _EXEMPT: dict[str, str] = {
     # compact-tables (task G) — same exemption class as reap-idle immediately
     # above: a scheduler-triggered admin maintenance op over every declared
     # app-owned table, not an analyst query surface.
+    "/api/data-apps/purge-trash": (
+        "scheduler-driven daily cleanup of apps that stayed in trash past data_apps.trash_retention_days — "
+        "admin/scheduler maintenance op, mirrors the reap-idle exemption; admins reach the same cleanup "
+        "through `agnes admin apps gc --trash`"
+    ),
     "/api/data-apps/rotate-credentials": (
         "scheduler-driven hosted-app credential rotation sweep — "
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "

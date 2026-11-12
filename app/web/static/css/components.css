@@ -31,7 +31,7 @@
     padding: 12px 16px;
     border-radius: 8px;
     font-size: var(--fs-14, 14px);
-    line-height: 1.55;
+    line-height: var(--lhr-14, 1.55);
     margin: 12px 0;
 }
 .callout-rec::before { content: "\1F4A1\00a0"; }
@@ -55,7 +55,7 @@
     padding: 12px 16px;
     border-radius: 8px;
     font-size: var(--fs-14, 14px);
-    line-height: 1.55;
+    line-height: var(--lhr-14, 1.55);
     margin: 12px 0;
 }
 .callout-hint strong { color: var(--ds-info-ink); }
@@ -83,6 +83,7 @@
     padding: 14px 16px;
     font-family: var(--ds-font-mono);
     font-size: var(--fs-12-5, 12.5px);
+    line-height: var(--lhr-12-5);
     color: var(--ds-text-secondary);
     margin: 10px 0;
     white-space: pre-line;
@@ -92,6 +93,7 @@
     display: block;
     font-family: var(--ds-font);
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 1px);
     color: var(--ds-text-muted);
@@ -135,6 +137,7 @@
 }
 .setup-section-header .eyebrow {
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     text-transform: var(--tt-label, uppercase);
     letter-spacing: var(--ls-label, 1.2px);
@@ -146,12 +149,12 @@
     font-weight: var(--fw-700, 700);
     color: var(--ds-text-primary);
     margin: 0 0 12px;
-    line-height: 1.2;
+    line-height: var(--lhr-28, 1.2);
 }
 .setup-section-header .lead {
     font-size: var(--fs-15, 15px);
     color: var(--ds-text-secondary);
-    line-height: 1.6;
+    line-height: var(--lhr-15, 1.6);
     margin: 0 0 10px;
     max-width: 760px;
 }
@@ -162,6 +165,7 @@
     border-radius: 4px;
     font-family: var(--ds-font-mono);
     font-size: var(--fs-12-5, 12.5px);
+    line-height: var(--lhr-12-5);
 }
 
 /* ── Fast tooltip for `[data-tip]` ──────────────────────────────────────────
@@ -186,7 +190,7 @@
     padding: 6px 10px;
     border-radius: 6px;
     font-size: var(--fs-12, 12px);
-    line-height: 1.4;
+    line-height: var(--lhr-12, 1.4);
     font-weight: var(--fw-500, 500);
     letter-spacing: normal;
     text-transform: none;
@@ -302,7 +306,7 @@
     color: var(--ds-kindtag, var(--ds-text-secondary));
     font-size: var(--fs-11-5, 11.5px);
     font-weight: var(--fw-600, 600);
-    line-height: 1.5;
+    line-height: var(--lhr-11-5, 1.5);
     white-space: nowrap;
 }
 .ds-kindtag svg { width: 13px; height: 13px; flex: none; }
@@ -395,6 +399,7 @@
     margin-bottom: -1px;
     font: inherit;
     font-size: var(--fs-13-5, 13.5px);
+    line-height: var(--lhr-13-5);
     font-weight: var(--fw-600, 600);
     text-decoration: none;
     white-space: nowrap;
@@ -459,6 +464,7 @@
 .tab-strip__n,
 .tab-strip .fbar-seg__n {
     font-size: var(--fs-11-5, 11.5px);
+    line-height: var(--lhr-11-5);
     font-weight: var(--fw-700, 700);
     color: var(--ds-text-muted);
 }

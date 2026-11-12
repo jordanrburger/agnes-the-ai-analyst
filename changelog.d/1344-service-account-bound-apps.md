@@ -4,4 +4,4 @@
   running as this account** links each app to its page. Deactivating or
   deleting the account (from its page, from People or from its person page)
   first shows which apps lose their access, so an admin cleaning up accounts
-  does not stop an app such as a Power BI sync without knowing.
+  does not stop an app such as a nightly sync without knowing.

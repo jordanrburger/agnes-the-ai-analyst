@@ -756,6 +756,9 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/git-credential": "data_app.git_credential",
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
+    "POST /api/data-apps/{slug}/trash": "data_app.trash",
+    "POST /api/data-apps/{slug}/restore": "data_app.restore",
+    "POST /api/data-apps/purge-trash": "data_app.trash_cleanup",
     "POST /api/data-apps/{slug}/alerts/slack-channels": "data_app.alert_slack_channel_add",
     "DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}": "data_app.alert_slack_channel_remove",
     "POST /api/data-apps/{slug}/alerts/webhooks": "data_app.alert_webhook_add",
@@ -1114,6 +1117,7 @@ POSTURE: dict[str, str] = {
     "POST /api/sync/pull-confirm": "sync.pull_confirmed",
     "POST /api/sync/settings": "sync.settings_update",
     "POST /api/sync/table-subscriptions": "sync.subscriptions_update",
+    "POST /api/sync/cancel": "sync.cancel",
     "POST /api/sync/trigger": "sync.trigger",
     # -- app.api.telegram ------------------------------------------------------
     "POST /api/telegram/unlink": "telegram.unlink",
@@ -1138,9 +1142,11 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_update",
     # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
-    "POST /api/sync/groups/remove-members": "user_group.member_removed",
-    "POST /api/sync/groups/add-members": "user_group.member_added",
-    "POST /api/sync/groups/delete": "user_group.deleted",
+    "POST /api/own-groups": "user_group.created",
+    "POST /api/own-groups/{group_id}/members/remove": "user_group.member_removed",
+    "POST /api/own-groups/{group_id}/members/add": "user_group.member_added",
+    "DELETE /api/own-groups/{group_id}": "user_group.deleted",
+    "POST /api/users/lookup": "user.lookup",
     "PUT /api/service-problems": "service_problem.report",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
@@ -2473,7 +2479,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     "GET /api/admin/service-accounts/{service_account_id}/bound-apps": "exempt:ui_support",
-    "GET /api/sync/groups": "exempt:self",
+    "GET /api/own-groups": "exempt:self",
+    "GET /api/own-groups/{group_id}/members": "exempt:self",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
     "GET /api/users/summary": "exempt:ui_support",
@@ -3547,6 +3554,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_secret_unset": "data_app.secret_unset",
     "data_app_readiness": "exempt:health",
     "data_app_stop": "data_app.stop",
+    "data_app_trash": "data_app.trash",
+    "data_app_restore": "data_app.restore",
     "data_app_delete": "data_app.delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.

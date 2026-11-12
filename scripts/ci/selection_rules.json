@@ -354,6 +354,13 @@
     "close_footprint": 40,
     "sample_share": 0.1
   },
+  "map_filter": {
+    "drop_phases": [
+      "setup",
+      "teardown"
+    ],
+    "hub_test_file_share": 0.10
+  },
   "frontend_trees": [
     "web/"
   ],

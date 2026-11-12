@@ -31,9 +31,14 @@ export function adminAppsApi(api: ApiClient) {
             confirm: !dryRun,
             slugs: slugs ?? null,
             delete_tables: deleteTables,
+            trash: false,
           },
         }),
       ),
+    trash: (slug: string) =>
+      unwrap(api.POST('/api/data-apps/{slug}/trash', { params: { path: { slug } } })),
+    restore: (slug: string) =>
+      unwrap(api.POST('/api/data-apps/{slug}/restore', { params: { path: { slug } } })),
     remove: (slug: string, deleteTables: boolean) =>
       unwrap(
         api.DELETE('/api/data-apps/{slug}', {
