@@ -1965,6 +1965,12 @@ extraction:
     # switch); on with no amount caps nothing.
     # spend_cap_enabled: false
     # daily_spend_cap_usd: 50
+    # Coverage second pass (the extraction_facts_coverage_second_pass switch):
+    # one more call per document over only the table rows and amounts its
+    # first pass left unheld. It runs only while the cap is above 0; the cap is
+    # the most one pass may spend on it, read at the start of every pass.
+    # coverage_second_pass_enabled: false
+    # coverage_second_pass_max_usd: 5
 
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once

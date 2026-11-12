@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from connectors.sharepoint.facts_extraction import _DocResult, _Extractor, _Work
+from connectors.sharepoint.facts_second_pass import PURPOSE, SecondPass, SpendCap, merge
+
+TEXT = (
+    "# Spec sheet for the Ridge Pack\n\n"
+    "The Ridge Pack is made of these materials.\n\n"
+    "| Product | Material |\n"
+    "| --- | --- |\n"
+    "| Ridge Pack | Waxed Canvas |\n"
+    "| Ridge Pack | Silicone Coating |\n\n"
+    "The Harbour store sold $6.1M in fiscal 2022.\n"
+)
+HOLDERS = {"product": ("list price usd List price in USD",), "material": ("name",), "store": ("name", "region")}
+
+
+class FakeClient:
+    def __init__(self, reply: str) -> None:
+        self.reply = reply
+        self.requests: list[dict[str, Any]] = []
+        self.messages = self
+
+    def create(self, **request: Any) -> Any:
+        self.requests.append(request)
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text=self.reply)],
+            usage=SimpleNamespace(input_tokens=1200, output_tokens=200),
+            stop_reason="end_turn",
+            model=request["model"],
+        )
+
+
+def _extractor(reply: str) -> tuple[_Extractor, FakeClient]:
+    client = FakeClient(reply)
+    return _Extractor(system_prompt="rules", model="claude-haiku-5-5", client=client), client
+
+
+@pytest.fixture
+def llm_records(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    records: list[Any] = []
+    monkeypatch.setattr("src.observability.llm_tracing.record_call", records.append)
+    return records
+
+
+def _result() -> _DocResult:
+    work = _Work(
+        file_id="f1",
+        doc_id="d1",
+        collection_id="c1",
+        filename="ridge.md",
+        path="ridge.md",
+        sha256="x",
+        mapping={},
+        chunk_texts=[TEXT],
+        user_message="",
+        sent_chars=len(TEXT),
+    )
+    nodes = [
+        {
+            "id": "product:ridge-pack",
+            "type": "product",
+            "attrs": {},
+            "evidence": [{"quote": "Ridge Pack | Waxed Canvas"}],
+        },
+        {"id": "material:waxed-canvas", "type": "material", "attrs": {}, "evidence": [{"quote": "Waxed Canvas"}]},
+        {"id": "store:harbour", "type": "store", "attrs": {}, "evidence": [{"quote": "The Harbour store sold"}]},
+    ]
+    return _DocResult(
+        work=work, nodes=nodes, edges=[], dropped=0, retried=False, repaired=0, parse_errors=0, seconds=0.0
+    )
+
+
+def _second(cap: float = 1.0) -> SecondPass:
+    return SecondPass(model="claude-haiku-5-5", system_prompt="rules", holders=HOLDERS, cap=SpendCap(cap))
+
+
+def test_flagged_rows_get_one_call_and_only_verbatim_facts_are_kept(llm_records: list[Any]) -> None:
+    reply = (
+        "NODES\nEDGES\n"
+        '{"src": "product:ridge-pack", "type": "made_of", "dst": "material:waxed-canvas", "attrs": {}, '
+        '"evidence": [{"quote": "Ridge Pack | Waxed Canvas"}]}\n'
+        '{"src": "product:ridge-pack", "type": "made_of", "dst": "material:cotton", "attrs": {}, '
+        '"evidence": [{"quote": "Ridge Pack | Cotton Duck"}]}\n'
+    )
+    extractor, client = _extractor(reply)
+    result = _result()
+    state = _second().run(extractor, result)
+    assert len(client.requests) == 1
+    assert [(r.workload, r.purpose, r.subject_id) for r in llm_records] == [("extraction", PURPOSE, "f1")]
+    message = client.requests[0]["messages"][0]["content"]
+    assert "| Product | Material |" in message and "| Ridge Pack | Silicone Coating |" in message
+    assert '"id": "product:ridge-pack"' in message
+    assert [e["dst"] for e in result.edges] == ["material:waxed-canvas"]
+    assert state["status"] == "done" and state["edges_added"] == 1 and state["quotes_dropped"] == 1
+    assert state["cost_usd"] > 0
+
+
+def test_an_amount_no_quoting_type_can_hold_is_a_gap_candidate_not_a_call() -> None:
+    state = _second().prepare(_result()).state
+    assert [(g["kind"], g["types"]) for g in state["gap_candidates"]] == [("amount", ["store"])]
+    assert state["units"] == 2
+
+
+def test_a_document_over_the_cap_is_skipped_without_a_call() -> None:
+    extractor, client = _extractor("NODES\nEDGES\n")
+    result = _result()
+    state = _second(cap=0.000001).run(extractor, result)
+    assert state["status"] == "skipped_cap" and not client.requests
+    assert len(result.nodes) == 3
+
+
+def test_merge_keeps_first_pass_facts_that_share_an_identity() -> None:
+    kept = [
+        {"src": "supplier:a", "type": "supplies", "dst": "material:b", "attrs": {"cost_usd": 861000, "year": 2023}},
+        {"src": "supplier:a", "type": "supplies", "dst": "material:b", "attrs": {"cost_usd": 875000, "year": 2024}},
+    ]
+    added = [
+        {"src": "supplier:a", "type": "supplies", "dst": "material:b", "attrs": {"cost_usd": 900000, "year": 2025}}
+    ]
+    merged, new, enriched = merge(kept, added)
+    assert [e["attrs"]["year"] for e in merged] == [2023, 2024, 2025]
+    assert (new, enriched) == (1, 0)

@@ -159,6 +159,14 @@ _Avoid_: Chunk, slice, page, batch
 What one Claim Extraction of a Document left unkept: the table rows no kept Claim ties, and the amounts, ids and person names no kept Claim holds, recorded as character offsets and counts, never as text.
 _Avoid_: Coverage report, gap list, miss list
 
+**Coverage Second Pass**:
+One more Claim Extraction call for a Document, over only the table rows and amounts its Coverage Manifest flagged, carrying the Document's opening and the Claims already kept for those lines.
+_Avoid_: Re-extraction, retry, gap fill
+
+**Ontology-Gap Candidate**:
+An amount a Document states on a unit whose quoting entity types have no attribute that could hold it, recorded for ontology review instead of being sent to a Coverage Second Pass.
+_Avoid_: Missing field, schema gap
+
 **Claim Producer**:
 Anything that sends Claims to Graph Ingest: Agnes's own Claim Extraction or an external pipeline.
 _Avoid_: Producer (unqualified), caller, crawler

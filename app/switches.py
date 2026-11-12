@@ -3217,6 +3217,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_coverage_second_pass",
+        purpose="rollout",
+        introduced="2026-11-12",
+        issue=7350,
+        config_keys=("extraction", "facts", "coverage_second_pass_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction makes one more model call for each document whose first pass left table rows "
+            "untied or amounts unheld: the call carries the document's opening, the table header, only those "
+            "rows and sentences, and the claims already kept for them. Its facts pass the same quote check "
+            "and merge into the document's. An amount on a unit whose entity types have no attribute that "
+            "could hold it becomes an ontology-gap candidate instead of a call. Runs only while "
+            "extraction.facts.coverage_second_pass_max_usd is set, which caps each pass's spend and is read "
+            "at the start of every pass. Off: one pass, as before."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         purpose="config",
         config_keys=("extraction", "facts", "enabled"),

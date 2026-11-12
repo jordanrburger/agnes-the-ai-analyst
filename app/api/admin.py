@@ -4496,6 +4496,16 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             or spend_cap < 0
         ):
             raise HTTPException(status_code=422, detail="extraction.facts.daily_spend_cap_usd must be 0 or more")
+        second_pass_cap = facts.get("coverage_second_pass_max_usd")
+        if second_pass_cap is not None and (
+            isinstance(second_pass_cap, bool)
+            or not isinstance(second_pass_cap, (int, float))
+            or not math.isfinite(second_pass_cap)
+            or second_pass_cap < 0
+        ):
+            raise HTTPException(
+                status_code=422, detail="extraction.facts.coverage_second_pass_max_usd must be 0 or more"
+            )
         for key, allowed in (
             ("transport", ("sync", "batch")),
             ("retry_mode", ("off", "on_gate_fail", "always")),
@@ -9525,6 +9535,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Records a coverage manifest per extracted document: table rows no kept fact ties, "
                         "and amounts, ids and person names no kept fact holds, as offsets only (the "
                         "extraction_facts_coverage_manifest switch). Off: no manifest."
+                    ),
+                },
+                "coverage_second_pass_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "coverage_second_pass_enabled"), False),
+                    "hint": (
+                        "Makes one more call per document over only the table rows and amounts its first pass "
+                        "left unheld (the extraction_facts_coverage_second_pass switch). Runs only while "
+                        "coverage_second_pass_max_usd is set. Off: one pass."
+                    ),
+                },
+                "coverage_second_pass_max_usd": {
+                    "kind": "float",
+                    "default": 0,
+                    "hint": (
+                        "Most the coverage second pass may spend in one extraction pass, in US dollars. "
+                        "0 means no second pass runs. Read at the start of every pass."
                     ),
                 },
                 "table_part_rows": {
