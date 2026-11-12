@@ -23,7 +23,6 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from connectors.mcp import client as mcp_client
 
-
 # ── _build_http_headers ────────────────────────────────────────────────────
 
 
@@ -359,8 +358,12 @@ def stub_methods(monkeypatch, tmp_path):
         if method == "tools/call" and seen["fail_next_call"]:
             seen["fail_next_call"] = False
             handler.path = "/rpcerror"
+        connection = handler.rfile
         handler.rfile = io.BytesIO(body)
-        serve(handler)
+        try:
+            serve(handler)
+        finally:
+            handler.rfile = connection
 
     monkeypatch.setattr(_mcp_status_stub._Handler, "do_POST", recording_post)
     return seen
