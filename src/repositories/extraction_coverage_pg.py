@@ -109,10 +109,16 @@ class ExtractionCoveragePgRepository:
             "chars = EXCLUDED.chars, units = EXCLUDED.units, rows = EXCLUDED.rows, "
             "rows_quoted = EXCLUDED.rows_quoted, rows_tied = EXCLUDED.rows_tied, "
             "flagged_units = EXCLUDED.flagged_units, flag_counts = EXCLUDED.flag_counts, flags = EXCLUDED.flags, "
-            "tables = EXCLUDED.tables, parts = EXCLUDED.parts, created_at = CURRENT_TIMESTAMP RETURNING id"
+            "tables = EXCLUDED.tables, parts = EXCLUDED.parts, second_pass = NULL, created_at = CURRENT_TIMESTAMP "
+            "RETURNING id"
+        )
+        older = sa.text(
+            "DELETE FROM extraction_coverage WHERE connection_id = :connection_id AND file_id = :file_id AND id <> :id"
         )
         with self._engine.begin() as conn:
-            return str(conn.execute(query, params).scalar_one())
+            coverage_id = str(conn.execute(query, params).scalar_one())
+            conn.execute(older, {"connection_id": connection_id, "file_id": file_id, "id": coverage_id})
+            return coverage_id
 
     def record_second_pass(self, coverage_id: str, state: Mapping[str, Any]) -> bool:
         query = sa.text("UPDATE extraction_coverage SET second_pass = CAST(:state AS JSONB) WHERE id = :id")

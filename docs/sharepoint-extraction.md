@@ -1186,8 +1186,11 @@ ontology, so it costs nothing and runs the same way on-prem.
   `table_parts_empty` (no fact quotes its rows) is also untied. A part whose
   rows are quoted only by nodes is untied but not empty.
 
-The manifest is stored in the Postgres-only `extraction_coverage` table, one
-row per connection, document, content hash and job. It holds counts and,
+The manifest is stored in the Postgres-only `extraction_coverage` table,
+keyed by connection, document, content hash and job. Storing a document's
+manifest deletes its older ones in the same transaction, so the table holds
+one row per connection and document, however often it is re-extracted. It
+holds counts and,
 for each flag, its kind and character offsets (the flagged span and its
 unit) only, never copied text, so a restricted document's content can't
 leak through it. The repository refuses a flag with any other field. A read
