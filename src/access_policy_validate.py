@@ -35,6 +35,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
+from src.access_policy_time import zoned_bound
 from src.access_policy_udf import POLICY_HMAC_FUNCTION, POLICY_UDF_NAMES
 from src.sql_length import SqlTooLongError, check_sql_length
 
@@ -224,6 +225,7 @@ def validate_policy_sql(
     unreadable_mapping_tables: Mapping[str, str] | None = None,
     rewritten_mapping_names: frozenset[str] = frozenset(),
     refuse_qualified: bool = False,
+    allow_time_bounds: bool = False,
 ) -> None:
     """Validate an admin-authored access-policy SQL body (design doc §14).
 
@@ -238,7 +240,7 @@ def validate_policy_sql(
         raise PolicyValidationError("sql_too_long", str(exc)) from None
     statement = _parse_as_select(sql)
     _reject_sql_string_table_functions(sql)
-    _reject_disallowed_constructs(statement)
+    _reject_disallowed_constructs(statement, allow_time_bounds=allow_time_bounds)
     _reject_bad_table_references(
         statement,
         table_name=table_name,
@@ -312,7 +314,7 @@ def _reject_sql_string_table_functions(sql: str) -> None:
         )
 
 
-def _reject_disallowed_constructs(statement: exp.Select) -> None:
+def _reject_disallowed_constructs(statement: exp.Select, *, allow_time_bounds: bool = False) -> None:
     """Rule 3, part 2: every node is either a recognized function call (by
     NAME, ``_ALLOWED_FUNCTION_NAMES``) or one of the structural node types in
     ``_PERMITTED_NODE_TYPES``. Allowlist, not denylist (§14 rule 2) -- an
@@ -322,6 +324,9 @@ def _reject_disallowed_constructs(statement: exp.Select) -> None:
     from app.api.query import _anonymous_name
 
     for node in statement.walk():
+        if isinstance(node, exp.CurrentTimestamp) and allow_time_bounds:
+            _reject_unzoned_time_comparison(node)
+            continue
         if isinstance(node, exp.Func):
             if isinstance(node, exp.Anonymous):
                 name = (_anonymous_name(node) or "").upper()
@@ -358,6 +363,16 @@ def _reject_disallowed_constructs(statement: exp.Select) -> None:
                 "policy_disallowed_construct",
                 f"construct not allowed in an access policy: {type(node).__name__}",
             )
+
+
+def _reject_unzoned_time_comparison(node: exp.CurrentTimestamp) -> None:
+    if zoned_bound(node) is None:
+        raise PolicyValidationError(
+            "policy_time_comparison",
+            "CURRENT_TIMESTAMP is allowed only compared with a zoned instant, for example "
+            "CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'; a value without a zone offset "
+            "is read in the session time zone, which differs between engines",
+        )
 
 
 def _is_inside_data_type(node: exp.Expression) -> bool:

@@ -20,7 +20,8 @@ Test B has reported.
 ## Update (Jordan, 5 Nov)
 
 - **The record route goes on for the internal instance after the next weekly cut,** probably 2026.46.0 on Mon 9 Nov, unconfirmed.
-  It can't turn on anywhere until a cut carries it. The checks below still don't hold up internal.
+  It can't turn on anywhere until a cut carries it. The checks below still don't hold up internal. Superseded for internal on
+  6 Nov: internal runs main's daily build, so it went on without a cut (see the 6 Nov update). Release-channel instances still wait.
 - **`<instance>`'s fixes wait for that cut too.**
 - **Cost comes first.** `<instance>`'s re-extraction waits for the cheaper-model work, with no Haiku 5.5 fallback and no date.
 - **#6288 keeps its place in the build order.** Running merges on `<instance>` waits until after its last planned re-extraction.
@@ -28,10 +29,21 @@ Test B has reported.
 
 ## Update (6 Nov)
 
-Ticket 13 is done, so step 5 of the order below waits only on #6704, which is still open. Until it merges, document mode
-refuses anchors on main. Once it does, instances in SharePoint document mode can get source anchors through
+Ticket 13 is done and #6704 has merged, so instances in SharePoint document mode can get source anchors through
 `graph_source_anchors_document_mode`, off by default. Turn it on only once #6705 is released on that instance, one instance at a
 time, by Jordan's choice. The checks before any customer still apply.
+
+**Step 1 is done on internal, without waiting for the cut.** Internal runs main's daily build, not a release tag, so it already
+carried the record route. On 6 Nov, on Jordan's ask, `graph.source_anchors`, `graph.record_route` and
+`graph.record_skills_memory` went on there. The first sweeps wrote 150 tables, 275 metrics, 1,031 artifacts, 124 skills and 25
+memory items with no errors and no LLM call. Jordan's own type map then showed 1,325 nodes and 410 edges (221 `computed_from`,
+135 `mentions`, 54 `uses`), read in about 1.6 s. The Map is on Brain, so `features.knowledge_enabled` went on too. Internal's
+narrowed `/library` page never shows the graph card. Customer instances on a release channel still wait for a cut.
+
+**Step 2 is built (9 Nov).** #6833 merged organisation nodes behind `graph_record_organisations`, off by default. Before it goes on
+anywhere, rerun the live real-auth leak check on the merged code: the last run predates the review route's access fixes.
+The rerun came back clean, and it led to #6945, which closes a merge log leak. On internal the switch stays off until #6945 lands and
+Jordan chooses. The list will be curated (ticket 05), not the whole CRM account table.
 
 ## Ruling (Jordan, 4 Nov)
 
@@ -51,12 +63,13 @@ Accepted with it as defaults:
 1. **Order:**
    1. Record route on the internal instance.
    2. Organisations from an entity list, on internal.
-   3. "About" links on artifacts, on internal, within ticket 02's limit. Jordan moved these up on 4 Nov, from "later".
+   3. Artifact mentions of organisations, on internal, labelled as mentions. These replace "about" links (Jordan, 9 Nov; ticket 02),
+      and wait for a read-only measurement on the curated entity list.
    4. A customer running in collection mode.
    5. Instances in SharePoint document mode, once ticket 13 is done.
    6. Other declared claims and extraction, later and separately.
 2. **What must pass before any customer gets it:**
-   - Questions 1 to 3 of ticket 07 pass on the rerun.
+   - Questions 1 to 3 of ticket 07 pass on the rerun, with questions 1 and 2 narrowed to what records hold (Jordan, 9 Nov).
    - The customer question passes once the entity list is in, including two organisations with the same name staying
      apart.
    - The source-parity check (ticket 01, condition 8) passes for a real non-admin. A paused admin does not count, because

@@ -239,6 +239,93 @@ class TestDataAppLabelsSmoke:
             instance_config._instance_config = None
 
 
+@pytest.mark.pg_only
+class TestDataAppTrashSmoke:
+    def test_trash_hides_reserves_slug_and_restores(self, seeded_app_both, monkeypatch):
+        from app import instance_config
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        instance_config._instance_config = None
+        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
+        try:
+            data_apps_repo().create(slug="binned", name="Binned", owner_user_id="admin1")
+            c, admin, analyst = (
+                seeded_app_both["client"],
+                _admin_headers(seeded_app_both),
+                _analyst_headers(seeded_app_both),
+            )
+            trashed = c.post("/api/data-apps/binned/trash", headers=admin)
+            assert trashed.status_code == 200, trashed.text
+            assert trashed.json()["trashed_at"] is not None
+            assert c.post("/api/data-apps/binned/trash", headers=admin).status_code == 200
+            assert "binned" not in [a["slug"] for a in c.get("/api/data-apps", headers=admin).json()]
+            in_trash = c.get("/api/data-apps", params={"trashed": "true"}, headers=admin).json()
+            assert [a["slug"] for a in in_trash] == ["binned"]
+            assert c.get("/api/data-apps/binned", headers=admin).json()["trashed_at"] is not None
+            assert c.get("/api/data-apps/binned", headers=analyst).status_code == 404
+            assert c.post("/api/data-apps/binned/restore", headers=analyst).status_code == 404
+            changed = c.patch("/api/data-apps/binned", json={"description": "x"}, headers=admin)
+            assert changed.status_code == 409 and changed.json()["detail"]["error"] == "data_app_trashed"
+            taken = c.post("/api/data-apps", json={"slug": "binned", "name": "Other"}, headers=admin)
+            assert taken.status_code == 409 and taken.json()["detail"] == "slug_in_trash"
+
+            monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: False)
+            restored = c.post("/api/data-apps/binned/restore", headers=admin)
+            assert restored.status_code == 200 and restored.json()["trashed_at"] is None
+            assert c.post("/api/data-apps/binned/restore", headers=admin).status_code == 409
+            off = c.post("/api/data-apps/binned/trash", headers=admin)
+            assert off.status_code == 404 and off.json()["detail"] == "data_app_trash_disabled"
+            assert c.get("/api/data-apps/binned", headers=admin).json()["trashed_at"] is None
+
+            monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
+            assert c.post("/api/data-apps/binned/trash", headers=admin).status_code == 200
+            assert c.delete("/api/data-apps/binned", headers=admin).status_code == 204
+            assert c.get("/api/data-apps/binned", headers=admin).status_code == 404
+            assert data_apps_repo().get_by_slug("binned", include_trashed=True) is None
+        finally:
+            instance_config._instance_config = None
+
+
+@pytest.mark.pg_only
+class TestDataAppAlertsSmoke:
+    def test_alerts_round_trip(self, seeded_app_both, monkeypatch):
+        from app import instance_config
+        from src.repositories import data_apps_repo
+
+        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
+        instance_config._instance_config = None
+        monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: True)
+        try:
+            data_apps_repo().create(slug="alerted", name="Alerted", owner_user_id="admin1")
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            body = c.get("/api/data-apps/alerted/alerts", headers=h).json()
+            assert body["settings"]["events"] == ["deploy_succeeded", "deploy_failed", "app_error"]
+            assert body["settings"]["bell"] is True
+            put = c.put("/api/data-apps/alerted/alerts", json={"events": ["deploy_failed"], "bell": False}, headers=h)
+            assert put.status_code == 200, put.text
+            assert put.json()["settings"]["events"] == ["deploy_failed"]
+            link = "https://acme.slack.com/archives/C0123ABCDEF"
+            added = c.post("/api/data-apps/alerted/alerts/slack-channels", json={"channel": link}, headers=h)
+            assert added.json() == {"channel_id": "C0123ABCDEF", "created": True}
+            bad = c.post("/api/data-apps/alerted/alerts/slack-channels", json={"channel": "#general"}, headers=h)
+            assert bad.status_code == 422
+            refused = c.post(
+                "/api/data-apps/alerted/alerts/webhooks", json={"url": "http://example.com/hook"}, headers=h
+            )
+            assert refused.status_code == 422
+            for bad_url in ("https://user:pw@example.com/hook", "https://example.com:abc/hook", "https://[::1/hook"):
+                hook = c.post("/api/data-apps/alerted/alerts/webhooks", json={"url": bad_url}, headers=h)
+                assert hook.status_code == 422, bad_url
+            assert c.delete("/api/data-apps/alerted/alerts/slack-channels/C0123ABCDEF", headers=h).status_code == 204
+            assert c.get("/api/data-apps/alerted/alerts/deliveries", headers=h).json()["data"] == []
+            monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: False)
+            off = c.get("/api/data-apps/alerted/alerts", headers=h)
+            assert off.status_code == 404 and off.json()["detail"] == "data_app_owner_alerts_disabled"
+        finally:
+            instance_config._instance_config = None
+
+
 class TestVoiceSecretsSmoke:
     def test_round_trip(self, seeded_app_both, monkeypatch):
         from cryptography.fernet import Fernet
@@ -926,6 +1013,30 @@ class TestMemoryOpenQuestionsSmoke:
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestMemorySourceGapsSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/memory/source-gaps"
+        assert c.get(base, headers=h).status_code == 404
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_curator_routing" or real(name))
+        responses = [
+            c.get(base, headers=h),
+            c.put(f"{base}/prop_x/domain", json={"domain_id": None}, headers=h),
+            c.post(f"{base}/merge", json={"gap_ids": ["prop_x", "prop_y"]}, headers=h),
+            c.post(f"{base}/domain-confirmations", json={"gap_ids": ["prop_x"]}, headers=h),
+            c.post("/api/memory/open-questions/domain-confirmations", json={"question_ids": ["q_x"]}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 5, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404], [r.text for r in responses]
+        assert responses[0].json()["gaps"] == []
+        assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
 class TestMemoryReceivedSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -1030,6 +1141,32 @@ class TestArtifactsStoreProbeSmoke:
         assert c.post("/api/admin/artifacts/store-probe", headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestArtifactsHandoverSmoke:
+    _BASE = "/api/admin/artifacts"
+
+    def test_reads_and_reassign_answer_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        pg = seeded_app_both["backend"] != "duckdb"
+        listed = c.get(f"{self._BASE}/deactivated-owners", headers=h)
+        owned = c.get(f"{self._BASE}/owned-by/analyst1", headers=h)
+        body = {"from_user_id": "analyst1", "new_owner_user_id": "admin1"}
+        moved = c.post(f"{self._BASE}/reassign", json=body, headers=h)
+        if pg:
+            assert (listed.status_code, owned.status_code, moved.status_code) == (200, 200, 200)
+            assert set(listed.json()) >= {"data", "has_more", "next_cursor", "total_artifacts"}
+            assert set(owned.json()) >= {"data", "has_more", "next_cursor", "owner", "warning_counts", "hidden_count"}
+            assert set(moved.json()) >= {"results", "moved", "remaining_owned", "next_after"}
+        else:
+            assert {listed.status_code, owned.status_code, moved.status_code} == {501}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(f"{self._BASE}/deactivated-owners", headers=h).status_code == 403
+        assert c.get(f"{self._BASE}/owned-by/analyst1", headers=h).status_code == 403
+        body = {"from_user_id": "analyst1", "new_owner_user_id": "admin1"}
+        assert c.post(f"{self._BASE}/reassign", json=body, headers=h).status_code == 403
+
+
 class TestArtifactAccessRequestsSmoke:
     _BASE = "/api/artifacts/access-requests"
 
@@ -1061,6 +1198,47 @@ class TestArtifactAccessRequestsSmoke:
             assert r.status_code == 404
         assert c.get(f"{self._BASE}/mine?share_id=abc", headers=owner).status_code == 404
         assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
+
+
+class TestArtifactOwnershipTransferSmoke:
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_duckdb_answers_typed_501_and_pg_round_trips(self, seeded_app_both):
+        c, owner = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        calls = (
+            ("post", "/api/artifacts/x/ownership-transfer", {"json": {"to_email": "a@test.com"}}),
+            ("get", "/api/artifacts/x/ownership-transfer", {}),
+            ("get", "/api/artifact-ownership-transfers/x", {}),
+            ("post", "/api/artifact-ownership-transfers/x/accept", {}),
+            ("post", "/api/artifact-ownership-transfers/x/decline", {}),
+            ("post", "/api/artifact-ownership-transfers/x/cancel", {}),
+            ("get", "/api/me/artifact-ownership-transfers", {}),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for method, path, kwargs in calls:
+                r = getattr(c, method)(path, headers=owner, **kwargs)
+                assert r.status_code == 501, (path, r.text)
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert c.get("/api/me/artifact-ownership-transfers", headers=owner).json() == {
+            "data": [],
+            "has_more": False,
+            "next_cursor": None,
+        }
+        assert c.get("/api/artifacts/x/ownership-transfer", headers=owner).json() is None
+        assert (
+            c.post("/api/artifacts/x/ownership-transfer", json={"to_email": "a@test.com"}, headers=owner).status_code
+            == 404
+        )
+        for path in ("", "/accept", "/decline", "/cancel"):
+            method = c.get if path == "" else c.post
+            assert method(f"/api/artifact-ownership-transfers/x{path}", headers=owner).status_code == 404, path
 
 
 class TestArtifactPageContextSmoke:
@@ -1173,7 +1351,7 @@ class TestGroupSourcesSmoke:
                 if path.endswith("/key"):
                     fake = FakeOkta(public_jwk=resp.json()["public_jwk"])
                     okta.set_client_factory(
-                        lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client())
+                        lambda domain, client_id, key, fake=fake: OktaClient(domain, client_id, key, http=fake.client())
                     )
         finally:
             okta.set_client_factory(None)
@@ -1216,6 +1394,39 @@ class TestGroupSourcesSmoke:
                 assert resp.status_code in (200, 204, 404), (method, path, resp.text)
         finally:
             entra.set_client_factory(None)
+            _reset_ephemeral_key_for_tests()
+
+    def test_every_google_group_source_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app import switches
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        original = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "google_group_source" else original(name)
+        )
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        c, h, backend = seeded_app_both["client"], _admin_headers(seeded_app_both), seeded_app_both["backend"]
+        base = "/api/admin/group-sources/google"
+        calls = [
+            ("GET", base, None),
+            ("PUT", f"{base}/config", {"subject": "boss@example.com"}),
+            ("PUT", f"{base}/service-account-key", {"value": "{}"}),
+            ("DELETE", f"{base}/service-account-key", None),
+            ("POST", f"{base}/test", {}),
+            ("PUT", f"{base}/state", {"enabled": False}),
+        ]
+        try:
+            for method, path, body in calls:
+                resp = c.request(method, path, json=body, headers=h)
+                if backend == "duckdb":
+                    assert resp.status_code == 501, (method, path, resp.text)
+                    assert resp.json()["error"] == "requires_postgres_backend", (method, path)
+                    continue
+                assert resp.status_code in (200, 204, 422), (method, path, resp.text)
+        finally:
             _reset_ephemeral_key_for_tests()
 
 
@@ -1539,6 +1750,37 @@ class TestServiceAccountsSmoke:
                 assert resp.status_code == 404, resp.text
                 assert resp.json()["detail"] == "Service account not found"
 
+    def test_detail_answers_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "service_accounts_v2" or real(name))
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        created = client.post(
+            "/api/admin/service-accounts", json={"name": "Detail Bot", "slug": "detail-bot"}, headers=headers
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            r = client.get("/api/admin/service-accounts/does-not-exist", headers=headers)
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        r = client.get(f"/api/admin/service-accounts/{created.json()['id']}", headers=headers)
+        assert r.status_code == 200, r.text
+        assert {"groups", "rights", "tokens"} <= set(r.json())
+
+    def test_own_groups_refuse_a_person_per_backend(self, seeded_app_both):
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        assert client.get("/api/own-groups", headers=headers).status_code == 403
+        assert client.post("/api/own-groups", json={"name": "x"}, headers=headers).status_code == 403
+        for phase in ("add", "remove"):
+            r = client.post(f"/api/own-groups/g/members/{phase}", json={"user_ids": []}, headers=headers)
+            assert r.status_code == 403
+        assert client.delete("/api/own-groups/g", headers=headers).status_code == 403
+        lookup = {"by": "email", "values": ["a@example.com"]}
+        assert client.post("/api/users/lookup", json=lookup, headers=headers).status_code == 403
+        assert client.put("/api/service-problems", json={"problems": []}, headers=headers).status_code == 403
+
 
 # ---------------------------------------------------------------------------
 # RBAC (groups + grants + access-overview)
@@ -1749,6 +1991,26 @@ class TestSyncSmoke:
         r = seeded_app_both["client"].post("/api/sync/trigger", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 202)
         assert r.json().get("job_id")
+
+    def test_sync_cancel(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c = seeded_app_both["client"]
+        assert c.post("/api/sync/cancel", headers=_admin_headers(seeded_app_both)).status_code == 404
+        original = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "data_sync_cancel" else original(name)
+        )
+        triggered = c.post("/api/sync/trigger", headers=_admin_headers(seeded_app_both))
+        job_id = triggered.json().get("job_id") or triggered.json()["detail"]["job_id"]
+        refused = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_analyst_headers(seeded_app_both))
+        assert refused.status_code == 403
+        r = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["cancelled"] == [{"job_id": job_id, "was": "queued"}]
+        again = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_admin_headers(seeded_app_both))
+        assert again.status_code == 409
+        assert again.json()["detail"]["error"] == "sync_not_active"
 
     def test_sync_settings(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/sync/settings", headers=_admin_headers(seeded_app_both))
@@ -5625,6 +5887,14 @@ class TestSessionAnalysisSmoke:
         env = seeded_app_both
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/reextract",
+            headers=self._headers(env),
+        )
+        assert r.status_code == 409, r.text
+
+    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/capture",
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text

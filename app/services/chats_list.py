@@ -18,6 +18,7 @@ SURFACE_LABELS = {
     "slack_dm": "Slack DM",
     "slack_thread": "Slack thread",
     "teams_dm": "Teams DM",
+    "teams_thread": "Teams channel",
     "api": "CLI / API",
 }
 

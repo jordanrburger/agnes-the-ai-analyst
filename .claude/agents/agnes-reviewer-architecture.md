@@ -92,9 +92,11 @@ history or from this checklist. For each modified module in scope that is
 NOT `extractor.py`/`extract_init.py` (a connector's transform/incremental/
 parquet-io module, `src/ingest/tabular.py`, or `src/parquet_publish.py`
 itself), verify a new or changed write onto a served parquet path goes
-through `atomic_publish`, or the explicit `atomic_publish_temp_path` +
-`atomic_publish_finalize` pair for writes too spread out to nest in one
-`with`. A direct `pq.write_table` / `df.to_parquet` / DuckDB `COPY … TO …
+through `atomic_publish`, or the explicit `claim_publish_temp` +
+`atomic_publish_finalize` pair (with `discard_publish_temp` on every failure
+exit) for writes too spread out to nest in one `with`. The claim holds the
+owner lock the start-of-sync sweep checks, so a temp from a bare
+`atomic_publish_temp_path` is never swept after a kill. A direct `pq.write_table` / `df.to_parquet` / DuckDB `COPY … TO …
 (FORMAT PARQUET)` straight onto the destination — no temp path, no
 `os.replace` — lets the orchestrator's MD5 hasher, a master DuckDB view's
 glob, or `agnes pull` observe a half-written file.

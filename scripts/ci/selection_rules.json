@@ -354,6 +354,13 @@
     "close_footprint": 40,
     "sample_share": 0.1
   },
+  "map_filter": {
+    "drop_phases": [
+      "setup",
+      "teardown"
+    ],
+    "hub_test_file_share": 0.10
+  },
   "frontend_trees": [
     "web/"
   ],
@@ -364,5 +371,12 @@
     "config/",
     "docker-compose",
     "Dockerfile"
+  ],
+  "renumber_lane": [
+    "tests/test_alembic_revision_ratchet.py",
+    "tests/test_alembic_revision_id_length.py",
+    "tests/test_pg_stranded_revision_classification.py",
+    "tests/db_pg/test_startup_revision_check.py",
+    "tests/db_pg/test_source_access_revision_ids.py"
   ]
 }

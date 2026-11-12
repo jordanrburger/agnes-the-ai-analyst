@@ -534,19 +534,16 @@ def schema(
         if isinstance(exc, NotFound):
             raise HTTPException(status_code=404, detail=f"table {table_id!r} not found")
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(table_id, user),
-            )
+            raise deny_table(user, table_id, surface="catalog.schema")
         if isinstance(exc, ValueError):
             raise HTTPException(
                 status_code=400,
                 detail={"error": "unsafe_identifier", "message": str(exc), "details": {}},
             )
         if isinstance(exc, PolicyIdentityUnresolvable):
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            raise HTTPException(status_code=403, detail=exc.detail())
         if isinstance(exc, PolicyError):
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
         raise HTTPException(

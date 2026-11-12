@@ -329,7 +329,7 @@ export const Transcript = ({
           if (hidden > (hideAbove ? clearedAt : 0)) flush()
           else if (hasOlder && !hideAbove) onOlder()
         }}
-        className={`chat-gutter tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
+        className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         aria-live="polite"
         aria-label="Messages"

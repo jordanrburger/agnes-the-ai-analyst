@@ -707,7 +707,10 @@ def _edge_audit_params(context: Any) -> dict[str, str]:
     identity = identity_from_scope(scope)
     if identity is None:
         return {}
-    return {"edge_subject": identity.subject, "edge_request_id": identity.request_id}
+    params = {"edge_subject": identity.subject, "edge_request_id": identity.request_id}
+    if identity.client_ip:
+        params["edge_client_ip"] = identity.client_ip
+    return params
 
 
 def _foundation_hidden(

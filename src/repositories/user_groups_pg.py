@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class UserGroupsPgRepository:
-    _SELECT_COLS = "id, name, description, is_system, created_at, created_by"
+    _SELECT_COLS = "id, name, description, is_system, created_at, created_by, owner_id"
 
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -129,8 +129,11 @@ class UserGroupsPgRepository:
         name: str,
         description: Optional[str] = None,
         created_by: str = "system:google-sync",
-    ) -> Dict[str, Any]:
+    ) -> Dict[str, Any] | None:
         existing = self.get_by_name(name)
+        if existing and existing.get("owner_id"):
+            logger.warning("group %r has an owner; %s does not adopt it", name, created_by)
+            return None
         if existing:
             return existing
         return self.create(
@@ -192,6 +195,9 @@ class UserGroupsPgRepository:
         if existing and existing.get("is_system"):
             raise SystemGroupProtected(f"group {existing.get('name')!r} is a system group and cannot be deleted")
         with self._engine.begin() as conn:
+            from src.repositories.artifact_access_ends_pg import ArtifactAccessEndsPgRepository
+
+            ArtifactAccessEndsPgRepository(self._engine).delete_target_in(conn, "group", group_id)
             conn.execute(
                 sa.text("DELETE FROM user_groups WHERE id = :id"),
                 {"id": group_id},

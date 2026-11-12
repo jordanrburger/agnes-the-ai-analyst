@@ -1,5 +1,6 @@
-import { FormGroup, Label, Select } from '@keboola/design'
+import { Select } from '@keboola/design'
 import { useState } from 'react'
+import { PanelField } from './PanelField'
 import { APPROVAL_LEVEL_OPTIONS, approvalLevelOf } from '../me-profile/approvalLevelOptions'
 import type { AsksBefore } from './api'
 
@@ -14,10 +15,14 @@ export function AsksBeforeField({
 }) {
   const [saving, setSaving] = useState(false)
   return (
-    <FormGroup>
-      <Label htmlFor="agent-panel-asks-before">Asks before</Label>
+    <PanelField
+      label="Asks before"
+      labelId="agent-panel-asks-before-label"
+      hint="Applies to you only."
+    >
       <Select
         id="agent-panel-asks-before"
+        aria-labelledby="agent-panel-asks-before-label"
         items={[
           { value: USE_DEFAULT, label: 'Use my default from Settings' },
           ...APPROVAL_LEVEL_OPTIONS,
@@ -33,7 +38,6 @@ export function AsksBeforeField({
             .finally(() => setSaving(false))
         }}
       />
-      <FormGroup.Help>Applies to you only.</FormGroup.Help>
-    </FormGroup>
+    </PanelField>
   )
 }

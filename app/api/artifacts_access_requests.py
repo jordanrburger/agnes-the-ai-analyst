@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.artifacts import _translate
 from app.auth.dependencies import require_person_credential
 from app.cursor import MAX_OFFSET
+from app.switches import switch_value
 from src.artifacts import access_request_notify, access_requests
 from src.artifacts.errors import ArtifactError
 from src.artifacts.service import service
@@ -58,10 +59,25 @@ class AccessRequestRef(BaseModel):
     created_at: datetime
 
 
+class AccessRequestContext(BaseModel):
+    owner_name: str | None = Field(
+        default=None, description="The owner's display name; null when it is missing or looks like an email."
+    )
+    recipient: Literal["owner", "admins"] = Field(
+        description="Who can answer the request: the owner, or the instance administrators when the owner cannot."
+    )
+    updated_at: datetime | None = Field(default=None, description="When the artifact was last updated.")
+
+
 class AccessRequestMine(BaseModel):
     state: Literal["form", "pending", "declined", "has_access"]
     request: AccessRequestRef | None = None
     reader_url: str | None = None
+    context: AccessRequestContext | None = Field(
+        default=None,
+        description="Owner, recipient and last update of the artifact; null while the rollout switch "
+        "`artifact_access_request_context` is off and when state is `has_access`.",
+    )
 
 
 class AccessRequestDecided(BaseModel):
@@ -153,15 +169,17 @@ def my_access_request_state(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     try:
-        state, request = access_requests.request_page_state(share_id, user)
+        state, request, artifact = access_requests.request_page_state(share_id, user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     ref = {"id": request["id"], "created_at": request["created_at"]} if request else None
     reader_url = None
+    context = None
     if state is access_requests.RequestState.HAS_ACCESS:
-        artifact = access_requests.resolve_link(share_id)
-        reader_url = service().reader_urls(artifact).get("url") if artifact else None
-    return {"state": state.value, "request": ref, "reader_url": reader_url}
+        reader_url = service().reader_urls(artifact).get("url")
+    elif switch_value("artifact_access_request_context"):
+        context = access_requests.page_context(artifact)
+    return {"state": state.value, "request": ref, "reader_url": reader_url, "context": context}
 
 
 def _decided(row: dict, user: Any, action: str) -> dict:

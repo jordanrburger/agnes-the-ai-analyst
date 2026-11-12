@@ -129,19 +129,10 @@ def _schedule_alert(body: str) -> dict:
     }
 
 
-def _raise(inbox: Any, payload: dict, recipient_ids: list[str], already_open: bool) -> None:
-    from app.notifications import inbox_envelope, publish_notification
+def _raise(payload: dict, recipient_ids: list[str], already_open: bool) -> None:
+    from app.services.rolling_notify import announce_to_admins
 
-    envelope = inbox_envelope(payload)
-    if envelope is None:
-        return
-    announced = False
-    for user_id in recipient_ids:
-        if inbox.upsert_rolling(user_id=user_id, rearm=False, **envelope):
-            publish_notification(user_id, {**payload, **envelope}, inbox=False)
-            announced = True
-    inbox.resolve_except(envelope["event_key"], recipient_ids, "You are no longer an admin")
-    if announced and not already_open:
+    if announce_to_admins(payload, recipient_ids) and not already_open:
         _post_alert_webhook(payload)
 
 
@@ -192,7 +183,7 @@ def run_sharepoint_crawl_watch(payload: dict | None = None) -> dict[str, Any]:
         inbox.resolve_target(OVERDUE_KIND, CONNECTION_TARGET, None, "Covered by the missing schedule")
         if connections:
             open_schedule = _open_targets(inbox, SCHEDULE_TARGET)
-            _raise(inbox, _schedule_alert(problem), recipient_ids, bool(open_schedule))
+            _raise(_schedule_alert(problem), recipient_ids, bool(open_schedule))
         else:
             inbox.resolve(SCHEDULE_EVENT_KEY, "No SharePoint connections crawled on a schedule")
         return {"status": "ok", "schedule": "missing", "overdue": []}
@@ -219,7 +210,7 @@ def run_sharepoint_crawl_watch(payload: dict | None = None) -> dict[str, Any]:
                 continue
             overdue.append(connection_id)
             alert = _connection_alert(row, last_crawl_at, due_at, now)
-            _raise(inbox, alert, recipient_ids, connection_id in open_connections)
+            _raise(alert, recipient_ids, connection_id in open_connections)
         except Exception:
             logger.exception("sharepoint-crawl-watch: connection %s could not be checked", connection_id)
 

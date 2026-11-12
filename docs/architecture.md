@@ -5,6 +5,39 @@ first, see [`../ARCHITECTURE.md`](../ARCHITECTURE.md#visual-overview) — the la
 platform diagram, the analyst loop, and query routing, in
 [`diagrams/`](diagrams/).
 
+## Runtime shape
+
+An Agnes instance serves the web, the API and chat from **one app process**
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
+coordination backend and no Redis**. That is the shape to design for.
+Other containers (`scheduler`, the optional `telegram-bot`) are separate
+processes but serve no web traffic; a live notification the Telegram bot
+publishes reaches the app's WebSocket only when coordination is `redis`.
+
+The shipped configurations add Redis in two opt-in shapes only:
+
+| Shape | What runs | Web/API processes behind the proxy |
+|---|---|---|
+| Default | `app` (+ `scheduler`, sidecars) | one |
+| Extraction worker lane (`extraction_worker_enabled` in `infra/modules/customer-instance/`, which also provisions Redis; by hand, `--profile extraction-worker` in `docker-compose.yml` plus a Redis you run) | `app` plus one or more `extraction-worker` containers in the `worker` role that run extraction jobs and serve only internal health checks, and Redis so they share leases, counters and pub/sub with `app` | still one: with the shipped upstream defaults the proxy sends every request to `app` |
+| Role-split profile `mtier` (`docker-compose.mtier.yml`, `deploy/caddy/Caddyfile.mtier`, `scripts/dev/mtier-smoke.sh`) | `api1`, `api2`, one `gateway`, one `worker`, Redis | two `api` processes plus the single `gateway`; the only shipped shape with more than one |
+
+Other topologies — a hand-built role split that points `AGNES_API_UPSTREAM`
+/ `AGNES_GATEWAY_UPSTREAM` at separate services, `UVICORN_WORKERS > 1`, Redis
+on one process — pass the startup guards when their prerequisites hold, but
+nothing in this repository ships them.
+
+Text in this document about replicas, takeover or "across processes" applies
+to those opt-in shapes, and cross-gateway forwarding applies only when more
+than one gateway process runs, which no shipped shape does. A feature needs
+cross-process fan-out (pub/sub, forwarding) only when a producer and a
+consumer can run in different processes: job code the extraction worker
+runs, or a feature that must also work in the role-split profile. A route
+that must always reach one process goes in the `@gateway` path matcher of
+both `Caddyfile` and `deploy/caddy/Caddyfile.mtier`: in the default shape
+that is `app`, in the profile its single `gateway`.
+
 ## Top-Level Module Map
 
 ```
@@ -767,12 +800,12 @@ Docker Compose service.
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
 | `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
 | `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
-| `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot, behind the `teams_bot` switch: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async, 1:1 chats only; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
+| `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot, behind the `teams_bot` switch: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async; 1:1 chats, plus @mentions in a channel or group chat enabled by a `teams_channel` grant, on a `teams_thread` session mapped in the Postgres-only `teams_threads` table; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
-**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
+**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis` (opt-in shapes only; in the default one-process shape publish and subscribe meet in the same process for producers inside `app`, while the Telegram bot, a separate container, reaches the WebSocket only with `redis` — see [Runtime shape](#runtime-shape)).
 
-**Multi-replica chat HA** (wave-2F): `ChatManager` state — previously a
+**Multi-replica chat HA** (wave-2F; needs more than one gateway process, which no shipped shape runs — the default's one gateway is the `app` process and the `mtier` profile has one `gateway`, so the forwarding below does not happen there): `ChatManager` state — previously a
 single process's in-memory dicts — is now coordination-backed so chat can
 run on any number of `Role.GATEWAY` replicas once `coordination.backend:
 redis`. A **routing lease** (`app/chat/routing.py`, key `chat:{chat_id}`)
@@ -970,17 +1003,21 @@ as an unnamed endpoint, as a table's does. A citation opens the list table's cat
 list with the same ids repoints the citations and keeps the nodes.
 
 A skill's or memory item's text, and a memory item's `entities`, link to a row only when exactly one row matches
-at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped). Two or more rows link to
+at `exact_core` (`src/facts/resolution.py`'s legal-form and stopword tokens dropped, with a dotted form such as `a.s.`,
+`s.r.o.` or `S.A.` counted as its token). Two or more rows link to
 neither, and the mention is counted in the kind's `ambiguous` and listed by
 `GET /api/admin/graph/organisations/review`, which writes nothing and answers for the caller: it needs the list
 table, and shows only the names and mentioning sources they may read. Prose matches only a whole name: every word as
 the row capitalises it, no capitalised word joined before or after, and a one-word name only with a capitalised
-legal form after it ("Quillfeather, Inc.") or an inner capital ("TessaLoop"). A name whose core is under four
-characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 88 cores
-shared by two or more rows, covering 180 rows) against 26 memory items and 50 marketplace skills, judged by hand:
+or dotted legal form after it ("Quillfeather, Inc.", "Quillfeather a.s.") or an inner capital ("TessaLoop"). A name whose core is under four
+characters is never matched. Measured read-only on the internal instance's CRM account list (6,990 rows, 115 cores
+shared by two or more rows, covering 235 rows), judged by hand. Against 26 memory items and 50 marketplace skills,
 matching every core gave 96 links, about two-thirds of them ordinary words that are also account names; this rule
-gave 8, all right, and no ambiguous mention. It misses a one-word name written plainly, such as a customer's
-bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
+gave 8, all right, and no ambiguous mention. Against a larger sample, 30 memory items and 91 skills, it gave 33 links to
+13 accounts: 32 named the right company and 1 was a namesake, reached through a memory item's `entities`, with 4
+ambiguous mentions. Of the 32, 28 named a tool, vendor or competitor the list also holds as an account, and 4 a
+customer, so a list that keeps vendors produces mostly vendor links. It misses a one-word name written plainly, such as
+a customer's bare brand name. Organisations from other evidence (Claim Extraction) are never merged by the sweep, because
 correcting the row couldn't undo it: the review lists one matching exactly one row as an entry for
 `POST /api/admin/graph/merges/apply`, one matching several under `ambiguous`, and one matching none as a name
 seen but not on the list.
@@ -1111,6 +1148,85 @@ app (the new
 `AGNES_TOKEN`) via `PATCH /api/data-apps/{slug}`, `agnes app set-identity`,
 or MCP `data_app_set_data_identity`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Full rationale:
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
+
+**Jobs** (`agnes-config/jobs.json`, rollout switch `data_app_jobs`, Postgres-only
+tables `data_app_jobs` and `data_app_job_runs` from Alembic `0523_data_app_jobs`,
+`data_app_jobs_repo`, `app/services/data_app_jobs.py`): a prod deploy of an
+internal-repo app reads the file at the deployed sha next to `tables.json`
+(`apply_jobs_file`) and replaces the app's job rows with the ones it declares,
+also while the switch is off; an invalid file is a note in the deploy answer and
+leaves no job, and a rollback re-reads the file at the sha it rolls back to.
+Definitions are rows of their own table rather than a column of `data_apps`, so
+the feature stays Postgres-only without a DuckDB sibling, and a job keeps its
+`defined_at`, the anchor of its schedule before its first run, across deploys
+that leave its schedule alone. The scheduler row `data-app-jobs-due` runs every
+minute on every Postgres instance, whatever the switch says, and enqueues the
+worker kind of the same name under a fixed idempotency key, so a tick still
+running dedupes the next. Each tick reaps first: an exited container's run is
+recorded (`succeeded` for exit 0, `timed_out` for 124, `failed` otherwise) with
+its exit code, last line and the last 64 KiB of output, and the container is
+removed with its config directory; a container still running two minutes past
+`timeout_s` is stopped and recorded `timed_out`; one the runner no longer has,
+once the runner's `up` budget has passed, is `lost`; and a job container with
+no running row is removed. Only while the switch is on does it then start every
+job whose schedule is due since its last run, or since `defined_at`, on a prod
+app that is deployed and `running`, `sleeping` or `deploying`. With the switch
+off the tick still reaps the runs already running, so they are recorded,
+stopped at their time limit and removed with their tokens; a manual start
+answers `409 data_app_jobs_disabled`. A manual start is also refused with
+`409 data_app_not_running` while the app is stopped or failed. The worker never
+waits on a container: the minute tick is the poll, so no worker slot is held for
+a job's lifetime and a restarted worker loses nothing. The run row is written
+before the container exists, under a partial unique index that admits one
+`running` run per job (`409 data_app_job_running`).
+A run's container (`POST /apps/{slug}/jobs/{run_id}/up` on the apps-runner, with
+`status`, `logs`, `stop` and `rm`) is `agnes-dataapp-<slug>_job-<run_id>`,
+labelled with the app, the job and the run, so `GET /apps` reports it as
+`kind: job`. The runner sets the isolation itself whatever the spec asks: the
+internal app network (created internal, refused when it exists and is not), every
+capability dropped, no new privileges, a bounded pids limit, memory under the same
+host memory admission as the web container, no ports, no restart policy, no
+health check, an init process, `config.json` mounted read-only at `/data` from
+`apps/.jobs/<run_id>`, and the app's cache volume. Its entrypoint
+(`src/data_apps/spec.py::build_job_spec`) is `timeout --kill-after=30 <timeout_s>`
+around the runtime image's own steps (`export_secrets`, `hooks/bootstrap-app.sh`,
+which clones `agnes-live`, then the app's `keboola-config/setup.sh`) and
+`exec sh -c "$AGNES_JOB_COMMAND"` in `/app`, so the time limit holds while no
+worker runs. Each run gets its own `AGNES_TOKEN` and git credential, minted at
+start like the web container's (`mint_job_credentials`): for an app bound to a
+service account they belong to the account; any other app's run gets the owner's,
+and a viewer-mode app's job has no viewer
+and reads as the owner, like the web container's own calls. The run's
+`AGNES_TOKEN` carries the token scopes `data-app:<slug>` plus the job rights
+(`users.job_scopes`) of the bound service account (none for an owner-run app)
+and a `job_run` claim with the run id. Its token scopes are its whole reach:
+the hosted-app data surface and this app's own tables and files routes, plus
+the routes its job rights name, never another app's. `resolve_token_to_user`
+refuses it as soon as its run row is no longer `running`, looked up on every
+request; the web container's runtime token has no token scopes and is checked
+as before. Audit rows that the `/api/own-groups` writes and `PUT
+/api/service-problems` write with a job run token carry `data_app_slug` and
+`job_run_id`. The run's two tokens are named
+`data-app-job:<slug>` and `data-app-git:<slug> (job <run_id>)`, live `timeout_s`
+plus ten minutes, and their ids are stored on the run row. They are deleted when
+the run is recorded, when the start fails, when the app is stopped or deleted, on
+owner transfer, when the app's identity changes (bind, unbind, rebind) and when
+its service account is deactivated; a run is marked finished only once its
+tokens are deleted, so a failed delete is retried on the next tick. Each start
+writes the audit event `data_app.job_run` with the job, the run, who or what
+started it, the deployment id, the deployed sha, the data identity and, for a
+bound app, the service account id. For an app bound to a service account, a
+`failed`, `timed_out` or `lost` last finished run of a job is a service problem
+(source `job:<slug>`, one problem per job) in every admin's inbox; the job's next
+good run, removing the job, unbinding the app or deleting it closes it. An
+unbound app's jobs report nothing to admins. The service-account detail
+(`GET /api/admin/service-accounts/{id}`) lists the apps bound to the account
+with each job's last run. Egress goes through the data-apps egress proxy
+like the web container's. The proxy cannot tell which app a connection comes
+from: it reads only the request line and the target, never a
+`Proxy-Authorization` header or the peer address, and the data-apps instance
+runs with a static `EGRESS_ALLOW_HOSTS=*`, so a per-app host list is not enforced
+and the instance-wide allowlist is the bound.
 
 With a BigQuery table in `passthrough` enforcement mode, a viewer-identity
 app's reads of it run inside Agnes under the viewer's own delegated Google
@@ -1437,7 +1553,7 @@ operator resolves it, rather than merging the duplicates for good). Declarations
 compaction serialize on per-app/per-table `fcntl` advisory locks under
 `<source>/.locks/`, which are **host-local**: the assumption is one shared
 `DATA_DIR` per host (the compose topology, the same assumption the Jira
-connector's month-file locks make). A role-split deployment whose API
+connector's month-file locks make). A role-split deployment (the `mtier` profile) whose API
 replicas write the same `DATA_DIR` from different hosts must not enable
 app-owned tables until that lock is moved onto the coordination lease
 (`try_acquire_op_lease`); the Postgres `UNIQUE(app_id, table_name)` on
@@ -1579,6 +1695,24 @@ and log any error, so a bookkeeping failure never fails or changes a deploy.
 History is pruned to `data_apps.deployments_keep` (default 50, read on each
 insert) in the same transaction as the insert, and removed with the app.
 
+### Owner alerts
+
+Behind the `data_app_owner_alerts` switch, the owner of a hosted app (and only the owner) is told about
+production deploys and app errors. `_finish_deployment` (`app/api/data_apps.py`), the single writer of a deployment
+result, calls `src/data_apps/alerts.py::emit_deploy_result`; every error-state write goes through
+`alerts.mark_error`, which sets the state and emits `app_error` unless a recorded deployment already reports the
+failure (a context variable set by `recorded_deployment` and `run_recorded_deploy`). `emit` never raises, re-reads
+the owner and the active flag at send time, and records one `data_app_alert_events` row per event under a unique
+dedupe key; a repeat of the same error reason, a failed wake or a repeat of the same deploy failure inside
+`data_apps.alerts.cooldown_minutes` is stored as `suppressed`; a suppressed failed deploy still reaches the bell (while the bell is on for the app), every other
+destination records `suppressed`. Destinations are per app: the bell, the owner's linked Telegram chat, Slack channels (posted with
+`services/slack_bot/sender.py::post_channel_message_checked`, which returns Slack's answer) and signed webhooks.
+A webhook is delivered by the `data-app-alert-deliver` job through the pinned-IP transport of
+`app/chat/webhook_delivery.py` (https only, public addresses, re-validated before each send), with three attempts a
+minute apart; its signing key and full address are sealed together with the vault key, and the table keeps only the host (`https://host/…`). Every delivery lands in `data_app_alert_deliveries`
+(last 50 per app). A Slack channel or webhook belongs to the app's owner when it is added (an admin adding one for someone else records that owner; the audit entry names the admin) and is used only while that person is still the owner. On an ownership transfer the webhooks are switched off and the Telegram and Slack destinations are
+cleared. The tables are Postgres-only.
+
 ### Secrets and runtime settings
 
 A hosted app's secrets live in the one Fernet-encrypted `data_apps.secrets_enc`
@@ -1598,7 +1732,7 @@ sets one.
 
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
-read live by the reaper and the wake path; `files_cache_ttl_s` is read live by
+read live by the reaper and the wake path; `criticality` (1 to 3, default 3, Postgres-only, revision `0509`) is read live by the autoscaling pass (`src/data_apps/autoscaling_run.py`, scheduled when the `data_app_autoscaling` switch is on) and decides how readily it grows the app; `files_cache_ttl_s` is read live by
 the app's own `/_files/*` route (`src/data_apps/files.py::serving_headers`)
 to set `Cache-Control` and is Postgres-only (A3, revision `0336`) like `size`
 below, so a DuckDB app-state backend refuses the write typed `501` and a row
@@ -1738,9 +1872,10 @@ as any other role-split process; see
 [`DEPLOYMENT.md#multi-process`](DEPLOYMENT.md#multi-process)). Flipping
 `sharepoint.enabled` and starting the profile is not sufficient on its
 own — `app/startup_guards.py::validate_deployment` refuses to boot
-otherwise.
+otherwise. The web stays one process in this shape: the proxy sends no
+request to the `extraction-worker` container.
 
-**Cross-process rebuild lease**: `SyncOrchestrator`'s `_rebuild_lock` is
+**Cross-process rebuild lease** (extraction worker lane and role-split profile): `SyncOrchestrator`'s `_rebuild_lock` is
 an in-process `threading.Lock` — invisible across processes. In a
 role-split topology (a dedicated `api` process handling
 `/api/sync/trigger` + the Jira webhook, and a separate `worker` process
@@ -1766,7 +1901,7 @@ why: [`jobs-classification.md`](jobs-classification.md).
 
 `app/coordination/` provides a `CoordinationBackend` abstraction (`base.py`)
 with two implementations — `MemoryCoordinationBackend` (in-process dict +
-lock, the default) and `RedisCoordinationBackend` (redis-py) — selected by
+lock, the default and what a one-process instance runs) and `RedisCoordinationBackend` (redis-py, only for the extraction worker lane and the role-split profile — see [Runtime shape](#runtime-shape)) — selected by
 `app.coordination.factory.coordination()`, a process-wide singleton keyed
 off `coordination.backend` (`instance.yaml`) / `AGNES_COORDINATION_BACKEND`
 (env) and `redis.url` / `AGNES_REDIS_URL`. The interface is four primitive

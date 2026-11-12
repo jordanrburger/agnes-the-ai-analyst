@@ -222,6 +222,7 @@ POSTURE: dict[str, str] = {
     # gets its own cataloged action rather than riding the fallback — who
     # re-ran which conversation, and what it cost, is worth keeping.
     "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
+    "POST /api/admin/session-analysis/facets/chat/{thread_id}/capture": "session_analysis.capture.run",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -441,6 +442,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/group-sources/entra/client-secret": "group_source.secret_clear",
     "POST /api/admin/group-sources/entra/test": "group_source.test",
     "PUT /api/admin/group-sources/entra/config": "group_source.config_update",
+    "PUT /api/admin/group-sources/google/state": "group_source.state_change",
+    "PUT /api/admin/group-sources/google/service-account-key": "group_source.secret_set",
+    "DELETE /api/admin/group-sources/google/service-account-key": "group_source.secret_clear",
+    "POST /api/admin/group-sources/google/test": "group_source.test",
+    "PUT /api/admin/group-sources/google/config": "group_source.config_update",
     # -- app.api.admin_usage ---------------------------------------------------
     "POST /api/admin/telemetry/ask": "usage.ask",
     "POST /api/admin/telemetry/prune": "usage.prune",
@@ -659,6 +665,8 @@ POSTURE: dict[str, str] = {
     "POST /api/broker/anthropic": "broker_llm_auth_failure",
     "POST /api/broker/anthropic/{subpath:path}": "broker_llm_auth_failure",
     "POST /api/broker/data-apps": "broker_admin_route_rejected",
+    "POST /api/broker/openai/chat/completions": "broker_ticket_scope_mismatch",
+    "POST /api/broker/openai/responses": "broker_ticket_scope_mismatch",
     "POST /api/broker/data-apps.git/{slug}/{path:path}": "broker_data_apps_git_rejected",
     # Git broker for agents (§D). The handler writes its own row
     # (`agent.git.fetch` for upload-pack, `agent.git.push` for receive-pack,
@@ -686,6 +694,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
     "PUT /api/chat/sessions/{chat_id}/title": "chat.session.title_update",
+    "PUT /api/chat/sessions/{chat_id}/model": "chat.session.model_set",
     # -- app.api.chat_copresence -----------------------------------------------
     "POST /api/chat/{session_id}/fork": "chat.copresence.fork",
     "POST /api/chat/{session_id}/invite": "chat.copresence.invite",
@@ -734,6 +743,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     "POST /api/admin/data-apps/{slug}/transfer-ownership": "data_app.transfer_ownership",
     "POST /api/admin/data-apps/gc": "data_app.gc_run",
+    "POST /api/admin/data-apps/autoscaling/passes": "data_app.autoscaling_run",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
     # that emits whichever of the three container-lifecycle actions the
     # runner reports (up/stop/resume) — see app/api/data_apps.py's
@@ -746,6 +756,15 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/git-credential": "data_app.git_credential",
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
+    "POST /api/data-apps/{slug}/trash": "data_app.trash",
+    "POST /api/data-apps/{slug}/restore": "data_app.restore",
+    "POST /api/data-apps/purge-trash": "data_app.trash_cleanup",
+    "POST /api/data-apps/{slug}/alerts/slack-channels": "data_app.alert_slack_channel_add",
+    "DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}": "data_app.alert_slack_channel_remove",
+    "POST /api/data-apps/{slug}/alerts/webhooks": "data_app.alert_webhook_add",
+    "DELETE /api/data-apps/{slug}/alerts/webhooks/{webhook_id}": "data_app.alert_webhook_remove",
+    "POST /api/data-apps/{slug}/alerts/test": "data_app.alerts_test",
+    "PUT /api/data-apps/{slug}/alerts": "data_app.alerts_update",
     "PUT /api/data-apps/{slug}/collaborators": "data_app.collaborator_add",
     "PUT /api/data-apps/{slug}/labels": "exempt:self",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
@@ -767,6 +786,7 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/deployments/{deployment_id}/approve": "data_app.deployment_approve",
     "PATCH /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_note",
     "POST /api/data-apps/{slug}/deployments/{deployment_id}/unapprove": "data_app.deployment_unapprove",
+    "POST /api/data-apps/{slug}/jobs/{name}/runs": "data_app.job_run",
     "PUT /api/admin/data-app-files-secrets/{name}": "data_app_files.secret.set",
     "DELETE /api/admin/data-app-files-secrets/{name}": "data_app_files.secret.clear",
     # -- app.api.data_apps_git -------------------------------------------------
@@ -908,6 +928,10 @@ POSTURE: dict[str, str] = {
     "PUT /api/memory/open-questions/{question_id}/split": "memory.open_question_split",
     "DELETE /api/memory/open-questions/{question_id}/split": "memory.open_question_unsplit",
     "PUT /api/memory/open-questions/{question_id}/domain": "memory.open_question_domain_set",
+    "PUT /api/memory/source-gaps/{gap_id}/domain": "memory.source_gap_domain_set",
+    "POST /api/memory/source-gaps/domain-confirmations": "memory.source_gap_domains_confirmed",
+    "POST /api/memory/open-questions/domain-confirmations": "memory.open_question_domains_confirmed",
+    "POST /api/memory/source-gaps/merge": "memory.source_gaps_merged",
     "POST /api/decisions": "decision.record",
     "PATCH /api/decisions/{decision_id}": "decision.update",
     "POST /api/decisions/{decision_id}/supersession": "decision.supersede",
@@ -1091,6 +1115,7 @@ POSTURE: dict[str, str] = {
     "POST /api/sync/pull-confirm": "sync.pull_confirmed",
     "POST /api/sync/settings": "sync.settings_update",
     "POST /api/sync/table-subscriptions": "sync.subscriptions_update",
+    "POST /api/sync/cancel": "sync.cancel",
     "POST /api/sync/trigger": "sync.trigger",
     # -- app.api.telegram ------------------------------------------------------
     "POST /api/telegram/unlink": "telegram.unlink",
@@ -1112,12 +1137,15 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_service_accounts (issue #1534) ---------------------------
     "POST /api/admin/service-accounts": "user.service_account_create",
     "POST /api/admin/service-accounts/{service_account_id}/tokens": "token.create",
-    # One PATCH, two lifecycle actions (activate/deactivate by `active` in the
-    # body) — named for the primary branch, same multi-action convention as
-    # data_app.container_up above.
-    "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_deactivate",
+    "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_update",
     # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
+    "POST /api/own-groups": "user_group.created",
+    "POST /api/own-groups/{group_id}/members/remove": "user_group.member_removed",
+    "POST /api/own-groups/{group_id}/members/add": "user_group.member_added",
+    "DELETE /api/own-groups/{group_id}": "user_group.deleted",
+    "POST /api/users/lookup": "user.lookup",
+    "PUT /api/service-problems": "service_problem.report",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
@@ -1217,6 +1245,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.add",
     "DELETE /api/artifacts/{artifact_id}/space-members/{member_id}": "artifact.space.member.remove",
     "POST /api/artifacts/{artifact_id}/pages": "artifact.page.create",
+    "POST /api/artifacts/{artifact_id}/pages/reserved-ids": "artifact.page.id.reserve",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/versions": "artifact.page.version.create",
     "PUT /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.page.version.create",
     "POST /api/artifacts/{artifact_id}/pages/{page_id}/convert-media": "artifact.page.version.create",
@@ -1260,6 +1289,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.status",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
+    "POST /api/admin/artifacts/reassign": "artifact.ownership.bulk_reassign",
     "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
     # The automatic-summaries switch — one overlay leaf with its own route
     # because the `artifacts` section is not editable as a whole; the handler
@@ -1298,6 +1328,10 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
     "POST /api/artifacts/access-requests": "artifact.access_request.create",
     "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
+    "POST /api/artifacts/{artifact_id}/ownership-transfer": "artifact.ownership.offer",
+    "POST /api/artifact-ownership-transfers/{transfer_id}/accept": "artifact.ownership.offer_accept",
+    "POST /api/artifact-ownership-transfers/{transfer_id}/decline": "artifact.ownership.offer_decline",
+    "POST /api/artifact-ownership-transfers/{transfer_id}/cancel": "artifact.ownership.offer_cancel",
     "POST /api/artifacts/{artifact_id}/actions/{action_id}/prepare": "artifact.action.prepare",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": "artifact.action.confirm",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/approval": "artifact.action.approval",
@@ -1393,6 +1427,9 @@ POSTURE: dict[str, str] = {
     # it enables are audited as `artifact.read` on the data routes.
     "POST /_pub/p/{share_id}/data/token": "exempt:noise",
     "POST /_pub/p/{share_id}/engagement": "exempt:noise",
+    "POST /_pub/p/{share_id}/presence/ticket": "exempt:noise",
+    "POST /_pub/p/{share_id}/presence/visibility": "user.artifact_live_cursors.update",
+    "POST /_pub/p/{share_id}/presence/choice": "user.artifact_live_cursors.update",
     # Signing out of the reader host ends a session the handoff started, so
     # it carries the matching auth action (written by the handler, only when
     # there was a session to end).
@@ -1768,6 +1805,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
+    "GET /_pub/p/{share_id}/presence/choice": "exempt:self",
     "GET /api/me/preferences/artifact-comment-emails": "exempt:self",
     "GET /api/me/preferences/approval-level": "exempt:self",
     "GET /api/me/preferences/approval-level/agents/{agent_id}": "exempt:self",
@@ -1789,6 +1827,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/directory/unit": "directory.unit_read",
     "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     "GET /api/admin/group-sources/entra": "group_source.read",
+    "GET /api/admin/group-sources/google": "group_source.read",
     "GET /api/admin/group-sources/entra/bindings": "group_source.bindings_read",
     # -- app.api.admin_upgrade_freeze --
     "GET /api/admin/upgrade-freeze": "exempt:ui_support",
@@ -2005,6 +2044,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
     "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    "GET /api/chat/models": "exempt:ui_support",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
     # (TEAG-28) -- ownership-gated in the handler the same way as the
@@ -2084,9 +2124,15 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/files": "exempt:ui_support",
     "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/alerts": "data_app.alerts_read",
+    "GET /api/data-apps/{slug}/alerts/deliveries": "data_app.alerts_read",
     "GET /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_read",
+    "GET /api/data-apps/{slug}/jobs": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/jobs/{name}/runs": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/jobs/{name}/runs/{run_id}": "data_app.job_run_read",
     "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
     "GET /api/admin/data-apps/usage": "data_app.admin_apps_read",
+    "GET /api/admin/data-apps/autoscaling/decisions": "data_app.admin_apps_read",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
@@ -2268,6 +2314,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
     "GET /api/memory/curated-questions": "memory.signals_browse",
+    "GET /api/memory/source-gaps": "memory.signals_browse",
     "GET /api/decisions/bundle": "decision.bundle_download",
     "GET /api/decisions/people": "decision.people_search",
     "GET /api/decisions": "decision.browse",
@@ -2425,7 +2472,11 @@ READ_POSTURE: dict[str, str] = {
     # PAT summary (count/last_used_at/soonest expiry), the same sensitivity
     # class as the admin all-tokens listing above.
     "GET /api/admin/service-accounts": "token.list",
+    "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
+    "GET /api/admin/service-accounts/{service_account_id}/bound-apps": "exempt:ui_support",
+    "GET /api/own-groups": "exempt:self",
+    "GET /api/own-groups/{group_id}/members": "exempt:self",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
     "GET /api/users/summary": "exempt:ui_support",
@@ -2555,7 +2606,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments/mentionable": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
     "GET /api/artifacts/access-requests": "artifact.access_request.list",
-    "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
+    "GET /api/artifacts/access-requests/mine": "artifact.access_request.view",
+    "GET /api/artifacts/{artifact_id}/ownership-transfer": "artifact.ownership.offer_view",
+    "GET /api/artifact-ownership-transfers/{transfer_id}": "artifact.ownership.offer_view",
+    "GET /api/me/artifact-ownership-transfers": "exempt:self",
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",
@@ -2631,6 +2685,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
+    "GET /api/admin/artifacts/deactivated-owners": "artifact.ownership.deactivated_owners",
+    "GET /api/admin/artifacts/owned-by/{user_id}": "artifact.ownership.owned_list",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
     # The model picker's options: provider name and model ids, never a key.
@@ -2714,6 +2770,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/skill": "exempt:static",
     "GET /_pub/agent": "exempt:static",
     "GET /_pub/_static/{name}": "exempt:static",
+    "GET /_pub/_embed/play": "exempt:static",
     "GET /_pub/static/spa/{asset:path}": "exempt:static",
     "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     "GET /_pub/favicon.ico": "exempt:static",
@@ -2899,6 +2956,7 @@ WS_POSTURE: dict[str, str] = {
     # emission (`notifications.ws_connect` / `notifications.ws_rejected`) directly
     # in the handler, so this is a declared action, not an exemption.
     "WS /api/notifications/ws": "notifications.ws_connect",
+    "WS /_pub/p/{share_id}/presence/ws": "exempt:noise",
     # -- app.api.data_apps_proxy --------------------------------------------------
     # Proxied data-app traffic bridge. Task 3's throttled `data_app.access` at the
     # SUBDOMAIN ingress (`app/data_apps_subdomain.py`) is the intended
@@ -2992,6 +3050,7 @@ JOB_POSTURE: dict[str, str] = {
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
     "artifact-webhook-deliver": "job.run",
+    "data-app-alert-deliver": "job.run",
     "artifact-mention-deliver": "job.run",
     "artifact-reply-deliver": "job.run",
     # Readers' watch digests and the relay of a watch agent's answer.
@@ -3046,6 +3105,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "session-failure-signatures-backfill": "job.run",
     "issue-triage": "job.run",
     "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
@@ -3102,6 +3162,7 @@ JOB_POSTURE: dict[str, str] = {
     # Expiry reminders (spec 2026-09-26 §1): content-free sends to the owner
     # (and Editors), URL webhooks and the chosen agent; no row of its own.
     "artifacts-expiry-reminders": "job.run",
+    "artifacts-access-ends": "job.run",
     "certified-queries-check": "job.run",
     # Workspace usage telemetry (spec 2026-09-26 §2): drains the outbox to the
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
@@ -3115,6 +3176,8 @@ JOB_POSTURE: dict[str, str] = {
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
+    "service-account-token-expiry": "job.run",
+    "data-app-jobs-due": "data_app.job_run",
     "sharepoint-origin-classify": "job.run",
     "sp-acl-walk": "job.run",
     "sp-membership-refresh": "job.run",
@@ -3460,18 +3523,31 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_deployment_approve": "data_app.deployment_approve",
     "data_app_deployment_note": "data_app.deployment_note",
     "data_app_deployment_unapprove": "data_app.deployment_unapprove",
+    "data_app_jobs_list": "exempt:ui_support",
+    "data_app_job_run": "data_app.job_run",
+    "data_app_job_runs": "data_app.job_run_read",
     "data_app_file_put": "data_app.file_put",
     "data_app_files_list": "exempt:ui_support",
     "data_app_file_delete": "data_app.file_delete",
     "data_app_set_settings": "data_app.settings_update",
     "data_app_collaborators": "exempt:ui_support",
     "data_app_label": "exempt:self",
+    "data_app_alerts": "data_app.alerts_read",
+    "data_app_alerts_set": "data_app.alerts_update",
+    "data_app_alert_slack_channel_add": "data_app.alert_slack_channel_add",
+    "data_app_alert_slack_channel_remove": "data_app.alert_slack_channel_remove",
+    "data_app_alert_webhook_add": "data_app.alert_webhook_add",
+    "data_app_alert_webhook_remove": "data_app.alert_webhook_remove",
+    "data_app_alerts_test": "data_app.alerts_test",
+    "data_app_alerts_deliveries": "data_app.alerts_read",
     "data_app_collaborator_add": "data_app.collaborator_add",
     "data_app_collaborator_remove": "data_app.collaborator_remove",
     "data_app_secrets_list": "data_app.secrets_list",
     "data_app_secret_unset": "data_app.secret_unset",
     "data_app_readiness": "exempt:health",
     "data_app_stop": "data_app.stop",
+    "data_app_trash": "data_app.trash",
+    "data_app_restore": "data_app.restore",
     "data_app_delete": "data_app.delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.
@@ -3532,6 +3608,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
     "admin_data_apps_usage": "data_app.admin_apps_read",
+    "admin_data_app_scaling_decisions": "data_app.admin_apps_read",
     "admin_data_app_transfer": "data_app.transfer_ownership",
     "admin_data_apps_gc": "data_app.gc_run",
     # wave 2: live data, readership, webhooks, audience
@@ -3569,6 +3646,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_page_get": "artifact.read",
     "artifact_page_read": "artifact.read",
     "artifact_page_create": "artifact.page.create",
+    "artifact_page_reserve_ids": "artifact.page.id.reserve",
     "artifact_page_publish": "artifact.page.version.create",
     "artifact_page_trash": "artifact.page.trash",
     "artifact_page_restore": "artifact.page.restore",
@@ -3588,6 +3666,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_suggest_summary": "artifact.version.summary.suggest",
     "artifact_access_requests": "artifact.access_request.list",
     "artifact_access_request_decide": "artifact.access_request.decide",
+    "artifact_transfer_offer": "artifact.ownership.offer",
+    "artifact_transfer_cancel": "artifact.ownership.offer_cancel",
+    "artifact_transfer_accept": "artifact.ownership.offer_accept",
+    "artifact_transfer_decline": "artifact.ownership.offer_decline",
+    "artifact_transfers": "exempt:self",
     "artifact_actions": "artifact.read",
     "workflow_dsl": "exempt:static",
     "workflow_validate": "exempt:ui_support",
@@ -3658,6 +3741,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "design_system_import_examples": "design_system.create",
     "admin_artifacts_usage": "artifact.usage",
     "admin_artifacts_transfer": "artifact.ownership.transfer",
+    "admin_artifacts_reassign": "artifact.ownership.bulk_reassign",
+    "admin_artifacts_owned_by": "artifact.ownership.owned_list",
+    "admin_artifacts_deactivated_owners": "artifact.ownership.deactivated_owners",
     "admin_agents_transfer": "agent.admin_transfer",
     # Readers' watches: the caller's own channels and watches.
     "artifact_webhook_test_url": "artifact.webhook.test_url",

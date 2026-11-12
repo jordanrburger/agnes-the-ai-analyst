@@ -475,8 +475,23 @@ def decline(request_id: str, decider: Any, *, notify: bool = True) -> dict:
     return declined
 
 
-def request_page_state(share_id: str, user: Any) -> tuple[RequestState, dict | None]:
+def request_page_state(share_id: str, user: Any) -> tuple[RequestState, dict | None, dict]:
     artifact = resolve_link(share_id)
     if artifact is None or not _is_person_account(user) or _view_as_active():
         raise NotFound("artifact not found")
-    return page_state(artifact, user)
+    state, request = page_state(artifact, user)
+    return state, request, artifact
+
+
+def page_context(artifact: dict) -> dict:
+    from src.artifacts import original_dates
+    from src.repositories import users_repo
+
+    owner_id = artifact.get("owner_user_id")
+    owner = users_repo().get_by_id(str(owner_id)) if owner_id else None
+    name = ((owner or {}).get("name") or "").strip()
+    return {
+        "owner_name": name if name and "@" not in name else None,
+        "recipient": "owner" if owner is not None and _is_person_account(owner) else "admins",
+        "updated_at": original_dates.effective_updated(artifact),
+    }

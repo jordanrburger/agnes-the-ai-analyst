@@ -1,9 +1,10 @@
-import { KeyRound, Layers, Network, Search, Share2 } from '@keboola/design/icons'
+import { Button } from '@keboola/design'
+import { FileText, Info, Network, Share2 } from '@keboola/design/icons'
+import type { ReactNode } from 'react'
 import {
   AccessCell,
   AppLink,
   FactList,
-  RelatedList,
   Timestamp,
   levelOfVisibility,
   SHARING_LABEL,
@@ -12,41 +13,43 @@ import {
 } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { GraphCard } from './GraphCard'
+import { InlinePreview, previewUrl } from './InlinePreview'
 import type { FileGraph, FilePage } from './types'
-import { indexingProse, sharingActionLabel, statusLabel, statusTone } from './words'
+import { sharedWithLine } from '../library-collection/words'
+import { ownShareLabel, sharingActionLabel, statusLabel, statusTone } from './words'
 
 const ICON = 16
 
-const collectionHref = (file: FilePage) => `/library/${encodeURIComponent(file.collection_slug)}`
+export const collectionHref = (file: FilePage, folder?: string) =>
+  `/library/${encodeURIComponent(file.collection_slug)}${
+    folder ? `?${new URLSearchParams({ folder }).toString()}` : ''
+  }`
 
 export interface MainContext {
-  brand: string
   graph: FileGraph | undefined
   graphPending: boolean
+  onFullScreen: () => void
 }
 
 export const mainSections = (file: FilePage, ctx: MainContext): DetailSection[] => {
-  const sections: DetailSection[] = [
-    {
-      id: 'sharing-here',
-      title: 'How sharing works here',
-      icon: <KeyRound aria-hidden size={ICON} />,
-      body: (
-        <p className="tw:m-0">
-          This file has its own sharing, separate from{' '}
-          <AppLink href={collectionHref(file)}>{file.collection_name}</AppLink>. Sharing the
-          collection shares everything in it; sharing this file shares only this file. Move it
-          between collections by dragging it in the Library.
-        </p>
-      ),
-    },
-    {
-      id: 'indexing',
-      title: 'Indexing',
-      icon: <Search aria-hidden size={ICON} />,
-      body: <p className="tw:m-0">{indexingProse(file, ctx.brand)}</p>,
-    },
-  ]
+  const sections: DetailSection[] = []
+  sections.push({
+    id: 'preview',
+    title: 'Preview',
+    icon: <FileText aria-hidden size={ICON} />,
+    actions: (
+      <Button type="button" variant="invisible" size="small" onClick={ctx.onFullScreen}>
+        Open full screen
+      </Button>
+    ),
+    body: (
+      <InlinePreview
+        url={previewUrl(file.collection_id, file.id)}
+        name={file.filename}
+        fileType={file.file_type}
+      />
+    ),
+  })
   if (file.graph_available && (ctx.graphPending || ctx.graph?.card)) {
     sections.push({
       id: 'facts-section',
@@ -62,62 +65,126 @@ export const mainSections = (file: FilePage, ctx: MainContext): DetailSection[] 
   return sections
 }
 
-export const asideSections = (file: FilePage, onShare: () => void): DetailSection[] => {
-  const level = levelOfVisibility(file.visibility)
+export interface AsideContext {
+  onShareCollection: () => void
+  onShareFile: () => void
+}
+
+const access = (file: FilePage, ctx: AsideContext): ReactNode => {
+  const own = levelOfVisibility(file.visibility)
+  if (!file.via_collection) {
+    return (
+      <div className="tw:flex">
+        <AccessCell
+          level={own}
+          label={SHARING_LABEL[own]}
+          size="panel"
+          actionLabel={file.can_share ? sharingActionLabel(file, SHARING_LABEL[own]) : undefined}
+          onChange={file.can_share ? ctx.onShareFile : undefined}
+        />
+      </div>
+    )
+  }
+  const inherited = levelOfVisibility(file.collection_visibility)
+  const label = SHARING_LABEL[inherited]
+  if (file.collection_single) {
+    return (
+      <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
+        <AccessCell
+          level={inherited}
+          label={label}
+          size="panel"
+          actionLabel={file.can_share ? sharingActionLabel(file, label) : undefined}
+          onChange={file.can_share ? ctx.onShareCollection : undefined}
+        />
+        {file.collection_shared_with && file.collection_shared_with.length > 0 && (
+          <p className="tw:m-0 tw:text-sm">
+            {sharedWithLine(file.collection_shared_with, file.can_share)}
+          </p>
+        )}
+        {own !== 'private' && (
+          <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+            <span className="tw:text-sm">The file is also shared on its own</span>
+            <AccessCell
+              level={own}
+              label={SHARING_LABEL[own]}
+              size="panel"
+              actionLabel={
+                file.can_share ? sharingActionLabel(file, SHARING_LABEL[own]) : undefined
+              }
+              onChange={file.can_share ? ctx.onShareFile : undefined}
+            />
+          </div>
+        )}
+      </div>
+    )
+  }
+  const ownLabel = ownShareLabel(file)
+  const groups = sharedWithLine(file.collection_shared_with ?? [], file.can_share)
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <AccessCell level={inherited} label={label} size="panel" />
+      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+        Through <AppLink href={collectionHref(file)}>{file.collection_name}</AppLink>
+      </p>
+      {groups && <p className="tw:m-0 tw:text-sm">{groups}</p>}
+      {(file.can_share || ownLabel) && (
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+          <span className="tw:text-sm">Shared on its own</span>
+          <AccessCell
+            level={own}
+            label={ownLabel || 'Not shared separately'}
+            size="panel"
+            actionLabel={
+              file.can_share
+                ? `Share ${file.filename} on its own, apart from its collection`
+                : undefined
+            }
+            onChange={file.can_share ? ctx.onShareFile : undefined}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+export const asideSections = (file: FilePage, ctx: AsideContext): DetailSection[] => {
+  const rows: { label: string; value: ReactNode }[] = []
+  if (file.created_at)
+    rows.push({
+      label: 'Added',
+      value: <Timestamp value={file.created_at} dateOnly focusable={false} />,
+    })
+  if (file.folder_segments.length > 0)
+    rows.push({
+      label: 'Folder',
+      value: (
+        <AppLink href={collectionHref(file, file.folder_segments.join('/'))}>
+          {file.folder_segments[file.folder_segments.length - 1]}
+        </AppLink>
+      ),
+    })
+  rows.push({
+    label: 'Searchable',
+    value: (
+      <StatusMark
+        tone={statusTone(file.processing_status)}
+        label={file.processing_status === 'indexed' ? 'Yes' : statusLabel(file.processing_status)}
+      />
+    ),
+  })
   return [
     {
-      id: 'facts',
-      title: '',
-      body: (
-        <FactList
-          facts={[
-            { label: 'Format', value: file.file_type.toUpperCase() || 'Unknown' },
-            { label: 'Size', value: file.size_label ?? '' },
-            {
-              label: 'Indexing',
-              value: (
-                <StatusMark
-                  tone={statusTone(file.processing_status)}
-                  label={statusLabel(file.processing_status)}
-                />
-              ),
-            },
-            { label: 'Added', value: file.created_at ? <Timestamp value={file.created_at} /> : '' },
-          ]}
-        />
-      ),
-    },
-    {
       id: 'sharing',
-      title: 'Sharing',
+      title: 'Who can see it',
       icon: <Share2 aria-hidden size={ICON} />,
-      body: (
-        <AccessCell
-          level={level}
-          label={SHARING_LABEL[level]}
-          size="panel"
-          actionLabel={file.can_share ? sharingActionLabel(file, SHARING_LABEL[level]) : undefined}
-          onChange={file.can_share ? onShare : undefined}
-        />
-      ),
+      body: access(file, ctx),
     },
     {
-      id: 'collection',
-      title: 'In this collection',
-      icon: <Layers aria-hidden size={ICON} />,
-      body: (
-        <RelatedList
-          label="In this collection"
-          items={[
-            {
-              href: collectionHref(file),
-              label: file.collection_name,
-              kind: 'collection',
-              meta: 'Collection',
-            },
-          ]}
-        />
-      ),
+      id: 'details',
+      title: 'Details',
+      icon: <Info aria-hidden size={ICON} />,
+      body: <FactList facts={rows} />,
     },
   ]
 }

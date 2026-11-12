@@ -79,12 +79,12 @@ def world(repos):
 
 def _list(repo, **kw):
     kw.setdefault("group_ids", GROUPS)
-    return repo.list_view("u1", limit=1000, **kw)
+    return repo.list_view("u1", limit=1000, **kw, include_everyone=True)
 
 
 def _facets(repo, **kw):
     kw.setdefault("group_ids", GROUPS)
-    return repo.list_view_facets("u1", **kw)
+    return repo.list_view_facets("u1", **kw, include_everyone=True)
 
 
 COMBOS = [
@@ -188,6 +188,7 @@ def test_facets_empty_instance(repos):
         "owners": [],
         "agents": [],
         "origins": [],
+        "spaces": [],
         "made_by_my_agents": 0,
         "my_labels": [],
         "total": 0,

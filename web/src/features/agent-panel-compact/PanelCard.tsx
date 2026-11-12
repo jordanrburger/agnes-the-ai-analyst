@@ -7,12 +7,14 @@ export function PanelCard({
   title,
   meta,
   actions,
+  summary,
   children,
 }: {
   card: CardKey
   title: string
   meta?: ReactNode
   actions?: ReactNode
+  summary?: ReactNode
   children: ReactNode
 }) {
   const [open, setOpen] = useState(() => cardOpen(card))
@@ -20,7 +22,7 @@ export function PanelCard({
     <SectionCard
       id={`agent-panel-${card}`}
       title={title}
-      meta={meta}
+      meta={meta ?? (open ? undefined : summary)}
       actions={actions}
       density="compact"
       collapsible={open ? 'open' : 'closed'}

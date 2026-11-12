@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import hashlib
 import json
@@ -52,6 +53,7 @@ from src.artifacts.transfer import (
     RevisionFiles,
     RevisionTarget,
     SourceInfo,
+    MAX_HTML_BYTES_CEILING,
     TransferLimits,
 )
 from src.artifacts.transfer_projection import (
@@ -103,7 +105,7 @@ _DECISION_COLUMNS = (
 )
 _ARTIFACT_SQL = (
     "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
-    "form_responses, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
+    "form_responses, live_cursors, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
     "cover_key, cover_sha256, created_at, imported_from, origin, original_created_at, original_updated_at, "
     "last_edited_at FROM artifacts WHERE id = :id"
 )
@@ -969,6 +971,7 @@ def _build_manifest(
             reader_menu=art["reader_menu"],
             reader_menu_hidden=list(art.get("reader_menu_hidden") or []),
             form_responses=art["form_responses"],
+            live_cursors=bool(art.get("live_cursors", True)),
             design_system_ref=art.get("design_system_ref"),
             content_system_ref=art.get("content_system_ref"),
             writing_style_ref=art.get("writing_style_ref"),
@@ -1043,7 +1046,9 @@ def build_export(
 ) -> ExportResult:
     if scope not in SCOPES:
         raise InvalidContent(f"scope must be one of {', '.join(SCOPES)}")
-    limits = limits or TransferLimits.from_config()
+    if limits is None:
+        limits = TransferLimits.from_config()
+        limits = dataclasses.replace(limits, max_file_bytes=max(limits.max_file_bytes, MAX_HTML_BYTES_CEILING))
     sweep_stale_exports()
     snap = snapshot(repo, artifact_id, manifest_budget=limits.max_manifest_bytes, readable=readable, scope=scope)
     export_id = str(uuid.uuid4())

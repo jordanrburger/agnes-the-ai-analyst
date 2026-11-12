@@ -132,7 +132,7 @@ def test_host_memory_reserve_round_trips_settings_and_overlay_export(seeded_app)
 def test_hidden_settings_say_why_and_never_lead_an_area():
     for key, meta in FIELDS.items():
         if "hidden" in meta:
-            assert meta["hidden"] in {"duplicate", "locked", "internal", "unused"}, key
+            assert meta["hidden"] in {"duplicate", "locked", "internal", "unused", "tuning"}, key
             assert "essential" not in meta, key
 
 

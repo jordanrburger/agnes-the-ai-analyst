@@ -450,6 +450,18 @@ def test_oversize_markdown_is_refused(env, monkeypatch):
     monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: small)
     too_big = _save(env, wc, markdown="x" * 200)
     assert too_big.status_code == 413 and too_big.json()["detail"]["error"] == "too_large"
+    assert "max_html_bytes" in too_big.json()["detail"]["hint"]
+
+
+def test_the_oversize_hint_names_the_working_copy_setting_when_it_is_the_smaller_cap(env, monkeypatch):
+    from app.instance_config import artifacts_limits
+
+    wc = _new(env)
+    small = {**artifacts_limits(), "max_working_copy_bytes": 100}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: small)
+    too_big = _save(env, wc, markdown="x" * 200)
+    assert too_big.status_code == 413
+    assert "max_working_copy_bytes" in too_big.json()["detail"]["hint"]
 
 
 @pytest.fixture

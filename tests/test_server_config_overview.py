@@ -303,7 +303,7 @@ def test_slack_connected_shows_in_integrations(seeded_app, quiet, monkeypatch):
 
 
 def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
-    assert _overview(seeded_app)["areas"]["privacy"]["summary"] == "Conversations kept forever"
+    assert _overview(seeded_app)["areas"]["privacy"]["status"] == "off"
     assert "retention_forever" not in _attention(_overview(seeded_app))
     real = __import__("app.instance_config", fromlist=["get_value"]).get_value
 
@@ -311,7 +311,9 @@ def test_privacy_summary_for_forever_and_days(seeded_app, quiet, monkeypatch):
         return 30 if keys == ("retention", "session_transcripts_days") else real(*keys, default=default)
 
     monkeypatch.setattr("app.instance_config.get_value", fake)
-    assert _overview(seeded_app)["areas"]["privacy"] == {"status": "ok", "summary": "Conversations kept 30 days"}
+    privacy = _overview(seeded_app)["areas"]["privacy"]
+    assert privacy["status"] == "ok"
+    assert "30 days" in privacy["summary"]
 
 
 def test_setup_has_six_steps_and_a_default_spend_limit_is_not_done(seeded_app, quiet):
@@ -546,6 +548,45 @@ def test_history_formats_config_diffs_with_layout_labels(seeded_app):
     assert f"{FIELDS['auth.keboola.client_secret']['label']}: updated" in items
     assert entries[0]["area"] is None
     assert entries[0]["at"]
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after", "expected"),
+    [
+        pytest.param(
+            "agent_conversations.max_open_topics_per_agent",
+            None,
+            2147483648,
+            "not set → 2147483648",
+            id="TEAG-918-large-integer",
+        ),
+        pytest.param(
+            "memory.rules_budget_tokens",
+            0,
+            1500000000000,
+            "0 tokens → 1500000000000 tokens",
+            id="TEAG-918-legacy-budget",
+        ),
+        pytest.param("agent_conversations.max_open_topics_per_agent", 20, None, "20 → not set", id="ordinary-and-null"),
+        pytest.param(
+            "memory.rules_share_organisation",
+            0.1234567890123456,
+            0.0000001,
+            "0.1234567890123456 → 0.0000001",
+            id="fraction-precision",
+        ),
+        pytest.param("memory.rules_budget_tokens", None, 0, "not set → 0 tokens", id="default-budget"),
+        pytest.param(
+            "data_apps.host_memory_reserve_bytes", None, 322122547, "not set → 0.3 GiB", id="scaled-matches-editor"
+        ),
+        pytest.param(
+            "data_apps.host_memory_reserve_bytes", None, 67108864, "not set → 0.063 GiB", id="scaled-halfway-rounds-up"
+        ),
+    ],
+)
+def test_history_retains_saved_numeric_precision(seeded_app, path, before, after, expected):
+    _log("instance_config.update", _diff((path, before, after)))
+    assert _history(seeded_app)[0]["items"] == [f"{FIELDS[path]['label']}: {expected}"]
 
 
 def test_history_card_actions_use_fixed_phrases(seeded_app):

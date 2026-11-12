@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-import pytest
 
 from src.repositories.bq_metadata_cache import BqMetadataCacheRepository
 

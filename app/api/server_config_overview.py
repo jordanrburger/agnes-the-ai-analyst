@@ -5,6 +5,7 @@ import logging
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from types import SimpleNamespace
 from typing import Any, Literal
 
@@ -470,10 +471,36 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+_SCALED_DISPLAY_STEP = Decimal("0.001")
+_MAX_PLAIN_NUMBER_LENGTH = 60
+_LONG_INTEGER_FORMAT = ".15g"
+
+
+def _plain_number(value: int | float | Decimal) -> str:
+    number = Decimal(str(value))
+    text = format(number, "f")
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    if len(text) <= _MAX_PLAIN_NUMBER_LENGTH:
+        return text
+    return str(value) if isinstance(value, float) else format(number, _LONG_INTEGER_FORMAT)
+
+
+def _scaled_number(value: int | float, scale: int | float) -> float | Decimal:
+    try:
+        scaled = Decimal(float(value) / scale)
+    except OverflowError:
+        return Decimal(value) / Decimal(scale)
+    try:
+        return float(scaled.quantize(_SCALED_DISPLAY_STEP, rounding=ROUND_HALF_UP))
+    except InvalidOperation:
+        return float(scaled)
+
+
 def _money(value: Any) -> str:
     try:
-        return f"${float(value):g}"
-    except (TypeError, ValueError):
+        number = value if isinstance(value, int | float) and not isinstance(value, bool) else float(value)
+        return f"${_plain_number(number)}"
+    except (TypeError, ValueError, OverflowError):
         return "No limit set"
 
 
@@ -749,9 +776,9 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     except (TypeError, ValueError):
         days_n = 0
     if days_n <= 0:
-        areas["privacy"] = AreaStatus(status="off", summary="Conversations kept forever")
+        areas["privacy"] = AreaStatus(status="off", summary="Session transcripts kept forever")
     else:
-        areas["privacy"] = AreaStatus(status="ok", summary=f"Conversations kept {_plural(days_n, 'day')}")
+        areas["privacy"] = AreaStatus(status="ok", summary=f"Session transcripts kept {_plural(days_n, 'day')}")
 
     instance_name = str(get_value("instance", "name", default="") or "").strip()
     areas["look"] = AreaStatus(status="ok" if instance_name else "off", summary=instance_name or "No company name set")
@@ -829,8 +856,9 @@ def _fmt_value(value: Any, meta: dict[str, Any] | None) -> str:
     scale = (meta or {}).get("display_scale")
     unit = (meta or {}).get("unit")
     if isinstance(value, int | float):
-        text = f"{(value / scale) if scale else value:g}"
-    text = text if len(text) <= 60 else text[:59] + "…"
+        text = _plain_number(_scaled_number(value, scale) if scale else value)
+    else:
+        text = text if len(text) <= 60 else text[:59] + "…"
     return f"{text} {unit}" if unit else text
 
 
@@ -962,6 +990,7 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-sso-section": ("access", "Company sign-on"),
     "card-group-sources-section": ("access", "Okta group sync"),
     "card-entra-group-source-section": ("access", "Entra group sync"),
+    "card-google-group-source-section": ("access", "Google group sync"),
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
@@ -1033,6 +1062,17 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "group_source.state_change|group_source:entra",
         ),
         ("group_sources.entra.",),
+    ),
+    "card-google-group-source-section": (
+        (
+            "group_source.config_update|group_source:google",
+            "group_source.secret_set|group_source:google",
+            "group_source.secret_clear|group_source:google",
+            "group_source.enable|group_source:google",
+            "group_source.disable|group_source:google",
+            "group_source.state_change|group_source:google",
+        ),
+        ("group_sources.google.",),
     ),
     "card-artifacts-store-credentials-section": (
         ("artifact.store_credentials.set", "artifact.store_credentials.clear"),

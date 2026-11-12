@@ -17,6 +17,10 @@ export type UsersSummary = components['schemas']['UsersSummaryResponse']
 export const OVERVIEW_KEY = ['admin-access-overview'] as const
 export const MEMBERS_KEY = ['admin-access-members'] as const
 export const SUPER_ADMINS_KEY = ['admin-access-super-admins'] as const
+
+function confirmQuery(confirmOwned: boolean) {
+  return confirmOwned ? { confirm_owned: true } : undefined
+}
 const OWNER_LOOKUP_CAP = 50
 
 export function accessApi(api: ApiClient) {
@@ -49,25 +53,42 @@ export function accessApi(api: ApiClient) {
       unwrap(api.DELETE('/api/admin/grants/{grant_id}', { params: { path: { grant_id } } })),
     batch: (items: GrantBatchItem[]) =>
       unwrap(api.POST('/api/admin/grants:batch', { body: { items } })),
-    createGroup: (name: string, description: string) =>
-      unwrap(api.POST('/api/admin/groups', { body: { name, description: description || null } })),
-    updateGroup: (group_id: string, body: { name?: string; description?: string }) =>
-      unwrap(api.PATCH('/api/admin/groups/{group_id}', { params: { path: { group_id } }, body })),
-    deleteGroup: (group_id: string) =>
-      unwrap(api.DELETE('/api/admin/groups/{group_id}', { params: { path: { group_id } } })),
+    createGroup: (name: string, description: string, owned = false) =>
+      unwrap(
+        api.POST('/api/admin/groups', {
+          body: { name, description: description || null, owned },
+        }),
+      ),
+    updateGroup: (
+      group_id: string,
+      body: { name?: string; description?: string },
+      confirmOwned = false,
+    ) =>
+      unwrap(
+        api.PATCH('/api/admin/groups/{group_id}', {
+          params: { path: { group_id }, query: confirmQuery(confirmOwned) },
+          body,
+        }),
+      ),
+    deleteGroup: (group_id: string, confirmOwned = false) =>
+      unwrap(
+        api.DELETE('/api/admin/groups/{group_id}', {
+          params: { path: { group_id }, query: confirmQuery(confirmOwned) },
+        }),
+      ),
     members: (group_id: string): Promise<GroupMember[]> =>
       unwrap(api.GET('/api/admin/groups/{group_id}/members', { params: { path: { group_id } } })),
-    addMember: (group_id: string, email: string) =>
+    addMember: (group_id: string, email: string, confirmOwned = false) =>
       unwrap(
         api.POST('/api/admin/groups/{group_id}/members', {
-          params: { path: { group_id } },
+          params: { path: { group_id }, query: confirmQuery(confirmOwned) },
           body: { email },
         }),
       ),
-    removeMember: (group_id: string, user_id: string) =>
+    removeMember: (group_id: string, user_id: string, confirmOwned = false) =>
       unwrap(
         api.DELETE('/api/admin/groups/{group_id}/members/{user_id}', {
-          params: { path: { group_id, user_id } },
+          params: { path: { group_id, user_id }, query: confirmQuery(confirmOwned) },
         }),
       ),
     superAdmins: (): Promise<SuperAdmins> => unwrap(api.GET('/api/admin/super-admins')),

@@ -1,5 +1,5 @@
 import { FileText } from '@keboola/design/icons'
-import { ArtifactCover } from '../../patterns'
+import { ArtifactCover, SpaceStack } from '../../patterns'
 import { useLookNext } from '../../patterns/look'
 import { useEffect, useRef, useState } from 'react'
 import { T } from './styles'
@@ -91,8 +91,17 @@ export function ArtifactPreview({
   const next = useLookNext()
   const cover = coverImageUrl(row)
   if (cover) return <CoverImage url={cover} title={row.title} next={next} />
+  if (row.is_space) return <SpaceCover row={row} />
   if (staticOnly) return <PlaceholderPreview row={row} next={next} />
   return <LivePreview row={row} api={api} next={next} />
+}
+
+function SpaceCover({ row, ratio = PREVIEW_RATIO }: { row: ArtifactRowData; ratio?: string }) {
+  const covers = (row.space_preview ?? []).map((title, index) => ({
+    id: `${row.id}-${index}`,
+    title,
+  }))
+  return <SpaceStack covers={covers} ratio={ratio} />
 }
 
 const CLASSIC_FRAME = {
@@ -268,7 +277,7 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
             free()
             return
           }
-          setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}`)
+          setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}&inert=1`)
         })
         .catch(() => {
           if (!cancelled) giveUpRef.current()

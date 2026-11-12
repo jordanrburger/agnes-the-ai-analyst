@@ -294,6 +294,61 @@ def test_route_callers_are_found_in_the_head_revision_not_the_checkout(tmp_path)
     assert "tests/test_widget_calls.py" in _select(repo_dir, base, head, None).files
 
 
+def _routes_module(count: int, extra_param: bool) -> str:
+    lines = ["from fastapi import APIRouter", "", "router = APIRouter(prefix='/api/widgets')", ""]
+    for number in range(count):
+        signature = "flag=None, extra=None" if extra_param and number == 3 else "flag=None"
+        lines += ["", f"@router.get('/kind{number}/list')", f"def kind{number}({signature}):", "    return []", ""]
+    return "\n".join(lines)
+
+
+def test_a_changed_route_of_a_file_with_many_routes_selects_the_tests_calling_that_route(tmp_path):
+    repo_dir = tmp_path / "many_routes"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": _routes_module(14, False),
+            "tests/test_kind_three.py": "def test_it(client):\n    client.get('/api/widgets/kind3/list')\n",
+            "tests/test_kind_five.py": "def test_it(client):\n    client.get('/api/widgets/kind5/list')\n",
+        },
+    )
+    head = _commit(repo_dir, {"app/api/widgets.py": _routes_module(14, True)})
+    files = _select(repo_dir, base, head, None).files
+    assert "tests/test_kind_three.py" in files
+    assert "tests/test_kind_five.py" not in files
+
+
+def test_a_deletion_only_edit_of_a_route_in_a_large_router_selects_the_tests_calling_it(tmp_path):
+    repo_dir = tmp_path / "deleted_lines"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": _routes_module(14, False),
+            "tests/test_kind_three.py": "def test_it(client):\n    client.get('/api/widgets/kind3/list')\n",
+            "tests/test_kind_five.py": "def test_it(client):\n    client.get('/api/widgets/kind5/list')\n",
+        },
+    )
+    source = _routes_module(14, False)
+    deleted = _commit(
+        repo_dir,
+        {
+            "app/api/widgets.py": source.replace(
+                "@router.get('/kind3/list')\ndef kind3(flag=None):\n    return []\n", ""
+            )
+        },
+    )
+    assert "tests/test_kind_three.py" in _select(repo_dir, base, deleted, None).files
+    assert "tests/test_kind_five.py" not in _select(repo_dir, base, deleted, None).files
+
+
 def _pg_repo(tmp_path: Path) -> tuple[Path, str]:
     repo_dir = tmp_path / "pg"
     repo_dir.mkdir()
@@ -461,3 +516,14 @@ def test_a_hot_scope_runs_its_close_tests_and_one_sampled_test_per_area_only_in_
     _git(repo_dir, "commit", "-q", "-m", "delete")
     deleted = Selector(Repo(repo_dir, base, _git(repo_dir, "rev-parse", "HEAD")), coverage_map, True).run()
     assert deleted.tests == set(tests)
+
+
+def test_map_filter_drops_hub_scopes_and_names_the_phase():
+    from scripts.ci.coverage_map import context_phase, drop_hub_scopes
+
+    assert context_phase("tests/test_a.py::test_x|setup") == "setup"
+    assert context_phase("tests/test_a.py::test_x") == ""
+    tests = [f"tests/test_{index}.py::test_a" for index in range(20)]
+    files = {"src/mod.py": {"hub": list(range(20)), "rare": [1, 2], "<module>": []}}
+    assert drop_hub_scopes(files, tests, 0.10) == 1
+    assert files["src/mod.py"] == {"hub": [], "rare": [1, 2], "<module>": []}

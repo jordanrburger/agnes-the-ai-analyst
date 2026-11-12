@@ -38,6 +38,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 logger = logging.getLogger(__name__)
 
 #: Header copy for an action card, replacing the engine's "This tool is not
@@ -115,6 +117,24 @@ def _yes_no(value: Any) -> str | None:
     if isinstance(value, bool):
         return "Yes" if value else "No"
     return None
+
+
+def _as_bool(value: Any) -> bool | None:
+    if value is None:
+        return None
+    try:
+        return TypeAdapter(bool).validate_python(value)
+    except ValidationError:
+        return None
+
+
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return TypeAdapter(int).validate_python(value)
+    except ValidationError:
+        return None
 
 
 def _list(value: Any) -> list[str]:
@@ -383,6 +403,12 @@ def _version_suffix(ctx: _Ctx, name: str) -> None:
 # "Also sets" fallback skips exactly those.
 
 
+def _access_end(value: Any) -> str | None:
+    if value is None or (isinstance(value, str) and value.strip().lower() == "none"):
+        return "No end date"
+    return _str(value)
+
+
 def _share(ctx: _Ctx) -> None:
     _resolve(ctx)
     raw_group = ctx.get("group_id")
@@ -392,24 +418,41 @@ def _share(ctx: _Ctx) -> None:
         everyone = True
     people = _list(ctx.get("users"))
     level = ctx.get("level")
-    role = "Reader" if level is None else _pick(_ROLE, level)
-    ctx.strong("share")
-    ctx.text(" ")
-    ctx.target()
+    end_only = level is None and ctx.has("ends_at")
+    role = None if end_only else "Reader" if level is None else _pick(_ROLE, level)
     who = []
     if group:
         who.append("everyone signed in" if everyone else group)
     if people:
         who.append(people[0] if len(people) == 1 else f"{len(people)} people")
-    if who:
-        ctx.text(" with " + " and ".join(who))
-    if role:
-        ctx.text(f" as {role}")
+    if end_only:
+        ctx.strong("set when access")
+        ctx.text(" to ")
+        ctx.target()
+        ctx.text(" ends")
+        if who:
+            ctx.text(" for " + " and ".join(who))
+    else:
+        ctx.strong("share")
+        ctx.text(" ")
+        ctx.target()
+        if who:
+            ctx.text(" with " + " and ".join(who))
+        if role:
+            ctx.text(f" as {role}")
     ctx.fact("Group", "Everyone signed in" if everyone else group)
     ctx.fact("People", _names(people) if people else None)
-    ctx.fact("Role", _pick(_ROLE_MEANING, role) if role else _raw(level))
-    if everyone:
+    if not end_only:
+        ctx.fact("Role", _pick(_ROLE_MEANING, role) if role else _raw(level))
+    elif people or (group and not everyone):
+        ctx.note("People or groups named who cannot open it yet get Reader access.")
+    if ctx.has("ends_at"):
+        ends_at = ctx.get("ends_at")
+        ctx.fact("Access ends", _access_end(ends_at) or _raw(ends_at))
+    if everyone and not end_only:
         ctx.warn("Everyone signed in will be able to open it.")
+    elif everyone and _access_end(ctx.args.get("ends_at")) == "No end date":
+        ctx.warn("Everyone signed in keeps access with no end date.")
     if not group and not people:
         ctx.refuse("it names nobody to share with")
 
@@ -565,12 +608,15 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
         ),
     ),
     ("readership_enabled", "Record who opens it", _on_off),
+    ("live_cursors", "Live cursors", _on_off),
     (
         "presentation",
         "Presentation mode",
         lambda v: _pick({"off": "Off", "available": "Available", "start": "Opens straight into presentation"}, v),
     ),
     ("expires_at", "Valid until", lambda v: "No date" if v == "none" else _str(v)),
+    ("everyone_ends_at", "Access for Everyone ends", _access_end),
+    ("public_link_ends_at", "Public link works until", _access_end),
     (
         "expiry_reminder_days",
         "Expiry reminder",
@@ -618,29 +664,37 @@ _DATA_MODE = {
 }
 
 
+_DATA_SETTING_NAMES = (
+    "data_mode",
+    "data_identity_user_id",
+    "refresh_min_interval_s",
+    "remote_allowed",
+    "public_snapshot_allowed",
+)
+
+
 def _data_settings(ctx: _Ctx) -> None:
     _resolve(ctx)
-    names = (
-        "data_mode",
-        "data_identity_user_id",
-        "refresh_min_interval_s",
-        "remote_allowed",
-        "public_snapshot_allowed",
-    )
-    changing = any(ctx.has(n) for n in names)
+    changing = any(ctx.has(n) for n in _DATA_SETTING_NAMES)
     ctx.strong("change the live-data settings" if changing else "read the live-data settings")
     ctx.text(" of ")
     ctx.target()
-    mode = ctx.get("data_mode")
+    _data_settings_facts(ctx, ctx.get, "Live data")
+
+
+def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) -> None:
+    mode = get("data_mode")
     if mode is not None:
-        ctx.fact("Live data", _pick(_DATA_MODE, mode) or _raw(mode))
-    ctx.fact("Queries run as", _user_label(ctx, ctx.get("data_identity_user_id")))
-    interval = _int(ctx.get("refresh_min_interval_s"))
+        ctx.fact(mode_label, _pick(_DATA_MODE, mode) or _raw(mode))
+    ctx.fact("Queries run as", _user_label(ctx, get("data_identity_user_id")))
+    interval = _as_int(get("refresh_min_interval_s"))
     if interval is not None:
         ctx.fact("Minimum time between refreshes", _duration(interval))
-    ctx.fact("May query tables that aren't stored on this server", _yes_no(ctx.get("remote_allowed")))
-    ctx.fact("People on the public link see the data", _yes_no(ctx.get("public_snapshot_allowed")))
-    if ctx.args.get("public_snapshot_allowed") is True:
+    remote = _as_bool(get("remote_allowed"))
+    ctx.fact("May query tables that aren't stored on this server", None if remote is None else _yes_no(remote))
+    public = _as_bool(get("public_snapshot_allowed"))
+    ctx.fact("People on the public link see the data", None if public is None else _yes_no(public))
+    if public is True:
         ctx.warn("People who open the public link without signing in will see this data.")
 
 
@@ -891,6 +945,103 @@ def _access_request_decide(ctx: _Ctx) -> None:
         ctx.note("They can open and read it; nobody else's access changes.")
     elif decision == "decline":
         ctx.note("They are told the request was declined, without your name.")
+
+
+def _transfer_offer_row(ctx: _Ctx, transfer_id: Any, party: str) -> dict | None:
+    if not isinstance(transfer_id, str) or not transfer_id.strip() or not _user_id(ctx.user):
+        return None
+    try:
+        from src.artifacts import ownership_offers
+
+        row = ownership_offers._transfers().get(transfer_id.strip())
+        if not row or str(row[party]) != _user_id(ctx.user):
+            return None
+        return ownership_offers.present(row, ctx.user)
+    except Exception:
+        logger.debug("action approval preview: ownership offer lookup failed", exc_info=True)
+        return None
+
+
+def _person_label(person: dict | None) -> str | None:
+    if not person:
+        return None
+    name, email = person.get("name"), person.get("email")
+    label = f"{name} ({email})" if name and email else (name or email)
+    return _str(label)
+
+
+def _offer_target_label(value: Any) -> str | None:
+    raw = _str(value)
+    if not raw:
+        return None
+    try:
+        from src.repositories import users_repo
+
+        users = users_repo()
+        person = users.get_by_email_ci(raw) if "@" in raw else users.get_by_id(raw)
+        label = _person_label(person)
+        return label or raw
+    except Exception:
+        return raw
+
+
+def _transfer_offer(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("offer ownership")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.text(" to ")
+    ctx.strong(_offer_target_label(ctx.get("to")) or "someone")
+    ctx.fact("Message", _str(ctx.get("message")))
+    ctx.note(
+        "Nothing changes until they accept, and you can cancel until then. You stay an Editor. "
+        "They are sent the title, your name and this message by email and chat."
+    )
+
+
+def _transfer_title(ctx: _Ctx, offer: dict | None) -> None:
+    title = _str((offer or {}).get("artifact_title"))
+    if title:
+        ctx.quoted(title)
+    else:
+        ctx.text("an artifact")
+
+
+def _transfer_accept(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "to_user_id")
+    ctx.strong("accept ownership")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    sender = _person_label((offer or {}).get("from_user"))
+    if sender:
+        ctx.text(" from ")
+        ctx.strong(sender)
+    ctx.fact("Their message", _str((offer or {}).get("message")))
+    ctx.note("You become the owner of it as it is now. The previous owner becomes an Editor and is told.")
+
+
+def _transfer_decline(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "to_user_id")
+    ctx.strong("decline ownership")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    sender = _person_label((offer or {}).get("from_user"))
+    if sender:
+        ctx.text(" from ")
+        ctx.strong(sender)
+    ctx.note("The owner is told and stays the owner.")
+
+
+def _transfer_cancel(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "from_user_id")
+    ctx.strong("withdraw the offer")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    receiver = _person_label((offer or {}).get("to_user"))
+    if receiver:
+        ctx.text(" to ")
+        ctx.strong(receiver)
+    ctx.note("You stay the owner.")
 
 
 def _code_review(ctx: _Ctx) -> None:
@@ -1208,6 +1359,17 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    settings = ctx.get("data_settings")
+    if isinstance(settings, str):
+        try:
+            settings = json.loads(settings)
+        except ValueError:
+            settings = None
+    if isinstance(settings, dict) and settings:
+        _data_settings_facts(ctx, settings.get, "Live data runs")
+        for key in sorted(set(settings) - set(_DATA_SETTING_NAMES), key=str):
+            ctx.fact(f"Not a live-data setting: {key}", _raw(settings[key]))
+            ctx.refuse(f"{key} is not a live-data setting, so the create will be refused")
     declared = ctx.get("actions")
     if isinstance(declared, list) and declared:
         for position, action in enumerate(declared[:8], start=1):
@@ -1255,6 +1417,30 @@ def _admin_transfer(ctx: _Ctx) -> None:
     ctx.target()
     ctx.strong(" to a new owner")
     ctx.fact("New owner", _user_label(ctx, ctx.get("new_owner_user_id")))
+
+
+def _admin_reassign(ctx: _Ctx) -> None:
+    source = _user_label(ctx, ctx.get("from_user_id"))
+    target = _user_label(ctx, ctx.get("new_owner_user_id"))
+    ids = ctx.get("artifact_ids")
+    cursor = ctx.get("after")
+    ctx.strong("reassign artifacts")
+    ctx.text(" from ")
+    ctx.text(source or "a person")
+    ctx.text(" to ")
+    ctx.text(target or "a new owner")
+    ctx.fact("From", source)
+    ctx.fact("New owner", target)
+    if isinstance(ids, list) and ids:
+        ctx.fact("Artifacts", f"{len(ids)} named artifact{'s' if len(ids) != 1 else ''}")
+    else:
+        ctx.fact("Artifacts", "The next batch of up to 100 that the person still owns")
+    if isinstance(cursor, str) and cursor.strip():
+        ctx.fact("Continues after", _bounded(cursor.strip()))
+    ctx.warn(
+        "Sharing is kept, but live-data settings, workflows, reminders and agent grants the previous owner set up "
+        "may stop working or need setup again."
+    )
 
 
 def _admin_code_review(ctx: _Ctx) -> None:
@@ -1513,6 +1699,7 @@ def _page_create(ctx: _Ctx) -> None:
     parent = ctx.get("parent_page_id")
     if parent is not None:
         ctx.fact("Parent page", "Top level" if parent == "home" else _str(parent))
+    ctx.fact("Reserved page id", _str(ctx.get("page_id")))
 
 
 def _page_publish(ctx: _Ctx) -> None:
@@ -1712,6 +1899,10 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_decision_delete": ("Delete a decision", _decision_delete),
     "artifact_decision_suggest": ("Draft decisions", _decision_suggest),
     "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
+    "artifact_transfer_offer": ("Offer an artifact to another person", _transfer_offer),
+    "artifact_transfer_accept": ("Accept an artifact offered to you", _transfer_accept),
+    "artifact_transfer_decline": ("Decline an artifact offered to you", _transfer_decline),
+    "artifact_transfer_cancel": ("Withdraw an ownership offer", _transfer_cancel),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_follow_add": ("Follow an artifact", _follow_add),
     "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),
@@ -1731,6 +1922,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_webhook_test_url": ("Send a test update", _webhook_test_url),
     "artifact_create": ("Publish a new artifact", _create),
     "admin_artifacts_transfer": ("Transfer an artifact", _admin_transfer),
+    "admin_artifacts_reassign": ("Reassign a person's artifacts", _admin_reassign),
     "admin_artifacts_code_review": ("Approve live data that failed its check", _admin_code_review),
     "admin_artifacts_audience": ("Choose who a service account shows data to", _admin_audience),
     "admin_artifacts_gc": ("Clean up artifacts", _admin_gc),

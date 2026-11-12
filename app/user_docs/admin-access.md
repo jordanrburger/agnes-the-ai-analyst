@@ -64,14 +64,25 @@ labels each member with its source:
   [Instance settings](/admin/server-config); then a change in Entra
   reaches {{ brand }} within about 15 minutes whichever way the person
   signs in.
+- **Google groups managed by an admin**: when your instance has this turned
+  on, an admin sets up Google Workspace group sync on
+  [Instance settings](/admin/server-config), with a service-account key
+  instead of relying on the server running on Google Cloud, and tests it before
+  turning it on. Its group-name prefix limits who can sign in the same way:
+  someone in no matching group, or whose groups Google cannot confirm at that
+  moment, is refused. A person deleted from Workspace loses their Google groups
+  at the next refresh. Turning the source off removes every Google group
+  membership from people, and the group-name prefix no longer limits who can
+  sign in. Groups and their grants stay. Until an admin turns it on, Google
+  sync works as your operator configured it.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
 To make someone an admin, add them to the **Admin** group. With super admin
 mode on, only a super admin can do that.
 
-An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
-as the admin group on [Instance settings](/admin/server-config). Everyone in
+An admin can also name one Okta or Microsoft Entra ID group, by its group ID
+(for Google Workspace, by the group's email), as the admin group on [Instance settings](/admin/server-config). Everyone in
 that group is then in **Admin** too, labelled as synced from that directory,
 and leaves it when they leave the group, within about 15 minutes. Access will
 not remove that membership; change the group in the directory instead. Keep at
@@ -169,6 +180,34 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
+- **Owned groups.** With `owned_groups` on, a group can have an owner, set
+  when it is created: you (tick **Owned** when you create it, or
+  `agnes admin group create --owned`) or a service account whose app job has
+  the right to manage its own groups. It is labelled **Owned by <owner>**.
+  Only the owner changes its members or name or deletes it; anyone else is
+  asked to confirm first (`--force` in the CLI), because the owner's next run
+  may undo the change. Directory syncs never take over an owned group, even
+  one with the same name. An account with the right can take any free name.
+  Grant an owned group tables as usual. Row rules name groups by name, so
+  when an integration deletes its groups it must remove its rules. Deleting
+  an account that owns groups deletes them too, with their members and the
+  table grants on them, after you confirm it. A person who has never signed
+  in cannot be added by an integration yet; they join at its first run after
+  their first SSO sign-in.
+- **Require a linked identity.** A policy can also refuse everyone whose
+  {{ brand }} account was never signed in with SSO for your Entra tenant:
+  `agnes admin update-table <table> --require-identity entra_oidc:<tenant
+  ID>`. Such a person gets an error telling them to sign in with SSO once,
+  instead of rows. Admins are not affected. Needs the `synced_row_rules`
+  switch to set; one already set stays in force when the switch is off.
+- **Rules with a time limit.** With `synced_row_rules` on in [Instance
+  settings](/admin/server-config), a rule may compare `CURRENT_TIMESTAMP`
+  with a fixed instant that has a zone offset, for example
+  `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`. After that
+  instant the condition is false, so the rule grants nothing through it.
+  Cached previews, data-app answers and artifact results computed before the
+  instant are not served after it. Copies people already downloaded with
+  `agnes pull` keep their rows until they expire or are refreshed.
 - **Mapping tables on a live BigQuery table.** A policy can filter through
   another table, such as a list of which person may see which accounts.
   Mark that table as a mapping table first. On a live (`remote`) BigQuery
@@ -226,7 +265,8 @@ access tokens across the whole instance, open [Tokens](/admin/tokens).
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access or Audit log access, can be reset, deleted, deactivated or
-have their tokens revoked only by a super admin.
+have their tokens revoked only by a super admin. The accounts your automations
+run as are covered in [Admin guide: service accounts](/documentation/service-accounts).
 
 ## Super admins, Content admins and the two rights
 
@@ -255,8 +295,10 @@ With it on:
   skill or template, or agent (its instructions, notes and runs) only the way
   anyone else does: as its owner, through a share, or as a collaborator. They
   cannot share or grant such a thing to a group, add a table made from it to a
-  data package, transfer it, or grant the curation of a memory domain; a super
-  admin can. Things owned by a service account or the platform stay manageable
+  data package, or grant the curation of a memory domain; a super admin can. A
+  Content admin can hand over the artifacts of a deactivated person, to anyone
+  including themselves, but not those of a person who is still active or of a
+  protected account. Things owned by a service account or the platform stay manageable
   by every admin.
 - **Transcript access** lets someone read other people's conversations and
   what is derived from them: [Analyst sessions](/admin/sessions), session

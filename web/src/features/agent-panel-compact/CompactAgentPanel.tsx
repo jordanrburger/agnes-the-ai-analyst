@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { SidePanel, StateView } from '../../patterns'
 import type { HandoffsApi } from '../agent-handoffs/api'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -64,6 +65,7 @@ export function CompactAgentPanel({
     retry: false,
   })
   const canManage = !recipient && agent.editable && !agent.is_default
+  const [editing, setEditing] = useState(false)
   return (
     <SidePanel
       open={open}
@@ -73,6 +75,8 @@ export function CompactAgentPanel({
       docked={placement === 'docked'}
       title={agentDisplayName(agent, brand)}
       closeLabel="Hide panel"
+      headless
+      lockEscape={editing}
     >
       {detailRunId ? (
         detail.data ? (
@@ -115,7 +119,7 @@ export function CompactAgentPanel({
         )
       ) : (
         <div className="agent-panel-compact">
-          <AboutCard agent={agent} api={panelApi} />
+          <AboutCard agent={agent} api={panelApi} onEditingChange={setEditing} />
           <WorksWithCard
             agent={agent}
             client={client}

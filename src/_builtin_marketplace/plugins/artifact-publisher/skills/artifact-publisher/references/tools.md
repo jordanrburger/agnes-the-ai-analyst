@@ -13,7 +13,7 @@ have not made before.
 
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
-| `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F` | `POST /api/artifacts` | any signed-in user |
+| `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F [--mode M --remote]` | `POST /api/artifacts` | any signed-in user |
 | `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
@@ -100,6 +100,7 @@ take `artifact_id`; those targeting a page also require `page_id`.
 | `artifact_page_get(page_id=PAGE)` | `page show ID PAGE [--json]` | `GET /pages/{page_id}` |
 | `artifact_page_read(page_id=PAGE, version=N, offset=0, limit=40000, representation="source_markdown")` | `page read ID PAGE [--version N] [--representation source_html] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/content?version=N&representation=source_markdown&offset=0&limit=40000` |
 | `artifact_page_create(title=TITLE, markdown=TEXT, summary=S?, keywords=K?)` or `artifact_page_create(title=TITLE, html=HTML, markdown_source=TEXT)` | `page create ID --title TITLE --markdown FILE [--summary S] [--keywords a,b]` or `--html FILE --markdown-source FILE` | `POST /pages`, body `{title, markdown}` or `{title, html, markdown_source}` |
+| `artifact_page_reserve_ids(count=N)` then `artifact_page_create(..., page_id=ID)` | `page reserve-ids ID --count N [--json]` then `page create ID --page-id PAGE ...` | `POST /pages/reserved-ids`, body `{count}`; then `page_id` on `POST /pages`. Use it before publishing pages that link to each other: each page is then created once |
 | `artifact_page_publish(page_id=PAGE, base_version=N, markdown=TEXT, title=TITLE, note=NOTE, summary=S?, keywords=K?)` or HTML plus `markdown_source` | `page update ID PAGE --markdown FILE --base-version N [--summary S] [--keywords a,b]` or `--html FILE --markdown-source FILE --base-version N` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` or `{html, markdown_source, base_version, title?, note?}` |
 | `artifact_page_versions(page_id=PAGE)` | `page versions ID PAGE [--json]` | `GET /pages/{page_id}/versions` |
 | `artifact_page_links(page_id=PAGE)` | `page links ID PAGE [--json]` | `GET /pages/{page_id}/links` |
@@ -196,6 +197,7 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `form_responses` | `--form-responses` / `--no-form-responses` | bool, default off | On: the document's form can hand a reader's answer to a confirmation window (`Agnes.respond`); saved as a comment with `origin=form`. Independent of `comments_open` and `comments_visible`. |
 | `reader_menu` | `--reader-menu` / `--no-reader-menu` | bool | The reader page's corner menu. Default set by the instance. |
 | `readership_enabled` | `--readership` / `--no-readership` | bool | Record who opens it (`artifact_reads`); readers see a notice. |
+| `live_cursors` | `--live-cursors` / `--no-live-cursors` | bool | Signed-in readers see each other's cursor and name (default on); `409 live_cursors_disabled` while the instance switch `artifact_live_cursors` is off. |
 | `presentation` | `--presentation` | `off` \| `available` (default) \| `start` | `start` opens the link in presentation mode; `off` hides the Present menu item. |
 | `expires_at` | `--expires` | `YYYY-MM-DD`, ISO datetime, or `none` | "Valid until" date. Only on a final artifact (or with `status="final"` in the same call). |
 | `expiry_reminder_days` | `--remind-days` | 0-365, `off`, `default` | Reminder lead time; refused (409) while an admin enforces one for all. |
@@ -331,6 +333,9 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 |---|---|---|
 | `admin_artifacts_usage` | `agnes admin artifacts usage` | `GET /api/admin/artifacts/usage` |
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |
+| `admin_artifacts_deactivated_owners` | `agnes admin artifacts deactivated-owners` | `GET /api/admin/artifacts/deactivated-owners` |
+| `admin_artifacts_owned_by` | `agnes admin artifacts owned-by USER` | `GET /api/admin/artifacts/owned-by/{user_id}` |
+| `admin_artifacts_reassign` | `agnes admin artifacts reassign --from USER --to USER [--artifact ID ...]` | `POST /api/admin/artifacts/reassign` |
 | `admin_artifacts_audience` | `agnes admin artifacts audience SERVICE_ACCOUNT_ID [--groups a,b \| --clear]` | `GET` / `PUT /api/admin/service-accounts/{id}/artifact-audience` |
 | `admin_artifacts_code_review` | `agnes admin artifacts code-review ARTIFACT_ID --approve\|--revoke --reason TEXT` | `POST /api/admin/artifacts/{id}/code-review` |
 | `admin_artifacts_gc` | `agnes admin artifacts gc` | `POST /api/admin/artifacts/gc` |

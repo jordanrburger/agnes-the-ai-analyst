@@ -19,7 +19,7 @@ def _pub(**kw):
 
 def test_owner_and_admin_levels(monkeypatch):
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
     assert access.effective_level({"id": "owner"}, _pub()) == "owner"
@@ -41,7 +41,7 @@ def test_effective_level_combines_group_and_direct_grants(
     monkeypatch, groups, read_match, group_level, user_level, expected
 ):
     monkeypatch.setattr(access, "_group_ids", lambda uid: groups)
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, g: read_match)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, g, **kw: read_match)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, g: group_level)
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: user_level)
     assert access.effective_level({"id": "x"}, _pub()) == expected
@@ -52,7 +52,7 @@ def test_group_manage_skips_the_direct_grant_query(monkeypatch):
     direct-grant lookup needed since it could never beat ``manage``."""
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(access, "_group_ids", lambda uid: ["g1"])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: "manage")
 
     def _spy(pid, uid):
@@ -98,7 +98,7 @@ def test_role_names_are_accepted_as_level_aliases():
 
 def _no_grants(monkeypatch):
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
 
