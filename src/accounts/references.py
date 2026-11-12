@@ -19,6 +19,7 @@ HISTORICAL_LABEL = "historical label"
 NOT_A_USER_REFERENCE = "not a user reference"
 IDENTITY_SWAP = "identity swap"
 IDENTITY_CACHE = "identity cache"
+SERVICE_ACCOUNT_REF = "service account, never merged or renamed"
 IMPORT_OWNED = "import-owned"
 MERGE_RECORD = "merge record"
 WORKFLOW_BINDINGS = "workflow_versions.definition"
@@ -111,6 +112,8 @@ _ACCOUNT_REFS: tuple[Ref, ...] = (
     *_labels("user_external_identities", "email_at_link"),
     *_labels("group_sync_state", "login_at_link"),
     *_keeps("user_org_attributes", "email", IMPORT_OWNED, "email", "manager_email"),
+    *_keeps("google_chat_bindings", "user_id", IDENTITY_CACHE, "user_id"),
+    *_keeps("google_chat_bindings", "email", IDENTITY_CACHE, "email"),
     *_keeps("sp_membership_snapshots", "user_id", IDENTITY_CACHE, "user_id"),
     *_keeps("sp_membership_snapshot_members", "user_id", IDENTITY_CACHE, "user_id"),
     *_not_refs("sp_membership_snapshot_members", "principal_kind", "principal_ref"),
@@ -397,6 +400,8 @@ _WORKFLOW_REFS: tuple[Ref, ...] = (
     *_moves("workflow_approvals", "assignee_user_id", "decided_by_user_id"),
     *_moves("workflow_consents", "revoked_by"),
     *_moves("workflow_deputies", "granted_by"),
+    *_moves("workflow_job_grants", "granted_by"),
+    *_keeps("workflow_job_grants", "user_id", SERVICE_ACCOUNT_REF, "service_account_id"),
     *_moves("workflow_deputy_events", "deputy_user_id"),
     *_moves("workflow_human_tasks", "answered_by_user_id", "assignee_user_id"),
     *_moves("workflow_invocations", "credential_subject_user_id"),
