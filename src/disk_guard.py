@@ -14,6 +14,8 @@ from src import disk_guard_config
 GIB = 2**30
 WAIT_REASON_PREFIX = "waiting_for_disk"
 WAIT_KIND_TRANSIENT = "transient"
+ALERTED_AT_KEY = "alerted_at"
+ALERT_LISTED_TABLES = 10
 
 
 @dataclass(frozen=True)
@@ -129,4 +131,61 @@ def wait_record(state_row: dict[str, Any] | None, low: LowDisk, now: datetime) -
     since = str(previous.get("since") or now.isoformat()) if previous else now.isoformat()
     minutes = next_wait(step, low.backoff_minutes, low.max_wait_minutes)
     wait_state = {"step": step, "since": since, "kind": WAIT_KIND_TRANSIENT}
+    if previous and previous.get(ALERTED_AT_KEY):
+        wait_state[ALERTED_AT_KEY] = previous[ALERTED_AT_KEY]
     return low.reason, now + timedelta(minutes=minutes), wait_state
+
+
+def waiting_rows(state_rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [row for row in state_rows if is_waiting(row)]
+
+
+def _aware(value: Any) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def alerted_at(state_row: dict[str, Any]) -> datetime | None:
+    previous = _previous_wait(state_row)
+    return _aware(previous.get(ALERTED_AT_KEY)) if previous else None
+
+
+def last_alert(rows: Iterable[dict[str, Any]], process_last: datetime | None = None) -> datetime | None:
+    stamps = [stamp for stamp in (alerted_at(row) for row in rows) if stamp is not None]
+    if process_last is not None:
+        stamps.append(process_last)
+    return max(stamps) if stamps else None
+
+
+def alert_due(
+    rows: list[dict[str, Any]], now: datetime, reminder_hours: int, process_last: datetime | None = None
+) -> bool:
+    if not rows:
+        return False
+    last = last_alert(rows, process_last)
+    return last is None or now - last >= timedelta(hours=reminder_hours)
+
+
+def with_alert(state_row: dict[str, Any], stamp: datetime) -> dict[str, Any]:
+    wait_state = dict(_previous_wait(state_row) or {})
+    wait_state[ALERTED_AT_KEY] = stamp.isoformat()
+    return wait_state
+
+
+def alert_text(rows: list[dict[str, Any]], *, reminder: bool) -> tuple[str, str]:
+    names = sorted(str(row["table_id"]) for row in rows)
+    detail = str(sorted(rows, key=lambda row: row["table_id"])[0].get("error") or "")
+    detail = detail.removeprefix(WAIT_REASON_PREFIX).lstrip(": ")
+    noun = "table waits" if len(names) == 1 else "tables wait"
+    title = f"{len(names)} {noun} for disk" + (f": {detail}" if detail else "")
+    listed = ", ".join(names[:ALERT_LISTED_TABLES])
+    if len(names) > ALERT_LISTED_TABLES:
+        listed += f" and {len(names) - ALERT_LISTED_TABLES} more"
+    body = f"Waiting: {listed}. They retry by themselves and sync once there is space."
+    return (f"Reminder: {title}" if reminder else title), body
