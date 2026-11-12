@@ -666,7 +666,7 @@ class Walk:
             if is_action_blocked(exc):
                 return self.blocked_by(exc)
             logger.warning("workflow step %s: planning raised", sr["step_path"], exc_info=True)
-            return self.fail_step(sr, f"planning failed: {type(exc).__name__}: {exc}")
+            return self.fail_step(sr, f"planning failed: {type(exc).__name__}: {exc}", code=getattr(exc, "code", None))
         problem = self.plan_problem(contract, plan)
         if problem:
             return self.fail_step(sr, problem)

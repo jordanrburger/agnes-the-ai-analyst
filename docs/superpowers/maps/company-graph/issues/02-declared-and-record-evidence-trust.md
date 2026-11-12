@@ -82,6 +82,59 @@ measurement on the curated entity list (ticket 05). Nothing is built until that'
 doesn't start a match" for this one use, because namesakes turned out to be 2 to 5% under the conservative rule. Graph tool results
 are marked untrusted on MCP (`protect_graph_content`), and the same marking and directive scan apply to these claims.
 
+**Curated-list test (9 Nov).** Same 819 artifacts, #6833's rule with #6944's fix, title and head text with inline base64 stripped. The
+list was the ruled definition (customers, open opportunities and churned accounts, minus vendors), 488 to 514 rows depending on how
+vendors were dropped. No CRM field marks a vendor, so vendors had to be named by hand, and both versions gave the same links.
+
+| | Whole CRM table | Curated list | Curated, one-word names allowed |
+|---|---|---|---|
+| Links | 592 | 353 | 493 |
+| Artifacts with a link | 195 (24%) | 55 (7%) | 14% |
+| Right company | about 98% | 99% | 99% |
+| Recall of 36 known uses | 9 | 7 | 23 |
+| Review-list mentions | 26 | 0 | not measured |
+
+Two tracker artifacts held 72% of the curated list's links. Without them it's 100 links on 53 artifacts, of which 15 are mainly
+about the customer, 8 are list entries and 75 are passing mentions. Of the 29 misses, 12 were one-word names the rule refuses, 9
+were organisations outside the curated definition (one key partner alone was 7), 7 were cores under the 4-character floor and 1
+was a name that differs from its row.
+
+**Objection (Jordan, 12 Nov).** He didn't want another setting or a hand-built list. So the next test used the whole CRM table
+with no curation, and a common-word gate in place of the list.
+
+**Common-word gate (12 Nov, TEAG-1870).** Same data, re-read with no new pull. The rule is #6833's with one-word names allowed, over
+all 6,990 rows. A one-word core links only when the matched word is capitalised in the text and isn't a common word. "Common" means
+at or above Zipf 3.0 (about 1 per million words) on an English plus Czech frequency list. The same check covers memory entity
+names. Two lists were tried, wordfreq 3.1.1 and the Leipzig Corpora Collection news lists.
+
+| | Links | With a link | Right company | Recall of 36 | Vendors or tools |
+|---|---|---|---|---|---|
+| Artifacts, wordfreq | 930 | 335 (41%) | 98.7% | 14 | 42% |
+| Artifacts, Leipzig | 929 | 341 (42%) | 98.7% | 14 | 43% |
+| Artifacts, Leipzig, 2-character floor | 968 | 346 (42%) | 97.7% | 21 | 42% |
+| Skills + memory, wordfreq | 36 | 27 of 121 | 100% | n/a | 86% |
+| Skills + memory, Leipzig | 48 | 36 of 121 | 100% | n/a | 92% |
+
+- **Precision matches the curated list without a list or a setting.** Whole-CRM skills and memory with one-word names allowed and no
+  gate went from 33 links to 167, and about 70% of the added ones were wrong. With the gate there are no wrong ones.
+- **Recall is lower:** 14 or 21 of 36, against 23 on the curated list with one-word names allowed. The rest are names with an extra
+  non-generic word (10) and organisations with duplicate rows, which come out ambiguous on the whole table (5).
+- **Vendors stay.** About 42% of artifact links are tools or vendors, and three monitoring and developer tools make 29% of them. A
+  word list doesn't remove vendors, so if vendor links are unwanted, something else has to.
+- **The review list grows** from 25 to 340 mentions on artifacts and from 4 to 65 on skills and memory. 254 and 63 of those are the
+  instance's own company, which has 3 CRM rows. The rest are duplicate rows for tool vendors.
+- **Each list wrongly drops a different set of right brands.** wordfreq drops 73 links the shipped rule kept, mostly big tech brands
+  and Czech company names that are ordinary words. Leipzig drops 40, mostly big vendors and companies often in the news, and keeps
+  the ones wordfreq drops for web-markup reasons. That's also why a 2-character floor helps recall only with Leipzig.
+- **What still slips through:** a first name that is also an account name, a library name inside code, real namesakes, ordinary
+  multi-word phrases, and, with the 2-character floor, acronyms and two-character item labels.
+
+**Licence, open.** wordfreq's data is CC BY-SA 4.0 and includes a part under Twitter's developer terms. Leipzig's usage page says its
+downloadable corpora are CC BY, but the same page calls its data in general CC BY-NC. Legal has to confirm that a word list derived
+from either can ship on-prem before either is built in.
+
+Every figure here is one reader's judgement, read-only, with no LLM call and nothing written to the instance.
+
 Some connections need no declaring. An artifact's data queries already name the tables it
 reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
 come from the record route with no author trust and no tokens. They are rare, though:

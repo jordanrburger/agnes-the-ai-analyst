@@ -76,7 +76,13 @@ const TERMS = [
 beforeEach(() => {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(new Request(input, init).url)
-    if (url.pathname === '/api/metrics') return json({ metrics: METRICS })
+    if (url.pathname === '/api/metrics')
+      return json({ metrics: METRICS.map(({ expression: _expression, ...metric }) => metric) })
+    if (url.pathname.startsWith('/api/metrics/')) {
+      const id = decodeURIComponent(url.pathname.slice('/api/metrics/'.length))
+      const metric = METRICS.find((row) => row.id === id)
+      return metric ? json(metric) : json({ detail: 'not found' }, 404)
+    }
     if (url.pathname === '/api/glossary') return json({ terms: TERMS })
     if (url.pathname === '/api/certified-queries') return json({ data: QUERIES })
     if (url.pathname === '/api/certified-queries/q1')
@@ -145,7 +151,7 @@ describe('Knowledge definitions', () => {
     expect(within(panel).getByText('Yearly value of active subscriptions.')).toBeInTheDocument()
     expect(within(panel).getByText('Also called')).toBeInTheDocument()
     expect(within(panel).getByText(/yearly revenue/)).toBeInTheDocument()
-    expect(within(panel).getByText('SUM(subscription_value)')).toBeInTheDocument()
+    expect(await within(panel).findByText('SUM(subscription_value)')).toBeInTheDocument()
     const modelLinks = within(panel).getAllByRole('link', { name: 'Sales reporting' })
     expect(modelLinks).toHaveLength(1)
     modelLinks.forEach((link) =>
