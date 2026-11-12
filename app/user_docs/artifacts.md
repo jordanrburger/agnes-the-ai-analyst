@@ -192,13 +192,16 @@ In Markdown, write `{embed}` right after the link, with no space between:
 
 A reference link works the same way (`[How the budget works][video]{embed}`).
 The link then behaves exactly like a marked link in an HTML page, with the
-same limits. On a link to one of your pages or to a file stored with the
-artifact, `{embed}` is removed and has no effect. A bare web address never
-becomes an embed on its own.
+same limits. On a link that is not an `http` or `https` address, such as a
+link to one of your pages or to a file stored with the artifact, `{embed}` is
+removed and has no effect. A bare web address never becomes an embed on its
+own.
 
-To keep the text `{embed}` after a link, for example in a page that explains
-this syntax, write `\{embed}`. A page that already had `{embed}` right after a
-link before embeds existed loses that text the next time it is published.
+`{embed}` right after a link is always read as this marker and removed from
+the text, even where embeds are off. To keep the text `{embed}` after a link,
+for example in a page that explains this syntax, write `\{embed}`. A page that
+already had `{embed}` right after a link loses that text the next time it is
+published.
 
 In the web editor, select a link and open the link dialog. For an address
 {{ brand }} can embed it offers **Show as embed** or **Keep as link**; a new

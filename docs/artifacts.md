@@ -7238,8 +7238,8 @@ token that starts with `{embed}` directly after an inline or reference link
 into the same attribute, at publish time and regardless of the switch, so the
 stored document carries the marker and only the reader-host helper decides.
 It skips autolinks, an escaped `\{embed}` (a `text_special` token) and code
-spans, and strips the suffix from page links and media links without marking
-them. The web editor keeps the mark as an `embed` attribute of its link
+spans, and strips the suffix without marking the link when its address is
+not `http` or `https` (page links, Asset links, `mailto:`). The web editor keeps the mark as an `embed` attribute of its link
 (`web/src/features/artifact-editor/embedLink.ts`), reads and writes the suffix
 whether or not the switch is on, escapes a literal `{embed}` after a link, and
 offers the "Show as embed" choice only with the switch on and for an address

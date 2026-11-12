@@ -7,5 +7,6 @@
   marked link carries a small "embed" chip. Publishing from the editor now
   reports when a Google embed will only show as a link, like the API
   already did for HTML. Behind the `artifact_embeds` switch, off by default.
-  A page that already had the literal text `{embed}` right after a link loses
-  it on the next publish; write `\{embed}` to keep it as text.
+  `{embed}` right after a link is consumed as the marker even while embeds are
+  off, so a page that already had that text right after a link loses it on
+  the next publish; write `\{embed}` to keep it as text.
