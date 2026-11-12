@@ -516,3 +516,14 @@ def test_a_hot_scope_runs_its_close_tests_and_one_sampled_test_per_area_only_in_
     _git(repo_dir, "commit", "-q", "-m", "delete")
     deleted = Selector(Repo(repo_dir, base, _git(repo_dir, "rev-parse", "HEAD")), coverage_map, True).run()
     assert deleted.tests == set(tests)
+
+
+def test_map_filter_drops_hub_scopes_and_names_the_phase():
+    from scripts.ci.coverage_map import context_phase, drop_hub_scopes
+
+    assert context_phase("tests/test_a.py::test_x|setup") == "setup"
+    assert context_phase("tests/test_a.py::test_x") == ""
+    tests = [f"tests/test_{index}.py::test_a" for index in range(20)]
+    files = {"src/mod.py": {"hub": list(range(20)), "rare": [1, 2], "<module>": []}}
+    assert drop_hub_scopes(files, tests, 0.10) == 1
+    assert files["src/mod.py"] == {"hub": [], "rare": [1, 2], "<module>": []}
