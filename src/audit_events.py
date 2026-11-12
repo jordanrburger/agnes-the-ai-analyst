@@ -994,6 +994,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user chose which artifact comments email them: all, mentions only or none.",
     ),
+    "user.artifact_live_cursors.update": AuditEvent(
+        "user.artifact_live_cursors.update",
+        "mutation",
+        "A reader chose whether other readers of an artifact see their cursor and name: visible or hidden.",
+    ),
     "user.approval_level.update": AuditEvent(
         "user.approval_level.update",
         "mutation",
@@ -4161,6 +4166,13 @@ CATALOG: dict[str, AuditEvent] = {
         "An artifact's group grants, contribute/manage levels and/or direct per-person grants were changed "
         "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails).",
     ),
+    "artifact.access.ended": AuditEvent(
+        "artifact.access.ended",
+        "mutation",
+        "An access end date of an artifact passed: that target grants nothing from then on "
+        "(params: target_kind, target_id, ends_at, recorded_at, schedule_id). Written once per end, "
+        "when the end is first recorded.",
+    ),
     "artifact.ownership.transfer": AuditEvent(
         "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
     ),
@@ -4677,6 +4689,42 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.access_request.list",
         "read",
         "An artifact's owner or an Admin listed access requests, which carry requesters' names, emails and messages.",
+    ),
+    "artifact.ownership.offer": AuditEvent(
+        "artifact.ownership.offer",
+        "mutation",
+        "An artifact's owner offered it to another person, who becomes the owner only by accepting (the message "
+        "is never recorded, only its length).",
+    ),
+    "artifact.ownership.offer_accept": AuditEvent(
+        "artifact.ownership.offer_accept",
+        "mutation",
+        "The person an artifact was offered to accepted it, or called accept again: a same-actor replay is logged "
+        "again as offer_accept with status 200 (and a refused attempt with its error status) by the audit fallback, "
+        "but no second artifact.ownership.transfer row is written.",
+    ),
+    "artifact.ownership.offer_decline": AuditEvent(
+        "artifact.ownership.offer_decline",
+        "mutation",
+        "The person an artifact was offered to declined the ownership offer.",
+    ),
+    "artifact.ownership.offer_cancel": AuditEvent(
+        "artifact.ownership.offer_cancel",
+        "mutation",
+        "The owner withdrew a pending ownership offer.",
+    ),
+    "artifact.ownership.offer_close": AuditEvent(
+        "artifact.ownership.offer_close",
+        "system",
+        "A pending ownership offer was closed by something other than its two people: the artifact was binned or "
+        "deleted, a person was deactivated, the artifact became a workflow, or ownership changed another way "
+        "(params carry close_reason).",
+    ),
+    "artifact.ownership.offer_view": AuditEvent(
+        "artifact.ownership.offer_view",
+        "read",
+        "The owner or the offered person read an ownership offer, which carries the artifact's title, both "
+        "people's names and emails and the owner's message.",
     ),
     "artifact.gc": AuditEvent(
         "artifact.gc",

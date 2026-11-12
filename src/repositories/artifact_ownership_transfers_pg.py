@@ -119,6 +119,18 @@ class ArtifactOwnershipTransfersPgRepository:
             ).scalars()
         )
 
+    def cancel_pending_for_artifact_in(self, conn: Connection, artifact_id: str, reason: str) -> list[str]:
+        return list(
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_ownership_transfers SET status = 'cancelled', decided_at = now(), "
+                    "decided_by = NULL, close_reason = :reason "
+                    "WHERE artifact_id = :aid AND status = 'pending' RETURNING id"
+                ),
+                {"aid": artifact_id, "reason": reason},
+            ).scalars()
+        )
+
     def cancel_pending_for_user_in(self, conn: Connection, user_id: str, reason: str) -> list[str]:
         return list(
             conn.execute(

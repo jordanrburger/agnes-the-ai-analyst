@@ -7194,9 +7194,39 @@ button.resource-chip:active {
   opacity: 1;
 }
 
+.list-row[data-action-reveal]:not([data-size='large']):is(:hover, :focus-within) .list-row__end,
+.list-row[data-action-reveal]:not([data-size='large']):has(.list-row__action [data-state='open'])
+  .list-row__end {
+  visibility: hidden;
+}
+
 @media (hover: none) {
   .list-row[data-action-reveal] .list-row__action {
     opacity: 1;
+  }
+
+  .list-row[data-action-reveal]:not([data-size='large']) {
+    display: flex;
+    align-items: center;
+  }
+
+  .list-row[data-action-reveal]:not([data-size='large']) .list-row__main {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .list-row[data-action-reveal]:not([data-size='large']) .list-row__title {
+    padding-inline-end: 0;
+  }
+
+  .list-row[data-action-reveal]:not([data-size='large']) .list-row__action {
+    position: static;
+    flex: none;
+    transform: none;
+  }
+
+  .list-row[data-action-reveal]:not([data-size='large']):is(:hover, :focus-within) .list-row__end {
+    visibility: visible;
   }
 }
 
