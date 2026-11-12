@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import os
 import sys
 import threading
 from pathlib import Path
@@ -95,3 +96,25 @@ def app_edition_exclusions_blocked(*, only_current_thread: bool = False, fresh_m
             for name in [n for n in sys.modules if n.split(".", 1)[0] in _OWN_PACKAGE_ROOTS]:
                 del sys.modules[name]
             sys.modules.update(saved)
+
+
+def run_agnes_main(monkeypatch, capsys, *argv: str) -> tuple[int, str, str]:
+    from cli.client import _close_shared_client
+    from cli.main import main
+
+    monkeypatch.setattr(sys, "argv", ["agnes", *argv])
+    capsys.readouterr()
+    code = 0
+    environ = dict(os.environ)
+    _close_shared_client()
+    try:
+        main()
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+    finally:
+        _close_shared_client()
+        for name in set(os.environ) - set(environ):
+            del os.environ[name]
+        os.environ.update(environ)
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
