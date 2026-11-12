@@ -152,35 +152,39 @@ databases or change the host's upgrade mode: backups and pausing releases stay
 with the deployment's own procedure.
 
 Every command takes `--root`, an absolute directory on the shared data volume
-that the application user can read (the same path on the host and in the
-container). After the provider switch, once the Kai gateway has stopped every
+at the same path on the host and in the container. `export` makes it and its
+`archives` directory owned by and writable for the application user; the
+captured sandbox state in `raw` stays readable by root only. After the provider switch, once the Kai gateway has stopped every
 Kai sandbox:
 
 1. On the host, as root, with the script copied out of the application image:
    `export --root <dir> --app-container <api or gateway container>
    --kai-db-container <Kai Postgres container>`. It refuses unless every Kai
    sandbox (warm spares excluded) is Exited and maps through the Kai database
-   to a pending conversation, archives `/home/kai/workspace` of each, and
+   to a conversation in the background inventory, archives
+   `/home/kai/workspace` of each (a missing or non-directory root is blocked), and
    writes `sources.json` with a new capture ID. A sandbox it cannot copy is
    recorded as blocked and is never imported empty. A rerun sets the previous
    `sources.json` and plan aside.
 2. In the application container: `plan --root <dir> --days <N>` lists every
-   pending conversation with a message in the last N days that has no archive,
-   with per-conversation evidence (no sandbox in the capture, number of user
+   pending conversation with a message in the last N days whose sandbox was
+   neither archived nor blocked in the capture, with per-conversation evidence (no sandbox in the capture, number of user
    entries in its host workspace). A conversation with host user files needs a
    real archive of that directory (`workspace_export.py`, then a single
    background import); rerun `plan` afterwards.
 3. `approve --root <dir> --accepted-by <operator> --reference <decision>`
    accepts the empty workspaces. It refuses a plan with unverified
-   conversations or host user files, and binds the acceptance to the capture
-   and the listed entries; an edited plan is refused.
+   conversations or host user files, rechecks every listed host workspace, and
+   records the capture and a digest of the entries; a plan edited afterwards
+   is refused. The digest detects edits; it does not authenticate the operator.
 4. `migrate --root <dir> --days <N> [--sample] [--workers 1-8]` imports newest
    first: a conversation with an archive from it, an accepted one with an empty
-   workspace after rechecking its host directory, and nothing else. Each
+   workspace after rechecking its engine period and host directory just before
+   its own import, and nothing else. Each
    result, including the acceptance, is appended to `results.jsonl`.
    `--sample` imports one of each kind. A rerun skips prepared conversations.
-5. On the host, `check --root <dir>` before and after each `migrate` refuses if
-   any Kai sandbox changed since the capture.
+5. On the host, as root, `check --root <dir>` before and after each `migrate`
+   refuses if any Kai sandbox changed since the capture.
 
 Completion is the background inventory listing no unprepared conversation in
 scope, not the summary line.

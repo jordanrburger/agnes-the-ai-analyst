@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 SANDBOX_LABEL = "agnes.kai-sandbox"
@@ -150,20 +150,34 @@ def background_inventory_from(container):
     )
 
 
+def rerooted(member, name):
+    entry = tarfile.TarInfo(name)
+    for field in ("type", "mode", "mtime", "size", "uid", "gid", "uname", "gname", "linkname"):
+        setattr(entry, field, getattr(member, field))
+    if member.islnk() and member.linkname.startswith("workspace/"):
+        entry.linkname = member.linkname[len("workspace/") :]
+    return entry
+
+
 def reroot(stream, target):
     with tarfile.open(fileobj=stream, mode="r|") as source, tarfile.open(target, mode="w") as archive:
         count = 0
+        root_seen = False
         for member in source:
             name = member.name.rstrip("/")
             if name == "workspace":
+                if not member.isdir() or root_seen:
+                    raise Refused("The Kai workspace root is not a directory")
+                root_seen = True
                 continue
-            if not name.startswith("workspace/"):
+            if not root_seen or not name.startswith("workspace/"):
                 raise Refused("Unexpected entry outside the Kai workspace")
-            member.name = name[len("workspace/") :]
-            if member.islnk() and member.linkname.startswith("workspace/"):
-                member.linkname = member.linkname[len("workspace/") :]
-            archive.addfile(member, source.extractfile(member) if member.isreg() else None)
+            archive.addfile(
+                rerooted(member, name[len("workspace/") :]), source.extractfile(member) if member.isreg() else None
+            )
             count += 1
+        if not root_seen:
+            raise Refused("The Kai workspace root is missing")
     return count
 
 
@@ -173,7 +187,7 @@ def export_sandbox(container, target):
     )
     try:
         count = reroot(process.stdout, target)
-    except tarfile.TarError:
+    except (tarfile.TarError, Refused):
         count = None
     finally:
         process.stdout.close()
@@ -189,9 +203,10 @@ def export(args):
     root = args.root
     owner = app_owner(args.app_container)
     raw = root / "raw"
-    for directory, mode in ((root, 0o750), (root / "archives", 0o750)):
-        directory.mkdir(mode=mode, exist_ok=True)
+    for directory in (root, root / "archives"):
+        directory.mkdir(mode=0o750, exist_ok=True)
         os.chown(directory, *owner)
+        os.chmod(directory, 0o750)
     raw.mkdir(mode=0o700, exist_ok=True)
     for name in (SOURCES, PLAN):
         if (root / name).exists():
@@ -250,6 +265,8 @@ def export(args):
 
 
 def check(args):
+    if os.geteuid():
+        raise Refused("Check requires root")
     capture_id = load_sources(args.root)["capture_id"]
     captured = json.loads((args.root / "raw" / ("kai-state-" + capture_id + ".json")).read_text())
     if kai_state() != captured:
@@ -269,15 +286,11 @@ def load_sources(root):
 
 def application():
     sys.path.insert(0, str(app_root()))
-    from app.chat.persistence import ChatRepository
-    from src.repositories import use_pg
+    from src.repositories import chat_session_repo, use_pg
 
     if not use_pg():
         raise Refused("Background migration requires Postgres persistence")
-    repo = ChatRepository(None)
-    if repo._sessions_pg is None:
-        raise Refused("Postgres chat persistence could not be initialized")
-    return repo
+    return chat_session_repo()
 
 
 def background_inventory():
@@ -420,6 +433,13 @@ def approve(args):
         raise Refused("The plan is already accepted: rerun plan to change it")
     if document["unverified"] or any(entry["evidence"]["host_user_files"] for entry in document["entries"]):
         raise Refused("Only a plan without unverified chats and without host user files can be accepted")
+    repo = application()
+    for entry in document["entries"]:
+        try:
+            if host_user_files(repo, entry["chat_id"]):
+                raise Refused("A planned conversation now has host user files: rerun plan")
+        except Unverified as error:
+            raise Refused("A planned conversation can no longer be verified: rerun plan") from error
     if not args.accepted_by.strip() or not args.reference.strip():
         raise Refused("Acceptance requires an operator and a reference")
     document.update(
@@ -476,7 +496,7 @@ def classify(repo, chat_id, sources, document, archives, empty):
 
 
 def import_one(chat_id, source):
-    return subprocess.run(
+    result = subprocess.run(
         [
             sys.executable,
             str(importer()),
@@ -492,6 +512,18 @@ def import_one(chat_id, source):
         text=True,
         cwd=app_root(),
     )
+    return result.returncode == 0, result.stderr.strip()[-300:] or "importer failed without a message"
+
+
+def attempt(repo, chat_id, sources, document, archives, empty):
+    kind, source, reason = classify(repo, chat_id, sources, document, archives, empty)
+    if kind == "blocked":
+        return kind, False, reason
+    try:
+        ok, error = import_one(chat_id, source)
+    except (OSError, subprocess.SubprocessError) as failure:
+        ok, error = False, type(failure).__name__ + ": " + str(failure)
+    return kind, ok, None if ok else error
 
 
 def migrate(args):
@@ -502,21 +534,20 @@ def migrate(args):
     empty = args.root / "empty.tar"
     pending = {chat_id for chat_id, row in background_inventory().items() if not row.get("prepared")}
     scope = in_scope(repo, args.days, pending)
-    rows = []
     if args.sample:
-        seen = set()
+        selected, seen = [], set()
         for chat_id in scope:
-            decision = classify(repo, chat_id, sources, document, archives, empty)
-            if decision[0] in ("real", "empty") and decision[0] not in seen:
-                seen.add(decision[0])
-                rows.append((chat_id, decision))
+            kind = classify(repo, chat_id, sources, document, archives, empty)[0]
+            if kind in ("real", "empty") and kind not in seen:
+                seen.add(kind)
+                selected.append(chat_id)
             if seen == {"real", "empty"}:
                 break
         missing = sorted({"real", "empty"} - seen)
         if missing:
             print(json.dumps({"sample_kinds_unavailable": missing}))
     else:
-        rows = [(chat_id, classify(repo, chat_id, sources, document, archives, empty)) for chat_id in scope]
+        selected = scope
     run_id = now()
     summary = {
         "run_id": run_id,
@@ -528,44 +559,40 @@ def migrate(args):
         "refused": 0,
     }
     report = []
-    with (args.root / "results.jsonl").open("a") as log:
-
-        def record(entry):
-            entry = {"at": now(), "run_id": run_id, "capture_id": sources["capture_id"], **entry}
+    with (args.root / "results.jsonl").open("a") as log, ThreadPoolExecutor(max_workers=args.workers) as pool:
+        futures = {
+            pool.submit(attempt, repo, chat_id, sources, document, archives, empty): chat_id for chat_id in selected
+        }
+        for future in as_completed(futures):
+            chat_id = futures[future]
+            try:
+                kind, ok, error = future.result()
+            except Exception as failure:
+                kind, ok, error = "unknown", False, type(failure).__name__ + ": " + str(failure)
+            if kind == "blocked":
+                summary["blocked"] += 1
+            else:
+                summary["attempted"] += 1
+                summary[kind if ok else "refused"] += 1
+            entry = {
+                "at": now(),
+                "run_id": run_id,
+                "capture_id": sources["capture_id"],
+                "chat_id": chat_id,
+                "kind": kind,
+                "ok": ok,
+                "error": error,
+            }
+            if kind == "empty":
+                entry.update(
+                    source_kind="retained_local",
+                    accepted_by=document["accepted_by"],
+                    acceptance_reference=document["acceptance_reference"],
+                )
             log.write(json.dumps(entry) + "\n")
             log.flush()
             os.fsync(log.fileno())
             report.append(entry)
-
-        importable = []
-        for chat_id, (kind, source, reason) in rows:
-            if kind == "blocked":
-                summary["blocked"] += 1
-                record({"chat_id": chat_id, "kind": kind, "ok": False, "error": reason})
-            else:
-                importable.append((chat_id, kind, source))
-        with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futures = [
-                (chat_id, kind, pool.submit(import_one, chat_id, source)) for chat_id, kind, source in importable
-            ]
-            for chat_id, kind, future in futures:
-                summary["attempted"] += 1
-                result = future.result()
-                ok = result.returncode == 0
-                summary[kind if ok else "refused"] += 1
-                entry = {
-                    "chat_id": chat_id,
-                    "kind": kind,
-                    "ok": ok,
-                    "error": None if ok else (result.stderr.strip()[-300:] or "importer failed without a message"),
-                }
-                if kind == "empty":
-                    entry.update(
-                        source_kind="retained_local",
-                        accepted_by=document["accepted_by"],
-                        acceptance_reference=document["acceptance_reference"],
-                    )
-                record(entry)
     for entry in report:
         if args.sample or not entry["ok"]:
             print(json.dumps(entry))
