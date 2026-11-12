@@ -1,17 +1,24 @@
 {
   "full_triggers": [
     "uv.lock",
-    "pyproject.toml",
     "pytest.ini",
     "conftest.py",
     "tests/conftest.py",
-    ".github/workflows/ci.yml",
-    "scripts/ci/**",
+    "scripts/ci/__init__.py",
+    "scripts/ci/quarantine.py",
+    "scripts/ci/shard_files.py",
+    "scripts/ci/rerun_report.py",
+    "scripts/ci/queue_test_record.py",
+    "scripts/ci/queue_test_files.py",
     "Dockerfile",
     "Dockerfile.*",
     "docker-compose*.yml",
     "docker-compose*.yaml"
   ],
+  "full_trigger_sections": {
+    "pyproject.toml": ["project", "build-system", "tool.hatch", "tool.uv", "tool.agnes"]
+  },
+  "inert_files": [".test_durations"],
   "rules": [
     {
       "name": "database schema",
@@ -153,11 +160,6 @@
         "tests/test_rc_corpus_agnes*.py",
         "tests/test_verify_syncmap*.py"
       ]
-    },
-    {
-      "name": "recorded durations",
-      "paths": [".test_durations"],
-      "tests": ["tests/test_test_lanes.py", "tests/test_ci_scope.py"]
     },
     {
       "name": "other workflows",

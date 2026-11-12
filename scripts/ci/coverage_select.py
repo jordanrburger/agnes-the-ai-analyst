@@ -22,7 +22,14 @@ from scripts.ci.name_dependents import (
     local_aliases,
     top_level_definitions,
 )
-from scripts.ci.selection_rules import is_full_trigger, load_rules, route_patterns, rule_tests
+from scripts.ci.selection_rules import (
+    inert_file,
+    is_full_trigger,
+    load_rules,
+    route_patterns,
+    rule_tests,
+    section_triggers_full,
+)
 from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
     SOURCE_ROOTS,
@@ -386,6 +393,20 @@ class Selector:
         path = change.path
         if is_full_trigger(path) or (change.old_path and is_full_trigger(change.old_path)):
             self.sel.full.append(f"{path}: a file every test depends on")
+            return
+        if inert_file(path):
+            self.sel.note(path, "data no test reads: selects nothing")
+            return
+        manifest = section_triggers_full(
+            path,
+            self.repo.show(self.repo.base, change.old_path or path),
+            self.repo.show(self.repo.head, path),
+        )
+        if manifest is not None:
+            if manifest:
+                self.sel.full.append(f"{path}: a section every test depends on changed")
+            else:
+                self.sel.note(path, "manifest sections no test depends on changed")
             return
         if path.startswith("migrations/"):
             self.select_migration(change)

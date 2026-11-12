@@ -196,6 +196,24 @@ def test_a_dependency_manifest_or_an_unknown_file_type_asks_for_the_full_suite(r
     assert any("pyproject.toml" in reason for reason in full)
 
 
+def test_only_a_manifest_section_every_test_depends_on_asks_for_the_full_suite(tmp_path):
+    repo_dir = tmp_path / "manifest"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    manifest = '[project]\nname = "x"\ndependencies = ["a"]\n\n[tool.ruff]\nline-length = 100\n'
+    base = _commit(repo_dir, {"pyproject.toml": manifest, ".test_durations": "{}", "scripts/ci/tool.py": "X = 1\n"})
+    ruff = _commit(repo_dir, {"pyproject.toml": manifest.replace("100", "120"), ".test_durations": '{"a": 1}'})
+    assert not _select(repo_dir, base, ruff, None).full
+    deps = _commit(repo_dir, {"pyproject.toml": manifest.replace('["a"]', '["a", "b"]')})
+    assert any("pyproject.toml" in reason for reason in _select(repo_dir, ruff, deps, None).full)
+    script = _commit(repo_dir, {"scripts/ci/tool.py": "X = 2\n"})
+    assert not _select(repo_dir, deps, script, None).full
+    harness = _commit(repo_dir, {"scripts/ci/quarantine.py": "X = 1\n"})
+    assert _select(repo_dir, script, harness, None).full
+
+
 def test_a_path_rule_selects_the_whole_surface_tests_without_a_map(tmp_path):
     repo_dir = tmp_path / "rules"
     repo_dir.mkdir()
