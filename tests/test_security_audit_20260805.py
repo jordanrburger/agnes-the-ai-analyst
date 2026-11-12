@@ -430,6 +430,58 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'app/chat/channel_turns\.py:\d+:.*\[(Collaborative Session|Team channel) "\{channel_name\}"\]',
+        "channel turn prompt header: the channel's display name quoted for the agent to read, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/builder\.py:\d+:.*f\'data-agnes-n="\{nonce\}"\'',
+        "artifact page-link marker: a random nonce in an HTML data attribute, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/page_links\.py:\d+:.*f\' title="\{escaped\}"\'',
+        "artifact page-link marker: an html.escape(quote=True) title in an HTML attribute, not a SQL identifier",
+    ),
+    (
+        r'app/artifacts/headers\.py:\d+:.*allowlist = " "\.join\(f\'"\{origin\}"\' for origin in player_origins\)',
+        "embed player Permissions-Policy: registry player origins quoted in an HTTP header allowlist, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/builder\.py:\d+:EMBED_SUFFIX = "\{embed\}"$',
+        "Markdown embed marker: the literal {embed} suffix an author writes after a link, not a SQL identifier",
+    ),
+    (
+        r'app/artifacts/asset_delivery\.py:\d+:.*return f\'"\{sha256\}"\'',
+        "asset ETag: a quoted hex digest in an HTTP header value, not a SQL identifier",
+    ),
+    (
+        r'app/artifacts/asset_delivery\.py:\d+:.*attachment; filename=',
+        "asset Content-Disposition header: a quoted file name, not a SQL identifier",
+    ),
+    (
+        r'app/artifacts/pages\.py:\d+:.*data-head="\{int\(',
+        "page revision marker: an int in an HTML data attribute, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/builder\.py:\d+:.*(agnes-media-player|aria-label="\{label\}")',
+        "artifact media player markup: HTML attributes of an audio or video tag, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/diagram_svg\.py:\d+:.*f\' \{key\}="\{_escape_attribute\(value\)\}"\'',
+        "diagram SVG serializer: an allowlisted XML attribute name with its escaped value, not a SQL identifier",
+    ),
+    (
+        r"app/chat/chart_image\.py:\d+:",
+        "chart image SVG: numeric coordinates and fixed palette colors in SVG attributes, text XML-escaped, not a SQL identifier",
+    ),
+    (
+        r'scripts/ci/coverage_select\.py:\d+:.*f\'"\{relative\}"\'',
+        "coverage selector: a template path quoted to grep for its include/extends references in template sources, not a SQL identifier",
+    ),
+    (
+        r'cli/lib/windows_install\.py:\d+:.*\$env:\{name\} = "\{_powershell_profile_path',
+        "Windows install hint: a PowerShell $env:NAME = \"<path>\" assignment printed for the user to paste, not a SQL identifier",
+    ),
+    (
         r'"\{html\.escape\([^)]*quote=True\)\}"',
         "HTML attribute value escaped for the attribute context (artifacts page chrome), not a SQL identifier",
     ),
@@ -453,6 +505,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r'src/voice/prompt\.py:\d+:.*"\{disclosure\}"',
         "voice-call system prompt: quotes delimit the AI disclosure sentence the model speaks, not a SQL identifier",
     ),
+    (
+        r"cli/lib/telemetry_setup\.py:\d+:.*f'\"\{path\}\"'",
+        "Claude Code otelHeadersHelper on Windows: the helper script path quoted for cmd.exe when it has spaces (Windows paths cannot contain a double quote), not a SQL identifier",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",
@@ -461,6 +517,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r"require_collection_read\(",
         'FastAPI path-template argument — the read-only wrapper of require_collection_access, same "{collection_id}" placeholder',
+    ),
+    (
+        r"require_collection_edit\(",
+        'FastAPI path-template argument — the edit-level wrapper of require_collection_access, same "{collection_id}" placeholder',
     ),
     (r'(?i)content-disposition|filename="\{', "HTTP header: quotes are RFC 6266 filename syntax"),
     (r"(?i)etag", "HTTP entity tag: quotes are part of the ETag grammar (RFC 7232)"),
@@ -512,6 +572,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r"current_location = f\'in section \"\{current_heading\}\"\'",
         "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
+    ),
+    (
+        r"src/data_apps/files\.py:\d+:\s*return f\'\"\{sha256\}\"\'",
+        "data-app files: the ETag value built from a file's content hash (RFC 7232 quoting), not a SQL identifier — see etag_for",
     ),
     (
         r'^scripts/c4\.py:\d+:.*[\[(]"\{(?:label|mermaid_text\([^)]*\))\}"[\])]',

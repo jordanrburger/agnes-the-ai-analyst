@@ -17,18 +17,19 @@ def test_returns_none_when_clustering_is_off_even_if_facets_are_on(monkeypatch):
     assert get_session_analysis_clustering_config() is None
 
 
-def test_defaults_when_enabled(monkeypatch):
+def test_on_by_default_with_session_analysis(monkeypatch):
     monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "true")
-    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED", "true")
+    monkeypatch.delenv("AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED", raising=False)
 
     cfg = get_session_analysis_clustering_config()
 
     assert cfg == {
-        "target_topic_size": 200,
+        "target_topic_size": 20,
         "min_topic_size": 5,
         "min_conversations": 100,
         "max_topics": 500,
         "refit_interval_days": 7,
+        "cold_refit_interval_days": 30,
         "refit_drift_threshold": 0.20,
         "random_seed": 42,
         "max_embed_per_run": 2000,
@@ -44,7 +45,7 @@ def test_defaults_when_enabled(monkeypatch):
         ("max_topics", 1, 2),
         ("refit_interval_days", 0, 1),
         ("max_embed_per_run", 0, 1),
-        ("target_topic_size", "not a number", 200),  # garbage -> default
+        ("target_topic_size", "not a number", 20),
     ],
 )
 def test_values_are_clamped_or_defaulted_never_raised(monkeypatch, key, raw, expected):
@@ -126,7 +127,7 @@ def test_a_non_finite_int_knob_defaults_instead_of_raising(monkeypatch, raw):
         lambda *path, default=None: value if path[-1] == "target_topic_size" else default,
     )
 
-    assert get_session_analysis_clustering_config()["target_topic_size"] == 200
+    assert get_session_analysis_clustering_config()["target_topic_size"] == 20
 
 
 def test_the_rich_image_verifies_scikit_learn_not_just_the_model():

@@ -17,6 +17,8 @@ Spawn `agnes-decomposer` (`subagent_type=agnes-decomposer`) with the plan/descri
 
 If the decomposer returns a single task (work didn't parallelize), just run it
 inline via `agnes-builder` and skip the team — don't pay orchestration overhead.
+With no integrator, that builder writes its own `changelog.d/` fragment and
+applies its own doc notes, as in a standalone run.
 
 ## 2. Build in parallel worktrees
 
@@ -26,9 +28,16 @@ TeamCreate(team_name="agnes-build", description="Parallel build")
 
 For each task, spawn an `agnes-builder` via the Task tool with
 `subagent_type=agnes-builder`, `team_name="agnes-build"`, `isolation="worktree"`,
-`run_in_background=true`. Prompt = the task's title + files + the rule "commit your
-work in this worktree; do NOT edit CHANGELOG.md or CLAUDE.md — emit your bullet in
-your report instead." Honor `depends_on` (don't start a task until its deps finish).
+`run_in_background=true`. Prompt = the task's full record from the decomposer
+(title, files, `changelog_bullet_hint`, `doc_notes`), the worktree's absolute
+path, the union of every task's `doc_notes` target files (reserved for the
+integrator), and these rules: "Your first command prints `pwd` and
+`git branch --show-current`; stop and report if either is wrong. Commit your
+work in this worktree. Leave `CHANGELOG.md`, the root `CLAUDE.md`, `changelog.d/`
+and every reserved `doc_notes` target untouched; report your changelog bullet and
+doc notes instead." Honor `depends_on` (don't start a task until its deps finish). If the
+harness's worktree isolation proves unreliable, pre-create the worktrees and
+follow the `agnes-autonomous-runs` skill.
 
 **Worktree isolation is what makes this safe** — each builder edits its own copy,
 so parallel file writes can't collide. The cost is that the diffs are in separate
@@ -37,21 +46,28 @@ worktrees and must be integrated (next step).
 ## 3. Integrate
 
 When all builders finish, spawn `agnes-integrator`
-(`subagent_type=agnes-integrator`) with the task graph + each worktree's
-path/branch/commit. It applies tasks in dependency order, lands the migration task
-LAST, writes the `changelog.d/` fragment + CLAUDE.md bullets, and STOPS on any non-merge-magnet
+(`subagent_type=agnes-integrator`) with the task graph, each worktree's
+path/branch/commit, and each builder's final report (its changelog bullet and
+doc note). It applies tasks in dependency order, lands the migration task
+LAST, writes the `changelog.d/` fragment from the builders' reported bullets,
+applies the doc note from each builder report to its target home (root
+`CLAUDE.md` only when routing changes), and STOPS on any non-merge-magnet
 conflict (reporting the colliding tasks). If it stops, surface that to the user —
 the decomposer under-coupled; do not force-merge.
 
 ## 4. Review
 
 Run `/agnes-review` on the unified diff (the integrated result on the target
-branch). Relay its advisory report.
+branch), giving it the explicit base ref of this wave. Relay its advisory report.
+With several waves, review after every wave, not once at the end.
 
 ## 5. Clean up
 
-`TeamDelete(team_name="agnes-build")`. Worktrees that were integrated can be
-removed; leave any that the integrator flagged unresolved for the user.
+`TeamDelete(team_name="agnes-build")`. Teardown is mandatory: remove every
+integrated worktree and its branch after each wave, and leave nothing in the
+shared checkout. Keep only the worktrees the integrator flagged unresolved, and
+name them for the user. Long unattended runs: see the `agnes-autonomous-runs`
+skill.
 
 ## Honest limitations
 

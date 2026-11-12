@@ -1,0 +1,15 @@
+{
+  "apply": [
+    "0407_memory_item_retired_by",
+    "0408_session_events_ref_idx",
+    "0410_otlp_outcome_ledger",
+    "0411_client_session_projections",
+    "0412_projection_dirty_trigger",
+    "0413_workflow_human_tasks",
+    "0414_agents_runtime",
+    "0415_artifact_working_copy_chat",
+    "0416_memory_item_source",
+    "0417_workflow_approval_decisions"
+  ],
+  "stamp": "0418_usage_turn_days_long_prompt"
+}

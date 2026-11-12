@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 @MainActor
@@ -85,7 +86,7 @@ final class ChatParitySurfaceTests: XCTestCase {
     await model.askAgain()
     await waitUntil { self.model.turn.isActive }
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, ["what is revenue", "what is revenue"])
     XCTAssertTrue(
@@ -282,9 +283,67 @@ final class ChatParitySurfaceTests: XCTestCase {
 
     XCTAssertEqual(model.selectedConversationID, "s1")
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, ["Show revenue"])
+  }
+
+  func testASuggestionClickedBeforeTheAgentCardsLoadWaitsForThemAndOpensTheDefaultAgent()
+    async throws
+  {
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot", ownershipKind: "default")))
+    cli.blockNextAgentCards()
+    let loading = Task { await model.refreshAgentCards() }
+    await cli.waitUntilAgentCardsIsBlocked()
+    XCTAssertNil(model.suggestionChipBlockedReason)
+
+    async let started: Void = model.sendSuggestionFromEmptyState("Show revenue")
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(runner.startCount, 0)
+
+    cli.resumeAgentCards()
+    await runner.waitUntilStarted()
+    runner.emitLine(hello(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"]))
+    runner.emitLine(session)
+    await started
+    await loading.value
+
+    XCTAssertEqual(cli.agentCardsCallCount, 1)
+    XCTAssertEqual(model.selectedConversationID, "s1")
+    let sends = runner.sentCommands().compactMap { command -> String? in
+      if case .send(_, let input, _) = command { return input } else { return nil }
+    }
+    XCTAssertEqual(sends, ["Show revenue"])
+  }
+
+  func testAFirstMessageWaitingForAgentCardsIsNotSentIntoAConversationOpenedMeanwhile()
+    async throws
+  {
+    cli.agentCardsResult = .success(
+      try AgnesCLIOutputParser.parseAgentCards(
+        agentCardJSON(id: "a1", slug: "bot", name: "Bot", ownershipKind: "default")))
+    await model.beginNewConversation()
+    model.setDraft("hello")
+    cli.blockNextAgentCards()
+
+    async let sent: Void = model.send()
+    await cli.waitUntilAgentCardsIsBlocked()
+    async let switched: Void = model.select(conversationID: "s1")
+    await runner.waitUntilStarted()
+    runner.emitLine(hello(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"]))
+    runner.emitLine(session)
+    await switched
+    cli.resumeAgentCards()
+    await sent
+
+    XCTAssertEqual(runner.startCount, 1, "only the selected conversation started")
+    let sends = runner.sentCommands().compactMap { command -> String? in
+      if case .send(_, let input, _) = command { return input } else { return nil }
+    }
+    XCTAssertEqual(sends, [], "the waiting first message must not land in the other conversation")
+    XCTAssertEqual(model.selectedConversationID, "s1")
   }
 
   /// New chat lands on the empty state with no connection; typing a first
@@ -318,7 +377,7 @@ final class ChatParitySurfaceTests: XCTestCase {
 
     XCTAssertEqual(model.selectedConversationID, "s1")
     let sends = runner.sentCommands().compactMap { command -> String? in
-      if case .send(_, let input) = command { return input } else { return nil }
+      if case .send(_, let input, _) = command { return input } else { return nil }
     }
     XCTAssertEqual(sends, ["How did revenue do?"])
     XCTAssertEqual(model.currentState.draft, "")
@@ -352,6 +411,7 @@ final class ChatParitySurfaceTests: XCTestCase {
   /// Without a default agent the typed first message cannot be sent, and
   /// Send says why rather than being a dead control.
   func testATypedFirstMessageWaitsForADefaultAgent() async {
+    await model.refreshAgentCards()
     await model.beginNewConversation()
     model.setDraft("hello")
     XCTAssertFalse(model.canSend)
@@ -364,6 +424,8 @@ final class ChatParitySurfaceTests: XCTestCase {
   /// With no default agent known yet the chip is a named, disabled no-op —
   /// it must never write a draft or start a child.
   func testSuggestionChipIsBlockedUntilADefaultAgentIsKnown() async {
+    XCTAssertNil(model.suggestionChipBlockedReason)
+    await model.refreshAgentCards()
     XCTAssertEqual(model.suggestionChipBlockedReason, ChatGateReason.noDefaultAgent)
 
     await model.sendSuggestionFromEmptyState("Show revenue")

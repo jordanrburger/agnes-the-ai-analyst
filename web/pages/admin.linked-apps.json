@@ -1,11 +1,14 @@
 {
   "path": "/admin/linked-apps",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Raises 404 unless data_apps.enabled is on; the gate server runs the default config."
-  }
+  "route": {
+    "spa": true,
+    "title": "Publish apps",
+    "chrome": "admin",
+    "admin": true,
+    "guard": "data_apps"
+  },
+  "gate": {}
 }

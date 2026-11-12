@@ -110,10 +110,29 @@ def test_settings_returns_every_shown_layout_entry_and_registry_leaf(seeded_app)
     assert _registry_leaf_keys() - hidden <= set(rows)
 
 
+def test_host_memory_reserve_round_trips_settings_and_overlay_export(seeded_app):
+    client = seeded_app["client"]
+    auth = _auth(seeded_app)
+    value = 4 * 1024**3
+    sections = {"data_apps": {"host_memory_reserve_bytes": value}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 200, response.text
+    assert response.json()["restart_required"] is False
+    row = _settings(seeded_app)["data_apps.host_memory_reserve_bytes"]
+    assert row["value"] == value
+    assert row["locked"] is False
+    response = client.get("/api/admin/server-config/overlay", headers=auth)
+    assert response.status_code == 200, response.text
+    assert response.json()["sections"]["data_apps"]["host_memory_reserve_bytes"] == value
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": response.json()["sections"]})
+    assert response.status_code == 200, response.text
+    assert _settings(seeded_app)["data_apps.host_memory_reserve_bytes"]["value"] == value
+
+
 def test_hidden_settings_say_why_and_never_lead_an_area():
     for key, meta in FIELDS.items():
         if "hidden" in meta:
-            assert meta["hidden"] in {"duplicate", "locked", "internal", "unused"}, key
+            assert meta["hidden"] in {"duplicate", "locked", "internal", "unused", "tuning"}, key
             assert "essential" not in meta, key
 
 
@@ -132,7 +151,7 @@ def test_settings_cards_carry_a_link(seeded_app):
     body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
     assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS]
     for card in body["cards"]:
-        assert card["href"].startswith(("/admin/server-config/classic#", "/admin/initial-workspace"))
+        assert card["href"].startswith(("/admin/server-config/", "/admin/initial-workspace"))
     assert [a["id"] for a in body["areas"]] == [a["id"] for a in AREAS]
     assert "categories" not in body
     for card in body["cards"]:
@@ -227,6 +246,22 @@ def test_env_pinned_switch_is_locked(seeded_app, monkeypatch):
     assert row["kind"] == "toggle"
 
 
+def test_env_pinned_email_sender_is_locked(seeded_app, monkeypatch):
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.setenv("EMAIL_FROM_ADDRESS", "ops@example.com")
+    row = _settings(seeded_app)["email.from_address"]
+    assert row["source"] == "env"
+    assert row["locked"] is True
+    assert row["env_var"] == "EMAIL_FROM_ADDRESS"
+    assert row["value"] == "ops@example.com"
+
+
+def test_email_sender_is_editable_without_an_env_pin(seeded_app, monkeypatch):
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    monkeypatch.delenv("EMAIL_FROM_ADDRESS", raising=False)
+    assert _settings(seeded_app)["email.from_address"]["locked"] is False
+
+
 def test_auth_leaf_and_danger_field_need_confirmation(seeded_app):
     rows = _settings(seeded_app)
     assert rows["auth.allowed_domain"]["needs_confirmation"] is True
@@ -302,6 +337,15 @@ def test_reset_goes_back_to_the_config_file_value_when_it_sets_one(seeded_app, m
     assert row["overridden"] is True
     assert row["reset_source"] == "config_file"
     assert row["reset_value"] == "From the file"
+
+
+def test_reset_reads_a_renamed_static_key_as_the_new_name(seeded_app, monkeypatch, tmp_path):
+    (tmp_path / "instance.yaml").write_text("features:\n  artifact_collection_reader: true\n")
+    monkeypatch.setattr("config.loader.CONFIG_DIR", tmp_path)
+    _write_overlay({"features": {"artifact_space_reader": False}})
+    row = _settings(seeded_app)["features.artifact_space_reader"]
+    assert row["reset_source"] == "config_file"
+    assert row["reset_value"] is True
 
 
 def test_needs_confirmation_matches_the_servers_danger_rules(seeded_app):

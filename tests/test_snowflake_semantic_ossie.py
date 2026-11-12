@@ -195,12 +195,6 @@ def test_describe_sql_refuses_an_unsafe_view_name():
         build_describe_sql({**VIEW, "name": 'S"; DROP TABLE X; --'})
 
 
-def test_adapter_is_registered_under_snowflake_semantic():
-    from src.semantic.adapters import get_adapter
-
-    assert isinstance(get_adapter("snowflake_semantic"), SnowflakeSemanticAdapter)
-
-
 def test_adapter_raises_when_snowflake_is_not_configured(monkeypatch):
     # An unreachable source must raise, never return [] — the importer treats
     # an empty list as "upstream dropped everything" and prunes.

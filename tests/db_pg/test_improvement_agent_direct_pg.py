@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 
 import pytest
@@ -106,7 +108,7 @@ def test_a_direct_signal_becomes_a_proposal_and_is_consumed(store):
     signal = _capture(signals, "n1")
     stats = _run(Scripted(_create()), direct_only=True)
     assert stats["direct_signals"] == 1 and len(stats["proposal_ids"]) == 1
-    proposal = proposals.get(stats["proposal_ids"][0])
+    proposal = proposals.get(stats["proposal_ids"][0], reader=MemoryReader.organisation())
     assert [(e["source"], e["thread_id"]) for e in proposal["evidence"]] == [("chat", "s1")]
     assert signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
     with signals._engine.connect() as conn:
@@ -129,7 +131,7 @@ def test_unconfirmed_evidence_does_not_count_as_support(store):
     _capture(signals, "n1", user="u1", confirmed=True, thread="s1")
     _capture(signals, "n2", user="u2", confirmed=False, thread="s2")
     stats = _run(Scripted(_create()), direct_only=True)
-    proposal = proposals.get(stats["proposal_ids"][0])
+    proposal = proposals.get(stats["proposal_ids"][0], reader=MemoryReader.organisation())
     assert len(proposal["evidence"]) == 2
     assert proposal["support_distinct_users"] == 1
 
@@ -298,13 +300,13 @@ def test_an_unconfirmed_capture_does_not_hide_a_later_confirmed_one_in_the_same_
     _capture(signals, "n1", user="u1", confirmed=False, thread="s1")
     first = _run(Scripted(_create()), direct_only=True)
     proposal_id = first["proposal_ids"][0]
-    assert proposals.get(proposal_id)["support_distinct_users"] == 0
+    assert proposals.get(proposal_id, reader=MemoryReader.organisation())["support_distinct_users"] == 0
     confirmed = _capture(signals, "n2", user="u1", confirmed=True, thread="s1")
     extractor = Scripted()
     second = _run(extractor, direct_only=True)
     assert extractor.calls == 0 and second["attached"] == 1
     assert _consumed_proposal(signals, confirmed["id"]) == proposal_id
-    proposal = proposals.get(proposal_id)
+    proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
     assert sorted(e["confirmed_by_user"] for e in proposal["evidence"]) == [False, True]
     assert proposal["support_distinct_users"] == 1
 
@@ -316,7 +318,7 @@ def test_an_unconfirmed_capture_does_not_hide_a_session_analysis_signal_in_the_s
     _session_signal(signals, thread="s1")
     stats = _run(Scripted())
     assert stats["attached"] == 1
-    assert proposals.get(proposal_id)["support_distinct_users"] == 1
+    assert proposals.get(proposal_id, reader=MemoryReader.organisation())["support_distinct_users"] == 1
 
 
 def test_a_confirmed_capture_is_decided_afresh_after_its_thread_evidence_was_rejected(store):
@@ -326,12 +328,13 @@ def test_a_confirmed_capture_is_decided_afresh_after_its_thread_evidence_was_rej
     _session_signal(signals, thread="s1")
     rejected_id = _run(Scripted(_create()))["proposal_ids"][0]
     decide(rejected_id, decision="reject", actor_id="admin1")
-    assert proposals.get(rejected_id)["status"] == "rejected"
+    assert proposals.get(rejected_id, reader=MemoryReader.organisation())["status"] == "rejected"
     confirmed = _capture(signals, "n1", user="u1", confirmed=True, thread="s1")
     extractor = Scripted(_create())
     stats = _run(extractor, direct_only=True)
     assert extractor.calls == 1 and stats["created"] == 1 and stats["skipped"] == 0
     [new_id] = stats["proposal_ids"]
     assert new_id != rejected_id
+    assert proposals.get(new_id, reader=MemoryReader.organisation())["payload"]["reopens_proposal_id"] == rejected_id
     assert _consumed_proposal(signals, confirmed["id"]) == new_id
-    assert [(e["thread_id"], e["confirmed_by_user"]) for e in proposals.get(new_id)["evidence"]] == [("s1", True)]
+    assert [(e["thread_id"], e["confirmed_by_user"]) for e in proposals.get(new_id, reader=MemoryReader.organisation())["evidence"]] == [("s1", True)]

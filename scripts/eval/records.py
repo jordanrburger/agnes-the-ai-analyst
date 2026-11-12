@@ -45,11 +45,6 @@ class Turn:
 
 @dataclass(frozen=True)
 class TokenCounts:
-    """Whatever token counts are actually known for this run. Every field
-    is optional because visibility differs by arm (README!C24 / Framework!
-    B45:D48, see `tests/fixtures/eval/workbook_v0_2/token_methods.md`) --
-    an absent count must never render as a misleading 0."""
-
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None

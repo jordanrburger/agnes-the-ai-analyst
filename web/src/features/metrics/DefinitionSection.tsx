@@ -1,5 +1,4 @@
-import { Link } from '@keboola/design'
-import { FactList, type Fact } from '../../patterns'
+import { AppLink, FactList, type Fact, useSectionSubheadingTag } from '../../patterns'
 import { definitionOf, type MetricRow } from './types'
 
 const list = (values: readonly string[] | undefined) =>
@@ -20,6 +19,7 @@ function variantsOf(raw: unknown): Record<string, string> {
 }
 
 export function DefinitionSection({ row }: { row: MetricRow }) {
+  const Subheading = useSectionSubheadingTag()
   const def = definitionOf(row)
   const variants = variantsOf(def.sql_variants)
   const tables =
@@ -36,7 +36,11 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
     { label: 'Source', value: row.source ?? '' },
     {
       label: 'Declared by',
-      value: row.model ? <Link href={row.model.href}>{row.model.title}</Link> : 'Defined directly',
+      value: row.model ? (
+        <AppLink href={row.model.href}>{row.model.title}</AppLink>
+      ) : (
+        'Defined directly'
+      ),
     },
   ].filter((fact) => fact.value !== '')
   return (
@@ -52,7 +56,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.expression && (
         <>
-          <h4>Expression</h4>
+          <Subheading className="tw:text-sm section-subheading">Expression</Subheading>
           <pre className="tw:m-0 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
             {def.expression}
           </pre>
@@ -60,7 +64,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.sql && (
         <>
-          <h4>Canonical SQL</h4>
+          <Subheading className="tw:text-sm section-subheading">Canonical SQL</Subheading>
           <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
             {def.sql}
           </pre>
@@ -68,7 +72,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {Object.keys(variants).length > 0 && (
         <>
-          <h4>Variants</h4>
+          <Subheading className="tw:text-sm section-subheading">Variants</Subheading>
           {Object.entries(variants).map(([variant, sql]) => (
             <div key={variant} className="tw:flex tw:flex-col tw:gap-1">
               <code>{variant}</code>
@@ -81,7 +85,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.filters && def.filters.length > 0 && (
         <>
-          <h4>Filters</h4>
+          <Subheading className="tw:text-sm section-subheading">Filters</Subheading>
           <ul>
             {def.filters.map((filter) => (
               <li key={filter}>

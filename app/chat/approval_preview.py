@@ -178,15 +178,16 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
     ),
 }
 GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
-    "comment": frozenset({"mentions"}),
+    "comment": frozenset({"mentions", "page_id"}),
     "reply": frozenset({"mentions"}),
-    "version": frozenset(),
+    "version": frozenset({"properties"}),
 }
 
 #: MCP server segments, per provider — pinned equal to the grants module's
 #: constants by a test so the two cannot drift: the native runner spawns
 #: the stdio ``agnes`` server, the kai engine registers the host as ``host``.
 AGNES_MCP_SERVER = "agnes"
+FOUNDATION_MCP_SERVER = "agnes-foundation"
 ENGINE_MCP_SERVER = "host"
 
 #: The ONLY tools that get a preview — exact names, no prefix stripping
@@ -209,7 +210,8 @@ def bare_tool_name(tool: str | None, *, engine: bool = False) -> str | None:
     if len(parts) != 3:
         return None
     server, name = parts[1], parts[2]
-    if server != (ENGINE_MCP_SERVER if engine else AGNES_MCP_SERVER) or "." in name or not name:
+    allowed = (ENGINE_MCP_SERVER,) if engine else (AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER)
+    if server not in allowed or "." in name or not name:
         return None
     return name
 
@@ -348,6 +350,22 @@ def _reader_url(artifact: dict) -> str | None:
         return None
 
 
+def _base_version_refusals(artifact: dict | None, base_version: int | None) -> list[str]:
+    if not artifact or base_version is None:
+        return []
+    from src.artifacts.errors import ArtifactError
+
+    try:
+        from src.artifacts.service import service
+
+        service()._check_base_version(str(artifact["id"]), base_version)
+    except ArtifactError as exc:
+        return [_plain_refusal(exc.message)]
+    except Exception:
+        logger.debug("artifact approval preview: base version lookup failed", exc_info=True)
+    return []
+
+
 def _head_version_row(artifact_id: str, number: int | None) -> dict | None:
     """The CURRENT version's registry row — one lookup, shared by the size
     and the live-data comparison. ``None`` when there is none or it fails."""
@@ -361,6 +379,16 @@ def _head_version_row(artifact_id: str, number: int | None) -> dict | None:
         logger.debug("artifact approval preview: version lookup failed", exc_info=True)
         return None
     return row if isinstance(row, dict) else None
+
+
+def _design_store() -> Any:
+    try:
+        from src.artifacts.service import service
+
+        return service().store
+    except Exception:
+        logger.debug("artifact approval preview: object store unavailable", exc_info=True)
+        return None
 
 
 def _design_systems() -> Any:
@@ -419,10 +447,7 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
 #: ``src.artifacts.queries._shape`` keeps. All of them are compared: a
 #: version that changes only a row limit or a description changes what the
 #: live-data reader serves, and must never read as "unchanged".
-_QUERY_FIELDS = (
-    "sql",
-    "description",
-    "max_rows",
+_METRIC_FIELDS = (
     "metric",
     "dimensions",
     "filters",
@@ -431,6 +456,7 @@ _QUERY_FIELDS = (
     "reader_filters",
     "reader_time_range",
 )
+_QUERY_FIELDS = ("sql", "description", "max_rows", *_METRIC_FIELDS, "parameters")
 
 
 def _bundle_queries(doc: Any, *, trusted: bool = False) -> tuple[list[dict] | None, list[dict]]:
@@ -462,12 +488,17 @@ def _query_change(before: dict, after: dict) -> dict | None:
         "sql": before["sql"] != after["sql"],
         "description": before["description"] != after["description"],
         "max_rows": (
-            {"from": before["max_rows"], "to": after["max_rows"]} if before["max_rows"] != after["max_rows"] else None
+            {"from": before.get("max_rows"), "to": after.get("max_rows")}
+            if before.get("max_rows") != after.get("max_rows")
+            else None
         ),
     }
-    if any(before.get(k) != after.get(k) for k in _QUERY_FIELDS[3:]):
+    if any(before.get(k) != after.get(k) for k in _METRIC_FIELDS):
         diff["metric"] = True
-    return diff if diff["sql"] or diff.get("metric") or diff["description"] or diff["max_rows"] else None
+    if before.get("parameters") != after.get("parameters"):
+        diff["parameters"] = True
+    changed = diff["sql"] or diff.get("metric") or diff["description"] or diff["max_rows"] or diff.get("parameters")
+    return diff if changed else None
 
 
 def _head_queries(row: dict | None) -> list[dict] | None:
@@ -543,7 +574,7 @@ def _live_data(
                 "name": q["name"],
                 "sql": sql or "",
                 "sql_truncated": cut,
-                "max_rows": q["max_rows"],
+                "max_rows": q.get("max_rows"),
                 "description": q["description"],
                 **({"metric": q["metric"]} if q.get("metric") else {}),
             }
@@ -718,7 +749,12 @@ def _reply_refusals(body: Any) -> list[str]:
 
 
 def _version_dry_run(
-    payload: dict, *, remote_allowed: bool, latest_version: int | None, viewer: str | None = None
+    payload: dict,
+    *,
+    remote_allowed: bool,
+    latest_version: int | None,
+    viewer: str | None = None,
+    artifact_id: str | None = None,
 ) -> tuple[dict | None, list[str]]:
     """``(normalised input as the write stores it, refusals)`` for ``POST
     …/versions``: the route's request model first, then the service's own
@@ -726,7 +762,8 @@ def _version_dry_run(
     the content's shape, the summary / keyword normalisers and the FULL
     live-data bundle validation)."""
     from app.api.artifacts import VersionSubmit
-    from src.artifacts.service import ArtifactsService
+    from src.artifacts import asset_refs
+    from src.artifacts.service import ArtifactsService, RefChange
 
     out = _model_refusals(VersionSubmit, payload, "the version")
     if out:
@@ -738,6 +775,7 @@ def _version_dry_run(
         note=payload.get("note"),
         summary=payload.get("summary"),
         keywords=payload.get("keywords"),
+        properties=payload.get("properties"),
         content=content,
         queries=payload.get("queries"),
         actions=payload.get("actions"),
@@ -745,11 +783,13 @@ def _version_dry_run(
         require_head=payload.get("require_head") is True,
         base_version=_int(payload.get("base_version")),
         latest_version=latest_version,
-        design_system_ref=payload.get("design_system"),
-        design_systems=_design_systems() if payload.get("design_system") is not None else None,
+        design_system_ref=RefChange.from_request(set(payload), "design_system", payload.get("design_system")),
+        design_systems=_design_systems(),
+        design_store=_design_store(),
         content_system_ref=payload.get("content_system"),
         content_system_viewer=viewer,
         writing_style_ref=payload.get("writing_style"),
+        media=asset_refs.media_lookup(artifact_id),
     )
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 
@@ -779,13 +819,13 @@ def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[st
 
 
 def _design_system(
-    args: dict, artifact: dict | None, base_row: dict | None, *, base_read: bool = True
+    args: dict, artifact: dict | None, base_row: dict | None, *, base_read: bool = True, merged: Any = None
 ) -> tuple[dict | None, list[str]]:
     from src.artifacts.errors import ArtifactError
     from src.artifacts.service import ArtifactsService, RefChange
 
     try:
-        change = RefChange.from_tool_args(args.get("design_system"), args.get("clear_design_system") is True)
+        change = merged or RefChange.from_tool_args(args.get("design_system"), args.get("clear_design_system") is True)
     except ValueError as exc:
         return None, [str(exc)]
     base = str(base_row["design_system_ref"]) if base_row and base_row.get("design_system_ref") else None
@@ -1069,19 +1109,21 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             full["content_system"] = None
         if args.get("clear_writing_style") is True:
             full["writing_style"] = None
-        _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
-        preview["require_head"] = args.get("require_head") is True
-        if preview["require_head"]:
-            full["require_head"] = True
+        _artifact_summary_payload(full, args.get("summary"), args.get("keywords"), args.get("properties"))
+        preview["require_head"] = args.get("require_head") is not False
+        full["require_head"] = preview["require_head"]
         # `require_head` is checked against the service's own newest
         # live-or-in-flight number (deleted numbers do not count); the write
         # re-checks inside its transaction.
+        base_refusals = _base_version_refusals(artifact, preview["base_version"])
         checked, preview["refusals"] = _version_dry_run(
             full,
             remote_allowed=bool(artifact.get("remote_allowed")) if artifact else False,
-            latest_version=_latest_version(artifact) if preview["require_head"] else None,
+            latest_version=_latest_version(artifact) if preview["require_head"] and not base_refusals else None,
             viewer=_viewer(user),
+            artifact_id=str(artifact["id"]) if artifact else None,
         )
+        preview["refusals"] = list(dict.fromkeys(base_refusals + preview["refusals"]))
         head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
         explicit_title = args.get("title") if isinstance(args.get("title"), str) and args["title"].strip() else None
         if checked is not None:
@@ -1128,7 +1170,11 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
         preview["actions"] = _actions_preview(args.get("actions"))
         preview["design_system"], design_refusals = _design_system(
-            args, artifact, base_row, base_read=base_row is not None or base_number is None
+            args,
+            artifact,
+            base_row,
+            base_read=base_row is not None or base_number is None,
+            merged=checked["design_change"] if isinstance(checked, dict) else None,
         )
         preview["refusals"] = list(dict.fromkeys(preview["refusals"] + design_refusals))
         preview["content_system"], content_refusals = _content_system(

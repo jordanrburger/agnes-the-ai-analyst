@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from datetime import UTC, datetime
 
 import pytest
@@ -33,7 +35,7 @@ def _payload(statement, domain_ids=("md_finance",)):
         "title": "fiscal year",
         "statement": statement,
         "entities": [],
-        "audience": "all",
+        "scope": "all",
         "domain_ids": list(domain_ids),
         "conflict_item_ids": [],
     }
@@ -82,16 +84,15 @@ def _approve(proposals, *, action, statement, evidence, target_id=None, domain_i
 def _open_proposals(proposals, item_id, action):
     return [
         p
-        for p in proposals.list(limit=None)
+        for p in proposals.list(limit=None, reader=MemoryReader.organisation())
         if p["target_id"] == item_id and p["action"] == action and p["status"] in OPEN_STATUSES
     ]
 
 
 def test_an_item_whose_only_evidence_is_one_note_gets_a_retire_proposal(store):
-    from src.corporate_memory.withdrawal import withdraw_evidence
-
     from src.corporate_memory.checks import request_memory_checks
     from src.corporate_memory.improvement_agent import IMPROVEMENT_AGENT_ACTOR
+    from src.corporate_memory.withdrawal import withdraw_evidence
 
     proposals, items = store
     item = _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_kai_evidence()])
@@ -101,7 +102,7 @@ def test_an_item_whose_only_evidence_is_one_note_gets_a_retire_proposal(store):
     assert result["recheck_items"] == []
     (retire_id,) = result["retire_proposals"]
     assert result["checks"] == request_memory_checks([retire_id])
-    retire = proposals.get(retire_id)
+    retire = proposals.get(retire_id, reader=MemoryReader.organisation())
     assert retire["action"] == "retire"
     assert retire["target_id"] == item["id"]
     assert retire["status"] == "drafted"
@@ -112,18 +113,17 @@ def test_an_item_whose_only_evidence_is_one_note_gets_a_retire_proposal(store):
         "reason": REASON,
         "domain_ids": ["md_finance"],
         "conflict_item_ids": [],
-        "audience": "all",
+        "scope": "all",
     }
     (evidence,) = retire["evidence"]
     assert evidence["evidence_kind"] == "withdrawal"
     assert (evidence["source"], evidence["thread_id"]) == (KAI, "conn1/n1")
     assert evidence["withdrawn_at"] is None
-    assert items.get(item["id"])["status"] == "active"
+    assert items.get(item["id"], reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_signals_from_the_signal_repository_withdraw_their_evidence(store):
     from src.corporate_memory.withdrawal import withdraw_evidence
-
     from src.repositories import memory_signals_repo
 
     proposals, items = store
@@ -142,7 +142,7 @@ def test_signals_from_the_signal_repository_withdraw_their_evidence(store):
     withdrawn = signals.withdraw_external(source=KAI, source_ref="conn1", external_ids=["n1"])
     result = withdraw_evidence(withdrawn)
     assert len(result["retire_proposals"]) == 1
-    assert items.get(item["id"])["status"] == "active"
+    assert items.get(item["id"], reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_an_item_with_a_note_and_a_chat_signal_gets_no_proposal_and_a_recheck(store, monkeypatch):
@@ -164,9 +164,9 @@ def test_an_item_with_a_note_and_a_chat_signal_gets_no_proposal_and_a_recheck(st
     assert result["recheck_items"] == [item["id"]]
     assert result["checks"]["proposal_ids"] == []
     assert result["rechecks"] == {"status": "requested", "item_ids": [item["id"]], "count": 1}
-    assert items.get(item["id"])["recheck_requested_at"] is not None
+    assert items.get(item["id"], reader=MemoryReader.organisation())["recheck_requested_at"] is not None
     assert _open_proposals(proposals, item["id"], "retire") == []
-    assert items.get(item["id"])["status"] == "active"
+    assert items.get(item["id"], reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_an_item_refined_by_the_note_gets_an_update_back_to_the_chat_revision(store):
@@ -187,13 +187,13 @@ def test_an_item_refined_by_the_note_gets_an_update_back_to_the_chat_revision(st
         statement="Our fiscal year starts on 1 July.",
         evidence=[_kai_evidence(statement="Our fiscal year starts on 1 July.")],
     )
-    assert items.get(item["id"])["revision"] == 2
+    assert items.get(item["id"], reader=MemoryReader.organisation())["revision"] == 2
     result = withdraw_evidence([_kai_signal(statement="Our fiscal year starts on 1 July.")])
     assert result["retire_proposals"] == []
     assert result["recheck_items"] == []
     (update_id,) = result["update_proposals"]
     assert result["checks"]["proposal_ids"] == [update_id]
-    update = proposals.get(update_id)
+    update = proposals.get(update_id, reader=MemoryReader.organisation())
     assert update["action"] == "update"
     assert update["target_id"] == item["id"]
     assert update["payload"]["statement"] == "Our fiscal year starts in July."
@@ -201,7 +201,7 @@ def test_an_item_refined_by_the_note_gets_an_update_back_to_the_chat_revision(st
     (evidence,) = update["evidence"]
     assert evidence["evidence_kind"] == "withdrawal"
     assert (evidence["source"], evidence["thread_id"]) == (KAI, "conn1/n1")
-    current = items.get(item["id"])
+    current = items.get(item["id"], reader=MemoryReader.organisation())
     assert current["status"] == "active"
     assert current["statement"] == "Our fiscal year starts on 1 July."
 
@@ -221,7 +221,7 @@ def test_withdrawing_twice_does_not_open_a_second_retire(store):
     assert third["withdrawn_evidence"] == 1
     assert third["retire_proposals"] == []
     assert len(_open_proposals(proposals, item["id"], "retire")) == 1
-    assert items.get(item["id"])["status"] == "active"
+    assert items.get(item["id"], reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_support_on_an_open_proposal_drops_once_its_evidence_is_withdrawn(store):
@@ -238,12 +238,12 @@ def test_support_on_an_open_proposal_drops_once_its_evidence_is_withdrawn(store)
     result = withdraw_evidence([_kai_signal()])
     assert result["withdrawn_evidence"] == 1
     assert result["retire_proposals"] == result["update_proposals"] == result["recheck_items"] == []
-    after = proposals.get(proposal["id"])
+    after = proposals.get(proposal["id"], reader=MemoryReader.organisation())
     assert after["status"] == "drafted"
     assert after["support_distinct_users"] == 1
     withdrawn = [e for e in after["evidence"] if e["source"] == KAI]
     assert len(withdrawn) == 1 and withdrawn[0]["withdrawn_at"] is not None
-    assert items.count() == 0
+    assert items.count(reader=MemoryReader.organisation()) == 0
 
 
 def test_restoring_evidence_clears_the_withdrawal_and_support(store):
@@ -255,10 +255,10 @@ def test_restoring_evidence_clears_the_withdrawal_and_support(store):
         evidence=[_kai_evidence(user_id="u2")],
     )
     assert proposals.withdraw_evidence_rows(source=KAI, thread_id="conn1/n1") == [proposal["id"]]
-    assert proposals.get(proposal["id"])["support_distinct_users"] == 0
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["support_distinct_users"] == 0
     assert proposals.withdraw_evidence_rows(source=KAI, thread_id="conn1/n1") == []
     assert proposals.restore_evidence(source=KAI, thread_id="conn1/n1") == [proposal["id"]]
-    restored = proposals.get(proposal["id"])
+    restored = proposals.get(proposal["id"], reader=MemoryReader.organisation())
     assert restored["support_distinct_users"] == 1
     assert restored["evidence"][0]["withdrawn_at"] is None
     assert proposals.restore_evidence(source=KAI, thread_id="conn1/n1") == []
@@ -277,10 +277,10 @@ def test_restoring_by_statement_leaves_evidence_for_other_text_withdrawn(store):
         source=KAI, thread_id="conn1/n1", statement="  our fiscal YEAR starts in   july. "
     )
     assert restored == [proposal["id"]]
-    state = {e["statement"]: e["withdrawn_at"] for e in proposals.get(proposal["id"])["evidence"]}
+    state = {e["statement"]: e["withdrawn_at"] for e in proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"]}
     assert state["Our fiscal year starts in July."] is None
     assert state["Our fiscal year starts on 1 July."] is not None
-    assert proposals.get(proposal["id"])["support_distinct_users"] == 1
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["support_distinct_users"] == 1
 
 
 def test_only_proposals_triggered_by_one_note_alone_are_open_withdrawal_proposals(store):
@@ -306,8 +306,7 @@ def test_only_proposals_triggered_by_one_note_alone_are_open_withdrawal_proposal
 
     def found(thread_id, statement=None):
         return proposals.open_withdrawal_proposals(
-            source=KAI, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR, statement=statement
-        )
+            source=KAI, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR, statement=statement, reader=MemoryReader.organisation())
 
     assert both not in found("conn1/n1")
     assert both not in found("conn1/n2")
@@ -325,7 +324,7 @@ def test_withdrawal_evidence_is_not_itself_withdrawn_or_restored(store):
     restored = proposals.restore_evidence(source=KAI, thread_id="conn1/n1")
     assert retire_id not in restored
     assert retire_id not in proposals.withdraw_evidence_rows(source=KAI, thread_id="conn1/n1")
-    assert proposals.get(retire_id)["evidence"][0]["withdrawn_at"] is None
+    assert proposals.get(retire_id, reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is None
 
 
 def test_withdrawn_evidence_no_longer_counts_as_item_support(store):
@@ -338,9 +337,9 @@ def test_withdrawn_evidence_no_longer_counts_as_item_support(store):
         statement="Our fiscal year starts in July.",
         evidence=[_chat_evidence(user_id="u1"), _kai_evidence(user_id="u2")],
     )
-    assert items.support_counts([item["id"]]) == {item["id"]: 2}
+    assert items.support_counts([item["id"]], reader=MemoryReader.organisation()) == {item["id"]: 2}
     withdraw_evidence([_kai_signal()])
-    assert items.support_counts([item["id"]]) == {item["id"]: 1}
+    assert items.support_counts([item["id"]], reader=MemoryReader.organisation()) == {item["id"]: 1}
 
 
 def test_an_unknown_evidence_kind_is_still_refused(store):
@@ -376,8 +375,8 @@ def test_a_signal_re_teaching_a_withdrawn_fact_does_not_support_its_retirement(s
     proposals, _ = store
     _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_kai_evidence()])
     (retire_id,) = withdraw_evidence([_kai_signal()])["retire_proposals"]
-    before = proposals.get(retire_id)
-    assert proposals.open_proposal_with_statement("our fiscal year starts in july.") is None
+    before = proposals.get(retire_id, reader=MemoryReader.organisation())
+    assert proposals.open_proposal_with_statement("our fiscal year starts in july.", reader=MemoryReader.organisation()) is None
     memory_signals_repo().record_direct(
         origin="explicit_capture",
         source="chat",
@@ -402,8 +401,8 @@ def test_a_signal_re_teaching_a_withdrawn_fact_does_not_support_its_retirement(s
     stats = run_improvement(_Scripted(create), deadline=time.monotonic() + 60, direct_only=True)
     (new_id,) = stats["proposal_ids"]
     assert new_id != retire_id
-    assert proposals.get(new_id)["action"] == "create"
-    after = proposals.get(retire_id)
+    assert proposals.get(new_id, reader=MemoryReader.organisation())["action"] == "create"
+    after = proposals.get(retire_id, reader=MemoryReader.organisation())
     assert after["evidence"] == before["evidence"]
     assert after["support_distinct_users"] == before["support_distinct_users"] == 0
 
@@ -417,8 +416,8 @@ def test_withdrawal_evidence_does_not_mark_a_statement_handled(store):
         target_id="mem_x",
         evidence=[{"evidence_kind": "withdrawal", "source": KAI, "thread_id": "conn1/n3", "statement": "Our fiscal year starts in July."}],
     )
-    assert proposals.handled_statements(source=KAI, thread_id="conn1/n3") == set()
-    assert proposals.open_proposal_with_statement("our fiscal year starts in july.") is None
+    assert proposals.handled_statements(source=KAI, thread_id="conn1/n3", reader=MemoryReader.organisation()) == set()
+    assert proposals.open_proposal_with_statement("our fiscal year starts in july.", reader=MemoryReader.organisation()) is None
 
 
 def test_no_revert_is_opened_when_the_supported_text_is_already_current(store):
@@ -437,7 +436,7 @@ def test_no_revert_is_opened_when_the_supported_text_is_already_current(store):
     assert result["update_proposals"] == []
     assert result["retire_proposals"] == []
     assert result["recheck_items"] == [item["id"]]
-    assert items.get(item["id"])["status"] == "active"
+    assert items.get(item["id"], reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_checks_run_for_committed_proposals_when_a_later_signal_fails(store, monkeypatch):
@@ -470,7 +469,7 @@ def test_a_revision_without_a_proposal_counts_as_live_support(store):
         title="fiscal year",
         statement="Our fiscal year starts in July.",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         provenance="legacy",
         proposal_id=None,
@@ -486,8 +485,8 @@ def test_a_revision_without_a_proposal_counts_as_live_support(store):
     result = withdraw_evidence([_kai_signal()])
     assert result["retire_proposals"] == []
     (update_id,) = result["update_proposals"]
-    assert proposals.get(update_id)["payload"]["statement"] == "Our fiscal year starts in July."
-    assert items.get("mem_legacy")["status"] == "active"
+    assert proposals.get(update_id, reader=MemoryReader.organisation())["payload"]["statement"] == "Our fiscal year starts in July."
+    assert items.get("mem_legacy", reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_a_retired_item_is_ignored(store):
@@ -500,7 +499,7 @@ def test_a_retired_item_is_ignored(store):
     result = withdraw_evidence([_kai_signal()])
     assert result["withdrawn_evidence"] == 1
     assert result["retire_proposals"] == result["update_proposals"] == result["recheck_items"] == []
-    assert items.get(item["id"])["status"] == "retired"
+    assert items.get(item["id"], reader=MemoryReader.organisation())["status"] == "retired"
 
 
 def test_an_open_retire_by_someone_else_blocks_a_new_one(store):
@@ -518,4 +517,224 @@ def test_an_open_retire_by_someone_else_blocks_a_new_one(store):
     result = withdraw_evidence([_kai_signal()])
     assert result["retire_proposals"] == []
     assert len(_open_proposals(proposals, item["id"], "retire")) == 1
-    assert items.get(item["id"])["status"] == "active"
+    assert items.get(item["id"], reader=MemoryReader.organisation())["status"] == "active"
+
+
+FISCAL = "Our fiscal year starts in July."
+BENCH = "Bench means the is_bench flag."
+BENCH_V4 = "A bench player is one whose is_bench flag is set."
+
+
+def _signal_row(ordinal, subject, statement, kind="user_taught"):
+    return {
+        "signal_ordinal": ordinal,
+        "user_id": "u1",
+        "signal_kind": kind,
+        "subject": subject,
+        "statement": statement,
+        "evidence_quote": statement.lower(),
+        "evidence_turn_ids": [1],
+        "audience_hint": "org-wide",
+        "entities": [],
+        "pii_findings": [],
+        "model": "m",
+    }
+
+
+def _read(rows, *, version, end=T0, thread="s1"):
+    from src.corporate_memory.capture import store_signals
+    from src.repositories import memory_signals_repo
+
+    return store_signals(
+        memory_signals_repo(),
+        source="chat",
+        thread_id=thread,
+        conversation_end=end,
+        prompt_version=version,
+        rows=rows,
+    )
+
+
+def _signal_evidence(statement, *, thread="s1", user_id="u1", kind="user_taught"):
+    return {
+        **_chat_evidence(thread=thread, user_id=user_id, statement=statement),
+        "signal_kind": kind,
+        "conversation_end": T0,
+    }
+
+
+def test_a_prompt_bump_withdraws_evidence_for_a_lesson_it_no_longer_finds(store):
+    from src.repositories import audit_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, items = store
+    v3, v4 = SIGNALS_PROMPT_VERSION - 1, SIGNALS_PROMPT_VERSION
+    _read([_signal_row(0, "fiscal year", FISCAL), _signal_row(1, "definition of bench", BENCH)], version=v3)
+    item = _approve(proposals, action="create", statement=FISCAL, evidence=[_signal_evidence(FISCAL)])
+    bench = proposals.create(
+        action="create",
+        subject="bench",
+        payload=_payload(BENCH),
+        evidence=[_signal_evidence(BENCH), _signal_evidence(BENCH, thread="s2", user_id="u2")],
+    )
+    assert bench["support_distinct_users"] == 2
+
+    _read([_signal_row(0, "Definition of  bench", BENCH_V4)], version=v4)
+
+    bench_after = proposals.get(bench["id"], reader=MemoryReader.organisation())
+    assert bench_after["support_distinct_users"] == 2
+    repointed = next(e for e in bench_after["evidence"] if e["thread_id"] == "s1")
+    assert (repointed["statement"], repointed["withdrawn_at"]) == (BENCH_V4, None)
+    (retire,) = _open_proposals(proposals, item["id"], "retire")
+    assert retire["payload"]["reason"].startswith("its only evidence, a lesson from a conversation, was not found")
+    assert items.get(item["id"], reader=MemoryReader.organisation())["status"] == "active"
+    (applied,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["status"] == "applied"]
+    assert applied["support_distinct_users"] == 0
+    assert proposals.get(applied["id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    rows, _ = audit_repo().query(action="memory.evidence_superseded", limit=10)
+    assert {row["resource"] for row in rows} == {
+        f"improvement_proposal:{bench['id']}",
+        f"improvement_proposal:{applied['id']}",
+    }
+
+    _read([_signal_row(0, "Definition of  bench", BENCH_V4)], version=v4)
+    assert len(_open_proposals(proposals, item["id"], "retire")) == 1
+    rows, _ = audit_repo().query(action="memory.evidence_superseded", limit=10)
+    assert len(rows) == 2
+
+
+def test_a_prompt_bump_keeps_rejected_and_source_gap_proposals_where_they_are(store):
+    from src.corporate_memory.review import decide
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    gap_v3, gap_v4 = "Nobody knows where churn is defined.", "Churn has no documented definition."
+    _read(
+        [_signal_row(0, "fiscal year", FISCAL), _signal_row(1, "churn source", gap_v3, kind="source_gap")],
+        version=SIGNALS_PROMPT_VERSION - 1,
+    )
+    rejected = proposals.create(
+        action="create", subject="fiscal year", payload=_payload(FISCAL), evidence=[_signal_evidence(FISCAL)]
+    )
+    decide(rejected["id"], decision="reject", actor_id="admin1")
+    gap = proposals.create(
+        action="create",
+        subject="churn source",
+        payload=_payload(gap_v3),
+        target_kind="source_gap",
+        evidence=[_signal_evidence(gap_v3, kind="source_gap")],
+    )
+
+    _read([_signal_row(0, "churn source", gap_v4, kind="source_gap")], version=SIGNALS_PROMPT_VERSION)
+
+    rejected_after, gap_after = proposals.get(rejected["id"], reader=MemoryReader.organisation()), proposals.get(gap["id"], reader=MemoryReader.organisation())
+    assert rejected_after["status"] == "rejected"
+    assert rejected_after["evidence"][0]["withdrawn_at"] is not None
+    assert (gap_after["target_kind"], gap_after["status"]) == ("source_gap", gap["status"])
+    assert gap_after["evidence"][0]["statement"] == gap_v4
+    assert gap_after["support_distinct_users"] == 1
+
+
+def test_a_re_read_of_a_longer_conversation_leaves_earlier_evidence_alone(store):
+    from datetime import timedelta
+
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read([_signal_row(0, "fiscal year", FISCAL)], version=SIGNALS_PROMPT_VERSION - 1)
+    proposal = proposals.create(
+        action="create", subject="fiscal year", payload=_payload(FISCAL), evidence=[_signal_evidence(FISCAL)]
+    )
+
+    _read([], version=SIGNALS_PROMPT_VERSION, end=T0 + timedelta(hours=1))
+
+    after = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    assert after["evidence"][0]["withdrawn_at"] is None
+    assert after["support_distinct_users"] == 1
+
+
+def test_a_re_read_onto_withdrawn_wording_restores_it_instead_of_losing_the_support(store):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read([_signal_row(0, "definition of bench", BENCH)], version=SIGNALS_PROMPT_VERSION - 1)
+    proposal = proposals.create(
+        action="create",
+        subject="bench",
+        payload=_payload(BENCH),
+        evidence=[_signal_evidence(BENCH), _signal_evidence(BENCH_V4)],
+    )
+    proposals.withdraw_evidence_rows(source="chat", thread_id="s1", statement=BENCH_V4)
+
+    _read([_signal_row(0, "definition of bench", BENCH_V4)], version=SIGNALS_PROMPT_VERSION)
+
+    after = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    live = [e["statement"] for e in after["evidence"] if e["withdrawn_at"] is None]
+    assert live == [BENCH_V4]
+    assert after["support_distinct_users"] == 1
+
+
+def test_a_re_read_carries_a_new_kind_or_teacher_onto_unchanged_wording(store):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read([_signal_row(0, "definition of bench", BENCH)], version=SIGNALS_PROMPT_VERSION - 1)
+    proposal = proposals.create(
+        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    )
+
+    _read(
+        [_signal_row(0, "bench flag", BENCH, kind="user_corrected") | {"user_id": "u2"}],
+        version=SIGNALS_PROMPT_VERSION,
+    )
+
+    (evidence,) = proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"]
+    assert (evidence["signal_kind"], evidence["user_id"], evidence["withdrawn_at"]) == ("user_corrected", "u2", None)
+
+
+def test_a_re_read_keeps_a_lesson_on_its_own_kind_when_a_source_gap_shares_its_wording(store):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read([_signal_row(0, "definition of bench", BENCH)], version=SIGNALS_PROMPT_VERSION - 1)
+    proposal = proposals.create(
+        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    )
+
+    _read(
+        [_signal_row(0, "bench flag", BENCH), _signal_row(1, "bench source", BENCH, kind="source_gap")],
+        version=SIGNALS_PROMPT_VERSION,
+    )
+
+    after = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    assert [e["signal_kind"] for e in after["evidence"]] == ["user_taught"]
+    assert after["support_distinct_users"] == 1
+
+
+def test_open_proposals_whose_evidence_lost_its_signal_are_listed_for_review(store):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _items = store
+    _read([_signal_row(0, "fiscal year", FISCAL)], version=SIGNALS_PROMPT_VERSION)
+    backed = proposals.create(
+        action="create",
+        subject="fiscal",
+        payload=_payload(FISCAL),
+        evidence=[_signal_evidence("  our FISCAL year   starts in July. ")],
+    )
+    unbacked = proposals.create(
+        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    )
+    _approve(proposals, action="create", statement=BENCH_V4, evidence=[_signal_evidence(BENCH_V4)])
+    proposals.create(
+        action="create",
+        subject="churn source",
+        payload=_payload("Churn lives in the old CRM."),
+        target_kind="source_gap",
+        evidence=[_signal_evidence("Churn lives in the old CRM.", kind="source_gap")],
+    )
+
+    found = proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())
+
+    assert found == {"count": 1, "proposals": [{"id": unbacked["id"], "subject": "bench", "status": "drafted"}]}
+    assert backed["id"] not in {row["id"] for row in found["proposals"]}

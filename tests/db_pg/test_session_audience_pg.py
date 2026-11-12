@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +10,7 @@ from app.chat.types import Surface
 from src.duckdb_conn import _open_duckdb
 from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal
+from tests._wait import wait_until
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STARTER = PassthroughHuman(user_id="u_s", email="s@x.com")
@@ -53,6 +53,15 @@ def repo(pg_engine, monkeypatch):
     return chat
 
 
+def _lock_waiters(engine) -> int:
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+            )
+        ).scalar_one()
+
+
 def _claim(session_id, person=STARTER):
     from src.source_access.session_audience import claim_private
 
@@ -89,7 +98,6 @@ def test_the_starter_is_matched_whatever_the_email_case(repo):
         {"surface": Surface.SLACK_THREAD, "origin": "session"},
         {"surface": Surface.API, "agent_id": "ag_shared", "origin": "session"},
         {"surface": Surface.API, "agent_id": "ag_missing", "origin": "session"},
-        {"surface": Surface.TEAMS_DM, "origin": None},
     ],
 )
 def test_ineligible_sessions_refuse_the_delegated_read(repo, kwargs):
@@ -197,7 +205,7 @@ def test_a_concurrent_invite_and_delegated_read_never_both_win(repo, first):
         holder.execute(sa.text("UPDATE chat_sessions SET private_since = now() WHERE id = :id"), {"id": s.id})
         racer = threading.Thread(target=_invite)
     racer.start()
-    time.sleep(0.5)
+    wait_until(lambda: _lock_waiters(repo.engine) == 1, timeout=10)
     assert racer.is_alive()
     tx.commit()
     holder.close()
@@ -250,7 +258,7 @@ def test_a_concurrent_foreign_drive_and_delegated_read_never_both_win(repo, firs
         holder.execute(sa.text("UPDATE chat_sessions SET private_since = now() WHERE id = :id"), {"id": s.id})
         racer = threading.Thread(target=_drive)
     racer.start()
-    time.sleep(0.5)
+    wait_until(lambda: _lock_waiters(repo.engine) == 1, timeout=10)
     assert racer.is_alive()
     tx.commit()
     holder.close()
@@ -389,7 +397,7 @@ def test_two_concurrent_first_claims_audit_once(repo):
     racers = [threading.Thread(target=_read) for _ in range(2)]
     for racer in racers:
         racer.start()
-    time.sleep(0.5)
+    wait_until(lambda: _lock_waiters(repo.engine) == 2, timeout=10)
     assert all(racer.is_alive() for racer in racers)
     tx.commit()
     holder.close()

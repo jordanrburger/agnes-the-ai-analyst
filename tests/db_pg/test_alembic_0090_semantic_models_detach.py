@@ -89,7 +89,11 @@ def test_0077_noops_gracefully_when_semantic_models_is_absent(pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE IF EXISTS semantic_models CASCADE"))
 
-    command.upgrade(cfg, _THIS)  # must not raise
+    command.upgrade(cfg, _THIS)
+
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == _THIS
+        assert not sa.inspect(conn).has_table("semantic_models")
 
 
 def test_0077_downgrade_drops_the_columns(pg_engine):

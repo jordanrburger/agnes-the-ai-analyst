@@ -125,9 +125,10 @@ def test_postgres_max_parallel_workers_per_gather_min_4_or_nproc_div_8():
     assert _call("agnes_pg_max_parallel_workers_per_gather", "128") == "4"
 
 
-def test_postgres_shm_size_2pct_floored_256mb():
-    assert _call("agnes_pg_shm_size_mb", "2048") == "256"  # floor
-    assert _call("agnes_pg_shm_size_mb", "257024") == "5140"
+def test_postgres_shm_size_covers_maintenance_work_mem():
+    assert _call("agnes_pg_shm_size_mb", "2048") == "256"
+    assert _call("agnes_pg_shm_size_mb", "32768") == "2703"
+    assert _call("agnes_pg_shm_size_mb", "257024") == "9236"
 
 
 def test_full_resolution_end_to_end():
@@ -175,6 +176,6 @@ def test_full_resolution_end_to_end():
     assert scheduler == "2g"
     assert worker == "16g", "an explicit override must pass through untouched"
     assert shared_buffers == "32768MB"
-    assert shm_size == "5140m"
+    assert shm_size == "9236m"
     # 15 (app) + 15 (scheduler) + 6 replicas * (8 pool + 8 overflow) + 40 headroom = 166.
     assert max_connections == "166"

@@ -29,6 +29,7 @@ from typing import Any
 
 from src.artifacts.errors import InvalidContent
 from src.artifacts.links import enqueue_index
+from src.artifacts.topics import TOPIC_STOPLIST
 
 log = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ def _clean_keyword(value: Any) -> str:
     return _WS.sub(" ", value).strip().lower()
 
 
-def normalize_keywords(value: Any) -> list[str] | None:
+def normalize_keywords(value: Any, *, allow_generic: bool = False) -> list[str] | None:
     """Trimmed, lower-cased, whitespace-collapsed, de-duplicated keywords.
 
     Accepts a list, or a comma-separated string (what a CLI flag or a form
@@ -91,6 +92,8 @@ def normalize_keywords(value: Any) -> list[str] | None:
             continue
         if len(keyword) > MAX_KEYWORD_CHARS:
             raise InvalidContent(f"a keyword is over {MAX_KEYWORD_CHARS} characters")
+        if keyword in TOPIC_STOPLIST and not allow_generic:
+            raise InvalidContent(f"'{keyword}' is too generic to be a public tag; choose a more specific word")
         out.append(keyword)
     if len(out) > MAX_KEYWORDS:
         raise InvalidContent(f"at most {MAX_KEYWORDS} keywords per version")
@@ -115,7 +118,7 @@ def clamp_llm_result(result: Any) -> tuple[str | None, list[str]]:
         if not isinstance(item, str):
             continue
         keyword = _clean_keyword(item)
-        if keyword and len(keyword) <= MAX_KEYWORD_CHARS and keyword not in keywords:
+        if keyword and len(keyword) <= MAX_KEYWORD_CHARS and keyword not in TOPIC_STOPLIST and keyword not in keywords:
             keywords.append(keyword)
         if len(keywords) >= LLM_MAX_KEYWORDS:
             break
@@ -165,19 +168,19 @@ def document_text(svc: Any, version: dict) -> str:
     return text_of_html(html)[:LLM_INPUT_CHARS]
 
 
-def _extractor() -> Any:
+def _extractor(purpose: str = "artifact_summary") -> Any:
     """The instance's server-side structured-output client — the same
     resolution every background LLM job uses (``ai:`` block, then the
     env-credential fallbacks). Raises ``ValueError`` when none is configured.
     A seam for tests."""
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         ai_config = (load_instance_config() or {}).get("ai")
     except (ValueError, FileNotFoundError):
         ai_config = None
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("artifacts", purpose=purpose, ai_config=ai_config)
 
 
 def _skipped(reason: str) -> dict:
@@ -204,6 +207,8 @@ def run_summarize_job(payload: dict) -> dict:
         return _skipped("artifacts.summaries.llm_enabled is off")
 
     svc = service()
+    if svc.repo.get(artifact_id) is None:
+        return _skipped("artifact is gone")
     version = svc.repo.get_version(artifact_id, number)
     if version is None or version.get("state") != "live":
         return _skipped("version is gone or not published")
@@ -259,6 +264,8 @@ def model_info() -> dict:
         extractor = _extractor()
     except ValueError:
         return {"configured": False, "provider": None, "model": None, "endpoint": None}
+    extractor = getattr(extractor, "_inner", extractor)
+    extractor = getattr(extractor, "_primary", extractor)
     endpoint = None
     base_url = getattr(extractor, "_base_url", None) or getattr(getattr(extractor, "_client", None), "base_url", None)
     if base_url:
@@ -266,11 +273,12 @@ def model_info() -> dict:
 
         endpoint = urlparse(str(base_url)).hostname
     kind = type(extractor).__name__
+    provider = getattr(extractor, "provider_name", None) or _PROVIDER_NAMES.get(kind, kind)
     return {
         "configured": True,
-        "provider": _PROVIDER_NAMES.get(kind, kind),
+        "provider": provider,
         "model": getattr(extractor, "_model", None),
-        "endpoint": endpoint if kind == "OpenAICompatExtractor" else None,
+        "endpoint": endpoint if provider == "openai_compat" else None,
     }
 
 
@@ -301,7 +309,7 @@ def suggest_summary(svc: Any, *, actor: dict, artifact_id: str, number: int, tim
 
     version = svc.require_summary_editor(actor=actor, artifact_id=artifact_id, number=number)
     try:
-        extractor = _extractor()
+        extractor = _extractor("artifact_summary_suggest")
     except ValueError as exc:
         raise SuggestionUnavailable(
             409, "llm_not_configured", "No server-side model is configured — an admin sets one in the AI config."

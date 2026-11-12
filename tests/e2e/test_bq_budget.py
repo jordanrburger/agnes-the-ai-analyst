@@ -5,9 +5,7 @@ Two assertions in one E2E flow:
   1. When the assistant runs ``agnes query --remote "SELECT COUNT(*) FROM
      <registered_id>"``, the BQ scan completes and a row count flows back
      into the assistant message.
-  2. The per-session BigQuery budget counter
-     (``app.api.query._per_session_bq_bytes`` — a module-level dict keyed
-     by ``chat_session_id``) increments by the dry-run-reported scan
+  2. The per-session BigQuery budget counter increments by the dry-run-reported scan
      size for THIS chat session, then snaps back to that value (i.e. the
      accumulator isn't leaking other sessions' bytes in).
 
@@ -88,15 +86,6 @@ def admin_client(docker_e2e_agnes: str):
 
 
 def _read_session_bq_bytes(admin_client, session_id: str) -> int:
-    """Read the per-session BQ-bytes counter via the admin debug endpoint.
-
-    The counter lives in the gateway process
-    (``app.api.query._per_session_bq_bytes``), not in the sandbox, so the
-    right read path is the server's own API: ``GET /admin/chat/{id}/debug``
-    (admin-only) returns the process-local counter without coupling the
-    test to docker-exec machinery or the container layout. Returns 0 when
-    the session has not yet been charged.
-    """
     status, payload = admin_client.get(f"/admin/chat/{session_id}/debug")
     assert status == 200, f"admin debug endpoint should return 200; got {status} {payload!r}"
     return int(payload.get("bq_bytes", 0))

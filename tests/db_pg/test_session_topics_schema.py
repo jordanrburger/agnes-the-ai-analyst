@@ -4,13 +4,15 @@ that would otherwise surface as a red CI run rather than as a design choice."""
 from src.db_pg import Base
 
 
-def test_all_four_tables_are_registered():
+def test_clustering_and_taxonomy_tables_are_registered():
     names = set(Base.metadata.tables)
     assert {
         "session_facet_embeddings",
         "session_topic_runs",
         "session_topics",
         "session_topic_assignments",
+        "session_taxonomy_nodes",
+        "session_taxonomy_events",
     } <= names
 
 

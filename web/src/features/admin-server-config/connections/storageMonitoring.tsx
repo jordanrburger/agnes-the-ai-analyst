@@ -4,7 +4,9 @@ import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import type { ConnectionKey, ConnectionTone } from '../../../patterns/ConnectionCard'
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
-import { Loading, timeAgo, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { Timestamp, parseTimestamp } from '../../../patterns'
+import { Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { pluralize } from '../../../patterns/pluralize'
 
 const STORE_KEY = ['server-config', 'storage', 'store-credentials'] as const
 const STORE_HEALTH_KEY = ['server-config', 'storage', 'store-health'] as const
@@ -36,7 +38,7 @@ function headersAware(err: unknown): Error {
 }
 
 const when = (iso: string | null | undefined) =>
-  iso && !Number.isNaN(new Date(iso).getTime()) ? timeAgo(iso) : undefined
+  parseTimestamp(iso) ? <Timestamp value={iso} /> : undefined
 
 const lines = (notes: (ReactNode | false | null | undefined)[]) => {
   const shown = notes.filter(Boolean) as ReactNode[]
@@ -111,7 +113,10 @@ function StoreConnection({ api }: { api: ApiClient }) {
       />
     )
   const c = creds.data
-  if (!c) return <Loading failed={creds.isError} what="file storage" />
+  if (!c)
+    return (
+      <Loading failed={creds.isError} what="file storage" onRetry={() => void creds.refetch()} />
+    )
   const store = health.data?.store ?? null
   const source = c.source
   const configured = source !== 'not_configured'
@@ -191,7 +196,7 @@ function StoreConnection({ api }: { api: ApiClient }) {
       ? { label: 'Address', value: store.endpoint || 'Amazon S3 (standard address)' }
       : null,
     checked ? { label: 'Last health check', value: checked } : null,
-  ].filter(Boolean) as { label: string; value: string }[]
+  ].filter(Boolean) as { label: string; value: ReactNode }[]
 
   return (
     <TrackedConnectionCard
@@ -254,7 +259,7 @@ function OtlpConnection({ api }: { api: ApiClient }) {
     queryFn: () => unwrap(api.GET('/api/admin/observability/otlp-status')),
   })
   const s = q.data
-  if (!s) return <Loading failed={q.isError} what="trace export" />
+  if (!s) return <Loading failed={q.isError} what="trace export" onRetry={() => void q.refetch()} />
   const refresh = () => void queryClient.invalidateQueries({ queryKey: OTLP_KEY })
   const hasCollector = s.source === 'instance'
   const unreadable = s.headers_set && !s.headers_valid
@@ -385,7 +390,8 @@ function UsageConnection({ api }: { api: ApiClient }) {
         note={<p>{POSTGRES_ONLY}</p>}
       />
     )
-  if (!q.data) return <Loading failed={q.isError} what="usage reporting" />
+  if (!q.data)
+    return <Loading failed={q.isError} what="usage reporting" onRetry={() => void q.refetch()} />
   const { status: s, headers } = q.data
   const refresh = () => void queryClient.invalidateQueries({ queryKey: USAGE_KEY })
   const hasCollector = !!s.endpoint_host
@@ -406,7 +412,7 @@ function UsageConnection({ api }: { api: ApiClient }) {
     { label: 'Waiting to be sent', value: String(s.backlog) },
     oldest ? { label: 'Oldest waiting', value: oldest } : null,
     { label: 'Last delivered', value: when(s.last_success_at) ?? 'Never' },
-  ].filter(Boolean) as { label: string; value: string }[]
+  ].filter(Boolean) as { label: string; value: ReactNode }[]
 
   return (
     <TrackedConnectionCard
@@ -431,7 +437,7 @@ function UsageConnection({ api }: { api: ApiClient }) {
         s.paused && 'Delivery stopped after repeated failures. A passing test resumes it.',
         s.last_error && `Last problem: ${s.last_error}`,
         s.rejected_records > 0 &&
-          `The collector turned down ${s.rejected_records} record${s.rejected_records === 1 ? '' : 's'}.`,
+          `The collector turned down ${pluralize(s.rejected_records, 'record')}.`,
       ])}
       facts={facts}
       keyField={{

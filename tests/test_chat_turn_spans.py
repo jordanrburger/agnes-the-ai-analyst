@@ -85,7 +85,7 @@ async def _pump(manager: ChatManager, live: LiveSession, frames: list[dict], *, 
     pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
     for frame in frames:
         live.handle.emit(frame)
-    await _wait_until(until or (lambda: not live.turn_in_flight))
+    await _wait_until(until or (lambda: live.handle.pump_parked))
     pump_task.cancel()
     try:
         await pump_task
@@ -127,7 +127,7 @@ def test_turn_span_wraps_tool_spans_and_stamps_every_frame(manager: ChatManager,
             [
                 {"type": "tool_call", "tool": "Bash", "tool_use_id": "tu1", "args": {"cmd": "ls /secret"}},
                 {"type": "tool_result", "tool_use_id": "tu1", "result": "ok", "is_error": False},
-                dict(_ASSISTANT),
+                {**_ASSISTANT, "cost_complete": True, "cost_usd": 0.0},
             ],
         )
 

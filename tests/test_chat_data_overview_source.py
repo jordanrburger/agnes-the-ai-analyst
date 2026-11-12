@@ -180,14 +180,12 @@ def test_metrics_carry_sql_only_without_variants(world):
 
 
 def test_the_real_registry_ranking_and_schema_feed_the_overview(tmp_path, monkeypatch):
-    import importlib
 
     import duckdb
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
 
-    importlib.reload(db_module)
     conn = db_module.get_system_db()
 
     from src.db import SYSTEM_ADMIN_GROUP

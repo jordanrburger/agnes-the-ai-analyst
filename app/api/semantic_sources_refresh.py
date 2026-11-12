@@ -83,10 +83,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
@@ -243,7 +244,7 @@ def get_sync_status_summary() -> dict[str, Any]:
 
 
 def _record_completion(status: str, result: Any) -> None:
-    _refresh_state["last_completed_at"] = datetime.now(timezone.utc).isoformat()
+    _refresh_state["last_completed_at"] = datetime.now(UTC).isoformat()
     _refresh_state["last_status"] = status
     _refresh_state["last_result"] = result
 
@@ -397,7 +398,21 @@ def _run_sweep() -> dict[str, Any]:
     }
 
 
-@router.post("/api/admin/run-semantic-sources-refresh")
+class SemanticSourcesRefreshResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    status: str
+    synced: int = 0
+    failed: int = 0
+    skipped_disabled: int = 0
+    skipped_not_configured: int = 0
+    skipped_running: int = 0
+    skipped_duplicate_project: int = 0
+    migrated: list[str] = Field(default_factory=list)
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/api/admin/run-semantic-sources-refresh", response_model=SemanticSourcesRefreshResult)
 async def run_semantic_sources_refresh(
     user: dict = Depends(require_admin),
 ):
@@ -421,7 +436,7 @@ async def run_semantic_sources_refresh(
 
     async with _refresh_lock:
         run_id = uuid.uuid4().hex[:8]
-        started_at = datetime.now(timezone.utc).isoformat()
+        started_at = datetime.now(UTC).isoformat()
         _refresh_state["run_id"] = run_id
         _refresh_state["started_at"] = started_at
         try:

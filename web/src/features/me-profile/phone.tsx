@@ -1,10 +1,17 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { CollapsibleList, ConfirmAction, Note, RowActions, StateView } from '../../patterns'
+import {
+  CollapsibleList,
+  ConfirmAction,
+  Note,
+  RowActions,
+  StateView,
+  Timestamp,
+  formatTimestamp,
+} from '../../patterns'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
-import { formatDate, formatDateTime } from '../admin-users/format'
 import {
   PhoneRequestError,
   profileKeys,
@@ -85,7 +92,7 @@ function AddNumber({
     },
   })
   return (
-    <div>
+    <div className="tw:flex tw:flex-col tw:gap-3">
       {challenge ? (
         <FormGroup>
           <Label htmlFor="phone-code">The code you heard on the call</Label>
@@ -94,7 +101,7 @@ function AddNumber({
             inputMode="numeric"
             autoComplete="one-time-code"
             value={code}
-            onChange={(value) => setCode(String(value))}
+            onValueChange={(value) => setCode(String(value))}
           />
         </FormGroup>
       ) : (
@@ -105,7 +112,7 @@ function AddNumber({
             inputMode="tel"
             placeholder="+420 600 000 000"
             value={number}
-            onChange={(value) => setNumber(String(value))}
+            onValueChange={(value) => setNumber(String(value))}
           />
         </FormGroup>
       )}
@@ -113,7 +120,9 @@ function AddNumber({
       {challenge ? (
         <Button
           variant="secondary"
-          disabled={verify.isPending || !code.trim()}
+          className="tw:self-start"
+          disabled={verify.isPending}
+          disabledReason={code.trim() ? undefined : 'Enter the code.'}
           onClick={() => verify.mutate(challenge)}
         >
           {verify.isPending ? 'Confirming…' : 'Confirm'}
@@ -121,7 +130,9 @@ function AddNumber({
       ) : (
         <Button
           variant="secondary"
-          disabled={start.isPending || !number.trim()}
+          className="tw:self-start"
+          disabled={start.isPending}
+          disabledReason={number.trim() ? undefined : 'Enter your phone number.'}
           onClick={() => start.mutate()}
         >
           {start.isPending ? 'Calling…' : 'Verify by call'}
@@ -133,7 +144,7 @@ function AddNumber({
 
 function callSummary(call: PhoneCall): string {
   const who = `${call.agent_name || 'Agent'} · ${call.caller_number ?? 'unknown number'}`
-  const when = formatDateTime(call.started_at)
+  const when = formatTimestamp(call.started_at)
   return `${who} — ${when}${call.reported_at ? ' · reported' : ''}`
 }
 
@@ -174,7 +185,10 @@ function QueryPart<T>({
 }
 
 type Pending =
-  { kind: 'number'; item: PhoneNumber } | { kind: 'call'; item: PhoneCall } | { kind: 'pin' } | null
+  | { kind: 'number'; item: PhoneNumber }
+  | { kind: 'call'; item: PhoneCall }
+  | { kind: 'pin' }
+  | null
 
 export function PhoneBody({
   api,
@@ -262,7 +276,8 @@ export function PhoneBody({
                 summary: (
                   <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
                     <span>
-                      <strong>{n.e164}</strong> — Verified {formatDate(n.verified_at)}
+                      <strong>{n.e164}</strong> — Verified{' '}
+                      <Timestamp value={n.verified_at} dateOnly />
                     </span>
                     <RowActions
                       actions={[

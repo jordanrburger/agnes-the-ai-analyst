@@ -1,10 +1,16 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 
-export interface LoopbackRequest {
-  port: number
+export type LoopbackRequest = {
   state: string
-}
+  code_challenge: string
+  code_challenge_method: 'S256'
+} & ({ port: number; redirect?: undefined } | { redirect: 'ios'; port?: undefined })
+
+export type LoopbackParse =
+  | { kind: 'ready'; request: LoopbackRequest }
+  | { kind: 'outdated-client' }
+  | { kind: 'invalid' }
 
 export function cliAuthApi(api: ApiClient) {
   return {
@@ -13,11 +19,28 @@ export function cliAuthApi(api: ApiClient) {
   }
 }
 
-export function loopbackRequest(search: Record<string, unknown>): LoopbackRequest | null {
-  const port = Number(search.port)
+export function parseLoopbackRequest(search: Record<string, unknown>): LoopbackParse {
   const state = search.state
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) return null
-  if (typeof state !== 'string' || state.length < 16 || state.length > 256) return null
-  if (!/^[\x20-\x7e]*$/.test(state)) return null
-  return { port, state }
+  const hasPort = search.port !== undefined
+  const hasRedirect = search.redirect !== undefined
+  if (hasPort === hasRedirect) return { kind: 'invalid' }
+  const port = Number(search.port)
+  if (hasPort && (!Number.isInteger(port) || port < 1024 || port > 65535)) {
+    return { kind: 'invalid' }
+  }
+  if (hasRedirect && search.redirect !== 'ios') return { kind: 'invalid' }
+  if (typeof state !== 'string' || state.length < 16 || state.length > 256)
+    return { kind: 'invalid' }
+  if (!/^[\x20-\x7e]*$/.test(state)) return { kind: 'invalid' }
+  const challenge = search.code_challenge
+  if (challenge === undefined || challenge === '') return { kind: 'outdated-client' }
+  if (typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
+    return { kind: 'invalid' }
+  }
+  if (search.code_challenge_method !== 'S256') return { kind: 'invalid' }
+  const base = { state, code_challenge: challenge, code_challenge_method: 'S256' as const }
+  return {
+    kind: 'ready',
+    request: hasRedirect ? { ...base, redirect: 'ios' } : { ...base, port },
+  }
 }

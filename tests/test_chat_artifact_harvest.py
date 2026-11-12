@@ -24,7 +24,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -542,7 +541,8 @@ def test_delete_waits_for_an_in_flight_turn_end_harvest(
         await asyncio.wait_for(entered.wait(), timeout=5)
 
         quiesce = asyncio.create_task(mgr.quiesce_harvests(session.id))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: session.id in mgr._harvest_closed)
+        await asyncio.sleep(0)
         assert not quiesce.done(), "the delete path did not wait for the in-flight harvest"
 
         gate.set()
@@ -591,7 +591,8 @@ def test_shutdown_waits_for_in_flight_harvests_instead_of_tearing_down_under_the
         await asyncio.wait_for(entered.wait(), timeout=5)
 
         drain = asyncio.create_task(mgr.shutdown())
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: session.id in mgr._harvest_closed)
+        await asyncio.sleep(0)
         assert not drain.done(), "shutdown did not wait for the in-flight harvest"
 
         gate.set()
@@ -734,7 +735,7 @@ def test_shutdown_settles_a_harvest_scheduled_by_the_one_it_was_waiting_for(
         assert session.id in mgr._harvest_rerun
 
         drain = asyncio.create_task(mgr.shutdown())
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: not mgr._harvest_rerun and session.id in mgr._harvest_closed)
         gate.set()
         await drain
 
@@ -863,7 +864,10 @@ def test_harvest_failure_never_breaks_the_turn(
         files = _FakeFiles({"report.docx": b"bytes"})
         live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
 
-        await mgr._harvest_turn_artifacts(live)  # must not raise
+        await mgr._harvest_turn_artifacts(live)
+
+        assert fake_repo.list_for_session(session.id) == []
+        assert mgr._harvest_gates == {}
 
     asyncio.run(_run())
 
@@ -1093,7 +1097,7 @@ def _files_app(
     owner_email: str = OWNER["email"],
     caller: dict | None = None,
 ) -> TestClient:
-    os.environ["DATA_DIR"] = str(data_dir)
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
 
     import app.api.chat_session_files as mod
     from app.api import kai
@@ -1775,6 +1779,22 @@ def test_the_inbound_consumer_routes_a_control_kill_through_the_harvesting_path(
     assert "await self.kill(chat_id" not in source
 
 
+def _rendezvous_files(mgr: ChatManager, session_id: str, contents: dict[str, bytes]) -> _FakeFiles:
+    listed: list[str] = []
+
+    def _both_callers_arrived() -> bool:
+        gate = mgr._harvest_gates.get(session_id)
+        return len(listed) >= 2 or (gate is not None and gate.waiters >= 2)
+
+    class _RendezvousFiles(_FakeFiles):
+        async def list(self, path: str):
+            listed.append(path)
+            await _wait_until(_both_callers_arrived)
+            return await super().list(path)
+
+    return _RendezvousFiles(contents)
+
+
 def test_two_concurrent_harvests_of_one_session_do_not_duplicate_artifact_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:
@@ -1784,18 +1804,16 @@ def test_two_concurrent_harvests_of_one_session_do_not_duplicate_artifact_rows(
     session's file budget."""
     _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
 
-    class _SlowFiles(_FakeFiles):
-        """Listing yields to the loop, so an ungated second caller reliably
-        gets inside before the first has written anything."""
-
-        async def list(self, path: str):
-            await asyncio.sleep(0.05)
-            return await super().list(path)
-
     async def _run() -> None:
         mgr = _make_manager(tmp_path)
         session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
-        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _SlowFiles({"report.docx": b"deliverable"}))
+        _seat_live(
+            mgr,
+            session.id,
+            OWNER["email"],
+            FakeWS(),
+            _rendezvous_files(mgr, session.id, {"report.docx": b"deliverable"}),
+        )
 
         await asyncio.gather(
             mgr.harvest_session_now(session.id),
@@ -1822,15 +1840,12 @@ def test_a_headless_turn_harvest_racing_a_delete_does_not_duplicate_artifact_row
 
     _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
 
-    class _SlowFiles(_FakeFiles):
-        async def list(self, path: str):
-            await asyncio.sleep(0.05)
-            return await super().list(path)
-
     async def _run() -> None:
         mgr = _make_manager(tmp_path)
         session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.API)
-        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _SlowFiles({"report.csv": b"one,two"}))
+        _seat_live(
+            mgr, session.id, OWNER["email"], FakeWS(), _rendezvous_files(mgr, session.id, {"report.csv": b"one,two"})
+        )
 
         await asyncio.gather(
             _harvest_after_turn(mgr, session.id, None, OWNER["id"]),

@@ -240,3 +240,85 @@ def test_binding_conflicts_without_an_external_id_are_listed(repo):
     assert [(c["email"], c["external_id"], c["last_outcome"]) for c in conflicts] == [
         ("u1@example.com", None, "unavailable:binding_conflict")
     ]
+
+
+ADMIN_SOURCES = [
+    ("okta_sync", "system:okta-sync", "okta:00gADM"),
+    ("microsoft_sync", "system:microsoft-sync", "entra:99999999-8888-7777-6666-555555555555"),
+]
+
+
+@pytest.fixture
+def admin_id(pg_instance):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_groups_repo
+
+    return user_groups_repo().ensure_system(SYSTEM_ADMIN_GROUP, "System: full access to all data and admin actions")[
+        "id"
+    ]
+
+
+def _apply_groups(repo, user_id, source, added_by, keys, admin_key):
+    from app.auth.group_sources.apply import apply_fetch
+    from app.auth.group_sources.types import ExternalGroup, Groups
+
+    result = Groups(tuple(ExternalGroup(key=key, label=key) for key in keys))
+    return apply_fetch(source, added_by, user_id, result, repo.db_now(), admin_key=admin_key)
+
+
+@pytest.mark.parametrize("source, added_by, key", ADMIN_SOURCES)
+def test_the_mapped_group_also_grants_admin_until_it_leaves_the_snapshot(repo, admin_id, source, added_by, key):
+    from app.auth.group_sources.apply import apply_fetch
+    from app.auth.group_sources.types import Unavailable
+
+    _user("u1", "u1@example.com")
+    assert _apply_groups(repo, "u1", source, added_by, [key, "other:1"], key) == "applied"
+    assert _memberships("u1") == {(key, source), ("other:1", source), ("Admin", source)}
+
+    assert apply_fetch(source, added_by, "u1", Unavailable("network"), repo.db_now(), admin_key=key) == "unavailable"
+    assert ("Admin", source) in _memberships("u1")
+
+    _apply_groups(repo, "u1", source, added_by, ["other:1"], key)
+    assert _memberships("u1") == {("other:1", source)}
+
+    _apply_groups(repo, "u1", source, added_by, [key], key)
+    repo.purge_source(source)
+    assert _memberships("u1") == set()
+
+
+def test_only_the_exact_mapped_key_grants_admin(repo, admin_id):
+    _user("u1", "u1@example.com")
+    _apply_groups(repo, "u1", "okta_sync", ADDED_BY, ["okta:00gX", "Admin"], "okta:00gADM")
+    assert _memberships("u1") == {("okta:00gX", "okta_sync")}
+    _apply_groups(repo, "u1", "okta_sync", ADDED_BY, ["okta:00gADM"], None)
+    assert _memberships("u1") == {("okta:00gADM", "okta_sync")}
+    _apply_groups(repo, "u1", "okta_sync", ADDED_BY, ["okta:00gadm"], "okta:00gADM")
+    assert ("Admin", "okta_sync") not in _memberships("u1")
+
+    from src.repositories import user_groups_repo
+
+    _user("u2", "u2@example.com")
+    user_groups_repo().ensure("okta:00gHAND", description="hand made", created_by="admin")
+    _apply_groups(repo, "u2", "okta_sync", ADDED_BY, ["okta:00gHAND"], "okta:00gHAND")
+    assert _memberships("u2") == set()
+
+
+@pytest.mark.parametrize("held_through", ["admin", "google_sync", "system_seed"])
+def test_admin_held_through_another_source_is_never_touched(repo, admin_id, held_through):
+    from src.repositories import user_group_members_repo
+
+    _user("u1", "u1@example.com")
+    user_group_members_repo().add_member("u1", admin_id, held_through, "root@example.com")
+    _apply_groups(repo, "u1", "okta_sync", ADDED_BY, ["okta:00gADM"], "okta:00gADM")
+    assert ("Admin", held_through) in _memberships("u1") and ("Admin", "okta_sync") not in _memberships("u1")
+    _apply_groups(repo, "u1", "okta_sync", ADDED_BY, [], "okta:00gADM")
+    repo.purge_source("okta_sync")
+    assert _memberships("u1") == {("Admin", held_through)}
+
+
+def test_a_service_account_never_gets_admin_from_a_source(repo, admin_id):
+    from src.repositories import users_repo
+
+    users_repo().create_service_account("u-svc", "svc@example.com", "Service")
+    _apply_groups(repo, "u-svc", "okta_sync", ADDED_BY, ["okta:00gADM"], "okta:00gADM")
+    assert _memberships("u-svc") == {("okta:00gADM", "okta_sync")}

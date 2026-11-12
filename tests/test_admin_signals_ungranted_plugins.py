@@ -13,7 +13,6 @@ unticked grant.
 from __future__ import annotations
 
 from pathlib import Path
-from tests.helpers.access_page import access_page_source
 
 
 def _bootstrap(tmp_path: Path, monkeypatch):
@@ -88,31 +87,3 @@ class TestUngrantedPluginsSignal:
 
         keys = [s.key for s in signals_for_zone(ZONE_NEEDS_YOU)]
         assert "ungranted_plugins" in keys
-
-
-class TestAccessPageShowsTheOrphan:
-    def test_access_page_marks_resources_granted_to_nobody(self):
-        """Same guarantee, a better surface.
-
-        The badge used to ride each row of the group view — where a resource
-        nobody holds can never appear, because that view shows one group's
-        holdings and a thing nobody holds is in no group's. It is a
-        first-class state of the BUNDLE view now, the reading that can
-        actually see it: those bundles are collected behind their own line,
-        counted by kind, and each says so on its own row.
-
-        It still derives from the grants payload the controls read, which is
-        the part that matters — a second source could disagree with them.
-        """
-        template = access_page_source()
-        assert "granted to nobody" in template
-        assert "Granted to nobody:" in template          # the collected line
-        assert "is-nobody" in template                   # …and the row's own state
-
-        # Scoped to the bundle renderer: `const rows = []` appears in the
-        # group view too, and that one says nothing about this state.
-        held_block = template.split("function renderBundles()")[1].split("const nobodyLine")[0]
-        assert "overview.grants" in held_block, (
-            "the nobody state must derive from the grants payload the controls "
-            "read, not a second data source that could disagree with them"
-        )

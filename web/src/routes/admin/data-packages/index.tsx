@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -9,6 +10,7 @@ import {
   IndexSection,
   Note,
   SectionTabs,
+  StateView,
   flatList,
   sharedSection,
   type FacetSelection,
@@ -31,6 +33,7 @@ import {
   PACKAGE_FACETS,
   packageRowActions,
 } from '../../../features/data-packages-index/columns'
+import { pluralize } from '../../../patterns/pluralize'
 
 const FACET_KEYS = ['shared', 'contents', 'tier', 'cat'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
@@ -139,11 +142,9 @@ function DataPackagesIndexRoute() {
               href: '/admin/tables?unpackaged=1',
             }}
           >
-            <strong>
-              {unpackaged.length} {unpackaged.length === 1 ? 'table' : 'tables'} in no package
-            </strong>{' '}
-            — tables reach analysts only through a data package, so these are registered and syncing
-            but nobody can pull them.
+            <strong>{pluralize(unpackaged.length, 'table')} in no package</strong> — tables reach
+            analysts only through a data package, so these are registered and syncing but nobody can
+            pull them.
           </Note>
         )
       }
@@ -151,7 +152,11 @@ function DataPackagesIndexRoute() {
       primaryAction={{
         label: 'New',
         menu: [
-          { label: 'New package', href: '/admin/data-packages/new?from=admin' },
+          {
+            label: 'New package',
+            href: '/admin/data-packages/new?from=admin',
+            hint: 'Governed tables analysts can query',
+          },
           {
             label: 'New memory domain',
             href: '/admin/corporate-memory',
@@ -205,6 +210,7 @@ function DataPackagesIndexRoute() {
             rows: q.data?.packages,
             isPending: q.isPending,
             isError: q.isError,
+            refetch: q.refetch,
             toFlat: flatPackage,
             facets: PACKAGE_FACETS,
             searchText: packageSearchText,
@@ -216,6 +222,7 @@ function DataPackagesIndexRoute() {
             rows: q.data?.domains,
             isPending: q.isPending,
             isError: q.isError,
+            refetch: q.refetch,
             toFlat: flatDomain,
             facets: DOMAIN_FACETS,
             searchText: domainSearchText,
@@ -230,18 +237,12 @@ function DataPackagesIndexRoute() {
             className="adp-section"
             query={packagesQuery}
             empty={
-              <div className="empty-state">
-                <h3>No data packages yet</h3>
-                <p>
-                  A package is the unit an analyst receives — group related tables, share the
-                  package with a team, and it lands in their workspace.
-                </p>
-                <p>Create one with New at the top of the page.</p>
-              </div>
+              <StateView
+                state="empty"
+                message="No data packages yet. A package groups related tables for a team and lands in their workspace. Create one with New at the top of the page."
+              />
             }
-            nothingFound={
-              <div className="adp-noresults">No data packages match your search or filters.</div>
-            }
+            nothingFound="No data packages match your search or filters."
             body={{
               columns: PACKAGE_COLUMNS,
               rowKey: (r) => r.id,
@@ -258,16 +259,17 @@ function DataPackagesIndexRoute() {
             className="adp-section"
             query={domainsQuery}
             empty={
-              <div className="empty-state">
-                <h3>No memory domains yet</h3>
-                <p>
-                  Create one in <a href="/admin/corporate-memory">Corporate memory</a>.
-                </p>
-              </div>
+              <StateView
+                state="empty"
+                message={
+                  <>
+                    No memory domains yet. Create one in{' '}
+                    <AppLink href="/admin/corporate-memory">Corporate memory</AppLink>.
+                  </>
+                }
+              />
             }
-            nothingFound={
-              <div className="adp-noresults">No memory domains match your search or filters.</div>
-            }
+            nothingFound="No memory domains match your search or filters."
             body={{
               columns: DOMAIN_COLUMNS,
               rowKey: (r) => r.id,

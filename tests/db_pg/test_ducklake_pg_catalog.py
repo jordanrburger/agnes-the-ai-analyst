@@ -23,10 +23,10 @@ success.
 
 from __future__ import annotations
 
-import time
-
 import pytest
 import sqlalchemy as sa
+
+from tests._wait import wait_until
 
 
 def _extensions_available() -> bool:
@@ -240,12 +240,7 @@ def test_pg_catalog_close_releases_every_backend(isolated_ducklake_pg_env):
 
         close_ducklake_sessions()
 
-        deadline = time.monotonic() + 10.0
-        remaining = _client_backend_pids(engine)
-        while remaining and time.monotonic() < deadline:
-            time.sleep(0.05)
-            remaining = _client_backend_pids(engine)
-        assert remaining == [], f"backends still open 10 s after close_ducklake_sessions(): {remaining}"
+        wait_until(lambda: _client_backend_pids(engine) == [], timeout=10)
     finally:
         engine.dispose()
 
@@ -333,7 +328,11 @@ def test_pg_dsn_to_libpq_round_trips_against_real_pgserver_dsn(ducklake_pg_env):
         # src.ducklake_session._attach_ducklake applies for the real
         # ducklake ATTACH.
         conn.execute(f"ATTACH '{escape_sql_string_literal(libpq)}' AS pg_direct (TYPE postgres)")
-        conn.execute("SELECT 1 FROM pg_direct.information_schema.tables LIMIT 1")
+        attached = conn.execute(
+            "SELECT database_name, type FROM duckdb_databases() WHERE database_name = 'pg_direct'"
+        ).fetchall()
+        assert attached == [("pg_direct", "postgres")]
+        assert conn.execute("SELECT 1 FROM pg_direct.information_schema.tables LIMIT 1").fetchall() == [(1,)]
     finally:
         conn.close()
 

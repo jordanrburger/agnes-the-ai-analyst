@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.secret_redact import redact_text
+
 KINDS: tuple[str, ...] = ("prompt", "response", "thinking", "tool_call", "tool_result", "usage", "error", "note")
 _MAX_COUNT = 2**63 - 1
 RANK: dict[str, int] = {
@@ -53,6 +55,14 @@ def without_nul(value: Any) -> Any:
     return value
 
 
+def _scrubbed(name: str, value: Any) -> Any:
+    if name == "content" and isinstance(value, str):
+        return redact_text(value)
+    if name == "attrs" and isinstance(value, Mapping) and isinstance(value.get("command"), str):
+        return {**value, "command": redact_text(value["command"])}
+    return value
+
+
 def make_event(
     client: str, client_session_id: str, event_key: str, kind: str, occurred_at: datetime, **fields: Any
 ) -> SessionEvent:
@@ -65,7 +75,7 @@ def make_event(
         kind=kind,
         occurred_at=occurred_at,
         rank=RANK[kind],
-        **{name: without_nul(value) for name, value in fields.items()},
+        **{name: without_nul(_scrubbed(name, value)) for name, value in fields.items()},
     )
 
 

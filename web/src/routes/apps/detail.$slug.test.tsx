@@ -12,6 +12,15 @@ import { shownToasts } from '../../test-toasts'
 const SLUG = 'my-app'
 const PILOT = `/apps/detail/${SLUG}`
 
+async function chooseViewerIdentity(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('combobox', { name: 'Data identity' }))
+  await user.click(await screen.findByRole('option', { name: /Viewer/ }))
+}
+
+async function openSection(user: ReturnType<typeof userEvent.setup>, title: string) {
+  await user.click(await screen.findByRole('button', { name: title }))
+}
+
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
 
@@ -62,24 +71,31 @@ const LINKED_APP = {
   kind: 'linked',
   owner_user_id: 'system',
   owner_email: 'keboola',
+  source_ref: 'conn_1:app_1',
   state: 'linked',
   reachable: false,
   data_package_ids: [],
   description_override: 'pinned text',
 }
 
-function mount(overrides: Record<string, Handler> = {}, userId = 'user_1') {
+function mount(
+  overrides: Record<string, Handler> = {},
+  userId = 'user_1',
+  bootstrapOverrides: Partial<Bootstrap> = {},
+) {
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: userId, email: 'ada@example.com', name: 'Ada', is_admin: false },
+    user: { id: userId, email: 'ada@example.com', name: 'Ada', is_admin: false, can_chat: true },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PILOT,
     routes: [{ path: '/apps/detail/{slug}', spa: true }],
+    switches: { plugins_destination: false, agents_inbox_next: false, data_app_discuss_chat: true },
+    ...bootstrapOverrides,
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
   return render(
@@ -92,47 +108,92 @@ function mount(overrides: Record<string, Handler> = {}, userId = 'user_1') {
 }
 
 describe('DataAppDetailPage', () => {
-  it('shows a hosted app owner, state, sharing badge, deployed SHA and data packages', async () => {
+  it('shows a hosted app owner, no status while it is healthy, and data packages', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount()
     await screen.findByText('My App')
-    expect(screen.getByText('Data app')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /All apps/ })).toHaveAttribute(
-      'href',
-      '/library?section=data_app',
-    )
+    expect(screen.getByText('App')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /All apps/ })).toHaveAttribute('href', '/apps')
     expect(screen.getByText('a hosted app')).toBeInTheDocument()
-    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(document.querySelector('.page-header')).not.toHaveTextContent('Running')
     const band = screen.getByLabelText('At a glance')
     expect(band).toHaveTextContent('Owner')
     expect(band).toHaveTextContent('ada@example.com')
-    expect(band).toHaveTextContent('Sharing')
-    expect(band).toHaveTextContent('Private')
+    expect(band).not.toHaveTextContent('Sharing')
     expect(band).toHaveTextContent('Data packages')
     expect(band).toHaveTextContent('1')
-    expect(band).toHaveTextContent('DeployedToday')
+    expect(band).toHaveTextContent(/Deployed\S/)
     expect(band).not.toHaveTextContent('Description')
-    expect(screen.getByText('abcdef012345')).toBeInTheDocument()
-    expect(screen.getByText('my-app')).toBeInTheDocument()
-    expect(screen.queryByText('Actions')).not.toBeInTheDocument()
+    expect(band).not.toHaveTextContent('Deployed SHA')
+    expect(band).not.toHaveTextContent('Slug')
+    expect(screen.queryByRole('heading', { name: 'Actions' })).not.toBeInTheDocument()
+    const aside = screen.getByText('Who sees what').closest('section, div[id]') as HTMLElement
+    expect(aside).toHaveTextContent('Who can open it')
+    expect(aside).toHaveTextContent('Only the owner')
   })
 
-  it('omits the subtitle when the app has no description', async () => {
+  it('offers Open only when the server says the app answers', async () => {
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, reachable: false }))
+    const { unmount } = mount()
+    await screen.findByText('My App')
+    expect(screen.queryByRole('link', { name: /Open/ })).not.toBeInTheDocument()
+    unmount()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount()
+    expect(await screen.findByRole('link', { name: /Open/ })).toHaveAttribute(
+      'href',
+      'https://my-app.example.com',
+    )
+  })
+
+  it('follows a deploy until the app is up and then shows it as running', async () => {
+    let calls = 0
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => {
+      calls += 1
+      return json({ ...HOSTED_APP, state: calls === 1 ? 'deploying' : 'running' })
+    })
+    handlers.set(`GET /api/data-apps/${SLUG}/readiness`, () =>
+      json({ state: 'running', ready: true }),
+    )
+    mount()
+    await screen.findByText('My App')
+    await waitFor(() => expect(calls).toBeGreaterThan(1))
+    await waitFor(() =>
+      expect(document.querySelector('.page-header')).not.toHaveTextContent('Deploying'),
+    )
+  })
+
+  it('offers the owner a way to add a missing description and to edit an existing one', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () =>
       json({ ...HOSTED_APP, effective_description: '' }),
     )
     mount()
+    expect(await screen.findByRole('button', { name: /Add a description/ })).toBeInTheDocument()
+  })
+
+  it('opens a dialog from the pencil beside the description', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount()
+    await user.click(await screen.findByRole('button', { name: 'Edit description' }))
+    expect(await screen.findByRole('dialog', { name: 'Edit description' })).toBeInTheDocument()
+  })
+
+  it('omits the subtitle when a viewer sees an app with no description', async () => {
+    handlers.set(`GET /api/data-apps/${SLUG}`, () =>
+      json({ ...HOSTED_APP, effective_description: '' }),
+    )
+    mount({}, 'someone_else')
     await screen.findByText('My App')
     expect(document.querySelector('.page-header__subtitle')).toBeNull()
   })
 
-  it('shows a linked app as Keboola-sourced with no deployed SHA row', async () => {
+  it('shows a linked app as Keboola-sourced', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(LINKED_APP))
     mount({}, 'system')
     await screen.findByText('My App')
     expect(screen.getByText('Keboola')).toBeInTheDocument()
-    expect(screen.getByText('Linked')).toBeInTheDocument()
-    expect(screen.queryByText('Deployed SHA')).not.toBeInTheDocument()
+    expect(document.querySelector('.page-header')).not.toHaveTextContent('Linked')
   })
 
   it('shows the state_detail error as a warning note', async () => {
@@ -142,14 +203,14 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('boom').closest('.note')).toHaveClass('note--warn')
-    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText('Failed', { selector: '.status-mark__label' })).toBeInTheDocument()
   })
 
   it('does not show a note when there is no error', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount()
     await screen.findByText('My App')
-    expect(document.querySelector('.note')).toBeNull()
+    expect(document.querySelector('.note--warn')).toBeNull()
   })
 
   it('lets the owner deploy and stop a hosted app', async () => {
@@ -261,6 +322,59 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('hello from the runner')
   })
 
+  it('lists files for a hosted app', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    handlers.set(`GET /api/data-apps/${SLUG}/files`, () =>
+      json({ files: [{ path: 'notes.txt', size_bytes: 12, uploaded_by: 'ada@example.com' }] }),
+    )
+    mount()
+    await screen.findByText('notes.txt')
+    await openSection(user, 'Files')
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeInTheDocument()
+  })
+
+  it.each([['object_store_not_configured', /File storage is not set up on this instance/]])(
+    'replaces the upload form with a notice when files are unavailable (%s)',
+    async (reason, notice) => {
+      const user = userEvent.setup()
+      handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+      handlers.set(`GET /api/data-apps/${SLUG}/files`, () =>
+        json({ detail: { error: 'data_app_files_unavailable', reason } }, 503),
+      )
+      mount()
+      await screen.findByText('My App')
+      await openSection(user, 'Files')
+      expect(await screen.findByText(notice)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Upload' })).not.toBeInTheDocument()
+    },
+  )
+
+  it('shows a failure toast when a file delete fails', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    handlers.set(`GET /api/data-apps/${SLUG}/files`, () =>
+      json({ files: [{ path: 'notes.txt', size_bytes: 12, uploaded_by: 'ada@example.com' }] }),
+    )
+    handlers.set(`DELETE /api/data-apps/${SLUG}/files/notes.txt`, () =>
+      json({ detail: 'file_not_found' }, 404),
+    )
+    mount()
+    await screen.findByText('notes.txt')
+    await openSection(user, 'Files')
+    await user.click(screen.getByRole('button', { name: 'Delete file notes.txt' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete notes.txt?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete file' }))
+    await waitFor(() =>
+      expect(shownToasts()).toEqual([
+        {
+          text: 'That file no longer exists. Reload the page to see the current files.',
+          kind: 'error',
+        },
+      ]),
+    )
+  })
+
   it('saves a data identity change and toasts the redeploy result', async () => {
     const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
@@ -270,7 +384,12 @@ describe('DataAppDetailPage', () => {
     )
     mount()
     await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await openSection(user, 'Data identity')
+    const identity = screen
+      .getByRole('heading', { name: 'Data identity' })
+      .closest('[id]') as HTMLElement
+    await chooseViewerIdentity(user)
+    await user.click(within(identity).getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(shownToasts()).toEqual([{ text: 'Saved — redeploy triggered.', kind: 'success' }]),
     )
@@ -287,9 +406,14 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
     await waitFor(() =>
-      expect(shownToasts()).toEqual([{ text: 'Failed: runner_unavailable', kind: 'error' }]),
+      expect(shownToasts()).toEqual([
+        {
+          text: 'The app runner is not reachable right now. Try again in a moment, or ask an admin.',
+          kind: 'error',
+        },
+      ]),
     )
-    expect(within(view.container).queryByText('Failed: runner_unavailable')).not.toBeInTheDocument()
+    expect(within(view.container).queryByText(/runner_unavailable/)).not.toBeInTheDocument()
   })
 
   it('resyncs the identity selector when the server value changes', async () => {
@@ -305,6 +429,7 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
+    await openSection(user, 'Data identity')
     expect(screen.getByRole('combobox', { name: 'Data identity' })).toHaveTextContent('Owner')
     await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Stop app' }))
@@ -345,11 +470,16 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await openSection(user, 'Data identity')
+    const identity = screen
+      .getByRole('heading', { name: 'Data identity' })
+      .closest('[id]') as HTMLElement
+    await chooseViewerIdentity(user)
+    await user.click(within(identity).getByRole('button', { name: 'Save' }))
     await screen.findByText('This shares with a lot of people.')
     await user.click(screen.getByRole('button', { name: 'Proceed anyway' }))
     await waitFor(() => expect(confirmed).toBe(true))
-    expect(identities).toEqual(['owner', 'owner'])
+    expect(identities).toEqual(['viewer', 'viewer'])
     await waitFor(() =>
       expect(shownToasts()).toEqual([{ text: 'Saved. No redeploy was needed.', kind: 'success' }]),
     )
@@ -371,42 +501,73 @@ describe('DataAppDetailPage', () => {
     await waitFor(() => expect(navigator.clipboard).toBeDefined())
   })
 
-  it('copies the handoff prompt to the clipboard', async () => {
-    const user = userEvent.setup()
-    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
-    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
-    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
-    mount()
-    await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'Open in your local AI' }))
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(SLUG))
-  })
-
   it('does not offer Stop app when the app is already stopped', async () => {
+    const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, state: 'stopped' }))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Discuss in Agnes' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
+  })
+
+  it('hides Discuss in Agnes for a managed linked app', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(LINKED_APP))
+    mount({}, 'system')
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
+  })
+
+  it('hides Discuss in Agnes when its rollout switch is off', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount({}, 'user_1', { switches: { plugins_destination: false, agents_inbox_next: false } })
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
+  })
+
+  it('hides Discuss in Agnes for a caller without chat access', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount({}, 'user_1', {
+      user: {
+        id: 'user_1',
+        email: 'ada@example.com',
+        name: 'Ada',
+        is_admin: false,
+        can_chat: false,
+      },
+    })
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
   })
 
   it('shows the not-found state for a missing app', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ detail: 'not found' }, 404))
     mount()
-    await screen.findByText('This data app no longer exists.')
+    await screen.findByText('This app no longer exists.')
   })
 
   it('hides manage-only sections for a caller who is neither owner nor admin', async () => {
+    const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount({}, 'someone_else')
     await screen.findByText('My App')
     expect(screen.queryByRole('button', { name: 'Redeploy' })).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'More actions for My App' }),
-    ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open in your local AI' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change sharing' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Data identity')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
   })
 
   it('shows the data identity explanation to a viewer who cannot change it', async () => {

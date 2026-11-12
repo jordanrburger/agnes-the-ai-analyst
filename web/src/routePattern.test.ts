@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { matchesTemplate, servedAsSpa, templateToRouterPath } from './routePattern'
+import { leavesShell, matchesTemplate, servedAsSpa, templateToRouterPath } from './routePattern'
 
 describe('routePattern', () => {
   it('spells a FastAPI template the TanStack way', () => {
@@ -52,5 +52,21 @@ describe('routePattern', () => {
   it('never serves a spa: false entry, literal or template', () => {
     expect(servedAsSpa([{ path: '/x', spa: false }], '/x')).toBe(false)
     expect(servedAsSpa([{ path: '/x/{id}', spa: false, literal_siblings: [] }], '/x/1')).toBe(false)
+  })
+  it('lets the browser follow a link that would only end in a full page load', () => {
+    const routes = [
+      { path: '/settings/profile', spa: true },
+      { path: '/settings/notifications', spa: true },
+      { path: '/me/personal-agent', spa: true },
+      { path: '/login', spa: true, chrome: 'bare' as const },
+    ]
+    const from = '/settings/profile'
+    expect(leavesShell(routes, from, '/settings/notifications', false)).toBe(false)
+    expect(leavesShell(routes, from, '/settings/notifications#phone', false)).toBe(false)
+    expect(leavesShell(routes, from, '/me/artifact-watches', false)).toBe(true)
+    expect(leavesShell(routes, from, '/me/personal-agent', false)).toBe(false)
+    expect(leavesShell(routes, from, '/login', false)).toBe(true)
+    expect(leavesShell(routes, from, '/login', true)).toBe(false)
+    expect(leavesShell(routes, from, 'https://example.com/docs', false)).toBe(true)
   })
 })

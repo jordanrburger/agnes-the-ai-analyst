@@ -11,8 +11,7 @@ Every data source produces the same output:
     ├── extract.duckdb          ← _meta table + views
     └── data/                   ← parquet files (local sources only)
 
-See `CLAUDE.md § Architecture: extract.duckdb Contract` and
-`docs/architecture.md`.
+See `docs/architecture.md` → *extract.duckdb Contract* and *Data Sources*.
 
 ## Required `_meta` table
 
@@ -28,17 +27,26 @@ Every `extract.duckdb` MUST contain a `_meta` table with these columns:
 | `query_mode` | VARCHAR | one of `local`, `remote`, `materialized` |
 
 If `_meta` is missing or malformed, `SyncOrchestrator.rebuild()` skips the
-source with an error logged. Tests for new connectors MUST assert `_meta` is
-well-formed.
+source with an error logged. Verify a new connector by running its extractor
+and reading the `_meta` rows it wrote. Tests follow the root `CLAUDE.md`
+rule: a new connector is a new feature and gets basic coverage (its main use
+case, one refusal, one boundary), and anything beyond that needs a named
+exception, typically a data transform running it does not show.
 
 ## Four connector shapes
 
 - **Batch pull** (Keboola, `query_mode='local'`) — DuckDB extension downloads
   data to parquet, scheduled. Extractor in
   `connectors/<name>/extractor.py`.
-- **Remote attach** (BigQuery, `query_mode='remote'`) — DuckDB BQ extension,
-  no download. Queries hit the upstream at query time. Requires `_remote_attach`.
-- **Materialized SQL** (`query_mode='materialized'`) — scheduler runs
+- **Remote attach** (BigQuery, Keboola, Databricks, Snowflake;
+  `query_mode='remote'`) — no download; queries hit the upstream at query time.
+  BigQuery, Keboola (the `kbc` extension) and Snowflake go through a DuckDB
+  extension and require `_remote_attach`; Databricks ships each
+  statement to the SQL warehouse (`connectors/databricks/remote.py`) and writes
+  a `_remote_attach` row only when the experimental Unity Catalog ATTACH
+  (`data_source.databricks.attach_enabled`) is on.
+- **Materialized SQL** (BigQuery, Keboola, Databricks, Snowflake;
+  `query_mode='materialized'`) — scheduler runs
   admin-registered SQL through DuckDB and writes the result to a parquet under
   `/data/extracts/<source>/data/`. Distributed via the same manifest +
   `agnes pull` flow as `local`. BigQuery cost guardrail:
@@ -48,20 +56,31 @@ well-formed.
 
 ## `_remote_attach` table (remote mode only)
 
-For each remote-mode table in `_meta`, the extractor writes a row in
-`_remote_attach` with `alias`, `extension`, `url`, `token_env`. See the
-`agnes-orchestrator` skill for how the orchestrator consumes it.
+The extractor writes one row per attached source (one per alias, not one per
+table) in `_remote_attach` with `alias`, `extension`, `url`, `token_env`. See the
+`agnes-orchestrator` skill for how the orchestrator consumes it. Every
+`rebuild_from_registry` disarms its `_remote_attach` row through
+`src/remote_attach_cleanup.py` on its nothing-to-build branches instead of
+returning `skipped` with the file untouched, so an unregistered source stops
+authenticating to the warehouse.
 
 ## Adding a new connector — checklist
 
 1. Create `connectors/<name>/extractor.py` that emits `extract.duckdb` (+
    `data/*.parquet` if local) into `/data/extracts/<name>/`.
 2. Populate `_meta` with one row per table.
-3. If any table is `query_mode='remote'`, populate `_remote_attach`.
+3. If a `query_mode='remote'` table is served through a DuckDB ATTACH view,
+   populate `_remote_attach`. An engine that instead ships each statement to
+   the upstream (Databricks, `connectors/databricks/remote.py`, dispatched by
+   `src/remote_engines.py`) needs a `_remote_attach` row only for an optional
+   ATTACH.
 4. Register the connector type in the catalog (search for existing
    `source_type` values to follow the pattern).
-5. Add a fixture-based test that runs the extractor against a fixture
-   upstream and asserts `_meta` is complete.
+5. Run the extractor and confirm `_meta` lists every table with its
+   `query_mode`. Give the new connector basic coverage per
+   `agnes-test-writing`; add a test beyond that only under a named exception
+   (typically a transform that running it does not show), and name it in the
+   PR body.
 6. CHANGELOG fragment (`changelog.d/<slug>.md`, `### Added`) per `agnes-release-process`.
 
 ## Stable infrastructure — do NOT modify

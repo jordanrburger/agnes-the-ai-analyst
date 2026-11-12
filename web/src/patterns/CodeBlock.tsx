@@ -1,13 +1,55 @@
 import { ButtonInline } from '@keboola/design'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { lineDiff } from './lineDiff'
 
 export interface CodeBlockProps {
   code: string
   label: string
   id?: string
+  compareTo?: string
+  tooLarge?: string
+  wrap?: boolean
 }
 
-export function CodeBlock({ code, label, id }: CodeBlockProps) {
+const MARK = { same: '  ', added: '+ ', removed: '- ' } as const
+
+function DiffCode({
+  before,
+  after,
+  tooLarge,
+}: {
+  before: string
+  after: string
+  tooLarge: string
+}) {
+  const lines = lineDiff(before, after)
+  if (!lines) return <code>{tooLarge}</code>
+  return (
+    <code>
+      {lines.map((line, n) => (
+        <span key={n} className="pattern-code__line" data-diff={line.kind}>
+          {MARK[line.kind]}
+          {line.text}
+          {line.kind === 'added' ? (
+            <span className="tw:sr-only"> (added)</span>
+          ) : line.kind === 'removed' ? (
+            <span className="tw:sr-only"> (removed)</span>
+          ) : null}
+          {'\n'}
+        </span>
+      ))}
+    </code>
+  )
+}
+
+export function CodeBlock({
+  code,
+  label,
+  id,
+  compareTo,
+  tooLarge = 'Too many lines to compare here.',
+  wrap = false,
+}: CodeBlockProps) {
   const ref = useRef<HTMLPreElement>(null)
   const [moreRight, setMoreRight] = useState(false)
   const [scrollable, setScrollable] = useState(false)
@@ -52,11 +94,16 @@ export function CodeBlock({ code, label, id }: CodeBlockProps) {
           id={preId}
           className="pattern-code__pre"
           data-expanded={expanded ? 'true' : 'false'}
+          data-wrap={wrap ? 'true' : 'false'}
           role="region"
           aria-label={label}
           tabIndex={scrollable ? 0 : undefined}
         >
-          <code>{code}</code>
+          {compareTo === undefined ? (
+            <code>{code}</code>
+          ) : (
+            <DiffCode before={compareTo} after={code} tooLarge={tooLarge} />
+          )}
         </pre>
       </div>
       {tall && (

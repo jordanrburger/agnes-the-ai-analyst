@@ -1,0 +1,59 @@
+.sparkline {
+  --sparkline-ink: var(--ds-ai-blue);
+  --sparkline-ink-end: var(--ds-ai-violet);
+}
+
+.sparkline[data-tone='good'] {
+  --sparkline-ink: var(--ds-accent-success-ink);
+  --sparkline-ink-end: var(--ds-accent-success-ink);
+}
+
+.sparkline[data-tone='bad'] {
+  --sparkline-ink: var(--ds-accent-danger-ink);
+  --sparkline-ink-end: var(--ds-accent-danger-ink);
+}
+
+.sparkline[data-tone='neutral'] {
+  --sparkline-ink: var(--ds-text-muted);
+  --sparkline-ink-end: var(--ds-text-muted);
+}
+
+.sparkline__fill-top {
+  stop-color: var(--sparkline-ink);
+  stop-opacity: 0.18;
+}
+
+.sparkline__fill-bottom {
+  stop-color: var(--sparkline-ink);
+  stop-opacity: 0;
+}
+
+.sparkline__line-start {
+  stop-color: var(--sparkline-ink);
+}
+
+.sparkline__line-end {
+  stop-color: var(--sparkline-ink-end);
+}
+
+.sparkline {
+  display: block;
+  width: 100%;
+  animation: sparkline-reveal 0.7s ease-out 0.15s both;
+}
+
+@keyframes sparkline-reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sparkline {
+    animation: none;
+  }
+}

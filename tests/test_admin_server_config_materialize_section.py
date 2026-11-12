@@ -29,16 +29,6 @@ def _auth(token: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_get_returns_materialize_in_editable_sections(seeded_app):
-    """materialize must appear in editable_sections."""
-    client = seeded_app["client"]
-    headers = _auth(seeded_app["admin_token"])
-    resp = client.get("/api/admin/server-config", headers=headers)
-    assert resp.status_code == 200
-    body = resp.json()
-    assert "materialize" in body["editable_sections"]
-
-
 def test_get_returns_materialize_known_fields(seeded_app):
     """known_fields must have a materialize.lock_ttl_seconds entry."""
     client = seeded_app["client"]

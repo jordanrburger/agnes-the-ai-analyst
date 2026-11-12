@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pytest
 import sqlalchemy as sa
 
 from tests.helpers.read_scope import collection_scope
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,11 +23,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.corpus_chunks import CorpusChunksRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     # seed parent corpus + file rows (not FK-constrained in DuckDB, but use
     # real ids for realism)
     conn.execute("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_cc', 'cc', 'CC', 'u')")
@@ -285,10 +283,36 @@ def test_embedding_round_trips(repo):
     assert abs(stored[1] - 0.01) < 1e-6
 
 
+def test_missing_embeddings_are_listed_in_id_order_and_filled_once(repo):
+    vec = [0.01 * i for i in range(384)]
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "has a vector", "embedding": vec},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "first without"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "second without"},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 3, "text": ""},
+        ]
+    )
+
+    missing = repo.list_missing_embeddings(after_id=None, limit=10)
+    assert sorted(r["text"] for r in missing) == ["first without", "second without"]
+    assert [r["id"] for r in missing] == sorted(r["id"] for r in missing)
+    assert repo.list_missing_embeddings(after_id=missing[0]["id"], limit=10) == missing[1:]
+    assert repo.list_missing_embeddings(after_id=None, limit=1) == missing[:1]
+
+    with_vector = next(r["id"] for r in repo.list_for_file(FILE_ID) if r["text"] == "has a vector")
+    other = [0.5] * 384
+    assert repo.set_missing_embeddings({missing[0]["id"]: other, with_vector: other}) == 1
+    assert [r["id"] for r in repo.list_missing_embeddings(after_id=None, limit=10)] == [missing[1]["id"]]
+    stored = {r["id"]: r["embedding"] for r in repo.list_for_file(FILE_ID)}
+    assert abs(stored[with_vector][1] - 0.01) < 1e-6
+    assert abs(stored[missing[0]["id"]][1] - 0.5) < 1e-6
+
+
 def test_wrong_dim_embedding_rejected(repo):
     import pytest
 
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         repo.add_many(
             [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "v", "embedding": [0.1, 0.2]}]
         )
@@ -371,6 +395,34 @@ def test_search_by_filename_matches_files_and_is_bounded_by_limit(repo):
 
     capped = repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly", "report"], limit=2)
     assert len(capped) == 2
+
+
+def test_search_by_filename_keeps_the_file_matching_most_terms_when_the_limit_cuts(repo):
+    files_repo = _files_repo_for(repo)
+    for name in [*(f"report-{i}.md" for i in range(100)), "quarterly-report.md"]:
+        fid = files_repo.add(
+            corpus_id=CORPUS_ID,
+            filename=name,
+            sha256="s",
+            file_type="md",
+            size_bytes=1,
+            storage_path="/x",
+        )
+        repo.add_many([{"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "unrelated body text"}])
+
+    for i in range(30):
+        files_repo.add(
+            corpus_id=CORPUS_ID,
+            filename=f"quarterly-report-pending-{i}.md",
+            sha256="s",
+            file_type="md",
+            size_bytes=1,
+            storage_path="/x",
+        )
+
+    hits = repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly", "report"], limit=1)
+
+    assert [h["file_id"] for h in hits] == [fid]
 
 
 def test_search_by_filename_ignores_non_matching_names(repo):

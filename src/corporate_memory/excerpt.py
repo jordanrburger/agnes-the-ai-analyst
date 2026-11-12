@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from src.session_analysis.prompt import clip_transcript
@@ -8,6 +9,12 @@ from src.session_analysis.record import Message
 EXCERPT_WINDOW = 2
 
 MAX_EXCERPT_CHARS = 4000
+
+_DELIMITER = re.compile(r"(BEGIN|END)\s+EXCERPT", re.IGNORECASE)
+
+
+def neutralise_delimiters(text: str) -> str:
+    return _DELIMITER.sub(lambda match: f"{match.group(1).lower()} excerpt", text)
 
 
 def excerpt_indices(turn_ids: Sequence[int], message_count: int, window: int = EXCERPT_WINDOW) -> tuple[int, ...]:

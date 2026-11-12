@@ -1,10 +1,13 @@
 {
   "path": "/admin/telemetry",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "route": {
+    "spa": true,
+    "title": "Telemetry",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
 }

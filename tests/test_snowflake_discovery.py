@@ -426,22 +426,3 @@ def test_attach_failure_does_not_leak_a_password_truncated_mid_value(monkeypatch
     # the scrub site does not hold.
     out = _scrub_secret_material(truncated)
     assert "Tr0ub4dor" not in out, out
-
-
-def test_the_snowflake_picker_prepares_its_status_lines_before_registering():
-    """Per-row "registering…/✗ failed" is the only account of what happened,
-    and with more than one schema every group renders collapsed
-    (`openByDefault = schemas.length === 1`). Step 2's handler returns silently
-    on zero successes on the assumption those statuses are visible — so a
-    wholly-failed registration reads as a dead button unless the picker is
-    prepared first. `registerSelected` already does this for the Keboola
-    picker; `_registerSfRows` did not.
-    """
-    from tests._admin_data_sources_source import read_admin_data_sources_source
-
-    html = read_admin_data_sources_source()
-    fn = html[html.index("async function _registerSfRows()") :]
-    fn = fn[: fn.index("\n}\n")]
-    assert "_setBucketOpen(group, true)" in fn, "checked groups must be opened before the status writes"
-    assert "_filterPicker(" in fn, "an active filter would hide the rows being written to"
-    assert "_syncPicker(" in fn, "counts must stay honest after the programmatic open"

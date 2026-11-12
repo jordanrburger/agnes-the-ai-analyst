@@ -1,6 +1,15 @@
+import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useCallback, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { Note, StateView, type QueryLike } from '.'
+import {
+  DialogShell,
+  EditableRows,
+  Note,
+  StateView,
+  type EditableRowEntry,
+  type QueryLike,
+} from '.'
 import {
   failed,
   loaded,
@@ -13,7 +22,9 @@ import {
 } from './fixtures/archetypes'
 import {
   FormPage,
+  useFormSections,
   type FormPageTabs,
+  type FormPageSection,
   type FormSection,
   type FormValues,
   type TestResult,
@@ -244,6 +255,50 @@ function SourceSettingsPage() {
   )
 }
 
+interface EntityType {
+  name: string
+  description: string
+}
+
+const ENTITY_TYPES: EntityType[] = [
+  { name: 'Customer', description: 'A company that buys from us.' },
+  { name: 'Order', description: 'One purchase by a customer.' },
+]
+
+const saveEntityTypes = fn((_entries: EditableRowEntry<EntityType>[]) => Promise.resolve())
+
+function OntologyDraftPage() {
+  return (
+    <FormPage<EntityType[]>
+      query={loaded(ENTITY_TYPES)}
+      header={() => ({ eyebrow: 'Ontology', title: 'Sales draft' })}
+      sections={(types): FormPageSection[] => [
+        {
+          id: 'entity-types',
+          title: 'Entity types',
+          description: 'The kinds of things the ontology describes.',
+          body: (onDirtyChange) => (
+            <EditableRows<EntityType>
+              label="Entity types"
+              rows={types}
+              rowKey={(type) => type.name}
+              rowLabel={(type) => type.name}
+              describe={{ header: 'Type', cell: (type) => type.name }}
+              columns={[{ id: 'description', header: 'Description', kind: 'text' }]}
+              initial={(type) => ({ description: type.description })}
+              submitLabel="Save draft"
+              onSubmit={saveEntityTypes}
+              onDirtyChange={onDirtyChange}
+            />
+          ),
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading draft…" />}
+      failed={<StateView state="failed" message="Could not load the draft." />}
+    />
+  )
+}
+
 const meta = {
   title: 'Archetypes/FormPage',
   component: PackageSettingsPage,
@@ -326,8 +381,7 @@ export const DangerConfirmOpen: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: 'Archive' }))
-    const dialog = await canvas.findByRole('dialog', { name: 'Archive Sales orders?' })
-    await waitFor(() => expect(dialog).toHaveClass('is-open'))
+    await within(document.body).findByRole('dialog', { name: 'Archive Sales orders?' })
   },
 }
 
@@ -397,5 +451,258 @@ export const FieldLimitExceeded: Story = {
     await expect(
       await source.findByText('Start with a letter; use lowercase letters, digits and dashes.'),
     ).toBeVisible()
+  },
+}
+
+export const PatternBody: Story = {
+  render: () => <OntologyDraftPage />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const description = canvas.getByRole('textbox', { name: 'Description for Order' })
+    await userEvent.type(description, ' Paid or refunded.')
+    await userEvent.click(canvas.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() =>
+      expect(saveEntityTypes).toHaveBeenCalledWith([
+        { row: ENTITY_TYPES[0], values: { description: 'A company that buys from us.' } },
+        {
+          row: ENTITY_TYPES[1],
+          values: { description: 'One purchase by a customer. Paid or refunded.' },
+        },
+      ]),
+    )
+  },
+}
+
+const saveRetention = fn(async () => undefined)
+
+function RetentionPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ eyebrow: 'Workspace', title: 'Retention' })}
+      sections={(): FormSection[] => [
+        {
+          id: 'retention',
+          title: 'Retention',
+          fields: [{ kind: 'number', name: 'days', label: 'Keep runs for (days)', min: 0 }],
+          values: { days: 30 },
+          submitConfirm: (values) =>
+            Number(values.days) === 0
+              ? {
+                  title: 'Delete runs right away?',
+                  body: 'With 0 days, finished runs are deleted as soon as they end.',
+                  label: 'Save anyway',
+                }
+              : null,
+          onSubmit: saveRetention,
+        },
+      ]}
+      loading="Loading retention…"
+    />
+  )
+}
+
+export const ConfirmOnlySometimes: Story = {
+  render: () => <RetentionPage />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const days = canvas.getByRole('spinbutton', { name: /Keep runs for/ })
+    await userEvent.clear(days)
+    await userEvent.type(days, '7')
+    await userEvent.click(canvas.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saveRetention).toHaveBeenCalledWith({ days: 7 }))
+  },
+}
+
+function EmbeddedHtmlDraft() {
+  const forms = useFormSections()
+  const [html, setHtml] = useState('<h1>Welcome</h1>')
+  const [published, setPublished] = useState<string | null>(null)
+  const [locked, setLocked] = useState(false)
+  const updateHtml = useCallback((values: FormValues) => setHtml(String(values.html ?? '')), [])
+  return (
+    <DialogShell
+      open
+      title="Edit Page source"
+      size="large"
+      onDismiss={() => {}}
+      actions={
+        <>
+          <Button variant="secondary" onClick={() => setLocked((value) => !value)}>
+            {locked ? 'Unlock editor' : 'Lock editor'}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={locked || !html.trim()}
+            onClick={() => setPublished(html)}
+          >
+            Publish page
+          </Button>
+        </>
+      }
+    >
+      {forms.body(
+        {
+          id: 'embedded-html',
+          title: 'HTML source',
+          fields: [
+            {
+              kind: 'code',
+              name: 'html',
+              label: 'HTML source',
+              mode: 'text/plain',
+              inputLocked: locked,
+            },
+          ],
+          values: { html },
+          hideSubmit: true,
+          onValuesChange: updateHtml,
+          onSubmit: async () => {},
+        },
+        'page-draft',
+      )}
+      <Note tone="neutral">Current draft: {html.length} characters.</Note>
+      {published !== null && <Note tone="neutral">Published source: {published}</Note>}
+    </DialogShell>
+  )
+}
+
+export const EmbeddedHtmlSource: Story = {
+  render: () => <EmbeddedHtmlDraft />,
+}
+
+interface Synonym {
+  key: string
+  word: string
+}
+
+function SynonymsField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [rows] = useState<Synonym[]>(() =>
+    value
+      .split(',')
+      .map((word) => word.trim())
+      .filter(Boolean)
+      .map((word, index) => ({ key: `s${index}`, word })),
+  )
+  return (
+    <EditableRows<Synonym>
+      label="Synonyms"
+      rows={rows}
+      rowKey={(row) => row.key}
+      rowLabel={(row) => row.word || 'new synonym'}
+      columns={[{ id: 'word', header: 'Synonym', kind: 'text' }]}
+      initial={(row) => ({ word: row.word })}
+      add={{ label: 'Add synonym', create: () => ({ key: `s${Date.now()}`, word: '' }) }}
+      removable
+      onChange={(entries: EditableRowEntry<Synonym>[]) =>
+        onChange(
+          entries
+            .map((entry) => entry.values.word ?? '')
+            .filter(Boolean)
+            .join(', '),
+        )
+      }
+    />
+  )
+}
+
+function CustomFieldPage() {
+  return (
+    <FormPage<{ synonyms: string }>
+      query={loaded({ synonyms: 'revenue, turnover' })}
+      header={() => ({ eyebrow: 'Glossary', title: 'Revenue' })}
+      sections={(term): FormSection[] => [
+        {
+          id: 'term',
+          title: 'Term',
+          fields: [
+            {
+              kind: 'custom',
+              name: 'synonyms',
+              label: 'Synonyms',
+              help: 'Saved as one comma-separated value, like any other field.',
+              render: (field) => <SynonymsField value={field.value} onChange={field.onChange} />,
+            },
+          ],
+          values: { synonyms: term.synonyms },
+          onSubmit: async () => {},
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading term…" />}
+      failed={<StateView state="failed" message="Could not load the term." />}
+    />
+  )
+}
+
+export const CustomField: Story = {
+  render: () => <CustomFieldPage />,
+}
+
+const DATASETS = ['analytics', 'finance', 'marketing']
+const TABLES: Record<string, string[]> = { analytics: ['events', 'sessions'], finance: ['orders'] }
+
+function SuggestionsPage() {
+  return (
+    <FormPage<{ dataset: string; table: string }>
+      query={loaded({ dataset: 'analytics', table: '' })}
+      header={() => ({ eyebrow: 'Table', title: 'events' })}
+      sections={(row): FormSection[] => [
+        {
+          id: 'source',
+          title: 'Source',
+          fields: [
+            {
+              kind: 'text',
+              name: 'dataset',
+              label: 'Dataset',
+              placeholder: 'e.g. analytics',
+              suggest: {
+                label: 'Discover',
+                busyLabel: 'Discovering…',
+                load: async () => DATASETS.map((value) => ({ value })),
+                loaded: (count) => `Loaded ${count} datasets`,
+                empty: () => 'No datasets. Type the dataset name instead.',
+              },
+            },
+            {
+              kind: 'text',
+              name: 'table',
+              label: 'Source table / view',
+              placeholder: 'e.g. orders',
+              suggest: {
+                label: 'List tables',
+                busyLabel: 'Listing…',
+                unavailable: (v) =>
+                  String(v.dataset ?? '').trim() ? null : 'Fill in the dataset first.',
+                load: async (v) =>
+                  (TABLES[String(v.dataset)] ?? []).map((value) => ({
+                    value,
+                    label: `${value} (TABLE)`,
+                  })),
+                loaded: (count) => `Loaded ${count} tables`,
+                empty: (v) => `No tables in ${String(v.dataset)}. Type the table name.`,
+                dependsOn: ['dataset'],
+              },
+            },
+          ],
+          values: { dataset: row.dataset, table: row.table },
+          onSubmit: async () => {},
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading table…" />}
+      failed={<StateView state="failed" message="Could not load the table." />}
+    />
+  )
+}
+
+export const TextSuggestions: Story = {
+  render: () => <SuggestionsPage />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(await canvas.findByRole('button', { name: 'List tables' }))
+    const table = canvas.getByLabelText('Source table / view')
+    await waitFor(() =>
+      expect(document.getElementById(table.getAttribute('list') ?? '')?.children).toHaveLength(2),
+    )
   },
 }

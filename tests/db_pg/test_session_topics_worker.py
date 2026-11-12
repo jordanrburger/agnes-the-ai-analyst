@@ -94,6 +94,7 @@ def clustering_on(monkeypatch):
             "min_conversations": 2,
             "max_topics": 500,
             "refit_interval_days": 7,
+            "cold_refit_interval_days": 30,
             "refit_drift_threshold": 0.20,
             "random_seed": 42,
             "max_embed_per_run": 2000,
@@ -142,7 +143,7 @@ def fake_kmeans(monkeypatch):
     """
     from src.session_analysis.fit import KMeansResult
 
-    def _fit(vectors, k, *, seed, n_init=3):
+    def _fit(vectors, k, *, seed, n_init=3, init=None):
         if not vectors:
             raise ValueError("kmeans_fit needs at least one vector")
         if k > len(vectors):
@@ -443,6 +444,22 @@ def test_assignment_continues_while_a_refit_is_merely_overdue(
 
     assert result["refit_enqueued"] == "run_is_stale"
     assert result["assigned"] == 1, "a stale-but-active run must still receive new assignments"
+
+
+def test_an_embedding_model_change_enqueues_a_cold_refit_and_pauses_assignment(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+    worker.run_assign({})
+    worker.run_fit({})
+
+    monkeypatch.setattr(worker, "embedding_model_name", lambda: "another-model")
+    seed_facets([("chat", "t3", "gamma")])
+    result = worker.run_assign({})
+
+    assert result["refit_enqueued"] == "embedding_model_changed"
+    assert result["assigned"] == 0
+    assert worker.run_fit({})["fit_mode"] == "cold"
 
 
 def test_run_assign_places_a_new_conversation_via_nearest_centroid(pg_app, clustering_on, fake_embedder, seed_facets):

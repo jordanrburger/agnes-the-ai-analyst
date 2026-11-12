@@ -116,10 +116,10 @@ class TestManifestExtensions:
         )
         assert resp.status_code == 200
         body = resp.json()
-        assert "data_packages" in body
-        assert "memory_domains" in body
-        assert "direct_tables" in body
-        assert "tables" in body  # legacy paralel
+        assert body["data_packages"] == []
+        assert body["memory_domains"] == []
+        assert body["direct_tables"] == []
+        assert body["tables"] == {}
 
     def test_manifest_contains_subscribed_data_package(self, seeded_app):
         gid = _create_group_with_analyst("MPkg")

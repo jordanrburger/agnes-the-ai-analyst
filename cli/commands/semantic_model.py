@@ -33,12 +33,15 @@ from pathlib import Path
 import typer
 
 from cli.client import AgnesTransportError, api_get, api_post, error_detail, error_detail_object
+from cli.error_render import render_response_error
+from cli.lib.user_input import read_user_text
 
 semantic_model_app = typer.Typer(
     help="The semantic layer: find models, read their documents, validate queries, propose changes"
 )
 
 _SEMANTIC_TYPES = ("dataset", "metric", "relationship")
+_SEMANTIC_TYPES_LIST = ", ".join(_SEMANTIC_TYPES)
 
 _SEARCH_PATH = "/api/semantic-models/search"
 # The public search endpoint caps `limit` server-side; `show` resolves a slug
@@ -62,11 +65,7 @@ _EXPORT_LAYERS = ("effective", "source")
 
 
 def _fail(resp) -> None:
-    try:
-        detail = resp.json().get("detail")
-    except Exception:
-        detail = None
-    typer.echo(f"Error ({resp.status_code}): {detail or resp.text}", err=True)
+    typer.echo(render_response_error(resp), err=True)
     raise typer.Exit(1)
 
 
@@ -214,7 +213,7 @@ def export_model(
         _fail(resp)
     text = resp.text
     if output:
-        Path(output).write_text(text)
+        Path(output).write_text(text, encoding="utf-8")
         typer.echo(f"Wrote {output}")
         return
     typer.echo(text, nl=not text.endswith("\n"))
@@ -278,7 +277,7 @@ def validate_document(
 
     from src.semantic.document_validation import validate_document as _validate
 
-    result = _validate(p.read_text())
+    result = _validate(read_user_text(p))
     if result.ok:
         typer.echo(f"OK — spec version {result.spec_version}")
         return
@@ -312,7 +311,7 @@ def apply(
         typer.echo(f"File not found: {path}", err=True)
         raise typer.Exit(1)
 
-    payload: dict = {"document": p.read_text()}
+    payload: dict = {"document": read_user_text(p)}
     if description is not None:
         payload["description"] = description
     if expect_hash is not None:
@@ -320,11 +319,8 @@ def apply(
 
     resp = api_post("/api/semantic-models/apply", json=payload)
     if resp.status_code != 200:
-        try:
-            detail = resp.json().get("detail", resp.text)
-        except ValueError:
-            detail = resp.text
-        typer.echo(f"Failed: {detail}", err=True)
+        typer.echo(render_response_error(resp), err=True)
+        detail = error_detail_object(resp)
         if isinstance(detail, dict) and detail.get("code") == "invalid_document":
             typer.echo("  Pre-check locally: agnes semantic-model validate <file>", err=True)
         raise typer.Exit(1)
@@ -439,7 +435,7 @@ def validate_query(
 @semantic_model_app.command("context")
 def context(
     semantic_type: list[str] = typer.Argument(
-        ..., help=f"One or more of: {', '.join(_SEMANTIC_TYPES)} — several types cost one round trip, not N."
+        ..., help=f"One or more of: {_SEMANTIC_TYPES_LIST} — several types cost one round trip, not N."
     ),
     id: list[str] | None = typer.Option(
         None, "--id", help="Specific object id/name — repeatable. Omit for every object of this type (compact)."
@@ -447,7 +443,7 @@ def context(
     model: list[str] | None = typer.Option(
         None,
         "--model",
-        help="Restrict to this model id, slug, or name (the `[model]` label shown in output) — "
+        help="Restrict to this model id, slug, or name (the `\\[model]` label shown in output) — "
         "repeatable, case-insensitive. Omit for every accessible model.",
     ),
     limit: int = typer.Option(0, "--limit", min=0, help="Cap objects shown per type (0 = no cap)."),
@@ -693,7 +689,7 @@ def cache_status(
 
 @semantic_model_app.command("schema")
 def schema(
-    semantic_type: list[str] = typer.Argument(..., help=f"One or more of: {', '.join(_SEMANTIC_TYPES)}"),
+    semantic_type: list[str] = typer.Argument(..., help=f"One or more of: {_SEMANTIC_TYPES_LIST}"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show the vendored Apache Ossie JSON Schema for one or more object types.

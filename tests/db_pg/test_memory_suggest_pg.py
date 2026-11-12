@@ -4,6 +4,7 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.config import ChatConfig
+from src.corporate_memory.scope import MemoryReader
 
 pytestmark = pytest.mark.pg
 
@@ -21,19 +22,30 @@ def notes(pg_engine_with_schema, monkeypatch, tmp_path):
     queued = []
     monkeypatch.setattr(explicit_capture, "organization_capture_available", lambda: True)
     monkeypatch.setattr(explicit_capture, "_enqueue", lambda: queued.append(1) or True)
-    with pg_engine_with_schema.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, source_session_id, status, "
-                "source_turn_id) VALUES ('n1', 'a1', 'u1', 'Our fiscal year starts in July.', 's1', 'pending', 't1')"
-            )
-        )
+    _create()
     return pg_engine_with_schema, queued
 
 
+def _create(**fields):
+    from src.repositories import memory_notes_repo
+
+    memory_notes_repo().create(
+        id="n1",
+        scope="user:u1",
+        content="Our fiscal year starts in July.",
+        status="pending",
+        created_by="u1",
+        reader=MemoryReader.notebook_of_user("u1"),
+        source_session_id="s1",
+        source_turn_id="t1",
+        **fields,
+    )
+
+
 def _note(engine):
-    with engine.connect() as conn:
-        return dict(conn.execute(sa.text("SELECT * FROM agent_memories WHERE id = 'n1'")).first()._mapping)
+    from src.repositories import memory_notes_repo
+
+    return memory_notes_repo().get("n1", reader=MemoryReader.notebook_of_user("u1"))
 
 
 def test_suggesting_writes_one_confirmed_signal_and_queues_a_run(notes):
@@ -68,13 +80,14 @@ def test_suggesting_is_unavailable_with_corporate_memory_off(notes, monkeypatch)
     assert _note(engine)["status"] == "pending"
 
 
-@pytest.mark.parametrize("column", ["origin = 'observed', reason = 'seen in a query'", "replaces_id = 'n0'"])
-def test_an_observed_or_replacing_note_cannot_be_suggested(notes, column):
+@pytest.mark.parametrize("fields", [{"origin": "observed", "reason": "seen in a query"}, {"replaces_id": "n0"}])
+def test_an_observed_or_replacing_note_cannot_be_suggested(notes, fields):
     from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
+    from src.repositories import memory_notes_repo
 
     engine, queued = notes
-    with engine.begin() as conn:
-        conn.execute(sa.text(f"UPDATE agent_memories SET {column} WHERE id = 'n1'"))
+    memory_notes_repo().erase("n1", reader=MemoryReader.notebook_of_user("u1"))
+    _create(**fields)
     with pytest.raises(SuggestRefused) as exc:
         suggest_memory_note(note=_note(engine), user_id="u1", content=None, cfg=ChatConfig())
     assert (exc.value.status_code, exc.value.code) == (400, "invalid_organization_note")
@@ -85,10 +98,10 @@ def test_an_observed_or_replacing_note_cannot_be_suggested(notes, column):
 
 
 def test_saving_for_me_writes_no_signal(notes):
-    from src.repositories import agent_memories_repo
+    from src.repositories import memory_notes_repo
 
     engine, queued = notes
-    agent_memories_repo().approve("n1")
+    memory_notes_repo().approve("n1", reader=MemoryReader.notebook_of_user("u1"))
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM memory_signals")).scalar() == 0
     assert queued == []

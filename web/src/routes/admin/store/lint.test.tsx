@@ -185,7 +185,9 @@ describe('StoreLintPage', () => {
     mount({ 'POST /api/admin/store/lint-dismiss': () => json({ detail: 'boom' }, 400) })
     await screen.findByText('This skill is unusually long for its purpose.')
     await userEvent.click(within(rowOf('bloat')).getByRole('button', { name: 'Dismiss' }))
-    await screen.findByText('Dismiss failed: boom')
+    await screen.findByText(
+      'Dismiss failed: The server did not accept that. Check what you entered and try again.',
+    )
   })
 
   it('runs an audit and reports the outcome, like the legacy page', async () => {
@@ -246,7 +248,9 @@ describe('StoreLintPage', () => {
     mount({ 'POST /api/admin/store/lint-audit': () => json({ detail: 'boom' }, 400) })
     await screen.findByText('This skill is unusually long for its purpose.')
     await userEvent.click(screen.getByRole('button', { name: 'Audit now' }))
-    await screen.findByText('Audit failed: boom')
+    await screen.findByText(
+      'Audit failed: The server did not accept that. Check what you entered and try again.',
+    )
   })
 
   it('toggles the dismissed filter and re-fetches with the new param', async () => {
@@ -306,6 +310,9 @@ describe('StoreLintPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/store/lint-findings': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    await toastShown('Failed to load findings: boom', 'error')
+    await toastShown(
+      'Failed to load findings: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 })

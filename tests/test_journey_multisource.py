@@ -6,7 +6,6 @@ and visible in catalog/manifest.
 """
 
 import pytest
-from tests.conftest import create_mock_extract
 
 
 def _auth(token: str) -> dict:

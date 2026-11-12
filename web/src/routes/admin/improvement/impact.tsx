@@ -1,17 +1,36 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { FactStrip, IndexPage, IndexSection, Note, SectionTabs, ViewTabs } from '../../../patterns'
+import { FactStrip, IndexPage, SectionTabs, ViewTabs, type IndexDisplay } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import {
-  percent,
+  DEFAULT_LEVEL_GROUPING,
+  groupSearch,
+  ImpactBasisNote,
+  impactFacts,
+  LEVEL_GROUPINGS,
+  levelEmpty,
+  levelRowKey,
+  levelRows,
+  levelSearchText,
+  WorseWithItemsNote,
+} from '../../../features/improvement/impact-parts'
+import {
+  COMPARED_NODE_COLUMNS,
+  NODE_COLUMNS,
   slice,
-  TOPIC_COLUMNS,
   windowSearch,
   windowTabs,
 } from '../../../features/improvement/loop-columns'
-import { IMPACT_PATH, improvementTabs } from '../../../features/improvement/paths'
-import type { Impact } from '../../../features/improvement/types'
+import {
+  fiveTabsOn,
+  HELPING_ANCHOR,
+  IMPACT_PATH,
+  improvementTabs,
+  REVIEW_GUIDE_MENU,
+} from '../../../features/improvement/paths'
+import type { LevelImpact } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const DEFAULT_DAYS = 14
 
@@ -19,27 +38,36 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
 }
 const SUBTITLE =
-  'What the improvement loop changed: proposals made and approved, how many memory checks verified, items delivered, and how chat conversations that used an item went beside comparable ones that did not.'
+  'What the improvement loop changed: proposals made and approved, memory checks verified, items delivered, and how conversations an item reached went beside ones none reached.'
+
+function validateSearch(raw: Record<string, unknown>) {
+  return { ...windowSearch(raw), ...termSearch(raw), ...groupSearch(raw) }
+}
 
 export const Route = createFileRoute('/admin/improvement/impact')({
-  validateSearch: (raw: Record<string, unknown>) => ({ ...windowSearch(raw), ...termSearch(raw) }),
+  validateSearch,
+  beforeLoad: ({ context, search: routed }) => {
+    if (!fiveTabsOn(context.bootstrap)) return
+    const search = validateSearch(routed)
+    throw redirect({
+      to: '/admin/improvement/health',
+      search: {
+        ...(search.days ? { days: search.days } : {}),
+        ...(search.q ? { q: search.q } : {}),
+      },
+      hash: HELPING_ANCHOR,
+      replace: true,
+    })
+  },
   component: ImpactRoute,
 })
-
-function basisNote(impact: Impact): string {
-  const { comparison } = impact
-  const lead =
-    comparison.basis === 'same_topics'
-      ? 'Compared with chat conversations in the same topics that used no item'
-      : 'Topic clustering is off, so this compares with all chat conversations that used no item'
-  return `${lead}: ${comparison.unattributed_conversations} conversations, ${percent(comparison.unattributed_success_rate)} succeeded. Only chat conversations are counted.`
-}
 
 function ImpactRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const search = Route.useSearch()
+  const routed = Route.useSearch()
+  const search = useMemo(() => validateSearch(routed), [routed])
   const days = search.days ?? DEFAULT_DAYS
   const term = search.q ?? ''
   const impact = useQuery({
@@ -47,14 +75,36 @@ function ImpactRoute() {
     queryFn: () => client.impact(days),
   })
   const data = impact.data
+  const grouping = search.group ?? DEFAULT_LEVEL_GROUPING
+  const display: IndexDisplay<LevelImpact> = {
+    grouping: {
+      items: LEVEL_GROUPINGS,
+      value: grouping,
+      onChange: (next) =>
+        void navigate({
+          resetScroll: false,
+          search: (prev) => ({
+            ...prev,
+            group: next === DEFAULT_LEVEL_GROUPING ? undefined : next,
+          }),
+        }),
+    },
+    changed: search.group !== undefined,
+    onReset: () =>
+      void navigate({ resetScroll: false, search: (prev) => ({ ...prev, group: undefined }) }),
+  }
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPACT_PATH)} />}
       views={
         <ViewTabs
-          views={windowTabs(IMPACT_PATH, DEFAULT_DAYS, { q: search.q })}
+          views={windowTabs(IMPACT_PATH, DEFAULT_DAYS, { q: search.q, group: search.group })}
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({
@@ -67,55 +117,38 @@ function ImpactRoute() {
           }
         />
       }
-      intro={
+      intro={data ? <FactStrip label="Impact" facts={impactFacts(data, days)} /> : null}
+      notice={
         data ? (
-          <FactStrip
-            label="Impact"
-            facts={[
-              { label: 'Proposals created', value: data.proposals_created },
-              { label: 'Share approved', value: percent(data.share_approved) },
-              { label: 'Share verified', value: percent(data.share_verified) },
-              { label: 'Items delivered', value: data.items_delivered },
-              {
-                label: 'Conversations that used an item',
-                value: `${data.conversations_attributed} (${percent(data.attributed_success_rate)} succeeded)`,
-              },
-            ]}
-          />
+          <>
+            <WorseWithItemsNote impact={data} />
+            <ImpactBasisNote impact={data} />
+          </>
         ) : null
       }
-      notice={data ? <Note tone="neutral">{basisNote(data)}</Note> : null}
-      sections={
-        <IndexSection
-          title="Success by topic"
-          query={slice(impact, (d) => d.topics)}
-          search={{
-            label: 'Search topics',
-            placeholder: 'Search topics',
-            value: term,
-            onChange: (next) =>
-              void navigate({
-                resetScroll: false,
-                search: (prev) => ({ ...prev, q: next === '' ? undefined : next }),
-                replace: true,
-              }),
-            searchText: (row) => row.name,
-          }}
-          body={{
-            columns: TOPIC_COLUMNS,
-            rowKey: (row) => String(row.topic_id),
-            messages: {
-              loading: 'Loading topics',
-              nothingFound: 'No topic matches your search.',
-              empty:
-                data?.comparison.basis === 'same_topics'
-                  ? 'No conversation that used an item has a topic yet.'
-                  : 'Topics appear here once topic clustering is on.',
-              failed: impact.error ? 'Failed to load: ' + impact.error.message : undefined,
-            },
-          }}
-        />
-      }
+      query={slice(impact, levelRows)}
+      search={{
+        label: 'Search themes, categories and topics',
+        placeholder: 'Search themes, categories and topics',
+        value: term,
+        onChange: (next) =>
+          void navigate({
+            resetScroll: false,
+            search: (prev) => ({ ...prev, q: next === '' ? undefined : next }),
+            replace: true,
+          }),
+        searchText: levelSearchText,
+      }}
+      display={display}
+      body={{
+        columns: data?.honest_numbers ? COMPARED_NODE_COLUMNS : NODE_COLUMNS,
+        rowKey: levelRowKey,
+        messages: {
+          loading: 'Loading topics',
+          empty: levelEmpty(data),
+          failed: impact.error ? 'Failed to load: ' + impact.error.message : undefined,
+        },
+      }}
     />
   )
 }

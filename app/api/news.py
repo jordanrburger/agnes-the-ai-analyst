@@ -1,25 +1,14 @@
-"""Admin REST endpoints for the news_template entity.
-
-The single news entity (intro + content) is versioned in `news_template`;
-this module is the HTTP surface for admin authoring. Web rendering of
-the published version happens in `app.web.router.news_page` and the
-`/home` handler — those don't go through this API.
-
-Every endpoint is admin-gated; no analyst-side reads here. The /preview
-endpoint runs the sanitizer without persisting so the admin UI can show
-a live render before saving.
-"""
-
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.cursor import MAX_OFFSET
 from app.instance_config import get_news_enabled
 from src.repositories import (
     audit_repo,
@@ -112,8 +101,8 @@ def get_draft(conn: duckdb.DuckDBPyConnection = Depends(_get_db)):
 
 @router.get("/versions", response_model=NewsVersionList, dependencies=[Depends(require_admin)])
 def list_versions(
-    limit: int = 50,
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0, le=MAX_OFFSET)] = 0,
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rows = news_template_repo().list_versions(limit=limit, offset=offset)

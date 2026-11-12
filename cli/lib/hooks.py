@@ -88,6 +88,8 @@ from pathlib import Path
 # Synchronous SessionStart entry that tells the model about a failing
 # background update. Matched by the "agnes statusline" marker below.
 SESSION_START_CONTEXT_HOOK_CMD = 'bash -c "agnes statusline --session-start 2>/dev/null ; true"'
+CONTENT_POLICY_HOOK_MARKER = "agnes hook content-policy"
+CONTENT_POLICY_HOOK_CMD = f'bash -c "{CONTENT_POLICY_HOOK_MARKER} 2>/dev/null ; true"'
 SESSION_END_PUSH_HOOK_CMD = (
     'bash -c "( nohup agnes push --quiet --client claude-code --workspace . </dev/null >/dev/null 2>&1 & ) ; true"'
 )
@@ -103,6 +105,7 @@ _OUR_COMMAND_MARKERS = (
     "capture-session/stop-guard.sh",
     "agnes mark-private",
     "agnes statusline",
+    "agnes hook",
     "agnes init",
     "da sync",
 )
@@ -138,6 +141,24 @@ _AGNES_PERMISSION_ALLOW_RULES = (
 )
 
 
+def _server_honours_content_export() -> bool:
+    from cli.lib.server_features import TELEMETRY_HONOURS_CONTENT_EXPORT, cached_server_features
+
+    try:
+        return TELEMETRY_HONOURS_CONTENT_EXPORT in cached_server_features()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def workspace_has_content_policy_hook(workspace: Path) -> bool:
+    try:
+        cfg = json.loads((workspace / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        entries = cfg["hooks"]["SessionStart"]
+        return any(CONTENT_POLICY_HOOK_MARKER in h.get("command", "") for e in entries for h in e.get("hooks", []))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def install_claude_hooks(workspace: Path) -> None:
     """Install the SessionStart hook (one detached `agnes update --quiet`) and
     the SessionEnd hook (detached `agnes push`), plus the `agnes statusline`
@@ -159,9 +180,11 @@ def install_claude_hooks(workspace: Path) -> None:
     settings_path = workspace / ".claude" / "settings.json"
     settings_path.parent.mkdir(parents=True, exist_ok=True)
 
+    current: str | None = None
     if settings_path.exists():
+        current = settings_path.read_text(encoding="utf-8")
         try:
-            cfg = json.loads(settings_path.read_text(encoding="utf-8"))
+            cfg = json.loads(current)
         except json.JSONDecodeError:
             # Self-heal a corrupt settings.json instead of giving up. The old
             # behaviour (`return`) bricked hook repair entirely: a malformed
@@ -242,6 +265,7 @@ def install_claude_hooks(workspace: Path) -> None:
         [
             'bash -c "( nohup agnes update --quiet </dev/null >/dev/null 2>&1 & ) ; true"',
             SESSION_START_CONTEXT_HOOK_CMD,
+            *([CONTENT_POLICY_HOOK_CMD] if _server_honours_content_export() else []),
         ],
     )
     # SessionEnd runs the detached push. Claude Code in `-p` (headless) mode
@@ -263,7 +287,9 @@ def install_claude_hooks(workspace: Path) -> None:
     _install_statusline(cfg)
     _install_permissions(cfg)
 
-    settings_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    rendered = json.dumps(cfg, indent=2) + "\n"
+    if rendered != current:
+        settings_path.write_text(rendered, encoding="utf-8")
 
 
 # Claude Code's `statusLine` setting tells the editor to invoke a command

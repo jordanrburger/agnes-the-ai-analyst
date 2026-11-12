@@ -138,11 +138,13 @@ def test_the_list_offers_cancel_exactly_where_the_endpoint_would_accept_it(row, 
         (None, False),
     ],
 )
-def test_an_agent_token_is_never_offered_a_cancel_it_would_be_refused(monkeypatch, payload, agent_credential):
-    from types import SimpleNamespace
+def test_an_agent_token_is_never_offered_a_cancel_it_would_be_refused(
+    monkeypatch, shared_app, payload, agent_credential
+):
+    from starlette.requests import Request
 
     monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-    request = SimpleNamespace(state=SimpleNamespace(token_payload=payload))
+    request = Request({"type": "http", "app": shared_app, "state": {"token_payload": payload}})
     viewer = agent_runtime.run_viewer({"id": "o"}, False, request)
     assert viewer.agent_credential is agent_credential
     assert agent_runtime.run_can_cancel(_OPEN, viewer) is not agent_credential

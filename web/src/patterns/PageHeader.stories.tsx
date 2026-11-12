@@ -2,6 +2,7 @@ import { Badge, Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { PageHeader } from './PageHeader'
 import { PaneHostContext } from './PaneHost'
+import { TagChip } from './ResourceMarks'
 
 const meta = {
   title: 'Patterns/PageHeader',
@@ -18,6 +19,28 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
+
+export const WithTopicTags: Story = {
+  args: {
+    eyebrow: undefined,
+    kind: 'page',
+    title: 'Q3 revenue review',
+    subtitle: 'Owned by Dana · Current version v3',
+    tags: (
+      <>
+        {['revenue', 'quarterly review', 'finance'].map((topic) => (
+          <TagChip
+            key={topic}
+            onSelect={() => undefined}
+            selectLabel={`Show artifacts tagged ${topic}`}
+          >
+            {topic}
+          </TagChip>
+        ))}
+      </>
+    ),
+  },
+}
 
 export const WithBackAndActions: Story = {
   args: {
@@ -38,6 +61,20 @@ export const LongUnbrokenTitleOnPhone: Story = {
   decorators: [
     (Story) => (
       <div style={{ width: 375 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const LongTitleWithPrimaryActionInNarrowContainer: Story = {
+  args: {
+    title: 'Quarterly customer success review for the enterprise accounts team',
+    primaryAction: <Button>Done</Button>,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 600 }}>
         <Story />
       </div>
     ),
@@ -91,6 +128,27 @@ export const MonogramFallback: Story = {
   },
 }
 
+export const ServiceLogoOnContrastPlate: Story = {
+  args: {
+    title: 'GitHub',
+    subtitle: 'Dev tools',
+    media: { name: 'GitHub', src: '/static/icons/mcp/github.svg', seed: 'github', shape: 'logo' },
+  },
+}
+
+export const PaleServiceLogoOnContrastPlate: Story = {
+  args: {
+    title: 'Intercom',
+    subtitle: 'Support',
+    media: {
+      name: 'Intercom',
+      src: '/static/icons/mcp/intercom.svg',
+      seed: 'intercom',
+      shape: 'logo',
+    },
+  },
+}
+
 export const AvatarWithInitials: Story = {
   args: {
     eyebrow: 'Profile',
@@ -129,7 +187,11 @@ export const KindTileAndFacts: Story = {
       { label: 'Updated', value: 'Today', hint: 'Sep 20, 2026' },
       { label: 'Owner', value: 'Jane Doe', hint: 'Revenue Operations' },
     ],
-    status: { label: 'Not downloaded', hint: 'Download it to query it on your laptop.' },
+    status: {
+      label: 'Not downloaded',
+      tone: 'draft',
+      hint: 'Download it to query it on your laptop.',
+    },
     secondaryAction: <Button variant="secondary">Ask Agnes</Button>,
     primaryAction: <Button>Download locally</Button>,
     menu: [
@@ -142,4 +204,15 @@ export const KindTileAndFacts: Story = {
 export const KindTileAndFactsOnPhone: Story = {
   args: KindTileAndFacts.args,
   decorators: LongUnbrokenTitleOnPhone.decorators,
+}
+
+export const BackTrail: Story = {
+  args: {
+    eyebrow: 'File',
+    title: 'plan.pdf',
+    subtitle: 'One file in the Q3 reports collection, with its own sharing.',
+    back: { href: '#collection', label: 'Q3 reports' },
+    crumbs: [{ href: '#library', label: 'Library' }],
+    kind: 'doc',
+  },
 }

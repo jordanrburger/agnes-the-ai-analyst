@@ -11,6 +11,7 @@ the unit under test — ``app/chat/artifact_companion.py`` and the
 from __future__ import annotations
 
 import hashlib
+import importlib
 
 import pytest
 from fastapi import HTTPException
@@ -57,6 +58,11 @@ def _agent(**kw):
     return base
 
 
+@pytest.fixture(autouse=True)
+def _every_app_module_binds_the_real_repositories():
+    importlib.import_module("app.main")
+
+
 class _ArtifactsRepo:
     def __init__(self, pub, versions=(1, 2, 3), states=None):
         self.pub = pub
@@ -79,7 +85,7 @@ class _AgentsRepo:
     def __init__(self, rows):
         self.rows = {r["id"]: r for r in rows}
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         row = self.rows.get(agent_id)
         return dict(row) if row else None
 
@@ -336,7 +342,7 @@ def _no_grants(monkeypatch):
     from app.artifacts import access
 
     monkeypatch.setattr(access, "_group_ids", lambda uid: [])
-    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda pid, groups, **kw: False)
     monkeypatch.setattr(access, "_level_for_groups", lambda pid, groups: None)
     monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: None)
 

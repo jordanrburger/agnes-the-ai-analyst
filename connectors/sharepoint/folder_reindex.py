@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import threading
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -11,11 +12,14 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from connectors.sharepoint import crawler, graph_client
+from connectors.sharepoint.access.folders import nearest_acl_set
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import drive_relative_path, nested_under, scope_kind, under_prefix
 from connectors.sharepoint.listing_reconcile import SCOPE_REL_ROOT_KEY
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from src.collection_sources import scope_index
+from src.sharepoint_access.scope import ReadScope
+from src.sharepoint_access.store_types import UnverifiedBinding
 
 logger = logging.getLogger(__name__)
 
@@ -169,8 +173,23 @@ def folder_up_to_date_as_of(collection_id: str, folder: str) -> datetime | None:
     return max(known) if known else None
 
 
+def _walk_started(connection_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, sharepoint_acl_repo
+
+    try:
+        return bool(sharepoint_acl_repo().connections_with_walk([connection_id]))
+    except RequiresPostgresBackend:
+        return False
+
+
 def graph_transport_for(connection: dict[str, Any], stats: crawler.CrawlStats) -> crawler.GraphTransport:
-    return crawler.graph_transport(resolve_sharepoint_settings(connection), stats)
+    from connectors.sharepoint.access.folder_transport import FolderGraphTransport
+
+    settings = resolve_sharepoint_settings(connection)
+    base = crawler.graph_transport(settings, stats)
+    if not _walk_started(str(connection["id"])):
+        return base
+    return FolderGraphTransport(base.auth, stats, settings)
 
 
 async def _probe_folder(transport: crawler.GraphTransport, drive_id: str, rel_path: str) -> dict[str, Any] | None:
@@ -247,8 +266,13 @@ async def _authorize(
     transport: crawler.GraphTransport,
     item: dict[str, Any],
     can_access: Callable[[str], bool],
+    read_scope: ReadScope,
 ) -> ResolvedFolder | FolderRefusal:
     drive_id = scope_drive_id(owner)
+    if not await read_scope.can_open_folder(
+        lambda: nearest_acl_set(owner.connection_id, drive_id, str(item["id"]), transport)
+    ):
+        return FolderRefusal(RefusalReason.NOT_FOUND)
     canonical = drive_relative_path(item.get("parentReference") or {}, str(item.get("name") or ""))
     if not canonical:
         return FolderRefusal(RefusalReason.NOT_FOUND)
@@ -281,7 +305,7 @@ def _plain_feeds_or_refusal(collection_id: str) -> list[FeedingScope] | FolderRe
 
 
 async def resolve_folder(
-    collection_id: str, rel_path: str, *, can_access: Callable[[str], bool]
+    collection_id: str, rel_path: str, *, can_access: Callable[[str], bool], read_scope: ReadScope
 ) -> ResolvedFolder | FolderRefusal:
     folder = normalize_rel_path(rel_path)
     if folder is None:
@@ -293,7 +317,22 @@ async def resolve_folder(
     if isinstance(located, FolderRefusal):
         return located
     owner, transport, item = located
-    return await _authorize(collection_id, owner, transport, item, can_access)
+    return await _authorize(collection_id, owner, transport, item, can_access, read_scope)
+
+
+async def _nearest_set_of_path(collection_id: str, folder: str) -> int | None:
+    plain = _plain_feeds_or_refusal(collection_id)
+    if isinstance(plain, FolderRefusal):
+        return None
+    located = await _locate(plain, folder)
+    if isinstance(located, FolderRefusal):
+        return None
+    owner, transport, item = located
+    return await nearest_acl_set(owner.connection_id, scope_drive_id(owner), str(item["id"]), transport)
+
+
+async def can_open_folder_path(collection_id: str, folder: str, read_scope: ReadScope) -> bool:
+    return await read_scope.can_open_folder(lambda: _nearest_set_of_path(collection_id, folder))
 
 
 SHAREPOINT_HOST_SUFFIX = ".sharepoint.com"
@@ -349,6 +388,7 @@ async def _resolve_link_in(
     host: str,
     link: str,
     can_access: Callable[[str], bool],
+    read_scope: ReadScope,
 ) -> ResolvedFolder | FolderRefusal | None:
     drives = {scope_drive_id(feed) for feed in feeds} - {""}
     if host not in {await _drive_host(transport, drive) for drive in sorted(drives)}:
@@ -373,11 +413,11 @@ async def _resolve_link_in(
         if not isinstance(owner, FeedingScope):
             return owner or FolderRefusal(RefusalReason.AMBIGUOUS_SCOPE)
         owner_transport = graph_transport_for(owner.connection, crawler.CrawlStats())
-    return await _authorize(collection_id, owner, owner_transport, item, can_access)
+    return await _authorize(collection_id, owner, owner_transport, item, can_access, read_scope)
 
 
 async def resolve_link(
-    collection_id: str, link: str, *, can_access: Callable[[str], bool]
+    collection_id: str, link: str, *, can_access: Callable[[str], bool], read_scope: ReadScope
 ) -> ResolvedFolder | FolderRefusal:
     host = sharepoint_link_host(link)
     if host is None:
@@ -399,7 +439,7 @@ async def resolve_link(
             )
             continue
         try:
-            found = await _resolve_link_in(collection_id, feeds, plain, transport, host, link, can_access)
+            found = await _resolve_link_in(collection_id, feeds, plain, transport, host, link, can_access, read_scope)
         except (
             graph_client.SharePointGraphError,
             SharePointSettingsError,
@@ -429,9 +469,90 @@ def _counts(stats: crawler.CrawlStats) -> FolderReindexResult:
     )
 
 
+class FolderReindexIngestor(crawler._Ingestor):
+    def __init__(self, connection_id: str, drive_id: str, *, batch_size: int = 100) -> None:
+        super().__init__()
+        from src.repositories import sharepoint_acl_repo
+
+        self._acl = sharepoint_acl_repo()
+        self._connection_id = connection_id
+        self._drive_id = drive_id
+        self._batch_size = batch_size
+        self._lock = threading.Lock()
+        self._pending: list[UnverifiedBinding] = []
+        self.indexed: set[str] = set()
+        self.failed: set[str] = set()
+        self.removed: set[str] = set()
+
+    def _held(self, file_id: str, stable_id: str) -> None:
+        self._acl.drop_binding(file_id)
+        with self._lock:
+            self._pending.append(UnverifiedBinding(file_id, stable_id.removeprefix("graph:")))
+            due = len(self._pending) >= self._batch_size
+        if due:
+            self.flush()
+
+    def flush(self) -> None:
+        with self._lock:
+            batch, self._pending = self._pending, []
+        self._acl.insert_reindexed_bindings(self._connection_id, self._drive_id, batch)
+
+    def ingest(self, **kwargs: Any) -> tuple[str, bool]:
+        collection_id, stable_id = kwargs["collection_id"], kwargs["stable_id"]
+        old_id = self._sources_repo.resolve(collection_id, stable_id)
+        if old_id is not None:
+            self._acl.drop_binding(old_id)
+        try:
+            file_id, was_new = super().ingest(**kwargs)
+        except Exception:
+            failed_id = self._sources_repo.resolve(collection_id, stable_id)
+            if failed_id is not None:
+                self.failed.add(failed_id)
+                self._held(failed_id, stable_id)
+            raise
+        self.indexed.add(file_id)
+        self._held(file_id, stable_id)
+        return file_id, was_new
+
+    def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
+        renamed = super().rename(collection_id=collection_id, stable_id=stable_id, path=path, filename=filename)
+        file_id = self._sources_repo.resolve(collection_id, stable_id) if renamed else None
+        if file_id is not None:
+            self._held(file_id, stable_id)
+        return renamed
+
+    def delete(self, collection_id: str, stable_id: str) -> bool:
+        file_id = self._sources_repo.resolve(collection_id, stable_id)
+        deleted = super().delete(collection_id, stable_id)
+        if deleted and file_id is not None:
+            self.removed.add(file_id)
+        return deleted
+
+
+def read_scope_for_job(payload: dict[str, Any]) -> ReadScope | None:
+    from src.agent_scope_intersection import resolve_caller_authority
+    from src.repositories import users_repo
+    from src.sharepoint_access.scope import read_scope_for_request, read_scope_for_user
+
+    user = users_repo().get_by_id(str(payload.get("requested_by_caller") or payload["requested_by"]))
+    if user is None:
+        return None
+    agent_id = payload.get("requested_by_agent")
+    if not agent_id:
+        surface = payload.get("credential_surface")
+        return read_scope_for_request({**user, "credential_surface": surface} if surface else dict(user))
+    scope = read_scope_for_user(user)
+    authority = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller"))
+    return scope.narrowed(authority.get("collection", frozenset()))
+
+
 async def _reindex_async(
-    connection: dict[str, Any], scope: dict[str, Any], payload: dict[str, Any], can_access: Callable[[str], bool]
-) -> FolderReindexResult:
+    connection: dict[str, Any],
+    scope: dict[str, Any],
+    payload: dict[str, Any],
+    can_access: Callable[[str], bool],
+    read_scope: ReadScope,
+) -> dict[str, Any]:
     cap, configured, source = crawler._resolve_concurrency(None)
     stats = crawler.CrawlStats(
         concurrency=cap,
@@ -440,9 +561,15 @@ async def _reindex_async(
         concurrency_effective_max=cap,
         concurrency_min_target=cap,
     )
+    if not all(can_access(destination) for destination in payload["destination_collection_ids"]):
+        raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     transport = graph_transport_for(connection, stats)
     drive_id = str(payload["drive_id"])
     folder_item_id = str(payload["folder_item_id"])
+    if not await read_scope.can_open_folder(
+        lambda: nearest_acl_set(str(connection["id"]), drive_id, folder_item_id, transport)
+    ):
+        raise FolderReindexFailed(ReindexFailure.ACCESS_REVOKED)
     root_path = await crawler._item_rel_path(transport, drive_id, folder_item_id)
     if root_path.lower() != str(payload["rel_path"]).lower():
         raise FolderReindexFailed(ReindexFailure.FOLDER_MOVED)
@@ -460,31 +587,63 @@ async def _reindex_async(
         drive_id=drive_id, drive_name=root_path, root_item_id=folder_item_id, root_path=root_path
     )
     state = crawler.empty_crawl_state()
-    await crawler.crawl_subtree(
-        connection,
-        scope,
-        [target],
-        transport=transport,
-        stats=stats,
-        cap=cap,
-        max_file_mb=crawler._max_file_mb(),
-        deadline=crawler._Deadline(FOLDER_REINDEX_TIMEOUT_S),
-        recorder=None,
-        stop_watcher=None,
-        extra_exclude_prefixes=(),
-        force_reprocess=False,
-        retry_failed=False,
-        retry_empty=False,
-        state_for=lambda _target: state,
-        save_for=lambda _target, _state: None,
-        stored_ctag_matches=crawler.stored_ctag_matcher(str(connection["id"])),
-    )
+    ingestor = FolderReindexIngestor(str(connection["id"]), drive_id) if read_scope.sp_enforced else None
+    try:
+        await crawler.crawl_subtree(
+            connection,
+            scope,
+            [target],
+            transport=transport,
+            ingestor=ingestor,
+            stats=stats,
+            cap=cap,
+            max_file_mb=crawler._max_file_mb(),
+            deadline=crawler._Deadline(FOLDER_REINDEX_TIMEOUT_S),
+            recorder=None,
+            stop_watcher=None,
+            extra_exclude_prefixes=(),
+            force_reprocess=False,
+            retry_failed=False,
+            retry_empty=False,
+            state_for=lambda _target: state,
+            save_for=lambda _target, _state: None,
+            stored_ctag_matches=crawler.stored_ctag_matcher(str(connection["id"])),
+        )
+    finally:
+        if ingestor is not None:
+            ingestor.flush()
     if stats.permission_skips:
-        raise FolderReindexListingRefused(f"SharePoint refused the listing of {drive_id}/{folder_item_id}")
-    return _counts(stats)
+        raise FolderReindexListingRefused("SharePoint refused the folder listing")
+    result = {"mode": "folder_reindex", **asdict(_counts(stats))}
+    if ingestor is not None:
+        from src.repositories import corpus_file_sources_repo
+
+        sources = corpus_file_sources_repo()
+        ingestor.failed.update(
+            file_id
+            for collection in destinations
+            for stable_id in state["failed_items"]
+            if (file_id := sources.resolve(collection, stable_id)) is not None
+        )
+        seen = {
+            file_id
+            for collection in destinations
+            for stable_id in state["ctags"]
+            if (file_id := sources.resolve(collection, stable_id)) is not None
+        }
+        result["file_outcomes"] = {
+            "files_seen": sorted(seen | ingestor.indexed | ingestor.failed),
+            "files_indexed": sorted(ingestor.indexed),
+            "files_unchanged": sorted(seen - ingestor.indexed - ingestor.failed),
+            "files_failed": sorted(ingestor.failed),
+            "files_removed": sorted(ingestor.removed),
+        }
+    return result
 
 
-def run_folder_reindex(payload: dict[str, Any], *, can_access: Callable[[str], bool]) -> dict[str, Any]:
+def run_folder_reindex(
+    payload: dict[str, Any], *, can_access: Callable[[str], bool], read_scope: ReadScope
+) -> dict[str, Any]:
     from src.repositories import source_connections_repo
 
     connection = source_connections_repo().get(str(payload["connection_id"]))
@@ -497,7 +656,7 @@ def run_folder_reindex(payload: dict[str, Any], *, can_access: Callable[[str], b
     if scope is None or scope.get("anonymize"):
         raise FolderReindexFailed(ReindexFailure.SCOPE_GONE)
     try:
-        result = asyncio.run(_reindex_async(connection, scope, payload, can_access))
+        result = asyncio.run(_reindex_async(connection, scope, payload, can_access, read_scope))
     except SharePointSettingsError as exc:
         raise RuntimeError(f"sharepoint-folder-reindex: {exc}") from exc
-    return {"mode": "folder_reindex", **asdict(result)}
+    return result

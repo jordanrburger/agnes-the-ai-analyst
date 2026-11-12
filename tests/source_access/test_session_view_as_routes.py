@@ -66,7 +66,8 @@ def test_the_files_of_a_private_session_are_hidden_under_view_as(monkeypatch):
 
     session = SimpleNamespace(user_email="s@x.com", private_since=datetime.now(UTC))
     request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(chat_repo=SimpleNamespace(get_session=lambda sid: session)))
+        app=SimpleNamespace(state=SimpleNamespace(chat_repo=SimpleNamespace(get_session=lambda sid: session))),
+        state=SimpleNamespace(),
     )
     user = {"id": "u_s", "email": "s@x.com"}
     assert _owned_session_and_row_or_404(request, "chat_" + "a" * 32, user)[1] is session

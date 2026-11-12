@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import { SparklesIcon } from '@keboola/design/icons'
 
@@ -23,10 +24,10 @@ export function AskAgentLink({
   if (!canChat || !prompt) return null
   return (
     <Button asChild variant={variant} size={size}>
-      <a href={chatHref(prompt)}>
+      <AppLink href={chatHref(prompt)}>
         <SparklesIcon className="tw:size-4" aria-hidden="true" />
         {label}
-      </a>
+      </AppLink>
     </Button>
   )
 }

@@ -210,3 +210,38 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         logger.warning("agent ingredients: could not resolve artifacts: %s", e)
 
     return sources
+
+
+def knowledge_source_names_for(user: dict) -> Dict[str, str]:
+    from app.auth.access import accessible_collection_ids
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+    from src.repositories import file_corpora_repo
+
+    resolver = StackResolver()
+    names: Dict[str, str] = {}
+
+    for resource_type in (ResourceType.DATA_PACKAGE, ResourceType.MEMORY_DOMAIN):
+        try:
+            for entry in resolver.stack(user["id"], resource_type):
+                if entry.id:
+                    names[str(entry.id)] = str(entry.name or "")
+        except Exception as e:
+            logger.warning("agent ingredients: could not resolve %s names: %s", resource_type, e)
+
+    try:
+        from src.sharepoint_access.scope import file_count_scope
+
+        allowed = accessible_collection_ids(user)
+        count_scope = file_count_scope(user, None, allowed)
+        if count_scope is not None:
+            allowed = count_scope.accessible_collection_ids
+        for col in file_corpora_repo().list_all():
+            if allowed is not None and col["id"] not in allowed:
+                continue
+            if col.get("id"):
+                names[str(col["id"])] = str(col.get("name") or col.get("slug") or "")
+    except Exception as e:
+        logger.warning("agent ingredients: could not resolve artifact names: %s", e)
+
+    return names

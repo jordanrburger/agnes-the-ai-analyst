@@ -35,7 +35,8 @@ class TestSyncStateRepository:
         repo = SyncStateRepository(db_conn)
         repo.update_sync(table_id="orders", rows=100, file_size_bytes=500, hash="h1")
         last = repo.get_last_sync("orders")
-        assert last is not None
+        assert last == repo.get_table_state("orders")["last_sync"]
+        assert repo.get_last_sync("customers") is None
 
     def test_get_all_states(self, db_conn):
         from src.repositories.sync_state import SyncStateRepository
@@ -170,20 +171,6 @@ class TestTelegramRepository:
         repo.link_user("u1", chat_id=12345)
         repo.unlink_user("u1")
         assert repo.get_link("u1") is None
-
-
-# ---- PendingCode ----
-
-class TestPendingCodeRepository:
-    def test_create_and_verify(self, db_conn):
-        from src.repositories.notifications import PendingCodeRepository
-        repo = PendingCodeRepository(db_conn)
-        repo.create_code("ABC123", chat_id=12345)
-        code = repo.verify_code("ABC123")
-        assert code is not None
-        assert code["chat_id"] == 12345
-        # Code consumed
-        assert repo.verify_code("ABC123") is None
 
 
 # ---- Script ----

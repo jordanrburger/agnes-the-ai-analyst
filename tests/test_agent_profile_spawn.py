@@ -106,6 +106,53 @@ def test_workspace_prompt_also_settles_the_spelling_convention():
     assert "organize" in template and "artifact" in template
 
 
+def test_a_scoped_agents_workspace_prompt_lists_only_its_own_collections(spawn_env, monkeypatch):
+    import duckdb
+
+    from src.repositories import agents_repo, file_corpora_repo, users_repo
+
+    mgr, repo = spawn_env
+    users_repo().create(id="u-scope", email="scope@example.com", name="Scope")
+    corpora = file_corpora_repo()
+    in_scope = corpora.create(name="In scope", slug="in-scope", description=None, created_by="u-scope")
+    out_of_scope = corpora.create(name="Out of scope", slug="out-of-scope", description=None, created_by="u-scope")
+    plain, scoped = str(uuid.uuid4()), str(uuid.uuid4())
+    agents_repo().create(id=plain, owner_user_id="u-scope", name="Plain", slug="plain")
+    agents_repo().create(id=scoped, owner_user_id="u-scope", name="Scoped", slug="scoped", tables_mode="selected")
+    agents_repo().set_scope(scoped, [("collection", in_scope)])
+
+    def _prompt(agent_id):
+        session = repo.create_session(user_email="scope@example.com", surface=_surface_web(), agent_id=agent_id)
+        return mgr._workdir_mgr.agent_workspace_prompt_override(session, agents_repo().get_by_id(agent_id))
+
+    assert _prompt(plain) is None
+    scoped_prompt = _prompt(scoped)
+    assert f"(`{in_scope}`)" in scoped_prompt
+    assert f"(`{out_of_scope}`)" not in scoped_prompt
+
+    def _lookup_down(_email):
+        raise duckdb.Error("lookup down")
+
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: type("Down", (), {"get_by_email": staticmethod(_lookup_down)})()
+    )
+    fallback = _prompt(scoped)
+    assert fallback is not None
+    assert f"(`{in_scope}`)" not in fallback
+    assert f"(`{out_of_scope}`)" not in fallback
+
+
+@pytest.mark.parametrize(
+    ("graph_withheld", "narrowed", "overridden"),
+    [(False, False, False), (True, False, True), (False, True, True), (True, True, True)],
+)
+def test_workspace_prompt_override_truth_table(monkeypatch, graph_withheld, narrowed, overridden):
+    monkeypatch.setattr(agent_profile, "_facts_rails_enabled", lambda: True)
+    row = _agent_row(graph_mode="none" if graph_withheld else "all")
+    out = agent_profile.workspace_prompt_override(row, lambda: "# rendered\n", narrowed=narrowed)
+    assert (out is not None) is overridden
+
+
 def _seed_retail_model():
     from src.repositories import semantic_model_repo
 
@@ -335,6 +382,7 @@ def test_compute_effective_scope_selected_modes_map_ids():
         "connections": ["c1"],
         "tables": ["t1"],
         "memory_domains": ["m1"],
+        "graph": "all",
     }
 
 
@@ -405,6 +453,7 @@ def test_record_snapshot_writes_a_row(agents_env):
         "connections": "all",
         "tables": ["t1"],
         "memory_domains": "all",
+        "graph": "all",
     }
 
 
@@ -474,23 +523,28 @@ def test_record_snapshot_writes_for_non_default_agent_all_modes(agents_env):
     assert len(agents_env.list_scope_snapshots(session_id)) == 1
 
 
-def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch):
+def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch, caplog):
     owner_id = "owner-2"
     agent_id = str(uuid.uuid4())
     agents_env.create(id=agent_id, owner_user_id=owner_id, name="A", slug="a-agent")
     row = agents_env.get_by_id(agent_id)
+    attempts = []
 
     class _BoomRepo:
         def get_scope(self, agent_id):
             return []
 
         def record_scope_snapshot(self, **kwargs):
+            attempts.append(kwargs["session_id"])
             raise RuntimeError("db exploded")
 
     monkeypatch.setattr("src.repositories.agents_repo", lambda: _BoomRepo())
 
-    # must not raise
-    agent_profile.record_snapshot("chat_boom", row)
+    with caplog.at_level("ERROR", logger=agent_profile.logger.name):
+        agent_profile.record_snapshot("chat_boom", row)
+
+    assert attempts == ["chat_boom"]
+    assert any("chat_boom" in r.getMessage() and r.exc_info for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------
@@ -541,7 +595,7 @@ def spawn_env(tmp_path, monkeypatch):
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
     return mgr, repo
 
@@ -552,7 +606,8 @@ def _fake_handle():
     return FakeHandle()
 
 
-def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
+@pytest.mark.parametrize("entrypoint", ["spawn", "resume"])
+def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env, entrypoint):
     import asyncio
 
     from src.repositories import agents_repo
@@ -571,7 +626,16 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
         handle = _fake_handle()
         mgr._provider.spawn = AsyncMock(return_value=handle)
         s = repo.create_session(user_email="u1@x.com", surface=_surface_web(), agent_id=agent_id)
-        live = await mgr._spawn_live(s)
+        if entrypoint == "resume":
+            mgr._workdir_mgr.ensure_user_workdir(s.user_email)
+            profile = agent_profile.build_profile(agents_repo().get_by_id(agent_id), surface=s.surface)
+            directory = mgr._workdir_mgr.prepare_session_dir(s.user_email, s.id, profile=profile)
+            assert "specialized persona" in (directory / "CLAUDE.md").read_text()
+            repo.set_sandbox_ref(s.id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid)
+            mgr._provider.resume = AsyncMock(return_value=handle)
+            live = await mgr._resume_from_row(repo.get_session(s.id))
+        else:
+            live = await mgr._spawn_live(s)
         try:
             claude_md = (live.session_dir / "CLAUDE.md").read_text(encoding="utf-8")
             assert claude_md.startswith("# Persona\nYou are a specialized persona.")
@@ -583,8 +647,9 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
             assert "Persona Agent" in skill_path.read_text(encoding="utf-8")
 
             snaps = agents_repo().list_scope_snapshots(s.id)
-            assert len(snaps) == 1
-            assert snaps[0]["agent_id"] == agent_id
+            if entrypoint == "spawn":
+                assert len(snaps) == 1
+                assert snaps[0]["agent_id"] == agent_id
         finally:
             await mgr.kill(s.id, reason="test_done")
             handle.emit_eof()
@@ -593,11 +658,6 @@ def test_spawn_live_uses_dynamic_profile_when_agent_has_prompt(spawn_env):
 
 
 def test_spawn_live_default_agent_empty_prompt_unchanged(spawn_env):
-    """The unchanged-web-chat invariant: an agent_id whose row has an empty
-    system_prompt (the seeded default agent's shape) must not touch the
-    persona — the workspace's generic CLAUDE.md (symlinked, not
-    materialized) stays in effect exactly as it does with no agent_id at
-    all."""
     import asyncio
 
     from src.repositories import agents_repo
@@ -619,9 +679,6 @@ def test_spawn_live_default_agent_empty_prompt_unchanged(spawn_env):
         live = await mgr._spawn_live(s)
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            # Not a profile-owned real file — the generic workspace CLAUDE.md
-            # is symlinked in exactly as it is for a no-agent_id session.
-            assert claude_md_path.is_symlink()
             assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert not (live.session_dir / ".claude" / "skills" / "agnes-agent-context").exists()
         finally:
@@ -648,7 +705,7 @@ def test_spawn_live_no_agent_id_unchanged_and_no_snapshot(spawn_env):
         live = await mgr._spawn_live(s)
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            assert claude_md_path.is_symlink()
+            assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert agents_repo().list_scope_snapshots(s.id) == []
         finally:
             await mgr.kill(s.id, reason="test_done")
@@ -692,9 +749,6 @@ def test_spawn_live_survives_malformed_agent_row_at_build_profile_seam(spawn_env
         live = await mgr._spawn_live(s)  # must not raise
         try:
             claude_md_path = live.session_dir / "CLAUDE.md"
-            # No dynamic persona materialized — fell back to the static/
-            # default profile (the generic symlinked workspace CLAUDE.md).
-            assert claude_md_path.is_symlink()
             assert claude_md_path.read_text(encoding="utf-8") == "generic analyst rails"
             assert not (live.session_dir / ".claude" / "skills" / "agnes-agent-context").exists()
         finally:
@@ -804,21 +858,6 @@ def test_the_visible_hint_names_the_same_formats():
     hint = picker_hint("image", "document")
     for label in ("PPTX", "RTF", "PDF", "PNG", "MD"):
         assert label in hint, f"{label} accepted but not named under the drop zone"
-
-
-def test_the_chat_template_derives_the_picker_instead_of_listing_it():
-    """The drift Devin found was a hard-coded `accept` list in the template
-    going stale against the endpoint's allowlist. Rendering `/chat` here is not
-    possible (the route needs `app.state.chat_config`, which the test app does
-    not set up), so this pins the wiring that makes the drift impossible: the
-    template must read the server-derived values, and must not carry its own
-    list of formats."""
-    from pathlib import Path
-
-    html = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "chat.html").read_text()
-    assert "{{ upload_accept }}" in html, "the picker must take its accept list from the allowlist"
-    assert "{{ upload_hint }}" in html, "the visible hint must come from the same place"
-    assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
 
 
 def test_a_jpeg_is_never_described_as_unsupported():

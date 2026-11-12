@@ -91,7 +91,7 @@ that agent. Calling it, through the switchboard or its own number, you are
 asked to enter your PIN followed by **#** before the agent picks up. Browser
 calls never ask for it, because you are already signed in.
 
-Set your PIN on your [profile](/me/profile) under **Phone numbers**, in
+Set your PIN on your [notification settings](/settings/notifications) under **Phone numbers**, in
 **Phone PIN**: four to six digits, then **Set PIN**. **Change PIN** replaces
 it and **Remove PIN** deletes it; {{ brand }} stores only a scrambled form of
 it, never the digits.
@@ -107,7 +107,7 @@ it too, so only do this on a phone that is yours alone.
 
 ## Registering your phone number
 
-1. Open your [profile](/me/profile) and find **Phone numbers**.
+1. Open your [notification settings](/settings/notifications) and find **Phone numbers**.
 2. Enter your number in international format, starting with `+` and the
    country code, and choose **Verify by call**.
 3. {{ brand }} calls that number and, after a short pause, reads a six-digit
@@ -126,7 +126,7 @@ A few rules keep this safe:
 
 ## Choosing your language
 
-On the [Profile](/me/profile) page, the **Language** setting in the
+On the [Notifications settings](/settings/notifications) page, the **Language** setting in the
 **Phone numbers** section sets the language you want to hear: **Czech**, **English**, or **Not set**.
 It is used for the verification call and for calls with agents.
 
@@ -171,7 +171,7 @@ chats are kept in general.
 ## A call you did not make
 
 Because a phone call is recognised by its calling number, a call can be made
-to look as if it came from your number. Your [profile](/me/profile) lists
+to look as if it came from your number. Your [notification settings](/settings/notifications) lists
 **Recent phone calls** from your numbers. If one of them was not you, choose
 **I did not make this call**: its transcript and chat are deleted and the
 report is recorded for your admin.
@@ -220,6 +220,18 @@ agnes agent instruction-artifact <slug>                  # where the instruction
 agnes agent instruction-artifact <slug> --set <artifact-id>
 agnes agent instruction-artifact <slug> --clear          # back to the typed instructions
 ```
+
+## Calls a workflow places
+
+When your admin has turned on workflow phone calls, a [workflow](/documentation/workflows) can have an agent ring a
+person and ask a few questions, after someone approves the exact call. The agent opens by saying it is an AI assistant
+calling on behalf of the workflow's owner; it does not record the audio. The
+owner finds the transcript in their chat list like any other call. The agent lets the person speak first: it
+listens for a few seconds, and if nobody says anything it asks whether they can hear it, then gives its opening, which
+ends by asking whether now is a good time. It waits for the answer, and if the person declines it apologises and ends
+the call without asking its questions. In Czech it uses the grammatical gender of its voice (for example "asistentka"
+for a female voice). The agent needs voice calls turned on in its
+settings and a number to ring from: its own phone number, or the number your admin set for phone verification.
 
 ## Tips
 

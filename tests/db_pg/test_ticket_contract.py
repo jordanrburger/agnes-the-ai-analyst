@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,18 +29,15 @@ def _make_duckdb_repo(tmp_path):
     # the session timezone is pinned to UTC — keeps `tests/db_pg/`'s
     # `test_no_bare_duckdb_connect_in_production_code` regression guard
     # green on new files.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.ticket import TicketRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return TicketRepository(conn), conn
 
 
 def _make_pg_repo(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -172,7 +170,9 @@ def test_revoke_session_spares_long_lived_credentials(repo):
 
 
 def test_revoke_session_unknown_session_is_idempotent(repo):
-    repo.revoke_session("never-existed")  # must not raise
+    bystander = repo.mint("chat_bystander", "main")
+    repo.revoke_session("never-existed")
+    assert repo.resolve(bystander) is not None
 
 
 def test_revoke_session_scopes_spares_other_scopes(repo):
@@ -208,4 +208,45 @@ def test_revoke_session_scopes_empty_deletes_nothing(repo):
 
 
 def test_revoke_session_scopes_unknown_is_idempotent(repo):
-    repo.revoke_session_scopes("never-existed", ["main"])  # must not raise
+    bystander = repo.mint("chat_bystander", "main")
+    repo.revoke_session_scopes("never-existed", ["main"])
+    assert repo.resolve(bystander) is not None
+
+
+def test_rotate_session_scopes_retires_previous_set_and_spares_other_scopes(repo):
+    credential = repo.mint("chat_rot", "kai_session")
+    first = repo.rotate_session_scopes("chat_rot", ["llm", "kai_mcp"], ttl_seconds=3600)
+    second = repo.rotate_session_scopes("chat_rot", ["llm", "kai_mcp"], ttl_seconds=3600)
+
+    assert set(second) == {"llm", "kai_mcp"}
+    assert all(repo.resolve(token) is None for token in first.values())
+    assert all(repo.resolve(token)["scope"] == scope for scope, token in second.items())
+    assert repo.resolve(credential) is not None
+
+
+def test_concurrent_rotations_leave_exactly_one_live_set(repo):
+    import threading
+
+    rounds = 8
+    barrier = threading.Barrier(rounds)
+    results: list[dict[str, str]] = []
+    errors: list[BaseException] = []
+
+    def rotate() -> None:
+        barrier.wait()
+        try:
+            results.append(repo.rotate_session_scopes("chat_race", ["llm", "kai_mcp", "kai_otlp"], ttl_seconds=3600))
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=rotate) for _ in range(rounds)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert not errors
+    live_sets = [tickets for tickets in results if any(repo.resolve(token) for token in tickets.values())]
+    assert len(results) == rounds
+    assert len(live_sets) == 1
+    assert all(repo.resolve(token) is not None for token in live_sets[0].values())

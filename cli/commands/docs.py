@@ -19,14 +19,6 @@ docs_app = typer.Typer(help="Read in-app documentation from the terminal.")
 
 
 def _api_reference_candidates() -> list[Path]:
-    """Where docs/api-reference.md can be, in lookup order.
-
-    An installed CLI (the wheel from ``/cli/latest``) has no ``docs/``
-    directory, so the wheel force-includes the file as
-    ``cli/_docs/api-reference.md`` (pyproject.toml). A source checkout has
-    only the original, the same file ``app.web.router.documentation_api``
-    renders.
-    """
     here = Path(__file__).resolve()
     return [
         here.parent.parent / "_docs" / "api-reference.md",
@@ -39,16 +31,56 @@ def _api_reference_path() -> Path:
     return next((p for p in candidates if p.is_file()), candidates[-1])
 
 
-@docs_app.command("api")
-def docs_api() -> None:
-    """Render the API reference guide in the terminal (mirrors ``/documentation/api``)."""
+_SCOPES = ("auto", "local", "server")
+
+
+def _bundled_api_reference() -> str:
     md_path = _api_reference_path()
     try:
-        md_text = md_path.read_text(encoding="utf-8")
+        return md_path.read_text(encoding="utf-8")
     except OSError:
         typer.echo(f"docs/api-reference.md missing (looked at {md_path})", err=True)
         raise typer.Exit(code=1)
-    Console().print(Markdown(md_text))
+
+
+@docs_app.command("api")
+def docs_api(
+    scope: str = typer.Option(
+        "auto",
+        "--scope",
+        help=(
+            "auto (default: the server, falling back to the copy bundled with this CLI when the "
+            "server cannot be reached or predates the reference) | server | local (bundled copy)"
+        ),
+    ),
+) -> None:
+    """Render the API reference guide in the terminal (mirrors ``/documentation/api``)."""
+    from cli.client import AgnesMaintenanceError, AgnesTransportError, api_get, error_detail
+
+    if scope not in _SCOPES:
+        typer.echo(f"Invalid --scope {scope!r} — expected one of {_SCOPES}.", err=True)
+        raise typer.Exit(1)
+    if scope != "local":
+        try:
+            resp = api_get("/api/documentation/api-reference")
+        except AgnesMaintenanceError:
+            raise
+        except AgnesTransportError as exc:
+            if scope == "server":
+                raise
+            typer.echo(f"[scope] server unreachable ({exc}); showing the bundled copy", err=True)
+            resp = None
+        if resp is not None and resp.status_code == 200:
+            Console().print(Markdown(resp.json().get("markdown", "")))
+            typer.echo("source: server")
+            return
+        if resp is not None and (resp.status_code != 404 or scope == "server"):
+            typer.echo(f"Failed: {error_detail(resp)}", err=True)
+            raise typer.Exit(code=1)
+        if resp is not None:
+            typer.echo(f"[scope] the server has no API reference ({error_detail(resp)}); showing the bundled copy", err=True)
+    Console().print(Markdown(_bundled_api_reference()))
+    typer.echo("source: local (bundled with this CLI)")
 
 
 # ── The user guide (app/user_docs/ on the server) ────────────────────────
@@ -61,7 +93,7 @@ def docs_api() -> None:
 
 @docs_app.command("list")
 def docs_list(
-    words: list[str] = typer.Argument(None, help="Search terms; omit to list every page"),
+    words: list[str] = typer.Argument(None, help="Search terms, at most 2,000 characters; omit to list every page"),
     limit: int = typer.Option(50, "--limit", help="Max pages"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:

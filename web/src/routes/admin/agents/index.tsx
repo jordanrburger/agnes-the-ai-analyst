@@ -1,3 +1,4 @@
+import { AppLink } from '../../../patterns/AppLink'
 import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -14,11 +15,16 @@ import {
 } from '../../../patterns'
 import { adminAgentsApi } from '../../../features/admin-agents/api'
 import { withRequestCount } from '../../../features/agent-sharing/api'
+import { useWaitingRequestCount } from '../../../features/agent-sharing/TemplateShareRequests'
 import { AgentPanel } from '../../../features/admin-agents/AgentPanel'
+import { TransferDialog } from '../../../features/admin-agents/TransferDialog'
+import type { OwnerChoice } from '../../../features/owner-picker/OwnerPicker'
 import {
   agentColumns,
   AGENT_FACETS,
+  AGENT_ACTIONS_COLUMN,
   agentRowActions,
+  agentName,
   agentRowClassName,
   headCount,
   LEAVER_FACET_KEY,
@@ -30,9 +36,13 @@ import {
   WAITING_FACET_VALUE,
 } from '../../../features/admin-agents/columns'
 import type { AdminAgentRow } from '../../../features/admin-agents/types'
+import { pluralWord, pluralize } from '../../../patterns/pluralize'
+import { humanError } from '../../../api/errorMessages'
+import { useUrlSearchTerm } from '../../../patterns/listState'
+import { searchFlag } from '../../../searchParams'
 
 const SUBTITLE =
-  "Every agent people have built on this instance, whoever owns it. An agent works within its owner's access, plus anything an admin granted it directly — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
+  "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
 
 const QUERY_KEY = ['admin-agents'] as const
 const LEAVERS_ONLY: FacetSelection = { [LEAVER_FACET_KEY]: [LEAVER_FACET_VALUE] }
@@ -41,7 +51,7 @@ const WAITING_ONLY: FacetSelection = { [WAITING_FACET_KEY]: [WAITING_FACET_VALUE
 function validateSearch(raw: Record<string, unknown>): { owner?: 'left'; pending?: 1 } {
   const search: { owner?: 'left'; pending?: 1 } = {}
   if (raw.owner === 'left') search.owner = 'left'
-  if (raw.pending === 1 || raw.pending === '1' || raw.pending === true) search.pending = 1
+  if (searchFlag(raw.pending)) search.pending = 1
   return search
 }
 
@@ -68,7 +78,7 @@ export const Route = createFileRoute('/admin/agents/')({
 type Pending = { kind: 'revoke' | 'delete'; row: AdminAgentRow }
 
 function tokenPhrase(n: number): string {
-  return `${n} live agent token${n === 1 ? '' : 's'}`
+  return `${n} live agent ${pluralWord(n, 'token')}`
 }
 
 function confirmCopy(p: Pending) {
@@ -81,7 +91,7 @@ function confirmCopy(p: Pending) {
     }
   }
   const tokens = live
-    ? `, its ${live} live token${live === 1 ? '' : 's'} stop${live === 1 ? 's' : ''} working`
+    ? `, its ${live} live ${pluralWord(live, 'token')} ${pluralWord(live, 'stops', 'stop')} working`
     : ''
   return {
     title: `Delete “${p.row.name}”?`,
@@ -94,21 +104,24 @@ function AdminAgentsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()
+  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const { owner, pending: pendingOnly } = Route.useSearch()
   const { hash } = useLocation()
   const targetId = hash.startsWith('agent-') ? hash.slice('agent-'.length) : ''
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({
     ...(owner === 'left' ? LEAVERS_ONLY : {}),
     ...(pendingOnly ? WAITING_ONLY : {}),
   })
   const [openId, setOpenId] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
+  const [transferring, setTransferring] = useState<AdminAgentRow | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = (id: string) => setWriting((current) => [...current, id])
   const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
 
   const q = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
+  const requestCount = useWaitingRequestCount(client, api)
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   useEffect(() => {
@@ -137,6 +150,7 @@ function AdminAgentsRoute() {
     if (!targetId || deepLinked === targetId || !q.data) return
     setDeepLinked(targetId)
     if (q.data.rows.some((r) => r.id === targetId)) setOpenId(targetId)
+    else toast("We couldn't open that agent. It may have been deleted.", 'warning')
   }, [targetId, deepLinked, q.data])
 
   const settle = (row: AdminAgentRow) => {
@@ -149,13 +163,26 @@ function AdminAgentsRoute() {
     onSettled: (_result, _error, row: AdminAgentRow) => settle(row),
     mutationFn: (row: AdminAgentRow) => client.revokeTokens(row.id),
     onSuccess: (result, row: AdminAgentRow) => {
-      toast(
-        `Revoked ${result.revoked} token${result.revoked === 1 ? '' : 's'} of “${row.name}”.`,
-        'success',
-      )
+      toast(`Revoked ${pluralize(result.revoked, 'token')} of “${row.name}”.`, 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not revoke the tokens: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not revoke the tokens: ' + humanError(e), 'error'),
+  })
+
+  const transfer = useMutation({
+    onMutate: ({ row }: { row: AdminAgentRow; owner: OwnerChoice }) => beginWrite(row.id),
+    onSettled: (_result, _error, { row }) => {
+      endWrite(row.id)
+      setTransferring((current) => (current?.id === row.id ? null : current))
+    },
+    mutationFn: ({ row, owner }: { row: AdminAgentRow; owner: OwnerChoice }) =>
+      client.transfer(row.id, owner.id),
+    onSuccess: (result, { row, owner }) => {
+      const moved = result.slug !== row.slug ? ` Its address is now ${result.slug}.` : ''
+      toast(`“${agentName(row, brand)}” now belongs to ${owner.label}.${moved}`, 'success')
+      return invalidate()
+    },
+    onError: (e: Error) => toast('Could not transfer the agent: ' + humanError(e), 'error'),
   })
 
   const remove = useMutation({
@@ -166,7 +193,7 @@ function AdminAgentsRoute() {
       toast(`Deleted “${row.name}”.`, 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not delete the agent: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not delete the agent: ' + humanError(e), 'error'),
   })
 
   const inventory = q.data
@@ -182,10 +209,7 @@ function AdminAgentsRoute() {
       header={{ eyebrow: 'Content', title: 'Agents', subtitle: SUBTITLE }}
       tabs={
         <SectionTabs
-          items={withRequestCount(
-            sectionTabsFor(bootstrap, '/admin/agents'),
-            q.data?.pending_total,
-          )}
+          items={withRequestCount(sectionTabsFor(bootstrap, '/admin/agents'), requestCount)}
         />
       }
       notice={
@@ -215,8 +239,9 @@ function AdminAgentsRoute() {
         <p className="apg-sec-desc">
           An agent reaches what its owner can, narrowed to what the owner attached, plus anything an
           admin granted it directly. Someone it's shared with gets answers with their own access,
-          limited to the agent's. Change who can use an agent on <a href="/admin/access">Access</a>;
-          the agent itself is edited by its owner on their own Agents page.
+          limited to the agent's. Change who can use an agent on{' '}
+          <AppLink href="/admin/access">Access</AppLink>; the agent itself is edited by its owner on
+          their own Agents page.
         </p>
       }
       sections={
@@ -235,7 +260,7 @@ function AdminAgentsRoute() {
             placeholder: 'Search agents, owners…',
             value: term,
             onChange: setTerm,
-            searchText: agentSearchText,
+            searchText: (row) => agentSearchText(row, brand),
           }}
           facets={{
             label: 'Filter agents',
@@ -255,22 +280,24 @@ function AdminAgentsRoute() {
               }
             />
           }
-          nothingFound={
-            <StateView state="nothing_found" message="No agents match these filters." />
-          }
+          nothingFound="No agents match these filters."
           body={{
             columns: agentColumns({
               onOpen: (row) => setOpenId(row.id),
+              brand,
             }),
             rowKey: (r) => r.id,
             rowClassName: (r) => agentRowClassName(r, targetId),
             rowActions: (r) =>
               agentRowActions(r, {
                 onRevoke: (row) => setPending({ kind: 'revoke', row }),
+                onTransfer: (row) => setTransferring(row),
                 onDelete: (row) => setPending({ kind: 'delete', row }),
                 busy: (row) => writing.includes(row.id),
+                brand,
               }),
             pinnedActions: true,
+            actionsColumn: AGENT_ACTIONS_COLUMN,
             messages: {
               loading: 'Loading agents…',
               empty: '',
@@ -289,7 +316,21 @@ function AdminAgentsRoute() {
         onCancel={() => setPending(null)}
         onConfirm={confirm}
       />
-      <AgentPanel row={openRow} history={history} onClose={() => setOpenId(null)} />
+      <TransferDialog
+        api={api}
+        row={transferring}
+        agentName={transferring ? agentName(transferring, brand) : ''}
+        busy={transferring !== null && writing.includes(transferring.id)}
+        onCancel={() => setTransferring(null)}
+        onConfirm={(row, owner) => transfer.mutate({ row, owner })}
+      />
+      <AgentPanel
+        row={openRow}
+        brand={brand}
+        history={history}
+        viewerId={bootstrap.user.id}
+        onClose={() => setOpenId(null)}
+      />
     </IndexPage>
   )
 }

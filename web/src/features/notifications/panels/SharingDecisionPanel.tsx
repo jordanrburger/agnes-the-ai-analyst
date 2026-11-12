@@ -3,8 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
+import { OutcomeView, Timestamp } from '../../../patterns'
+import { AgentAvatar } from '../../../patterns/AgentAvatar'
+import { SHARING_PENDING } from '../../../patterns/sharing'
 import type { NotificationItem } from '../api'
+import { activityAt } from '../format'
 import { PageLink } from '../PageLink'
+import { agentHref, changeSharingHref } from './panelFor'
 import { Quote } from './Quote'
 import { sharingEvent } from './sharingEvent'
 
@@ -13,14 +18,9 @@ export interface SharingDecisionPanelProps {
   item: NotificationItem
   agentId: string
   kind: string
+  now: Date
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
-}
-
-const WRAP_STYLE = { padding: '20px 24px' } as const
-
-export function changeSharingHref(agentId: string): string {
-  return `/agents?open=${encodeURIComponent(agentId)}&share=1`
 }
 
 function sharingApi(api: ApiClient) {
@@ -47,6 +47,7 @@ export function SharingDecisionPanel({
   item,
   agentId,
   kind,
+  now,
   onOpenPage,
   onMarkRead,
 }: SharingDecisionPanelProps) {
@@ -79,62 +80,94 @@ export function SharingDecisionPanel({
   const shared = matchIds.some((id) => (state.data?.group_ids ?? []).includes(id))
 
   const dismiss = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: () => client.dismiss(agentId, decline?.group_id ?? ''),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: stateKey }),
   })
 
   let line: string | null = null
   if (event.type === 'declined' && state.isSuccess) {
-    if (pending) line = 'You asked again · waiting for an admin'
+    if (pending) line = `You asked again · ${SHARING_PENDING}`
     else if (shared) line = `${event.group} can use it now`
     else if (decline) line = 'Still declined'
   }
   const showQuote = event.type === 'declined' && decline !== undefined
 
+  const declined = event.type === 'declined'
+  const openAgent = (
+    <PageLink
+      item={item}
+      href={agentHref(agentId)}
+      primary
+      onOpenPage={onOpenPage}
+      onMarkRead={onMarkRead}
+    >
+      Open agent
+    </PageLink>
+  )
+  const changeSharing = (
+    <PageLink
+      item={item}
+      href={changeSharingHref(agentId)}
+      primary={declined}
+      onOpenPage={onOpenPage}
+      onMarkRead={onMarkRead}
+    >
+      Change sharing…
+    </PageLink>
+  )
+
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4" style={WRAP_STYLE}>
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <h2
-          className="tw:m-0 tw:text-foreground"
-          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
-        >
-          {event.headline}
-        </h2>
-        <p className="tw:text-sm tw:text-muted-foreground">{item.title}</p>
-      </div>
-      {showQuote && <Quote>{decline.note?.trim() || 'No reason given'}</Quote>}
-      {line && <p className="tw:text-sm tw:text-foreground">{line}</p>}
-      {unavailable ? (
-        <p className="tw:text-sm tw:text-muted-foreground">This agent isn’t available any more.</p>
-      ) : (
-        <div className="tw:flex tw:flex-wrap tw:gap-2">
-          <PageLink
-            item={item}
-            href={changeSharingHref(agentId)}
-            primary
-            onOpenPage={onOpenPage}
-            onMarkRead={onMarkRead}
-          >
-            Change sharing…
-          </PageLink>
-          {event.type === 'declined' && decline && (
-            <Button
-              size="small"
-              variant="secondary"
-              disabled={dismiss.isPending}
-              onClick={() => dismiss.mutate()}
-            >
-              Dismiss
-            </Button>
+    <OutcomeView
+      mark={<AgentAvatar seed={agentId} size={64} state={declined ? 'attention' : 'idle'} />}
+      title={event.headline}
+      description={
+        <>
+          {item.title} · <Timestamp value={activityAt(item)} now={now} />
+        </>
+      }
+      actions={
+        unavailable ? null : declined ? (
+          <>
+            {changeSharing}
+            {decline && (
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={dismiss.isPending}
+                onClick={() => dismiss.mutate()}
+              >
+                Got it
+              </Button>
+            )}
+          </>
+        ) : event.type === 'removed' ? (
+          openAgent
+        ) : (
+          <>
+            {openAgent}
+            {changeSharing}
+          </>
+        )
+      }
+      footnote={item.reason}
+    >
+      {showQuote || line || unavailable || dismiss.isError ? (
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          {showQuote && <Quote>{decline.note?.trim() || 'No reason given'}</Quote>}
+          {line && <p className="tw:m-0 tw:text-center tw:text-sm tw:text-foreground">{line}</p>}
+          {unavailable && (
+            <p className="tw:m-0 tw:text-center tw:text-sm tw:text-muted-foreground">
+              This agent isn’t available any more.
+            </p>
+          )}
+          {dismiss.isError && (
+            <p className="tw:m-0 tw:text-center tw:text-sm tw:text-destructive" role="alert">
+              Couldn’t save that. Try again.
+            </p>
           )}
         </div>
-      )}
-      {dismiss.isError && (
-        <p className="tw:text-sm tw:text-destructive" role="alert">
-          Couldn’t dismiss this. Try again.
-        </p>
-      )}
-      {item.reason && <p className="tw:text-xs tw:text-muted-foreground">{item.reason}</p>}
-    </div>
+      ) : null}
+    </OutcomeView>
   )
 }

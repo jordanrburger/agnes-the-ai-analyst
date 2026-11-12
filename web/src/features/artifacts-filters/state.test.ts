@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { formatTimestamp } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
 import { dateText } from './columns'
 import { editedBuckets, rowFacets } from './rowFacets'
+import { findSystem } from './Systems'
+import type { ContentSystemRow } from './ContentSystems'
+import type { DesignSystemRow } from './DesignSystems'
 import {
   clearFilters,
   isFiltered,
@@ -74,12 +78,27 @@ describe('validateSearch', () => {
     expect(validateSearch({ v: 'v123', view: 'mine' })).toEqual({ view: 'mine', v: 'v123' })
   })
 
-  it('treats design systems as a place with only a search', () => {
-    expect(validateSearch({ view: 'design-systems', q: 'memo', owner: 'You', live: '1' })).toEqual({
-      view: 'design-systems',
+  it('treats systems as a place with only a search', () => {
+    expect(validateSearch({ view: 'systems', q: 'memo', owner: 'You', live: '1' })).toEqual({
+      view: 'systems',
       q: 'memo',
     })
-    expect(placeOf({ view: 'design-systems' })).toBe('design-systems')
+    expect(placeOf({ view: 'systems' })).toBe('systems')
+  })
+
+  it('opens old design and content system links on the Systems tab', () => {
+    expect(validateSearch({ view: 'design-systems', sel: 'brand' })).toEqual({
+      view: 'systems',
+      sel: 'design:brand',
+    })
+    expect(validateSearch({ view: 'content-systems', sel: 'data-report' })).toEqual({
+      view: 'systems',
+      sel: 'content:data-report',
+    })
+    expect(validateSearch({ view: 'content-systems', q: 'report' })).toEqual({
+      view: 'systems',
+      q: 'report',
+    })
   })
 
   it('treats tags as a filter of several values, matching all of them unless asked for any', () => {
@@ -218,12 +237,11 @@ describe('links', () => {
 })
 
 describe('dateText', () => {
-  it('uses one relative style everywhere, with the full date on hover', () => {
+  it('uses the shared timestamp format, with the exact time on hover', () => {
     const now = new Date('2026-10-05T12:00:00Z')
-    expect(dateText('2026-10-05T10:00:00Z', now).label).toBe('2 h ago')
-    expect(dateText('2026-10-02T12:00:00Z', now).label).toBe('3 d ago')
-    expect(dateText('2026-09-05T12:00:00Z', now).label).toBe('1 mo ago')
-    expect(dateText('2025-09-05T12:00:00Z', now).label).toBe('1 y ago')
+    expect(dateText('2026-10-05T10:00:00Z', now).label).toBe(
+      formatTimestamp('2026-10-05T10:00:00Z', { now }),
+    )
     expect(dateText('2026-09-05T12:00:00Z', now).title).toMatch(/2026/)
     expect(dateText(null, now).label).toBe('—')
   })
@@ -262,11 +280,18 @@ describe('display layout', () => {
   })
 })
 
-describe('content systems tab', () => {
-  it('keeps only a search on the content systems tab, like design systems', async () => {
+describe('systems tab', () => {
+  it('keeps only a search on the systems tab', async () => {
     const { validateSearch, placeOf } = await import('./state')
-    const search = validateSearch({ view: 'content-systems', q: 'report', state: 'Final' })
-    expect(search).toEqual({ view: 'content-systems', q: 'report' })
-    expect(placeOf(search)).toBe('content-systems')
+    const search = validateSearch({ view: 'systems', q: 'report', state: 'Final' })
+    expect(search).toEqual({ view: 'systems', q: 'report' })
+    expect(placeOf(search)).toBe('systems')
+  })
+
+  it('opens the kind that was selected when a design system and a content system share a slug', () => {
+    const design = [{ id: 'ds_1', slug: 'data-report' } as DesignSystemRow]
+    const content = [{ ref: 'agnes/data-report@2', kind: 'starter' } as ContentSystemRow]
+    expect(findSystem('content:data-report', design, content)?.kind).toBe('content')
+    expect(findSystem('design:data-report', design, content)?.kind).toBe('design')
   })
 })

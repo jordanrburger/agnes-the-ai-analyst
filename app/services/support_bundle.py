@@ -251,9 +251,39 @@ def _collect_sync() -> dict:
     return {"status": worst, "sources": sources}
 
 
-def _collect_disk() -> dict:
+def _collect_disk_graded() -> dict:
+    from src import disk_guard
     from src.db import _get_data_dir, _get_state_dir
 
+    data_dir = _get_data_dir()
+    reading = disk_guard.reading(data_dir)
+    if reading is None:
+        return {"status": "unknown", "data_dir": str(data_dir), "detail": "disk usage could not be read"}
+
+    def _size(p: Path) -> int | None:
+        try:
+            return p.stat().st_size
+        except OSError:
+            return None
+
+    return {
+        "status": reading.status,
+        "data_dir": str(data_dir),
+        "total_bytes": reading.total_bytes,
+        "used_bytes": reading.used_bytes,
+        "free_bytes": reading.free_bytes,
+        "floor_bytes": reading.floor_bytes,
+        "system_db_bytes": _size(_get_state_dir() / "system.duckdb"),
+        "analytics_db_bytes": _size(data_dir / "analytics" / "server.duckdb"),
+    }
+
+
+def _collect_disk() -> dict:
+    from src import disk_guard
+    from src.db import _get_data_dir, _get_state_dir
+
+    if disk_guard.enabled():
+        return _collect_disk_graded()
     data_dir = _get_data_dir()
     usage = shutil.disk_usage(data_dir)
 
@@ -291,10 +321,6 @@ def _collect_process() -> dict:
 
 
 def _vault_backed_secret_keys() -> dict[str, str]:
-    """Secret name -> its ``system_secrets`` row, for the readers that
-    resolve env > vault: the Slack tokens, the datasource credentials and the
-    support secrets. Every other name here is read from the environment only,
-    so a vault row of that name is nothing its reader would use."""
     from app import support_config
     from app.datasource_secrets import DATA_SOURCE_SECRET_NAMES
     from services.slack_bot.secrets import SLACK_SECRET_NAMES
@@ -306,14 +332,11 @@ def _vault_backed_secret_keys() -> dict[str, str]:
 
 def _collect_secrets() -> dict:
     # Presence booleans ONLY. Never values, never lengths, never prefixes.
-    # Environment OR a `system_secrets` vault row, but the vault only for the
-    # names whose reader falls back to it (_vault_backed_secret_keys): reading
-    # the environment alone would call a vault-held Slack or support secret
-    # absent on an instance that is using it, and asking the vault about an
-    # env-only name (SMTP_PASSWORD) would call a row nobody reads present.
     # Presence is a row that DECRYPTS (`get`, not `has`): after an
     # AGNES_VAULT_KEY change the row still exists but its reader gets None.
     # An unreadable vault answers "absent".
+    from services.slack_bot.secrets import SLACK_SECRET_NAMES
+
     try:
         vault_keys = _vault_backed_secret_keys()
         from src.repositories import system_secrets_repo
@@ -323,7 +346,7 @@ def _collect_secrets() -> dict:
         vault_keys = {}
 
     def present(name: str) -> bool:
-        if os.environ.get(name):
+        if name not in SLACK_SECRET_NAMES and os.environ.get(name):
             return True
         key = vault_keys.get(name)
         if key is None:

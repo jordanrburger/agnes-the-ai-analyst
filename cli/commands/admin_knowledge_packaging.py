@@ -37,8 +37,10 @@ def _fail(resp) -> None:
 def run(
     as_json: bool = typer.Option(False, "--json", help="Output JSON for scripting"),
 ) -> None:
-    """Enqueue a knowledge-packaging run (rebuilds any Collection whose
-    chunk content changed since the last pass).
+    """Enqueue a knowledge-packaging run.
+
+    It rebuilds any Collection whose
+    chunk content changed since the last pass.
 
     Runs as a worker job, not synchronously — poll `agnes admin jobs show
     <job_id>` or `agnes admin knowledge packaging status` for the result.
@@ -77,9 +79,10 @@ def run(
 def status(
     as_json: bool = typer.Option(False, "--json", help="Output JSON for scripting"),
 ) -> None:
-    """Show the last knowledge-packaging run's outcome, whether one is
-    running right now, and (best-effort) when the next scheduled run is
-    due."""
+    """Show the outcome of the last knowledge-packaging run.
+
+    Also shows whether one is running right now, and (best-effort) when the
+    next scheduled run is due."""
     resp = api_get("/api/admin/knowledge-packaging/status")
     if resp.status_code != 200:
         _fail(resp)

@@ -89,6 +89,8 @@ _CLOSE = "```"
 #: format. Same tolerant shape, same linear-scan rules as `_OPEN_RE`.
 _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 
+_RUN_REPORT_OPEN_RE = re.compile(r"```run_report[ \t]*\r?\n", re.IGNORECASE)
+
 #: One claim per line: `kind: ref`. Anything else in the block is ignored
 #: rather than treated as an error — a stray blank line or a comment must not
 #: cost the reader the whole block.
@@ -116,7 +118,8 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: `s`) in the kind words, which `str.casefold` does not (security playbook,
 #: section 5).
 _CLAIM_HEAD_RE = re.compile(
-    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|assumption)\s*:", re.IGNORECASE
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|memory|decision|assumption)\s*:",
+    re.IGNORECASE,
 )
 
 #: Claim kinds that name something the agent should have touched, and can
@@ -168,8 +171,10 @@ VERIFIABLE_KINDS = frozenset({"table", "metric", "glossary", "document"})
 #: a panel. The client's label vocabulary is pinned to :data:`CLAIM_KINDS`.
 DERIVED_KINDS = frozenset({"artifact"})
 
+RECORD_KINDS = frozenset({"memory", "decision"})
+
 #: Every ``kind`` a serialized verdict can carry on the wire.
-CLAIM_KINDS = VERIFIABLE_KINDS | DERIVED_KINDS | frozenset({"assumption"})
+CLAIM_KINDS = VERIFIABLE_KINDS | DERIVED_KINDS | RECORD_KINDS | frozenset({"assumption"})
 
 #: Floor on a needle this module DERIVES from a claim (a document's basename,
 #: its extensionless stem) rather than one the answer wrote. Peeling is meant
@@ -290,6 +295,10 @@ def normalize_origin(raw: str | None) -> str | None:
         return None
     key = " ".join(raw.strip().strip("`'\"").lower().split())
     return _ORIGIN_ALIASES.get(key)
+
+
+def is_claim_source(text: str) -> bool:
+    return bool(parse_claims(text.replace("`", "")))
 
 
 def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
@@ -427,6 +436,34 @@ def strip_next_actions_block(content: str) -> str:
     if not content:
         return content
     return _strip_blocks(content, _NEXT_ACTIONS_OPEN_RE)
+
+
+def strip_run_report_block(content: str) -> str:
+    """The answer without its ``run_report`` trailer."""
+    if not content:
+        return content
+    return _strip_blocks(content, _RUN_REPORT_OPEN_RE)
+
+
+def extract_run_report(content: str | None) -> dict[str, Any] | None:
+    """``{"kind", "headline"}`` from the LAST complete ``run_report`` block, or
+    ``None`` when there is none or it is not a JSON object."""
+    if not content:
+        return None
+    found: dict[str, Any] | None = None
+    offset = 0
+    while True:
+        span = _first_block_span(content[offset:], _RUN_REPORT_OPEN_RE)
+        if span is None:
+            return found
+        _start, body_start, body_end, end = span
+        try:
+            parsed = json.loads(content[offset + body_start : offset + body_end])
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            found = parsed
+        offset += end
 
 
 def _strip_blocks(content: str, open_re: re.Pattern[str]) -> str:
@@ -653,6 +690,7 @@ def verdict(
     tool_results: Iterable[Any] | None = None,
     *,
     chat_id: Any = None,
+    checked: bool = True,
 ) -> SourcesVerdict:
     """The whole pass: parse the block, check what can be checked.
 
@@ -664,4 +702,7 @@ def verdict(
     body = extract_block(content)
     if body is None:
         return SourcesVerdict(declared=False)
-    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls, tool_results, chat_id=chat_id))
+    claims = parse_claims(body)
+    if not checked:
+        return SourcesVerdict(declared=True, claims=claims)
+    return SourcesVerdict(declared=True, claims=verify(claims, tool_calls, tool_results, chat_id=chat_id))

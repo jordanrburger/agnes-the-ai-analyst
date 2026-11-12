@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { fmtDate } from './columns'
+import { Timestamp } from '../../patterns'
 import type { JobRecord } from './types'
 
 interface SyncResultPayload {
@@ -22,7 +22,6 @@ export function runSummaryContent(job: JobRecord): ReactNode | null {
     .map((s) => s.table)
     .filter((n): n is string => !!n)
     .join(', ')
-  const when = job.finished_at ? ' · ' + fmtDate(job.finished_at) : ''
   return (
     <>
       Last run: <strong>{refreshed}</strong> refreshed
@@ -39,7 +38,12 @@ export function runSummaryContent(job: JobRecord): ReactNode | null {
           <strong>{failed}</strong> failed
         </>
       )}
-      {when}
+      {job.finished_at && (
+        <>
+          {' · '}
+          <Timestamp value={job.finished_at} />
+        </>
+      )}
     </>
   )
 }

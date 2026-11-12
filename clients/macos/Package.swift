@@ -4,14 +4,24 @@ import PackageDescription
 let package = Package(
   name: "AgnesDesktop",
   platforms: [
-    .macOS(.v14)
+    .macOS(.v14),
+    .iOS(.v17),
   ],
   products: [
-    .executable(name: "AgnesDesktop", targets: ["AgnesDesktop"])
+    .executable(name: "AgnesDesktop", targets: ["AgnesDesktop"]),
+    .library(name: "AgnesCore", targets: ["AgnesCore"]),
   ],
   targets: [
+    .target(
+      name: "AgnesCore",
+      swiftSettings: [
+        .swiftLanguageMode(.v5),
+        .enableExperimentalFeature("StrictConcurrency"),
+      ]
+    ),
     .executableTarget(
       name: "AgnesDesktop",
+      dependencies: ["AgnesCore"],
       resources: [
         .process("Resources")
       ],
@@ -32,7 +42,7 @@ let package = Package(
     ),
     .testTarget(
       name: "AgnesDesktopTests",
-      dependencies: ["AgnesDesktop", "ChatFakeChild"],
+      dependencies: ["AgnesDesktop", "AgnesCore", "ChatFakeChild"],
       resources: [
         .copy("Fixtures")
       ],

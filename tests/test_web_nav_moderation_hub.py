@@ -28,6 +28,8 @@ hand-written rail menu — this is the guard that it stayed closed.
 
 from __future__ import annotations
 
+from tests._page_refusal import page_bootstrap
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -39,10 +41,8 @@ def test_moderation_hub_link_in_admin_menu_for_admin(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_STORE_MODERATION_ENABLED", "1")
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    resp = c.get("/admin", headers=_auth(token))
-    assert resp.status_code == 200
-    # Exact href (trailing quote) so it doesn't match /admin/store/submissions.
-    assert 'href="/admin/store"' in resp.text
+    sections = page_bootstrap(c, "/admin", headers=_auth(token))["nav"]["admin"]["sections"]
+    assert "/admin/store" in {entry["href"] for s in sections for entry in (*s["tabs"], *s["items"])}
 
 
 def test_moderation_hub_link_absent_for_non_admin(seeded_app, monkeypatch):

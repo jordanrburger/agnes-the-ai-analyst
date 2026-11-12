@@ -246,3 +246,33 @@ def test_list_latest_per_group_returns_newest_request_and_scoped_dismissal(pg_en
     assert repo.mark_declines_seen("agent", "a1", requested_by="owner1", requested_group_id="grp2") == 1
     assert repo.get(first["id"])["owner_seen_at"] is None
     assert repo.list_latest_per_group("agent", []) == []
+
+
+def test_close_covered_by_everyone_withdraws_only_group_requests_everyone_already_reaches(pg_engine_at_head):
+    import sqlalchemy as sa
+
+    from src.repositories.share_requests_pg import COVERED_NOTE
+
+    repo = _repo(pg_engine_at_head)
+    _seed_group(pg_engine_at_head, "carrier", "Everyone")
+    _seed_group(pg_engine_at_head, "fin", "Finance")
+    covered = repo.create(resource_type="agent", resource_id="a1", requested_group_id="fin", requested_by="o1")
+    everyone = repo.create(resource_type="agent", resource_id="a1", requested_group_id="carrier", requested_by="o1")
+    elsewhere = repo.create(resource_type="agent", resource_id="a2", requested_group_id="fin", requested_by="o1")
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO resource_grants (id, group_id, resource_type, resource_id, scope) "
+                "VALUES ('g1', 'carrier', 'agent', 'a1', 'everyone')"
+            )
+        )
+
+    closed = repo.close_covered_by_everyone(carrier_group_id="carrier")
+
+    assert [r["id"] for r in closed] == [covered["id"]]
+    assert repo.get(covered["id"])["status"] == "withdrawn"
+    assert repo.get(covered["id"])["note"] == COVERED_NOTE
+    assert repo.get(covered["id"])["decided_by"] is None
+    assert repo.get(everyone["id"])["status"] == "pending"
+    assert repo.get(elsewhere["id"])["status"] == "pending"
+    assert repo.close_covered_by_everyone(carrier_group_id="carrier") == []

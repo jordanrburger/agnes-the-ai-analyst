@@ -19,6 +19,8 @@ contract, mirroring the AI Connector / My connections entries:
 
 from __future__ import annotations
 
+from tests._page_refusal import page_bootstrap
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -26,46 +28,9 @@ def _auth(token: str) -> dict:
 
 def test_agents_link_in_chrome_for_non_admin(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-
-    assert 'href="/agents"' in body
-    # A rail destination row, not a dropdown item.
-    assert ">Agents<" in body
-
-
-def test_how_it_works_agents_links_hidden_when_agent_profiles_disabled(seeded_app, monkeypatch):
-    """`/how-it-works` carries three more `/agents` links than the chrome does —
-    the TOC footer, the pillars "next" row and the page-foot "Keep going" row.
-
-    They are entry points like any other: with the flag off `GET /agents`
-    redirects home, so leaving them ungated shows an opted-out instance three
-    invitations that silently bounce the user back where they started (Devin
-    Review on #1186). Asserted as a count, so another link added later fails
-    here rather than shipping as a fresh dead end. Four, not three: the page
-    also draws the chrome's own user-dropdown entry, which this PR already
-    gates.
-    """
-    c = seeded_app["client"]
-
-    on = c.get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
-    assert on.status_code == 200
-    assert on.text.count('href="/agents"') == 4, "this test's premise moved — re-count the links"
-
-    monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
-    off = c.get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
-    assert off.status_code == 200
-    assert 'href="/agents"' not in off.text
-
-
-def test_mcp_connect_linked_from_ai_connector_page(seeded_app):
-    """The AI Connector page is the only inbound link to /mcp-connect — if this
-    fails, the token setup page is unreachable again."""
-    c = seeded_app["client"]
-    resp = c.get("/me/ai-connector", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert 'href="/mcp-connect"' in resp.text
+    nav = page_bootstrap(c, "/library", headers=_auth(seeded_app["analyst_token"]))["nav"]
+    assert nav["user"]["admin"] is False
+    assert nav["can"]["can_agent_profiles"] is True
 
 
 def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
@@ -82,17 +47,9 @@ def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     `tests/test_retired_admin_surfaces.py` owns the hidden direction."""
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     c = seeded_app["client"]
-    body = c.get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
-    # In the `?` menu's product-help group, not the account dropdown. A
-    # changelog is a fact about the PRODUCT, not about the caller — filing it
-    # beside Profile and Change password is part of what made that menu a shelf
-    # for four unrelated jobs. The property this test defends is unchanged:
-    # wherever the page exists, a NON-ADMIN can reach it.
-    assert 'href="/news">' in body and "<span>News</span>" in body
-    rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-    help_panel = rail[rail.index('id="railHelpPanel"') :]
-    assert 'href="/news"' in help_panel
-    assert 'href="/news"' not in rail[rail.index('id="userMenuPanel"') : rail.index('id="railHelpMenu"')]
+    nav = page_bootstrap(c, "/library", headers=_auth(seeded_app["analyst_token"]))["nav"]
+    assert nav["user"]["admin"] is False
+    assert nav["can"]["can_news"] is True
 
 
 def test_search_lists_these_pages_for_a_non_admin(seeded_app, monkeypatch):

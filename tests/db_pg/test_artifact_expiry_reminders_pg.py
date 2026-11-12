@@ -607,7 +607,8 @@ def queued_expiry_hook(repo, svc, sent, monkeypatch):
     monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
     monkeypatch.setattr("app.chat.webhook_delivery.validate_and_resolve", lambda _url: "93.184.216.34")
     monkeypatch.setattr(
-        "app.chat.webhook_delivery._post_to_pinned_ip", lambda _u, _k, _ip, body: posted.append(body) or True
+        "app.chat.webhook_delivery._post_to_pinned_ip",
+        lambda _u, _k, _ip, body, extra_headers=None: posted.append(body) or True,
     )
     return payload, posted
 

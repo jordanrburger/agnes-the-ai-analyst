@@ -110,7 +110,7 @@ Migration checklist:
   are always applied, and `chat.docker_max_total_sandboxes` (default 10)
   caps the host-wide total.
 
-**Multi-worker / multi-replica.** ChatManager state must be shared across
+**Multi-worker / multi-replica** (opt-in multi-process shapes only; a default instance runs chat in its one app process with the in-memory backend). ChatManager state must be shared across
 processes for chat to run on `UVICORN_WORKERS > 1` or a role-split
 topology — that requires `coordination.backend: redis` (see
 `docs/DEPLOYMENT.md` → *Multi-replica chat HA*). With the default
@@ -122,9 +122,9 @@ multi-worker topology, with a fatal log line.
 1. At api.slack.com/apps → Create New App → From manifest, paste
    `services/slack_bot/manifest.yaml` (replace `YOUR-AGNES-HOST` with
    your server's public hostname).
-2. Install to your workspace; copy the Bot User OAuth Token to
-   `SLACK_BOT_TOKEN` and the Signing Secret to `SLACK_SIGNING_SECRET`
-   in Agnes env.
+2. Install to your workspace; save the Bot User OAuth Token as
+   `SLACK_BOT_TOKEN` and the Signing Secret as `SLACK_SIGNING_SECRET`
+   in `/admin/server-config` → Slack bot (stored in the vault).
 3. Slack users DM the bot to receive a 6-digit verification code,
    which they paste at `/setup` while logged into Agnes.
 
@@ -179,6 +179,88 @@ settings:
   socket_mode_enabled: true
 ```
 
+## Teams chat
+
+With the `teams_bot` switch on and the bot set up (`/documentation/admin-teams`),
+a linked Teams user writes to the bot in their personal chat and `/api/teams/messages`
+runs it like a Slack DM: the same chat access check, message limits and audit
+(`teams.message`). A person has one active `teams_dm` session; sending `new` kills
+and archives it so the next message starts a new one. `TeamsSinkBridge`
+(`services/teams_bot/sink.py`) posts an answer that has a table, a chart or
+suggested questions as an Adaptive Card (schema 1.5, built by
+`services/teams_bot/cards.py`): a native `Table` (at most 30 rows and 8 columns,
+numeric columns right-aligned, signed change columns coloured, a note for what
+was cut), each chart as a native Adaptive Card chart drawn by the Teams client
+(bar as `Chart.VerticalBar`, or `Chart.VerticalBar.Grouped` for several series,
+line as `Chart.Line`, pie as `Chart.Pie`, with explicit `categorical*` colours and
+the chart's text rendering as the element `fallback`), an area chart, which Teams
+cannot draw, as an inline PNG (`app/chat/chart_image.py` at zoom 1, quantised to
+32 colours, sent as a `data:` URL of at most 18,000 bytes, else the text
+rendering), code in a `CodeBlock` with a monospace fallback for
+mobile, the suggested questions as `messageBack` buttons that send the question
+back as an ordinary message, and an "Open in web chat" button. A button's data carries
+`agnes_prompt` with the session ID, so a click counts as addressed to the bot (in a
+channel it has no mention) and is refused privately when the clicker's current session
+in that conversation is a different one (someone else's thread, or a session `new`
+replaced), as the Slack bot refuses a foreign or stale prompt. A text answer links to
+the web chat once per turn. One card stays
+under 26,000 bytes of UTF-8 JSON including the image and 38,000 bytes of UTF-16
+without it, below the 28 KB webhook limit and the 40 KB bot figure Microsoft
+gives; a longer answer is split across several cards by element, and the
+buttons go on the last one. If a card cannot be built or Teams refuses it, the
+rest of the answer goes as text. Any other answer is posted in markdown chunks
+of at most 4000 characters. The sink keeps the typing indicator alive during a turn; Teams draws no typing in a
+channel, so a mention in a channel is acknowledged the way the Slack bot's :eyes: reaction does it
+(a Teams bot cannot add reactions): once every gate has passed, before the session starts,
+`events.py` posts one "working on it" note, the sink takes it over and replaces it with the first
+message of the answer, and the note is deleted if no answer follows. A redelivered activity posts no
+second note (a `teams:ack:` lease on its ID). When the session is owned by another gateway, the
+message is forwarded and the note deleted, so that answer arrives without one. A message that waits for its
+session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) for the bot's own sink to be
+seated on the session, and gives up early when `attach()` ends without seating it; the question
+is sent only once the sink is seated, so an early answer cannot miss it. Sink setup is
+serialized per chat, and a sink that never seated is closed so a late seat posts nothing.
+It sends one
+nudge with a link to the chat on the web when a tool approval, a question or the
+tool-call budget needs an answer (the sink takes no part in approvals): the nudge
+names the command, the plan or the change preview and the questions, as the Slack
+bot's does, and the outcome is reported in words once decided. In a channel or a
+group chat the budget nudge asks for a mention with `continue`, since a plain reply
+does not reach the bot. A sender-limit refusal of a message the bot is sending is
+explained by the handler in a private note, so the sink drops that error frame while the
+send runs (`explaining_limits`); a refusal outside it still reaches the conversation. `stop` (or `/stop`) cancels the
+running turn through `ChatManager.cancel`, which forwards to the owning gateway; the sink
+answers the `cancelled` frame with "(stopped)" and the turn's web link, and drops the
+partial `assistant_message` (`interrupted_reason: stopped_by_user`) that follows it, which
+would otherwise land below "(stopped)". When `attach()` fails with a refusal
+(`SessionRuntimeUnavailable`, `ConcurrencyCapHit`, `ChatShuttingDown`), the user gets that
+refusal, as a failed send would give, instead of the "still starting up" reply kept for a
+sink that is not seated in time.
+On `done`, files the run produced are posted as signed download links in a personal
+chat (`app/chat/session_file_delivery.py`, surface `teams`), and only counted with a
+link to the web chat in a shared one; a `teams:file:` lease per conversation and file
+keeps a re-attached sink from announcing them again. When the
+webhook lands on a gateway that does not own the session, the message is
+forwarded with a `reply_origin` (`{"kind": "teams", "service_url", "conversation_id"}`);
+the owner builds the sink through `app/chat/reply_origins.py`, which maps a
+registered origin kind to a sink factory. An api-role replica has no chat manager and
+answers that chat is unavailable.
+
+In a channel or a group chat (manifest scopes `team` and `groupChat`) the bot sees only
+messages that @mention it, strips the mention, and answers only where the Everyone
+group holds a `teams_channel` grant on the place's ID (the channel ID from
+`channelData.channel.id`, or the group chat's conversation ID; default-deny, like
+`slack_channel`). The session is a `teams_thread` one (origin `teams_thread`): a public
+audience, so it reads with its starter's chat access but is refused reads under a
+person's own source identity, keeps no personal memory and gets the public standing
+instructions, as a Slack channel thread does. The Postgres-only `teams_threads` table maps
+a Teams conversation ID to its sessions: a channel thread's ID carries `;messageid=` and
+belongs to the first person who mentioned the bot (another person is told privately to
+start their own post); a group chat holds one session per person, and `new` restarts it.
+Notices for one person (the link code, no access, not enabled, limits) go to a 1:1 chat
+the bot opens with `POST /v3/conversations`; when Teams refuses that, the code is
+replaced in the thread by a request to message the bot directly.
+
 ## Cost & limits
 
 Per-user defaults (the three per-sender limits are editable under
@@ -198,7 +280,7 @@ conversations finishes its turn or is deleted:
 |---|---|
 | Concurrent sessions per user (`chat.concurrency_per_user`) | 3 |
 | Idle TTL | 30 min |
-| LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`) | $20 / day (`0` disables) |
+| LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`); the memory check runner is capped by `corporate_memory_v2.check_daily_budget_usd` instead | $20 / day (`0` disables) |
 | Tokens billed per conversation, cumulative (`chat.max_session_tokens`) | 2 M (`0` disables) |
 | Messages per sender per hour (`chat.rate_messages_per_hour`) | 100 |
 | Per-tool-call wall clock | 90 s |
@@ -270,6 +352,13 @@ session — unpause + reattach under docker, a fresh engine connection by
 chat id under kai-agent — and any in-progress turn output is replayed to
 the new WebSocket so mid-turn reconnects are seamless.
 
+A durable session renews its exact gateway and owner generation before
+checking the paused runner's protocol or choosing a replacement. An expired
+lease can be renewed while that owner still holds the row. A successor
+owner fences the local session; a database failure or cancellation leaves
+the existing runner references intact. Cancellation settles the owned
+database operation before releasing the resume lock.
+
 **Silent sockets.** A socket can stay `OPEN` in the browser after the path to
 the server has gone (a half-open TCP connection after a network change or a
 laptop sleep), so no `close` event ever starts that reconnect. The page sends
@@ -284,6 +373,13 @@ missed the turn's end. Either way the page drops the socket and runs the
 ordinary reconnect, whose ticket, `ready` frame and history check bring the
 transcript and the working state back in line.
 
+Temporary ticket failures (network errors and HTTP 502/503/504), deferred
+ownership takeover and repeated abnormal socket closes use the bounded
+two-minute recovery window. A `ready` frame or heartbeat response resets the
+retry budget. Recovery never replays accepted questions. Late engine errors
+are associated with the active turn, so a connection error after completion
+cannot turn a saved successful answer into a failed answer.
+
 **Active-time cap.** `chat.max_session_seconds` counts only time the
 session is ACTIVE (not the wall-clock including paused intervals), so
 pausing does not burn the session's allotted active time.
@@ -297,6 +393,18 @@ The session history remains in the DB for the user to browse.
 turn is in flight (e.g. an admin kill or idle-TTL expiry during streaming),
 the partial token output accumulated so far is persisted as an interrupted
 assistant message so the conversation history is never silently truncated.
+
+**Crash respawn.** When a native runner exits mid-turn, the manager respawns it
+up to twice (a third crash ends the session). The work the crashed sandbox had
+done in that turn is saved first, as an assistant message marked interrupted
+with reason `subprocess_crashed`, carrying its tool calls. A run's transcript
+therefore keeps every sandbox lifetime's tool calls. The unanswered request is
+then redelivered to the fresh runner with a note saying that the sandbox was
+restarted and listing the tool calls already made, so the agent continues the
+work instead of starting it again. The run record counts the restarts in
+`end_detail.sandbox_restarts`. The server log has a warning for each crash,
+with the runner's exit code and the container state the apps-runner reported:
+`absent` means something outside this gateway removed the container.
 
 **Kill-on-disconnect.** Set `chat.on_detach: kill` to hard-kill the
 sandbox when the last WS disconnects instead of pausing. (The removed
@@ -313,9 +421,31 @@ receives a `server_restarting` notice plus a `done` frame, so the composer
 unwedges and the user can resend instead of watching the answer stop
 mid-generation with no explanation.
 
+A runner exit while the manager is shutting down is a restart, not a crash:
+the interrupted answer is saved with reason `server_restarting` (the next turn
+still gets the continuation note) and `crash_count` is not incremented. When
+the sandbox runner sidecar becomes unreachable while the gateway stays up
+(`DockerSandboxHandle.wait()` returns `RUNNER_UNREACHABLE_RC`), the session
+takes the ordinary crash respawn, including durable-turn recovery, with two
+differences: the persisted reason and the broadcast kind are
+`server_restarting`, and the exit counts toward a separate `restart_count`
+capped at three, like `crash_count`. The third such exit gives up exactly as a
+third crash does and broadcasts `subprocess_crashed`, which replaces the
+"restarting" notice in the browser. The web client shows an info notice and,
+after a socket drop, keeps reconnecting for up to two minutes. `app` depends on
+`apps-runner` (`required: false`, since the service is profile-gated) so a
+compose recreate stops the app first.
+
 The drain is bounded by what is left of the shared shutdown budget
 (`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
-drains): pausing N sandboxes is N round-trips, and overrunning the
+drains). The deadline starts before owned workspace preparation is settled.
+Shutdown first refuses new preparation and cancels its waiters. It waits
+for started preparation workers only within the remaining budget. A synchronous
+worker cannot be forcibly cancelled: an unfinished worker retains its task and
+workspace lock until it exits, and shutdown reports that it could not settle
+within the deadline. This does not promise that a blocked thread has stopped
+writing or using repositories. Session draining then uses only the time
+remaining. Pausing N sandboxes is N round-trips, and overrunning the
 container's `stop_grace_period` earns a SIGKILL that drains nothing at all.
 Sessions the budget does not reach are left exactly as a hard stop would
 leave them — a pause-mode row still carries its sandbox refs, so the next
@@ -341,13 +471,41 @@ against `APPROVED_HARNESSES` at boot (unknown explicit values refuse
 chat), passed to the runner as `AGNES_HARNESS`, and resolved there
 against the runner's own id→loop registry (an *inherited* unknown id —
 version-skewed sandbox — degrades to the default with a stderr warning
-instead of crashing). `claude-code` (the claude-agent-sdk CLI) is the
-only production harness; the platform deliberately leans on its
-ecosystem — skills, marketplace re-serving, hooks — so a second adapter
-is a when-needed decision, not a roadmap item. The seam exists so that
-decision doesn't require an architecture change. (The seam governs the
-native sandbox runner, i.e. the `docker` provider; the kai-agent engine
-owns its own agent loop.)
+instead of crashing). `claude-code` uses the Claude Agent SDK. The optional
+`copilot` adapter uses the pinned GitHub Copilot SDK and its native runtime,
+with model requests still passing through the Agnes broker. Select
+`chat.provider: docker` and `chat.harness: copilot`, enable the default-off
+`copilot_conversations` rollout and the existing independent durable-turn,
+durable-agent-job and run-cancellation switches. Saved questions during startup,
+preparation, model routing and background work belong to this one rollout. Copilot
+requires Postgres with its durable-turn and agent-job schema, plus sandbox
+contract `10` or newer; startup refuses an unsupported or incomplete selection. See
+[the sandbox image contract](#keep-the-sandbox-image-fresh-docker-provider).
+The seam governs the native sandbox runner on the `docker` provider; the
+kai-agent engine owns its own agent loop.
+
+Provider and harness selection require a restart. A running manager keeps
+its loaded `ChatConfig` until restart, even when an admin has saved another
+selection. Workers without a local manager load the same writable overlay;
+coordinate gateway and worker adoption. Model pins, caller authority,
+protocol readiness and budgets remain current at their existing boundaries.
+
+The former `copilot_harness`, `copilot_model_routing`,
+`copilot_fast_conversation`, `copilot_conversation_prewarm` and
+`copilot_conversation_background_runs` rollout settings are retired and
+ignored. The new `copilot_conversations` rollout requires the existing
+`chat_durable_turns`, `agent_job_durable_runs` and `agent_run_cancel` switches
+without overriding any of them. It adds no separate early-admission or scheduled
+result-posting switch. The foundation tool-delivery setting remains independent
+and is never enabled by selecting Copilot. Use the [single activation
+save](CONFIGURATION.md#copilot-model-routing) after deploying compatible gateway,
+worker and sidecar images.
+
+Historical experimental gateway references (`copilot-gateway:` or protocol
+`5`) remain protected records. The active foreground experiment is removed;
+these references cannot be resumed as Docker sandboxes or cleared to select
+another runtime without proof that their original executor stopped. Resolve
+such a reference through verified retirement before replacing it.
 
 ### Marketplace plugins in a chat session
 
@@ -469,7 +627,9 @@ The memory items that reach the caller (an active item whose audience
 includes them and that sits in a memory domain granted to them, see
 [`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*) reach
 their session as `.claude/rules/km_approved.md`, the core set within the
-bundle's token budget — the directory Claude Code loads at session start.
+organisation's part of the session's memory budget (see *One memory budget*
+in [`corporate-memory-v2.md`](corporate-memory-v2.md)) — the directory Claude
+Code loads at session start.
 There is no Required tier and no per-item `km_<id>.md` any more, and while
 `corporate_memory_v2` is off nothing is written. The selection is the body
 of `GET /api/memory/bundle`
@@ -537,18 +697,26 @@ archive and the prompt are byte-for-byte what they were.
 ### User memory
 
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
-`kai-agent` only; needs a Postgres-backed instance and agent profiles.
+both providers; needs a Postgres-backed instance and agent profiles.
 
-The note store is the notebook of the user's default agent
-(`agent_memories`). With the feature available, a plain solo session of that
-agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
-notes, one per line with its id and with `&`, `<` and `>` written as entities,
-inside a fence the header names as saved data, and the recipe for
-proposing a new one
-(`app/chat/user_memory_rules.py`). The notebook file the agent overlay
-writes, `.claude/agent-memory.md`, is withheld for that session — nothing
-loads it, and it would otherwise carry the notes of a conversation started
-without memory.
+The note store is the user's own Memory Notes: memory items in the
+`user:<id>` scope, served as the notebook of the user's default agent. With
+the feature available, a Private Conversation of the user with their default
+agent or with an agent they own gets `.claude/rules/agnes_memory.md`: the
+user's active notes within the personal part of the session's memory budget,
+one per line with its id and the date it was observed, with `&`, `<` and `>`
+written as entities, inside a fence the header names as saved data. A
+Private Conversation has the user as its only reader, origin `session`,
+`user_pat` or `slack_dm`, no co-session, no channel or Slack thread, no
+authoring profile, and was not started without memory, and a delegated child is one only when every
+conversation above it is one, on agents the user owns; a conversation later
+shared or driven by someone else stops receiving the notes at its next spawn,
+and someone else's agent never receives them (its owner can read the
+conversations on it). The default agent's file also carries the recipe for
+proposing a new note (`app/chat/user_memory_rules.py`); an agent the user owns
+gets the notes read-only. The engine archive and the native workdir are built
+from the same selection (`app/chat/session_memory.py`), so both ship the same
+bytes.
 
 The agent proposes a note with the `remember` MCP tool. The tool takes no
 session argument: the session comes from the `chat_session_id` claim of the
@@ -574,7 +742,7 @@ read-only. For the tool named exactly `mcp__host__remember` the provider
 (`app/chat/kai_engine_provider.py`) answers that request itself, so no generic
 approval card appears and the call is not denied when chat approvals are off;
 the server-side tool keeps every check. The gate for a proposal is the line
-under the answer (`app/web/static/js/chat.js`): Save is
+under the answer (`web/src/features/chat/`, state in `memory.ts`): Save is
 `PATCH /api/v1/agents/{id}/memories/{mid}` with `{"action": "approve"}`
 (optionally with `content`, the edited text), Undo is `{"action": "revert"}`,
 and Dismiss is a `DELETE` deferred by a few seconds so Undo can cancel it. In
@@ -604,6 +772,17 @@ itself; the live default on that page shows the text to copy. Only a
 person's own credential writes: a session or a personal PAT whose scope is
 one a person signs in with (`require_person_credential`), never a service
 account, a sandbox or a connector token.
+
+The default agent is seeded in `memory_write_mode: auto`, so personal notes
+save automatically unless the user picks **Ask before saving** (`propose`) or
+**Don't remember** (`off`) on `/settings/memory`; an agent created any other way
+still starts in `propose`. Migration `0324` switched every default agent
+still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
+first time such a person's notes are delivered to a chat session
+(`app/chat/session_memory.py::session_memory_members`),
+`app/services/memory_auto_default_notify.py` posts one Inbox item (kind
+`memory_auto_default`, event key `memory_auto_default:<agent id>`) and clears
+the stamp; a failure there never stops the chat.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
@@ -683,8 +862,11 @@ engine's own remote execution sandbox, governed by the engine's policy.
 provider that is `chat.docker_egress_mode`: `none` joins the sandbox to
 an internal Docker network with no route off the host, and `allowlist`
 adds the egress-proxy sidecar so only `chat.docker_egress_allow_hosts`
-are reachable (see [Egress](#egress) below). On kai-agent, egress policy
-belongs to the engine's own sandbox. The bundled PreToolUse hook in the
+are reachable (see [Egress](#egress) below). In every mode, `open`
+included, a docker sandbox cannot reach the cloud metadata server: each
+sandbox gets blackhole routes for the metadata addresses that it cannot
+remove, and the host firewall drops the traffic as a second layer. On kai-agent, egress policy belongs to the engine's own
+sandbox. The bundled PreToolUse hook in the
 workspace template (`.claude/hooks/pre_tool_use.py`) additionally refuses
 workspace-destructive bash, and marks high-blast-radius commands as
 needing user confirmation (`ask`) — those surface as a real approve/deny
@@ -1020,6 +1202,15 @@ deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 ### Configuration
 
+The chat runtime reads its `chat:` section only from the admin overlay,
+`${STATE_DIR}/instance.yaml` (default `${DATA_DIR}/state/instance.yaml`).
+Unlike the rest of the app, it does not merge in the static
+`CONFIG_DIR/instance.yaml`, so a `chat:` block placed there is ignored and every
+`docker_*` key below runs on its default. When `provider: docker` is on and the
+overlay has no `chat:` section, startup logs a warning naming the path it
+read, the defaults in effect and, if the static file has a `chat:` section,
+that it was not read.
+
 ```yaml
 chat:
   enabled: true
@@ -1067,7 +1258,7 @@ all deliberate:
     `uploads/`. Read-only matters at `/work` as well: a hard link shares the
     pool file's inode, so a write through a writable `/work/uploads` would
     change the file every other chat sees under that name.
-  - **Agent memory.** `.claude/agent-memory.md` is written into a private copy
+  - **Agent memory.** `.claude/rules/agent_memory.md` is written into a private copy
     of the session's `.claude`, never through the link into the shared
     workspace, so one agent's notebook never reaches another chat (an
     earlier write-through copy is removed when a session is prepared).
@@ -1187,6 +1378,74 @@ had exited stayed exited and unnoticed (#1250). So:
   reachable but denies every request (`allowlist: <empty — deny all>` in its
   startup log), which is `none` with extra steps.
 
+**No mode reaches the cloud metadata server.** Under `open` the sandbox sits
+on a plain bridge, so without a firewall rule it could reach the metadata
+server (`169.254.169.254`, and `fd00:ec2::254` / `fd20:ce::254` over IPv6) and
+read the VM's service-account token. Two layers close that on every
+deployment; the second does not depend on the first:
+
+- **The host blocks it.** `scripts/ops/agnes-metadata-harden.sh` installs a
+  `DOCKER-USER` DROP from the sandbox network's subnets to the metadata
+  addresses, IPv4 through `iptables` and IPv6 through `ip6tables`, for
+  `agnes-apps` and for the configured `chat.docker_network` when it differs
+  (read from `instance.yaml` by `agnes_chat_docker_network` in
+  `scripts/ops/agnes-compose-file.sh`, which needs host `python3-yaml` and
+  warns and falls back to `agnes-apps` alone when it cannot read the setting).
+  The `customer-instance` boot script
+  has long blocked `agnes-apps` this way when data apps are on; it now runs
+  the helper for the chat sandbox network whatever `data_apps_enabled` is, and
+  every `agnes-auto-upgrade` tick extracts the current helper from the image
+  and runs it again, so a recreated network is covered within one tick on any
+  host that runs the tick. The rule is source-scoped: the Agnes app keeps its
+  own metadata access (BigQuery GCE-metadata auth) because its gateway network
+  is pinned to `default`. On a host without the tick, run it yourself after
+  `compose up`:
+
+  ```bash
+  sudo scripts/ops/agnes-metadata-harden.sh <chat.docker_network> "chat sandbox"
+  ```
+
+- **Every sandbox blackholes it before its runner starts.** apps-runner
+  starts the sandbox behind a gate: its entrypoint is
+  `python3 -I -S -c <services/apps_runner/metadata_guard.py> gate`, followed by
+  the runner argv, with the image's healthcheck disabled. The gate
+  reads nothing from `/work` or site-packages and waits on an abstract
+  Unix socket in the sandbox's network namespace. A short-lived guard
+  container from the sandbox image then joins that namespace
+  (`network_mode: container:<id>`, root, only `NET_ADMIN`,
+  `no-new-privileges`), adds a blackhole route for each metadata address over
+  netlink, checks that a TCP connection to each one fails, and only then
+  releases the gate, which `exec`s the runner. No agent-written file is read
+  before the routes exist. The sandbox has no `NET_ADMIN`, so agent code cannot
+  remove the routes, and a firewall reload on the host does not touch them. If
+  the guard cannot install the routes, a metadata address still connects, or
+  the gate is not released, apps-runner removes the sandbox and the create
+  fails with `503 sandbox_metadata_guard_failed` or
+  `503 sandbox_metadata_reachable`. For every guarded sandbox apps-runner
+  records its container id and start time under
+  `${STATE_DIR}/chat-sandbox-guards/`. A sandbox without a matching record
+  (created before this guard existed), or one that was started again after its
+  first start (a manual `docker restart` or `docker start` gives it a fresh
+  network namespace without the routes and a new start time), is reported as
+  `metadata_guarded: false`. apps-runner refuses to resume it, attach to it
+  or write to its stdin (`409 sandbox_metadata_unguarded`), the gateway respawns it fresh
+  with restore-context, and the orphan sweep removes such a sandbox (by its
+  exact container id) even while a session still points at it. The sweep
+  skips sandboxes younger than two minutes and chats the gateway is serving
+  right now, so a sandbox left running from before the upgrade goes at the
+  first reaper tick after both no longer apply. The gateway also refuses to
+  start docker chat against an apps-runner that does not report
+  `metadata_guard_protocol: 1`. Agnes itself never restarts a sandbox. A
+  manually restarted guarded sandbox starts its gate again, which never
+  releases without a guard and exits; but the gate is launched through the
+  container's own `python3`, which agent code inside that container could
+  have replaced, so after a manual restart only the host layer above is a
+  guarantee. Do not restart sandbox containers by hand. The guard needs
+  `python3` in the sandbox image, which every supported image has because the
+  runner is Python. This holds in every egress mode and whatever the
+  deployment's own infrastructure does. On a host without a metadata server
+  (on-prem) the routes are harmless and nothing is refused.
+
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
 
@@ -1212,7 +1471,21 @@ server-side behind the broker, and per-session tickets arrive over stdin.
   of `chat.concurrency_per_user`; a spawn past it fails rather than
   oversubscribing the host.
 - Leftover containers from a crashed gateway are reconciled by ownership label
-  at gateway start and on the reaper tick.
+  at gateway start and on the reaper tick. The sweep removes only containers
+  this instance spawned: every sandbox carries an `agnes.instance` label with
+  the instance id (`instance.id`, else `AGNES_INSTANCE_ID`, else the id
+  persisted in `${STATE_DIR}/.instance_id`), and only containers on this
+  instance's `chat.docker_network` (or its internal sibling) are considered.
+  Two instances on one Docker daemon, even on the same `docker_network`,
+  therefore never sweep each other's sandboxes, though they share the
+  `docker_max_total_sandboxes` count for that network. A stack on an older
+  release still destroys the other stacks' sandboxes on its network (any
+  stack older than the network check does so on every network), so give such
+  stacks different networks until all of them are upgraded. A container
+  without the label, from a release before it existed, is never swept; remove
+  such leftovers with `docker rm`. The id is read once per process, so a
+  changed `instance.id` takes effect at the next restart, and the sandboxes
+  spawned under the old id are then unsweepable in the same way.
 
 ## kai-agent provider (embedded turn engine)
 
@@ -1273,9 +1546,9 @@ Requirements and semantics:
 - **Session ids are UUIDs.** The engine stores the chat id in a uuid column,
   so engine-backed sessions are created with uuid ids (both the web path and
   the Slack producer path). A conversation created under the docker provider
-  (`chat_<hex>` id) cannot be resumed after switching the provider —
-  reopening it answers every message with a clear error card; users start a
-  new conversation.
+  (`chat_<hex>` id) reaches the engine through a generation-specific UUID
+  alias while Agnes retains its original ID. See the provider-switching
+  section for workspace preparation and compatibility limits.
 - **Tool approvals round-trip.** The engine raises approval-requiring tool
   calls as events; they render as the normal web approval card, and the
   decision is delivered to the engine's approval endpoint. Which calls ask is
@@ -1329,7 +1602,7 @@ docstring):
 - **Agent profiles and memories DO reach the engine; co-drive workspaces do
   not.** A session bound to an agent gets the agent overlay in its workspace
   tarball — the persona `CLAUDE.md` (data-access rails appended), the
-  identity skill, and the active memories at `.claude/agent-memory.md` —
+  identity skill, and the active memories at `.claude/rules/agent_memory.md` —
   exactly what the native workdir seam materializes
   (`app/api/kai.py::_agent_workspace_members`). A **chat profile** (Discuss
   in Agnes, the agent and data-package builders, the Studio authors) outranks
@@ -1388,7 +1661,7 @@ The provider translates each engine SSE event into at most one runner frame.
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
-| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done`; on a session whose agent's execution profile sets a `run_budget_usd` at or below the engine's own per-turn spend fuse ($15), an `error` frame `{kind: "run_budget_exhausted", message}` instead (see below) |
 
 **A turn the engine paused for spend.** The engine's per-turn spend fuse
 stops a turn that has used an unusually large amount of AI in one go: the
@@ -1410,6 +1683,51 @@ renders the notice under the answer. A turn bound to an agent job writes that
 row through the job protocol like any answer, with an `error` outcome of kind
 `turn_paused` whose message is `interrupted_message`. Any other
 `message-metadata` is ignored.
+
+**A turn the engine paused at the agent's run budget.** An agent whose
+execution profile sets `run_budget_usd` reaches the engine as the
+`sandbox_profile` claim's `turn_budget_usd`. The engine pauses a turn with
+`turn-budget` once its cost passes the lower of that claim and its own
+per-turn spend fuse ($15, `ENGINE_TURN_SPEND_FUSE_USD` in
+`app/agent_execution_policy.py` mirrors it), usually before the broker's own
+`run_budget_exhausted` refusal can fire. When the paused turn's session
+belongs to an agent whose run budget is at or below that fuse, the pause is
+taken to mean the run reached its budget (by the engine's own cost estimate,
+which can be a little ahead of the recorded spend), and the provider ends it
+as a run-budget refusal rather than a pause. A larger run budget leaves the
+pause as `turn_paused`: it was the engine's own fuse, and the run budget is
+enforced by the broker's refusal and the pre-turn check. For a run-budget
+refusal the provider posts a best-effort stop to the engine (whether that clears
+the engine's paused state is the engine's behaviour; once the recorded spend
+reaches the budget, the pre-turn budget check refuses the next message
+anyway), then sends an `error` frame `{kind: "run_budget_exhausted", message}`
+with the run-budget message and no `resumable`, then an `assistant_message`
+without `interrupted_reason` when the turn wrote text or called a tool, then
+`run_end` with `local_cause: "run_budget_exhausted"` and `done`. The manager
+stores that answer with the `{interrupted: true, reason: "turn_failed",
+error_kind, error_message}` marker even when it has text (for either budget
+refusal kind), so a reload shows the run-budget notice under the partial
+answer; like any failed turn's row, it is finalized as interrupted and sends
+no away-reply notification. What a caller of
+`POST /api/v1/agents/{slug}/responses` gets follows the
+effective durable-job policy (`agent_job_durable_runs` or selected
+Docker/Copilot). With it on, every agent run (synchronous or `background: true`) is a durable `agent_run` job whose turn is bound to the
+job, and a budget-refused turn fails with `run_budget_exhausted` and no
+answer, text or not: a synchronous call answers
+`502 {code: "run_budget_exhausted"}`. Without durable jobs (the default for
+other harnesses), the turn is collected by `run_one_shot`, and a turn that wrote no text fails with
+`run_budget_exhausted` (a synchronous call answers `502`, the run is
+`failed`) while a turn that wrote text first returns that text as its answer
+(`200`, the run `succeeded`), as for every failed turn that wrote text on that
+path. The same holds for a `background: true` run (the legacy
+`agent_response` job ends `done` with the text or `failed`) and for the
+continue job behind a synchronous call that returned `202`, which reads the
+stored row when another replica owns the session; its result arrives through
+`GET /api/v1/jobs/{id}`, never as a `502`. The pause keeps the `turn_paused` ending when the profile
+lookup fails, when the turn already failed on an engine `error` event, and when
+a Stop or another local cause (a question or approval timeout) ended it first;
+a turn that already failed on a broker budget refusal keeps that refusal and
+sends no `turn_paused` frames.
 
 Dropped on purpose:
 
@@ -1774,6 +2092,7 @@ clamps saved profiles at the next run. How each field lands per provider:
 | `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
 | `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
 | `egress_allow` | **not supported** — the sandbox's network is `chat.docker_egress_mode`, instance-wide | `sandbox_profile.allow_out` (E2B backend only) |
+| `max_run_minutes` | how long the `agent_response` job waits for the run, in place of the default 30 minutes; needs `scout_runtime` | same |
 
 `chat.docker_images` is a mapping like `docker_image` itself
 (`{python-heavy: agnes-chat-sandbox:heavy}`); the apps-runner's
@@ -1784,6 +2103,75 @@ no profile, so an engine that predates it sees the token it always did. The
 profile table is Postgres-only; on the DuckDB app-state backend the routes
 answer `501` and every enforcement point runs with the instance defaults.
 
+`max_run_minutes` is bounded by `agents.execution.max_run_minutes_ceiling`
+(default 30, so nothing changes until an operator raises it; 60 is the
+recommendation for Scout Runs). It sets how long one agent API, schedule or
+trigger run waits on the `agent_response` job path, and only while
+`scout_runtime` is on; with the switch off a saved value is kept but ignored. A durable `agent_run`
+(`agent_job_durable_runs`) has no wall-clock limit
+of its own, so the setting does not shorten it. Three other clocks still apply to a long run and
+are not changed by it: the runner's per-turn idle limit
+(`AGNES_TURN_IDLE_SECONDS`, 300 s without any agent activity, so a long step
+should print progress), the per-turn tool-call budget
+(`chat.tool_calls_per_turn_budget`, 50; it counts the agent's own tool calls,
+not those of the subagents it starts, and reaching it interrupts the turn, so the
+user's next message starts a new one), and the session's active-time cap
+(`chat.max_session_seconds`, four hours).
+
+### Sandbox templates
+
+A template is a second image an agent's profile may pick. The repository
+ships one, `scout`, for Scout Runs: `Dockerfile.scout` next to the chat
+sandbox `Dockerfile` builds on that image and adds the Scout engine's runtime
+dependencies (`jinja2`, `python-ulid`, `watchdog`, `requests`, the `hatchling`
+build backend), `uv` and the GitHub CLI `gh`. It carries no Scout code: the
+engine comes from the Scout plugin the marketplace installs per session, and
+installs offline over these packages, so a Scout Run works under
+`docker_egress_mode: none`.
+
+```bash
+docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
+docker build -f app/initial_workspace_default/docker-sandbox/Dockerfile.scout \
+  --build-arg BASE_IMAGE=agnes-chat-sandbox:latest \
+  -t agnes-chat-sandbox:scout app/initial_workspace_default/docker-sandbox
+```
+
+```yaml
+chat:
+  docker_images: {scout: "agnes-chat-sandbox:scout"}
+agents:
+  execution:
+    allowed_templates: [scout]
+    max_run_minutes_ceiling: 60
+```
+
+Rebuild the `scout` image whenever you rebuild the base image. On-prem builds
+the same two images.
+
+### The sandbox repository route
+
+With `scout_runtime` and `knowledge_repository` on, a sandbox of an agent its
+starter owns gets `AGNES_KNOWLEDGE_REPOSITORY_URL`, the relay's
+`/knowledge-repository` leg, and clones and pushes the owner's Personal
+Knowledge Repository there with plain `git`. The relay forwards it on the
+session's `main` ticket to `/api/broker/knowledge-repository`, which serves the
+repository in-process through the same receive checks as
+`/knowledge-repository.git`; no credential enters the sandbox and nothing
+leaves the server. The first use makes the conversation private. A push takes
+the Repository Writer Lease for the run (`agnes:<run id>`), or for the
+conversation when there is no run; the chat manager renews it every minute
+while the sandbox is live and frees it as soon as the run ends, and the TTL
+(`knowledge_repository.lease_ttl_minutes`) covers a gateway that died. A
+conversation's lease (`agnes:<session id>`) is not tied to a run: it lapses at
+the TTL once the sandbox stops, unless the conversation gives it back with
+`DELETE $AGNES_KNOWLEDGE_REPOSITORY_URL/lease`. A Slack DM conversation, which
+may read only non-private notes, is refused
+`knowledge_repository_private_notes_excluded`: a clone cannot leave notes out. A run
+that holds the lease is not respawned after a sandbox crash. `POST
+$AGNES_KNOWLEDGE_REPOSITORY_URL/lease` takes the lease before a clone, which is
+what a run that will write should do first. Reference:
+[api-reference.md](api-reference.md) → `/api/broker/knowledge-repository`.
+
 ### Refused turns — named frames
 
 A refusal the engine answers on `POST /api/chat` is passed to the chat by name where its cause is known, and every other refusal stays an `error` frame of kind `engine_error`:
@@ -1791,10 +2179,14 @@ A refusal the engine answers on `POST /api/chat` is passed to the chat by name w
 | Engine answer | Frame |
 |---|---|
 | `429` with `type: rate_limit` (the per-person burst limit) | `{kind: "rate_limited", message, retry_after_seconds}` — the delay is the `Retry-After` header, else the largest number of seconds the body's top-level `message` names (a range such as "18-20 seconds" counts as its upper bound); the field is absent when the engine gave none. The web chat renders it as a wait ("Wait 18 seconds and try again"), not a failure |
-| `429` naming `run_budget_exhausted` | `{kind: "run_budget_exhausted", message}` |
-| anything else | `{kind: "engine_error", message}` |
+| `429` naming `run_budget_exhausted` or `budget_exhausted` | `{kind: "run_budget_exhausted" \| "budget_exhausted", message}` |
+| anything else | `{kind: "engine_error", message}` — one fixed sentence naming the HTTP status; the engine's response body goes to the server log only, never to the reader |
 
-A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget in the preceding five minutes, in which case the frame is `run_budget_exhausted`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
+Before it sends a turn to the engine, the provider checks the session's agent against the same two budgets the broker enforces (`app/api/broker_agent_policy.py::session_budget_refusal`): an agent past its `token_budget_monthly` or a session past its `run_budget_usd` fails the turn at once with `budget_exhausted` or `run_budget_exhausted`, and the engine never receives the message. Without this the engine kept retrying the broker's refusal for about two minutes and then reported a generic failure. A failed check is logged and the turn goes ahead, because the broker still refuses every completion.
+
+A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget or its agent's monthly token budget in the preceding five minutes, in which case the frame is `run_budget_exhausted` or `budget_exhausted`. Both broker refusals carry `x-should-retry: false`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
+
+A Stop on an engine turn belongs to that turn: repeated Stops merge into one engine stop, and the turn does not end, so the next queued message does not start, until that stop has landed or its 5-second budget has run out (a stop that overruns is cancelled). This holds for a turn that ends without ever being submitted as well, so a stop can never reach the next message in the ordinary case. A stop already on the wire when its 5-second budget runs out cannot be recalled, so a very slow engine can still process it late. A Stop pressed while the previous turn's stop is still landing is ignored, so a double press never cancels the next queued message.
 
 ### Pre-warm — engine wire contract
 
@@ -1873,6 +2265,26 @@ GET {kai_agent_url}/api/chat/{chat_id}/sandbox/file/download?path=<rel path>
           plain 404 here (no harvested-fallback distinction to make).
 ```
 
+## Native runtime: invariants for code changes
+
+- **Everything native is gated on the provider shape** —
+  `provides_own_credentials is not True` in `ChatManager`,
+  `native_session_context` in `WorkdirManager` — so an instance that keeps
+  `kai-agent` runs exactly the code it ran before the native runtime existed.
+  A change to the native path keeps that gate.
+- **Provider handoff preserves the conversation ID and the persisted
+  transcript** (`app/chat/runtime_handoff.py`). Durable per-chat state tracks
+  runtime generations; a new engine UUID prevents an earlier Kai process from
+  resuming stale context after another native period. Full paginated history,
+  including message parts and tool calls, accompanies a bounded prompt
+  excerpt. Shared and channel workspaces retain user files during handoff, and
+  native mode never contacts Kai to recover files.
+- **Enabling `docker` is deployment work**: the `customer-instance` module's
+  per-VM `chat_provider` provisions apps-runner, the sandbox image and
+  `AGNES_INTERNAL_URL`; saving the switch alone on a default VM fails the boot
+  gates loudly. `chat.llm.model` is resolved per turn and a pinned agent model
+  wins.
+
 ## Choosing a provider
 
 Both providers serve the same web/Slack surface; the trade is where the
@@ -1903,6 +2315,43 @@ the native runner's full feature surface — per-user durable workspaces,
 co-drive with host data access, agent memory writes, Agnes-side token
 metering, operator-controlled egress — and are prepared to operate the
 daemon, sidecar and sandbox image yourself.
+
+## Switching the provider: prepare existing workspaces first
+
+`chat.provider` is a restart-effect switch. Handoff retains the Agnes chat ID,
+messages, uploads and artifact objects. Durable per-chat state tracks runtime
+generations even after a sandbox reference is cleared.
+
+- **kai-agent → docker.** Before cutover, stop source writers and import a complete
+  workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
+  Native mode performs no Kai recovery requests. A missing, stale or invalid
+  snapshot blocks the chat. When no snapshot was imported at all, the person gets
+  the `session_awaiting_import` error, which turns the conversation read-only and
+  tells them to start a new one, and the app log names the reason
+  (`runtime handoff: <chat id> is not imported yet: …`); a stale or invalid
+  snapshot, or a restore that fails, keeps `session_runtime_unavailable` with
+  the transfer reason.
+  Restoration verifies checksums, replaces user files
+  and keeps previous host files for recovery. The runner receives a bounded prompt
+  excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
+  message parts and tool-call records.
+- **docker → kai-agent.** Handoff first stops the old native writer through
+  apps-runner; failure blocks the transition. The engine uses a generation-specific
+  UUID in routes, request bodies and token scope while Agnes retains its chat ID.
+  The first engine turn receives a history excerpt, the full transcript at
+  `.agnes/history.md` and supported user workspace files, including `outputs/`,
+  empty directories and Git metadata. The history seed remains pending until an
+  engine answer arrives. Shared and channel workspaces use the same preservation
+  rules. Unsupported user links, missing source directories or archive limits
+  block transfer instead of producing a partial workspace.
+
+Every subsequent Kai-to-native switch requires a fresh complete export. Kai's
+file-browser API omits hidden/internal files and refuses some downloads, so it
+cannot prove a complete export. An operator must obtain the archive through the
+sandbox provider's administrative export facility. Managed roots are preserved
+in the private source archive but regenerated in the active workspace; custom
+skills or changes to managed scripts require explicit migration. Fully automatic
+switching with complete functional parity is not supported by this release.
 
 ## LLM provider: Google Vertex AI
 
@@ -1952,6 +2401,12 @@ How it works:
   (renaming where its spelling differs), logs what it drops, and omits the
   header when nothing survives — an unknown future beta degrades one
   optional feature instead of 400-ing every turn.
+- **No session-title call:** the runner starts the CLI with a session name
+  (`--name`), so the CLI never asks a model for a session title of its own;
+  Agnes titles chats itself. Without a name, the CLI makes that call on its
+  background model, which on Vertex is `claude-sonnet-4-5@20250929` unless
+  `chat.vertex_background_model` names another, and a project that has not
+  enabled that model refuses it twice on every turn.
 
 Operator prerequisites:
 
@@ -1977,6 +2432,297 @@ price table in `src/llm_pricing.py`, at the most expensive general-purpose
 tier when a message carries no model — under Vertex this stays the same
 approximation it is on the first-party API.
 
+## LLM provider: your own gateway
+
+`chat.llm.provider: gateway` forwards chat traffic to an Anthropic-compatible
+endpoint the instance's owner runs (a LiteLLM proxy, a corporate AI gateway)
+instead of Anthropic or Vertex. It is behind the `chat_llm_gateway` rollout
+switch and replaces `LLM_DISPATCHER_URL`:
+
+```yaml
+chat:
+  llm:
+    provider: gateway
+    gateway:
+      base_url: https://llm-gateway.example.internal:4000
+```
+
+- **Docker and kai-agent providers:** need no change. The sandbox CLI stays
+  in first-party mode and the engine keeps sending Messages calls; the broker
+  forwards `POST /v1/messages` and `POST /v1/messages/count_tokens` to the
+  gateway with the gateway's own key (from the vault row
+  `chat/llm_gateway/api_key`, sent as `Authorization: Bearer` and `x-api-key`)
+  and refuses every other path with `404 gateway_path_not_supported`. The
+  sandbox never sees the key or the address.
+- **No fallback:** with the switch off, no key, or the host off
+  `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the broker answers `503` with a code
+  naming the cause, and nothing goes to Anthropic. Model pinning, budgets and
+  the `llm_calls` ledger (upstream `gateway`) work as on the other upstreams.
+- **Also through the gateway:** auto-titles, **Test chat** on
+  `/admin/server-config`, agent runs on the tools runtime, and the other
+  server calls that use the chat credentials.
+
+Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
+[`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
+
+## LLM provider: a named provider's model (Copilot engine)
+
+On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a
+conversation can run on a model that is not Claude, with no translating
+gateway: an agent that pins such a model, or every conversation with no pinned
+model once the instance names one. It is behind the `copilot_model_providers`
+rollout switch and needs `llm_model_routing`, which manages named providers:
+
+```yaml
+features:
+  llm_model_routing_enabled: true
+  copilot_model_providers: true
+ai:
+  providers:
+    local:
+      provider: openai_compat
+      base_url: https://llm.example.internal/v1
+      models: [qwen-3-coder]
+      reasoning_effort: low    # optional
+    openai:
+      provider: openai         # needs features.inprocess_llm_runtime_enabled
+      models: [gpt-5-mini]
+    gcp:
+      provider: vertex         # no key: the server's Google credentials
+      vertex:
+        project_id: my-project
+        region: global
+      models: [gemini-3-flash-preview]
+chat:
+  copilot:
+    conversation:
+      model: qwen-3-coder      # optional: interactive conversations with no pinned model
+    work:
+      model: qwen-3-coder      # optional: unattended and delegated runs with no pinned model
+```
+
+- **Which conversations.** An agent whose pinned model (`agents.model`) a
+  named provider of kind `openai_compat`, `openai` or `vertex` lists. The
+  agent's conversations and its agent API runs then go to that provider. A
+  `vertex` provider serves chat its models that are not Claude; Claude stays
+  on `chat.llm.provider`.
+- **A model for every conversation with no pinned model.** Set
+  `chat.copilot.conversation.model` to such a model and every interactive
+  conversation whose agent pins no model runs on it; `chat.copilot.work.model`
+  does the same for agent API runs and delegated work. Set both and chat needs
+  no Claude provider. Such a conversation runs as one fixed model, exactly
+  like an agent that pins it: no automatic model tiers, no fast replies and no
+  background runs. An agent's pinned model still wins. Left on a Claude model
+  (the default), the two settings change nothing and automatic model tiers
+  choose the model. Both are read at each turn, with no restart: a
+  conversation that is already open moves to the model with its next message,
+  and back to automatic model tiers once the setting names a Claude model
+  again.
+- **Automatic model tiers on named providers' models.** The three tiers,
+  `chat.copilot.routing.light.model`, `standard.model` and `heavy.model`, take
+  such a model too. A conversation with no pinned model whose kind has no
+  fixed model (the two settings above left on a Claude model) then runs on
+  the tiers exactly as it does on Claude: it starts on the light tier, the
+  model asks for a higher tier before harder work, and the broker picks the
+  tier's model for each call, ties the call to the conversation's active turn
+  and counts tier changes against `chat.copilot.routing.max_changes`. The
+  three tiers are all Claude models or all named providers' models that speak
+  one wire: `openai_compat` and `vertex` providers share Chat Completions and
+  can be combined, an `openai` provider (Responses) only with itself. A tier's
+  `reasoning_effort` (`low`, `medium` or `high`) is sent with that tier's
+  calls; without it the provider's own `reasoning_effort` applies, and with
+  neither the call carries no effort. The Copilot runtime builds every
+  request for the light tier's model and the broker changes only the model
+  and the effort, so choose tiers whose models take the same request, such
+  as models of one family (`gpt-5.4-mini` with `gpt-5.4`,
+  `gemini-3-flash-preview` with `gemini-3.1-pro-preview`). The light model
+  must itself accept what the runtime sends: OpenAI refuses `gpt-5.4-nano`
+  there (`400`, a tool the model lacks). A sandbox reaches a tier's model
+  only through its tier: on the provider route the request must name the
+  light tier's model and carry the tier (`403 model_not_allowed` without it),
+  a tier sent on a route of another wire is `403 copilot_routing_unavailable`,
+  and the Claude path refuses such a conversation (`403 model_not_allowed`).
+- **What stays on Claude.** Fast replies and background runs, through
+  `chat.llm.provider`; both are off while the tiers are not Claude models. So
+  does a pinned Claude model the engine serves itself, even when a named
+  provider lists the same id, and a model two providers list is served by
+  neither.
+- **The wire.** It follows the provider's kind; an admin does not choose it.
+  An `openai_compat` provider is spoken to with the OpenAI Chat Completions
+  API: the in-sandbox Copilot runtime sends `POST /chat/completions` to the
+  loopback relay's `/openai` prefix, the relay adds the session's `main`
+  ticket and the broker route `POST /api/broker/openai/chat/completions`
+  forwards the call to the provider's `base_url` + `/chat/completions`. An
+  `openai` provider is spoken to with the OpenAI Responses API: the runtime
+  sends `POST /responses` to the same prefix and the broker route
+  `POST /api/broker/openai/responses` forwards the call to OpenAI's own
+  address, `https://api.openai.com/v1/responses`; such a provider has no
+  `base_url`. A `vertex` provider is spoken to with Chat Completions as well,
+  at Vertex AI's OpenAI-compatible endpoint of the provider's project and
+  region
+  (`/v1/projects/<project_id>/locations/<region>/endpoints/openapi/chat/completions`
+  on the region's Vertex host). That endpoint wants `<publisher>/<model>`, so
+  the broker sends a listed id with no publisher as `google/<id>` and leaves
+  an id that names one (`meta/...`) as it is; the conversation and the ledger
+  keep the listed id. Each route serves only the models of its own wire
+  (`403 model_not_allowed` for the other's), and no other path exists under
+  that prefix.
+- **The key.** The provider's own vault row, `ai/providers/<name>/api_key`
+  (`agnes admin ai-key set --provider <name>` or the provider's card), read by
+  the broker on every call and sent as a bearer token. The sandbox holds a
+  placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
+  A `vertex` provider has no key: the broker signs each call with a Google
+  access token from the server's Application Default Credentials, the ones
+  `chat.llm.provider: vertex` uses, so they need access to Vertex AI in the
+  provider's project.
+- **What the broker checks.** The ticket is the session's `main` ticket of a
+  Copilot session; the request's model is exactly the agent's pinned model or,
+  for an agent with no pinned model, the model the instance names for that
+  kind of conversation, anything else is `403 model_not_allowed`; the agent's
+  monthly token budget and run budget, as on the Claude path. A conversation
+  held to a named provider's model is also refused on the Claude path
+  (`403 model_not_allowed`), so it cannot reach another provider. The broker
+  turns on `stream_options.include_usage` for a streamed Chat Completions
+  call, so the tokens are always reported. On the Responses route it sets
+  `store: false` on every call, so OpenAI keeps no copy of the response for
+  later retrieval; the Copilot runtime sends the whole conversation with each
+  call and needs none. For a Gemini model on a `vertex` provider it adds a
+  placeholder thought signature to a tool call in the history that carries
+  none, as in a conversation that moved there from another model; Vertex AI
+  refuses such a call otherwise (`400`).
+- **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
+  `high`) is sent with every call for its models. Leave it out for a model
+  that takes no reasoning effort; the call then carries a temperature instead.
+  A model that requires one of the two refuses the other, and the provider's
+  refusal reaches the chat as the turn's error. For a model id it knows, the
+  Copilot runtime asks for reasoning even with the setting left out: a
+  reasoning summary on the Responses API, a default effort on Chat
+  Completions. OpenAI refuses that (`400`) for its models without reasoning,
+  such as the GPT-4.1 family, on either kind of provider, so list OpenAI's
+  reasoning models.
+- **No fallback.** With either switch off, no key, a `base_url` whose host is
+  not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, `verify_ssl: false` on the
+  provider, an `openai` provider while `inprocess_llm_runtime` is off, or a
+  `vertex` provider while the server has no usable Google credentials, the
+  broker answers `503` with a code naming the cause
+  (`copilot_model_providers_disabled`, `chat_provider_key_missing`,
+  `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`,
+  `chat_provider_runtime_off`, `chat_provider_credentials_unavailable`) and
+  nothing goes to another provider. What Vertex AI itself refuses comes back
+  with its own status: `403` when the credentials may not use Vertex AI in
+  that project, `404` for a model the project or region does not serve.
+- **What is recorded.** One `llm_calls` row per call with the provider's kind
+  in `provider` (`openai_compat`, `openai` or `vertex`) and the provider's
+  name in `upstream`, priced with `ai.prices` or the bundled price snapshot; a
+  model neither knows is priced at the most expensive tier. Cached input the
+  provider reports is recorded as cache reads, and reasoning tokens a provider
+  reports apart from its completion tokens, as Vertex AI does, are counted as
+  output. The call counts in the turn's usage and the agent's budgets.
+- **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
+  model it does not know and compacts the conversation before that.
+- **Rollout.** The sandbox image must be of the same release as the server: an
+  older image refuses the turn. With the switch off, a turn of an agent that
+  pins a model that is not Claude fails to start (the agent API answers
+  `502 outcome_unknown`), and chat still starts after a restart. Removing a model from a provider while a sandbox agent still pins it
+  is refused on save (`ai_provider_model_still_pinned`).
+- **Saving the model for conversations with no pinned model.** A save is
+  refused when it would leave `chat.copilot.conversation.model` or
+  `chat.copilot.work.model` on a named provider's model that chat cannot use:
+  with `copilot_model_providers` or `llm_model_routing` off
+  (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
+  while the model comes from an `openai` provider (the same code), on a model
+  no provider lists, or with tiers that mix Claude and named providers'
+  models or two wires
+  (`copilot_policy_invalid`), or by removing the model from its provider
+  (`ai_provider_model_still_default`). An instance file edited by hand into
+  that state still starts chat, and every turn with no pinned model then fails
+  to start until the setting or the switch is corrected.
+
+### Where an admin sets these
+
+Without the `ai_settings_redesign` rollout switch, the settings above are
+free-text fields in the **Chat** group of **Server & operations** in
+`/admin/server-config`. With it on, they are pickers in the AI area, under the
+list of AI providers: `chat.copilot.conversation.model` is **Model for chat**
+among the essentials, with *Automatic* as its first option (any Claude model,
+so automatic model tiers choose), and the rest sit in the **Chat models**
+group (**Model for agent runs**, the three tiers, the efforts,
+`chat.copilot.choice.models`, `copilot_model_providers`,
+`copilot_model_choice`). The options come from `chat_models` in
+`app/api/server_config_ai_providers.py`, returned as `ai_chat` by
+`GET /api/admin/server-config/overview`: the Claude models the engine serves
+and each named provider's model, with a reason in place of the ones a save
+would refuse now (`chat_model_block` in `app/chat/copilot_providers.py`, the
+check `_validate_copilot_activation` makes). On the `kai-agent` and
+`claude-code` engines the AI area shows one read-only line instead, since
+those engines take no model setting from Agnes.
+
+## A person's model choice (Copilot engine)
+
+Behind the `copilot_model_choice` rollout switch a person holds one of their
+web conversations to a model an admin allowed:
+
+```yaml
+features:
+  copilot_model_choice: true
+chat:
+  copilot:
+    choice:
+      models: [claude-opus-5-5, claude-sonnet-5-5, gemini-3-flash-preview]
+```
+
+- **What can be chosen.** The entries of `chat.copilot.choice.models` the
+  engine can serve now: the Claude models it serves itself and the models
+  [named providers serve to chat](#llm-provider-a-named-providers-model-copilot-engine).
+  `GET /api/chat/models` lists them. An entry no provider serves is refused
+  on save (`copilot_policy_invalid`); one whose provider is removed later, or
+  whose switch is turned off, is left out of the list.
+- **Setting it.** `PUT /api/chat/sessions/{chat_id}/model` with `{model}`
+  sets the choice and `{model: null}` clears it; `POST /api/chat/sessions`
+  takes `model` for a new conversation; `agnes chat sessions model <chat_id>
+  [<model> | --auto]` does the same from a terminal. The choice is stored on
+  the conversation (`chat_sessions.model`).
+- **What it does.** The conversation runs on the chosen model as one fixed
+  model, exactly like an agent that pins it: no automatic model tiers, no fast
+  replies and no background runs, and the broker refuses its model calls for
+  any other model on every model path. It is read at each turn, so a change
+  applies to the next message; the runtime keeps the conversation and moves
+  it to the new model, reopening its session when the new model speaks
+  another wire. Cleared, the conversation goes back to what the instance
+  decides: the automatic tiers or the fixed model for its kind.
+- **What wins.** An agent's pinned model. The choice is refused for such an
+  agent (`409 model_choice_locked`), and the conversation list reports the
+  pinned model as `agent_model`.
+- **What can be chosen is what can run.** A model of an `openai` named
+  provider is offered only while `inprocess_llm_runtime` is on, and a save
+  that lists one with that switch off, or any named provider's model with
+  `copilot_model_providers` or `llm_model_routing` off, is refused
+  (`copilot_model_providers_required`).
+- **Refusals.** Setting a model: `409 model_choice_unavailable` while the
+  switch is off, nothing is listed, or the conversation is not a web
+  conversation with an agent; `422 model_not_allowed` for a model that is
+  not listed. Clearing is accepted in all of those. A change and a clear
+  both answer `409 turn_in_progress` while a reply is running, because the
+  broker would refuse the rest of that reply.
+- **A stored choice that no longer applies** (the switch turned off, the
+  model taken off the list) is ignored, not refused: the conversation runs as
+  if none were set, and the list reports `model: null`.
+- **The cache.** A provider keeps a conversation's prefix cached for a few
+  minutes after a reply, and another model cannot use that cache: the first
+  message after a change resends the whole conversation at full price.
+  `GET /api/chat/models` reports the window as `cache_seconds` (300), so a
+  client can warn before a change inside it.
+- **In the web chat.** The composer shows the model next to Send
+  (`web/src/features/chat/ModelPicker.tsx`): the listed models and
+  *Automatic*. A choice made before the first message is set on the
+  conversation right after it is created and before that message is sent;
+  if that is refused, the message is not sent and stays in the composer. A
+  change while the last reply is younger than `cache_seconds` asks first,
+  with the cost in the dialog. The control is disabled while a reply is
+  running, and for an agent that pins a model it shows that model with no
+  choice (`GET /api/v1/agents?view=picker` carries the pinned `model`).
+- Slack, Telegram and agent API conversations take no choice.
+
 ## Operator setup details
 
 ### Rolling out an engine upgrade (kai-agent provider)
@@ -1985,7 +2731,7 @@ The engine is not part of this repository or its release train, so a feature
 that spans both sides (the session-files download route is the canonical
 example) is **two independent rollouts**:
 
-- **Agnes half** rides the normal release process — daily cut → tag →
+- **Agnes half** rides the normal release process — release cut → tag →
   instance auto-upgrade. Nothing manual.
 - **Engine half, per deployment.** The canonical image is built by the
   engine repository's own CI into its own registry, which Agnes VMs cannot
@@ -2036,11 +2782,305 @@ only had the Impress component installed for `.pptx`. Since contract `8` the
 image installs `mcp` 2.x (and `claude-agent-sdk` 0.2.140 or newer, the first
 release that accepts it): the `agnes mcp` stdio server is written against the
 2.x SDK, so on an older image it fails to import and the agent again runs
-without any Agnes tool. After upgrading Agnes,
-rebuild the image —
-`docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `8`:
-`docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
+without any Agnes tool. Contract `9` requires `claude-agent-sdk` 0.2.163 or
+newer (the runner relies on its hooks and task-stop API) and a Node.js release
+the pinned Claude CLI accepts. Contract `10` adds the pinned Copilot SDK
+and its verified native runtime, downloaded while building the image so a
+chat's first message needs no runtime download. Select it with
+`chat.harness: copilot` on the Docker provider together with the
+`copilot_conversations` rollout and its existing prerequisites. The broker,
+approval and question gates remain in control; executor history stays on
+the session mount and independent SDK memory and cross-session search are
+disabled. Model and reasoning-effort settings under `chat.copilot` remain
+live. An agent's pinned model takes precedence over automatic model choice.
+
+With Docker/Copilot selected, an unpinned adaptive task starts on the light
+Model Tier and can request standard or heavy before harder reasoning, then
+return to light for routine work. The internal `request_model_tier` tool
+selects a tier for the next provider request within the same native turn;
+it neither starts another user turn nor repeats a completed business tool.
+It adds no separate classifier inference. The default tier settings under
+`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high;
+the tiers can be named providers' models instead, see
+[a named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
+All requests retain adaptive thinking and the native message history,
+including opaque signed thinking blocks. An explicit agent model disables
+automatic choice. The maximum number of accepted tier requests is eight
+per turn by default; requests from the same provider round choose the
+strongest tier, and a later round can downgrade. Routing state resets on
+the next turn and Stop.
+
+The model-selection instructions follow workspace and restore context.
+They require heavy/verification before general invariants, proofs,
+counterexamples, edge-case validity or independent correctness review,
+even for small read-only tasks. The stronger response must deliver its
+public conclusion and limitations before returning to light/routine for
+mechanical queries or formatting. Ordinary lookups and regional totals
+remain light. An unavailable escalation leaves the critical conclusion
+unverified. These are model instructions, not a deterministic classifier;
+actual selection and response records establish which model performed a
+step. They do not change scope, pins or approval requirements.
+
+Automatic routing requires Postgres, durable turns and a confirmed
+generation-3 Copilot runner. Routing hints grant no authority: the broker
+checks the current session, runner references, owner generation, live agent
+pin, pause and budgets before dispatch. Interactive turns use their durable
+turn; unattended turns use their actual agent-job claim in its dispatch or
+running phase, including lease, cancellation and outcome checks. Each
+physical inference attempt commits a `copilot.model_selected` audit intent
+with its own call ID before dispatch; an audit failure refuses the call.
+The request body is fenced against owner or runner replacement while it is
+sent, with a bounded write timeout; those locks are released before waiting
+for provider response headers. Cancellation waits for owned database work
+to settle before releasing the corresponding local lock.
+
+The broker reads tier settings and authority afresh on each attempt.
+Changing the selected harness requires coordinated restart and retains the
+existing executor retirement and continuity checks. Earlier work is not
+resent. Cost readouts join the actual call ledger by
+session and turn and never price mixed-model totals at the last model.
+Missing intents, calls or prices are reported as partial or unavailable;
+see [chat cost](observability.md#chat-cost--measured-not-modelled).
+
+Copilot preserves monthly and run-budget refusals through a broker-owned
+diagnostic response header before the native runtime reduces them to a
+generic HTTP error. Only a marked refusal for the same active root request
+can name the budget; ordinary rate limits retain their original error. The refusal
+is reset with the turn, and a later confirmed Stop keeps its stopped outcome.
+Successful SSE responses remain streamed without inspection or buffering.
+
+A fresh native Copilot Web runner prepares its SDK session and MCP tool
+metadata while it waits for the first question. This happens after scoped
+broker tickets and an actual runner readiness report. The bridge remains
+inactive: model requests, business tools and user-input requests are denied
+until a validated user message begins a turn. API and unattended turns
+initialize the executor for their actual turn. Preparation overlaps time spent composing;
+it does not guarantee an immediate answer when Send follows page opening.
+The staged local CLI wheel installs without consulting a package index or
+checking for a newer pip release; dependency installation remains disabled.
+
+Sandbox contract `11` can include the exact application wheel at image build.
+Both image builders bind its bytes to their build identity. For a Copilot
+spawn, the gateway selects one wheel snapshot for the runner's expected hash
+and the ordinary upload. The runner skips installation only when the
+read-only installed-artifact record, distribution, entry point and installed
+file hashes agree. Login shells retain the isolated CLI path only when that
+verified environment is active. The baked package stays isolated from legacy
+and unmatched startup paths. Missing or mismatched identity keeps the bounded offline
+installer; an expected-hash startup refuses absent or incorrect wheel bytes
+and failed reinstallation instead of importing a stale package. Upload and
+context staging still complete before dispatch;
+preinstallation grants no earlier model or tool access. Manual dependency-only
+images remain supported, and the bundle verifier retains older contracts.
+
+Selected fixed lightweight Copilot Docker starts can mount their captured
+CLI wheel as one read-only file instead of uploading the full package for
+each sandbox. The gateway verifies its bytes and original filename and
+publishes it atomically beneath `DATA_DIR/native_runtime/cli_wheels`.
+The Docker handle records the exact mounted identity; without a matching
+receipt the ordinary upload remains in use. Current conversation history
+and context are still staged before `.ready`. The runner independently
+checks the installed package and retains its hash-checked offline fallback.
+This cache contains package bytes, never workspace data or permissions.
+
+Each distinct wheel digest and filename remains on disk, about 24 MB for
+the current package; there is no automatic pruning or total cache bound.
+Unsafe cache permissions retain the upload path. Wheel capture, hashing,
+verification and first publication occur before `provider_spawn_begin`:
+include them in total cold-start timing. A shorter boot-file interval
+alone does not establish a faster start.
+
+With Artifact Registry delivery configured, application releases verify the
+sandbox's immutable Python base in the private registry before publication.
+Host upgrades refresh both sandbox image helpers
+from that same application image before comparing build context fingerprints.
+An application upgrade alone does not replace already running sandbox containers;
+new containers must use the rebuilt image and pass the installed-artifact check.
+
+Internal Copilot diagnostics retain bounded numeric startup timings and
+request-envelope sizes. Startup measurements available at the runner's
+readiness report accompany its existing audit; later executor preparation
+measurements remain in private run end details. Model-selection audits record
+serialized JSON byte counts and item counts, without storing request content.
+These measurements are not billed token counts, first public text, or an
+additional readiness attestation. Gateway preparation timings use the existing
+chat timing trace; intervals without a recorded boundary remain unknown.
+
+With Postgres early admission enabled on native Copilot sessions, personal
+workspace preparation runs in owned workers so the gateway can receive a
+question while files and context are being prepared. A per-user gate
+serializes materialization across interactive and unattended sessions;
+inline preparation also waits on it after the switch is turned off. Profile,
+context and preview inputs are captured before the worker starts. The
+worker returns prepared paths and metadata; sandbox creation, tickets and
+publication stay on the event loop after shutdown and ownership checks.
+On a row-based resume, marketplace validation and workspace preparation
+finish before acquiring the resumed handle. Cancellation keeps ownership
+until started preparation has settled and does not start a runner afterward.
+This ownership covers these preparation bundles, not every older
+asynchronous staging callback in the sandbox lifecycle.
+
+For a fresh managed single-user Web session using the Docker Copilot harness,
+this gated path can omit the unused personal marketplace export. The session
+receives its own current scoped marketplace, with a mandatory refresh and
+fingerprint check before spawn. Workspace initialization, feature skills and
+corporate memory still reconcile; other workspace callers keep their existing
+export behavior. Bounded startup trace points distinguish these steps.
+
+Each actual question revalidates the live model pin, agent context and scope,
+and current workspace instructions before activation. A changed pin uses the
+SDK's model-selection API; changed instructions or scope reopen the session
+with current options. Resuming a native journal always disables continuation
+of unfinished work. Stop and EOF remain effective while preparation is
+blocked; cancelled questions cannot activate after readiness. The existing
+sandbox pause and shutdown lifecycle releases an idle executor.
+
+Native root-idle and automatic history maintenance have separate settlement
+boundaries. Public tokens can stream while maintenance runs; final answer and
+run frames wait for observed completion or confirmed cleanup. Maintenance
+failure preserves completed answer text and is recorded separately. Stop and
+shutdown drain this work under fixed deadlines. An uncertain executor is
+closed before finalization and replaced before queued questions can execute;
+resuming its journal never continues unfinished work. Unconfirmed cleanup
+prevents further dispatch through that executor.
+
+When the logical model has a long-prompt pricing threshold, economic history
+maintenance can lower the native background trigger without shrinking its
+prompt, output or combined context limits. Current Haiku 5.5 targets 64,000
+tokens, including automatic sessions during stronger routed steps. The
+fraction comes from actual session metadata; missing metadata or fixed
+instructions and tools already above the target retain the native default.
+Initial preparation may need one additional full resume to apply the fraction.
+Fresh sessions receive their stable session ID as a name so the native runtime
+persists them before the first turn and can reopen them during preparation.
+Unrelated pinned models explicitly restore the default trigger. This is a
+steady-state cost policy, not a hard billing ceiling: legacy catch-up and
+failed maintenance can incur long-prompt calls, and native and billed token
+counts differ.
+
+The persisted `chat_sessions.relay_protocol_version` is the native runner
+compatibility generation, including control frames and terminal-result
+semantics. Generation `2` covers idle preparation and explicit stopped-turn
+outcomes; generation `3` adds the internal model-choice tool and routing
+capability. Saving sandbox references does not prove the loaded version: only
+an actual runner readiness report confirms the exact current handle. Fresh
+replacement resets proof even when the container name and PID are reused;
+ordinary reuse preserves confirmed proof. Postgres confirmation also checks
+the current durable gateway owner and generation. Unknown or generation-1
+native runners are retired and recreated through normal recovery, preserving
+the session workspace, saved messages, output and native journal. A
+generation-2 runner is also recreated before automatic routing can use it.
+A confirmed current-generation runner can resume across an ordinary
+application restart.
+
+With Docker/Copilot selected, a new eligible private Agent Topic
+owned by the agent's owner can select fixed Haiku 5.5/low execution. Explicit
+model pins and shared, delegated or unattended contexts are excluded. Selection
+requires Postgres durable turns and early admission; an already saved first
+pending question does not make the Topic ineligible. The executor keeps the
+same policy for later questions, ticket renewal and history maintenance.
+It cannot request inline model tiers; demanding work can use the separately
+bounded background path described below. Selection makes no first-response
+latency guarantee.
+
+When foundation HTTP is available, the fixed executor starts with nine core
+tool definitions generated from the foundation registry and a metadata-search
+tool. It opens its existing scoped MCP relay connection only when needed.
+Discovery fetches the current permitted catalog and registers concrete tools;
+each action retains its canonical name, original invocation, approval and
+limits. Metadata search does not grant permission to invoke its results.
+Cold resume refreshes the catalog rather than trusting workspace schemas.
+The transport has one owned lifetime and closes before Stop or retirement
+can report a settled final boundary. Ordinary executors and configurations
+without foundation HTTP retain their existing MCP setup.
+
+The packaged core definitions are checked with
+`python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check`. Generation runs
+during development or building, without importing the server inside a chat.
+The check compares the filtered core definitions: unrelated changes to other
+foundation tools do not invalidate the catalog, while changes to a core
+definition still fail the check.
+
+This path negotiates protocol `4`. Stored value `0` means that this contract
+was selected and its exact initial sandbox references were published atomically
+under the current owner and generation, but readiness is still unconfirmed.
+It never authorizes a model request. Only the actual matching protocol-4
+readiness report, confirmed under the current owner, generation and non-quiescing
+executor references, makes the dedicated model ticket usable. Ordinary model
+tickets cannot authorize a pending or confirmed fixed-policy executor. Ordinary
+API and MCP tickets are released on the same ordered stdin stream before
+preparation and question delivery; they are separate from the model ticket.
+
+Native requests retain their adaptive format. After validating the original
+body and current authority, the broker changes only the physical thinking mode
+to disabled. It preserves messages, tool results, instructions, output limits,
+temperature and effort. Unknown thinking directives, historical thinking blocks
+and per-message output overrides are refused. Every paid dispatch retains the
+owner, reference, Stop, pin, access and budget checks and records the actual
+model and usage.
+
+Changing an incompatible pin, flag or scope cannot switch that executor's
+physical policy in place. Pending and confirmed protocol-4 references require
+verified termination before replacement, including recovery and takeover.
+Retirement commits an ownership- and reference-matched quiesce intent before
+remote teardown and removes the captured immutable container identity.
+Timeout or cancellation retains that intent, so neither a successor nor a late
+readiness frame can revive the old executor while removal is uncertain.
+Successful retirement continues in the same Topic with its saved history;
+it does not require the user to create a new Topic. Cold segment renewal uses
+the same ownership and exact-reference retirement fence.
+Unconfirmed cleanup preserves the references and refuses another role. A
+candidate that was never published can dispose only its own immutable container
+identity. Ordinary legacy unknown references and confirmed protocol-2/3 behavior
+retain their existing lifecycle.
+Providers that own their executor and credentials use their existing
+lifecycle rather than this native compatibility generation. Readiness
+attestation fields are internal and are removed before client broadcast.
+
+Fresh native installation keeps a returned handle owned until its conditional
+reference write commits, including while waiting for the local protocol lock.
+Cancellation waits for owned cleanup and any reference write to settle;
+cleanup clears only references that installation wrote. Tracked tasks participate in
+the existing shutdown drain. Durable Postgres ownership remains locked across
+installation and cleanup, so a previous gateway cannot remove a candidate
+already adopted by a successor. A released or expired owner row permits the
+legacy lifecycle; a live owner still requires its exact gateway and generation.
+
+The Docker sidecar returns an immutable `container_id` from the existing
+sandbox `up` and `status` operations. Handles capture it, and handle cleanup
+addresses `rm` by that immutable ID, with the expected sandbox name in the
+body; the sidecar verifies name confinement and removes that ID. Older
+sidecars reject the ID address instead of ignoring an unknown body field.
+Reusing a conversation's container name therefore cannot make
+an old handle remove its replacement. For every Docker harness, startup
+requires `/sandboxes/probe` to report integer `container_identity_protocol: 1`;
+a missing or incompatible capability refuses ChatManager before the first chat.
+Missing identity never enables destructive name-based handle cleanup.
+
+The ordinary upgrade helper builds the required sandbox, updates `apps-runner`
+and probes this capability from the candidate application image before its
+pre-migration and gateway adoption. A failed build or sidecar probe aborts
+adoption; it does not select an arbitrary cached sandbox. The production compose
+overlay pins application and sidecar to the same image repository and tag. A
+sidecar image override must provide the same capability; update it before
+adopting the gateway.
+
+An older standard installed updater that receives the shared compose resolver
+first installs the current upgrade driver and ends its tick before migration
+or service adoption. The next allowed tick runs the preparation checks. The
+serving release and applied markers stay unchanged during this handoff, and a
+failed driver installation holds the upgrade.
+
+For a source-less ordinary release, run the matching
+`agnes-chat-sandbox-image.sh` from the image's host bundle; the [on-prem
+instructions](on-prem-deployment.md#chat)
+cover private-base credentials and an explicit private-base override. For a
+source build, use
+`docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`.
+Confirm the resulting contract with
+`docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}' agnes-chat-sandbox:latest`;
+After building, confirm the contract label reads `11`. Keep the matching
+application, sidecar and sandbox release together.
 
 ### Per-user workspace size
 
@@ -2055,9 +3095,65 @@ persona/memories when the session is bound to an agent, and the chat
 profile's persona and skill when it has one) — never from the
 user's on-host workspace tree.
 
+## Saved questions during startup
+
+Saved questions during startup are part of the selected Docker/Copilot engine,
+not a separate rollout. They require Postgres, `copilot_conversations` and its
+existing durable-turn, durable-agent-job and cancellation prerequisites. Other
+engines retain their ordinary send path. A compatible Web client can save its
+question before the runner is ready. The canonical user message and pending turn
+commit together; the private acknowledgement means saved and queued, with the
+same message and turn IDs used for execution. A legacy duplicate is saved
+history and never creates new work.
+
+The gateway performs a bounded startup scan to recover existing pending work,
+even when the rollout is off. While admission is enabled or accepted work remains,
+local wakes, inbound hints and a bounded two-second fallback poll drive dispatch.
+The disabled, empty path stops polling. At most eight chat
+bootstraps run concurrently. Scans page through at most 100 pending rows at a
+time using the pending index, retain each page until its chat IDs have been
+visited, then advance rather than retrying a blocked prefix. A sweep keeps a
+fixed time boundary so new arrivals cannot prevent it wrapping fairly.
+Hints contain no question or dispatch authority. Only the current durable
+owner may claim pending turns, in sequence, after current actor, resource,
+profile, plugin and execution-policy checks. Startup may be retried only
+while the question is still pending and before its persisted start deadline.
+Once reserved, a question is never returned to pending or automatically
+replayed after an uncertain write.
+
+An exact Stop that wins before the dispatch claim records verified
+`not_submitted` and sends no user frame to the runner. Expired startup or
+withdrawn access keeps the saved question and records a terminal outcome.
+Pending and proven-not-submitted questions are excluded from restore seeds;
+ledger-managed questions bypass legacy unanswered-question redelivery.
+History remains visible to the person. Claim commits remain owned through
+cancellation, and startup/dispatch tasks participate in the gateway drain.
+
+When the rollout or one of its prerequisites is disabled live, new admissions
+are refused and undispatched accepted questions settle with `admission_disabled`
+without starting a runner. Their saved text, IDs and exact status/Stop receipts
+remain available. A reserved or uncertain write is never returned to pending for
+automatic replay. An already dispatched provider request may finish; subsequent
+model attempts recheck the live controls. Use Stop when execution must be stopped
+and wait for its confirmation.
+
+After a gateway or VM restart, an eligible pending question can be claimed only
+under a current durable owner and before its saved deadline. Expired or disabled
+questions settle without submission. Work with an uncertain dispatch follows
+verified retirement and interrupted-turn recovery; a restart never authorizes
+blind replay. Persisted history, background bindings and delivery receipts survive
+restart. A paused container may need replacement after a Docker daemon restart,
+so an open conversation can require a fresh runner and restored context.
+
+Deploy the pending-aware repository, gateway ingress, lifecycle and client
+together before enabling the rollout. Before an older-schema rollback, drain or
+settle accepted work and follow the [schema and receipt
+procedure](migrations.md#copilot-upgrade-and-rollback); disabling a flag does not
+remove the schema or retire its receipts.
+
 ## Durable turns
 
-`features.chat_durable_turns` (default off, Postgres only, live) makes a web
+`features.chat_durable_turns` (default on since 2026-11-05, Postgres only, live) makes a web
 chat turn a recorded thing instead of an in-memory one. See
 [`feature-flags.md`](feature-flags.md).
 
@@ -2172,3 +3268,185 @@ chat turn a recorded thing instead of an in-memory one. See
   configuration choice, not a hot standby: if the configured provider's
   backing (the engine sidecar, or the Docker daemon/sidecar) is down, chat
   returns 503 until it recovers.
+
+### Bundled native runtime releases
+
+For an existing instance, follow the [manual native runtime migration
+runbook](native-runtime-migration.md), including complete workspace transfer,
+shared host capacity, backup verification and managed boot reconciliation.
+
+The manually dispatched **Native runtime release variant** workflow takes a
+published application digest and its full revision. It builds the sandbox from
+that image's own context and publishes a separate `native-runtime-<run>-<attempt>`
+application variant containing the sandbox archive and checksum manifest. It
+never moves `stable`, `rapid`, `daily` or another release channel.
+
+Use manual upgrades for this opt-in deployment: older automatic upgraders do not
+refresh the bundle helper or enforce its refusal status. Pin the variant by
+digest and set the existing `chat.docker_image` to the
+`sandbox_tag` from `deployment-release.json`. For the managed Terraform module,
+set its existing `image_tag` to the manifest's `managed_image_tag`, which is
+`native-runtime-<run>-<attempt>@sha256:<digest>`. The existing repository-plus-colon
+construction then produces the valid immutable Docker reference
+`repository:tag@sha256:<digest>`; do not place a bare digest or full repository
+reference in that field. An explicitly requested sandbox tag must match the
+manifest or the helper refuses it. The host image helper verifies the
+archive, application revision, sandbox configuration and filesystem layers before
+loading it. A corrupted bundle fails deployment; it never falls back to rebuilding
+from dependency ranges. An ordinary image with no bundle retains the existing
+build behavior. The same helper works on-premises with Docker and Python, without
+any cloud service; copy its adjacent Python helper when installing host scripts.
+
+The bundle adds the compressed sandbox archive to the application image, so allow
+additional registry transfer and host disk space. SDK import checks in the build
+are not a workload or migration rehearsal. Deploy the same digest through those
+checks before changing an instance's provider, and retain that compatible image
+when handing conversations back to the previous provider.
+
+### Conversation preparation and background work
+
+The selected Docker/Copilot lightweight policy covers genuinely fresh ordinary
+chats and main agent conversations, alongside topics. Existing adaptive sessions
+are not converted into a fixed role. Ownership, privacy, model-pin,
+audience, profile and durable-turn checks still apply on every turn.
+A conversation on this policy leaves it when it gets one fixed model or the
+tiers stop being Claude models: its agent is given a pinned model,
+`chat.copilot.conversation.model` names a
+[named provider's model](#llm-provider-a-named-providers-model-copilot-engine),
+or the automatic model tiers are set to named providers' models. Its executor
+is then retired and replaced before the next turn, and the conversation
+continues on that model or those tiers.
+
+Eligible selected Copilot conversations can create one owned empty
+conversation on deliberate opening and prepare its Docker executor
+before Send. Preparation is tracked and deduplicated, admits no model turn
+and never delays saving a question. Agent and personal-memory choices stay
+editable until Send; changing them or leaving cleans up unused empty work.
+A failed executor preparation retains the owned conversation for normal Send.
+The browser also establishes its governed WebSocket before Send and adopts
+that exact connection on the first question. Until then, its frames stay
+hidden and only heartbeat traffic is sent. A failed handshake uses a fresh
+ticket on Send. Unused preparation expires after 50 seconds, closing the
+socket before releasing the empty conversation; agent or memory changes
+invalidate the candidate immediately, including a late creation response.
+Verified retirement remains mandatory before replacing a fixed executor.
+Conversation preparation and ordinary runner startup use a thin pulsing
+outline on the message field, without a banner, glow, prefix slot or layout
+shift. Only typed startup progress moves into the outline; reconnect notices,
+errors and actionable messages remain visible. The preparation request clears
+on Send, release or settlement; a `202` response is not evidence that the native
+executor has finished preparing. Reduced motion uses a static outline, hidden
+tabs pause its pulse, and preparation does not disable the composer.
+
+The selected Copilot background-work path requires Postgres durable turns
+and durable agent jobs. A confirmed fixed conversation can
+admit one same-profile background run per initiating turn, with at most one
+nonterminal run per conversation and no child recursion. The native
+`agnes_background_run` and `agnes_background_update` tools accept only a
+task instruction. Their invocation and captured turn identities are added
+outside model arguments; the internal `/api/broker/copilot-background`
+route derives the actor, profile, parent, destination and authority from
+the current main-scoped ticket and stored rows.
+
+The worker uses the existing durable agent-job queue and fixed Opus 5.5/high
+policy before API automatic-light or tools-runtime dispatch. A PG-only
+lineage receipt preserves admission deduplication after terminal cleanup,
+retains retry-session identities for cost floors and binds result delivery.
+Permanent chat or account deletion scrubs identifying bindings and update
+text in the deletion transaction. A non-executable anonymous tombstone preserves
+deduplication and child classification without retaining the deleted text.
+Authority-bearing operations reload the binding under the same privacy/root
+locks, so a stale result cannot post after deletion. Missing or deleted parents
+refuse dispatch and later model calls instead of letting a retained child fall
+back to an ordinary worker. Retained spend totals are not rewritten, and results
+have no replacement destination.
+The live `chat.copilot.background_run_budget_usd` default is USD 0.25;
+smaller admitted, profile, remaining root and instance limits win. A later
+increase cannot enlarge an admitted run. The deadline is at most ten
+minutes or the stricter existing job limit. These are observed-spend
+limits, not advance invoice reservations; delayed or incomplete usage
+retains its uncertainty. Physical calls carry their validated job ID.
+
+Root conversation locks precede child runner/job claims. Parent Stop
+durably selects its original child before signalling cancellation, and
+confirmation waits for verified child teardown. Normal foreground
+completion leaves the worker running. Direct run Stop keeps the original
+run identity and cannot select a newer foreground turn.
+
+Task updates persist before wake-up. Queued updates join the dispatch
+snapshot; active updates use the existing runtime transport under a
+separate bound-job authority check. The public human-turn gate is not
+relaxed. Delivery attempts are claimed before writing; uncertain writes
+are not blindly replayed. Requested, delivered, rejected and unconfirmed
+states remain readable after reload. Delivery confirms receipt, not that
+the model applied the instruction.
+
+The terminal outbox uses one stable canonical-result key and the original
+private ordinary/main/topic destination. This bound append does not grant
+public posting permission. Closed or ineligible destinations are not
+redirected. Result posts carry no duplicate token accounting and can merge
+into the transcript during another active answer without changing its
+Stop target. Run details retain update receipts after canonical delivery;
+unscheduled runs have no Run again action. Disabling the rollout or an execution
+prerequisite defers an otherwise valid result delivery and refunds its delivery
+attempt; re-enabling resumes the same canonical append without rerunning model
+work. Deleted, revoked or otherwise invalid destinations are permanent refusals.
+Existing legacy scheduled-result jobs have a bounded drain path, but new
+scheduled-result publication is not part of this rollout.
+
+After terminal commit, an eligible background job immediately enqueues the
+existing delivery worker with a per-job active idempotency key. The minute
+sweep still recovers missed wakeups. After the canonical append commits,
+the worker rechecks the active owner and current audience and publishes a
+content-free `background_result_ready` notice on the owner's existing
+status stream. The browser reconciles only the currently open conversation
+and invalidates its run cards. During an answer this uses the canonical-post
+merge, preserving the active answer and Stop target. A missed notice falls
+back to existing history/run polling; it never creates a model turn.
+
+Fast model admission emits numeric `chat_timing_v1` records with
+`kind="copilot_broker"`: ticket verification, route/body, budget, credential,
+planned authority and physical authority phases. These contain identifiers
+and bounded monotonic durations, without prompts, bodies, headers or tokens.
+Use them with end-to-end Send/DOM timing; they do not measure user-visible
+meaningfulness or establish first-response latency on their own.
+
+Fixed conversations also emit gateway `copilot_pending_dispatch` and
+`copilot_delivery` records for queued dispatch, locks, current authority,
+context preparation and stdin delivery. Their native `copilot_turn` records
+cover session options, conditional revalidation, SDK Send and request-handler
+entry. Collect the latter from the exact owned executor's stderr alongside
+gateway logs, joining by chat and turn identifiers. Native tracking retains
+at most 32 turns and 32 stage points. Request-handler counters count entries,
+including token-count requests, rather than paid model calls; reconcile usage
+through the physical ledger. Missing boundaries remain unknown.
+
+Protocol 4 runtime confirmation also emits `copilot_runner_ready` records
+for protocol-lock waits, database confirmation, full ticket publication,
+policy reload and executor preparation writes. Each confirmation retains at
+most 32 numeric stage points and emits at most two snapshots, without request
+content or credentials. These records distinguish work inside confirmation
+from time spent waiting to receive the readiness frame. They preserve the
+existing startup and authority ordering; a preparation block finishing does
+not by itself prove that an executor was prepared.
+
+### Applying the Copilot schema
+
+The schema applies when the application is upgraded, even with
+`copilot_conversations` and all prerequisites off. Revisions
+`0497_chat_early_admission` and `0498_copilot_background_runs` validate existing
+rows and build indexes under write-blocking table locks; admission constraint
+validation can also block reads. Their statements use a five-second lock timeout
+and a 120-second statement timeout. These bounds do not make the upgrade
+zero-downtime. The published `0499_copilot_gateway_foreground` schema remains for
+historical references despite removal of the active executor, and
+`0500_llm_call_intents` creates an empty table without a historical backfill.
+
+Before upgrading any affected instance, drain active chat work, back up Postgres
+and apply the exact candidate migrations to a restored copy. Record elapsed time
+and final revision, and schedule a maintenance window for larger instances. The
+normal pre-migration guard uses the actual instance database before switching the
+serving image; it is not a disposable-database dry run. A timeout requires
+investigation and a planned retry, rather than removing constraints or indexes.
+Use the [schema-aware rollback procedure](migrations.md#copilot-upgrade-and-rollback);
+flag-off and a tag change do not reverse DDL.

@@ -78,7 +78,9 @@ def test_approved_new_version_of_private_item_goes_live_on_postgres(tmp_path, mo
     assert "v2 v2 v2" in live.json()["skill_md"]
 
 
-def test_new_version_of_quarantined_private_item_stays_put_on_postgres(tmp_path, monkeypatch, pg_engine):
+def test_new_version_of_quarantined_private_item_replaces_the_blocked_bundle_on_postgres(
+    tmp_path, monkeypatch, pg_engine
+):
     from app.auth.jwt import create_access_token
     from src.repositories import store_entities_repo, store_submissions_repo
 
@@ -92,7 +94,7 @@ def test_new_version_of_quarantined_private_item_stays_put_on_postgres(tmp_path,
     _submit_v2_and_review(client, token, eid, "privqpg")
 
     entity = store_entities_repo().get(eid)
-    assert entity["version_no"] == 1
+    assert entity["version_no"] == 2
     assert entity["visibility_status"] == "hidden"
     live = client.get(f"/api/store/entities/{eid}/markdown", headers=_auth(token))
-    assert "v2 v2 v2" not in live.json()["skill_md"]
+    assert "v2 v2 v2" in live.json()["skill_md"]

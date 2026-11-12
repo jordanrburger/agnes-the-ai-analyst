@@ -601,3 +601,64 @@ def test_claims_notes_when_the_page_was_capped():
         result = runner.invoke(app, ["facts", "claims", "f_1"])
     assert result.exit_code == 0, result.output
     assert "--limit" in result.output
+
+
+def test_aggregate_keeps_an_at_sign_in_a_filter_value_and_takes_a_filter_period():
+    sent = {}
+
+    def fake_post(path, json=None, **_):
+        sent.update(path=path, body=json)
+        return MagicMock(
+            status_code=200,
+            json=lambda: {
+                "metric": "count",
+                "value": 1,
+                "counted": 1,
+                "conflicted": 0,
+                "unparsed": 0,
+                "no_value": 0,
+                "scope_note": "note",
+            },
+        )
+
+    with patch("cli.commands.graph.api_post", side_effect=fake_post):
+        result = runner.invoke(
+            app,
+            [
+                "graph",
+                "aggregate",
+                "count",
+                "--type",
+                "person",
+                "--filter",
+                "email=alice@example.com",
+                "--filter",
+                "src.revenue>=100",
+                "--filter-period",
+                "revenue:fiscal_year=2023",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert sent["path"] == "/api/graph/aggregate"
+    assert sent["body"]["filters"] == [
+        {"attribute": "email", "op": "eq", "value": "alice@example.com"},
+        {
+            "attribute": "revenue",
+            "op": "gte",
+            "value": 100,
+            "on": "src",
+            "period": {"attribute": "fiscal_year", "value": "2023"},
+        },
+    ]
+
+
+def test_aggregate_refuses_a_filter_period_that_names_no_filter():
+    with patch("cli.commands.graph.api_post") as post:
+        result = runner.invoke(
+            app, ["graph", "aggregate", "count", "--type", "person", "--filter-period", "revenue:fiscal_year=2023"]
+        )
+
+    assert result.exit_code != 0
+    post.assert_not_called()
+

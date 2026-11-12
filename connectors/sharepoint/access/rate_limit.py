@@ -33,11 +33,13 @@ class ResourceUnitLimiter:
         client_id: str,
         *,
         rate: Callable[[], int] | None = None,
+        share: float = 1.0,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._scope = f"{tenant_id}:{client_id}"
         self._rate = rate or (lambda: access_settings().rate_limit_ru_per_minute)
+        self._share = share
         self._clock = clock
         self._sleep = sleep
 
@@ -59,7 +61,7 @@ class ResourceUnitLimiter:
                 factor = HALVED_FACTOR
             elif since < HALVED_FOR_S + RECOVERY_S:
                 factor = HALVED_FACTOR + (1.0 - HALVED_FACTOR) * (since - HALVED_FOR_S) / RECOVERY_S
-        return max(1, int(self._rate() * factor))
+        return max(1, int(self._rate() * factor * self._share))
 
     async def _wait_out_pause(self) -> None:
         while True:
@@ -76,9 +78,11 @@ class ResourceUnitLimiter:
         while True:
             now = self._clock()
             minute = int(now // 60)
-            used = coordination().incr(f"sp-ru:{self._scope}:{minute}", amount=units, ttl_s=WINDOW_TTL_S)
+            key = f"sp-ru:{self._scope}:{minute}"
+            used = coordination().incr(key, amount=units, ttl_s=WINDOW_TTL_S)
             if used <= self._budget() or used == units:
                 return
+            coordination().incr(key, amount=-units, ttl_s=WINDOW_TTL_S)
             await self._sleep((minute + 1) * 60 - now)
 
     def on_throttle(self, retry_after_s: float) -> None:

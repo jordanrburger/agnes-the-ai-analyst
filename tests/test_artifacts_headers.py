@@ -30,6 +30,17 @@ reader_client = _fx.reader_client
 #: ``_content_route`` markers in the router; the last test proves they match.
 CONTENT_ROUTES = ["/p/{s}", "/p/{s}/raw", "/p/{s}/v/1", "/p/{s}/review/frame", "/p/{s}/v/1/embed"]
 
+PAGE_CONTENT_ROUTES = {
+    "/_pub/p/{share_id}/pages/{page_id}": "/p/{s}/pages/{page}",
+    "/_pub/p/{share_id}/pages/{page_id}/v/{number}": "/p/{s}/pages/{page}/v/1",
+    "/_pub/p/{share_id}/pages/{page_id}/raw": "/p/{s}/pages/{page}/raw",
+    "/_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "/p/{s}/pages/{page}/v/1/raw",
+    "/_pub/p/{share_id}/pages/{page_id}/export/markdown": "/p/{s}/pages/{page}/export/markdown",
+    "/_pub/p/{share_id}/pages/{page_id}/review/frame": "/p/{s}/pages/{page}/review/frame",
+}
+
+CODE_ONLY_CONTENT_ROUTES = {"/_pub/w/{working_copy_id}/preview"}
+
 #: Non-content reader responses: Agnes's own chrome and JSON.
 CHROME_ROUTES = [
     "/p/{s}/meta",
@@ -121,7 +132,7 @@ def test_every_content_route_is_covered_by_the_header_test():
 
     marked = {route.path for route in router.routes if getattr(route, "artifact_content", False)}
     expected = {"/_pub" + path.replace("{s}", "{share_id}").replace("/v/1", "/v/{number}") for path in CONTENT_ROUTES}
-    assert marked == expected
+    assert marked == expected | CODE_ONLY_CONTENT_ROUTES | set(PAGE_CONTENT_ROUTES)
 
 
 def test_static_assets_are_cached_briefly_and_not_sandboxed(reader_client):
@@ -184,7 +195,7 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     css = reader_client.get("/_static/fonts/fonts.css")
     assert css.status_code == 200
     assert css.headers["content-type"].startswith("text/css")
-    assert css.headers["cache-control"] == "public, max-age=86400"
+    assert css.headers["cache-control"] == "public, max-age=300"
     assert css.headers["access-control-allow-origin"] == "*"
 
     woff2 = reader_client.get("/_static/fonts/inter/inter-normal-400-800-latin.woff2")
@@ -192,6 +203,18 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     assert woff2.headers["content-type"] == "font/woff2"
     assert woff2.headers["cache-control"] == "public, max-age=86400"
     assert woff2.headers["access-control-allow-origin"] == "*"
+
+
+def test_static_fonts_stylesheet_lists_the_new_families_only_with_the_web_editor_on(reader_client, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "artifact_web_editor" else real(name))
+    off = reader_client.get("/_static/fonts/fonts.css")
+    assert off.status_code == 200 and "'Inter'" in off.text and "'Roboto'" not in off.text
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "artifact_web_editor" else real(name))
+    on = reader_client.get("/_static/fonts/fonts.css")
+    assert "'Inter'" in on.text and "'Roboto'" in on.text
 
 
 def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
@@ -254,7 +277,7 @@ def test_reads_are_disclosed_even_when_the_owner_turned_the_menu_off(reader_clie
     asset = reader_client.get("/_static/read-notice.js")
     assert asset.status_code == 200
     assert asset.headers["content-type"].startswith("application/javascript")
-    assert b"Reads are recorded" in asset.content
+    assert b"Reads, time and scroll depth are recorded" in asset.content
 
 
 def test_no_notice_when_the_menu_is_off_and_reads_are_not_recorded(reader_client, reader_state):

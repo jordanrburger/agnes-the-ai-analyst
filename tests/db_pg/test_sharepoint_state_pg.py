@@ -89,7 +89,10 @@ def test_an_invalid_kind_is_refused_by_the_check_constraint(pg_engine, monkeypat
 
 def test_delete_on_an_absent_row_is_a_silent_no_op(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
-    repo.delete("conn-never-existed", "crawl")  # must not raise
+    repo.put("conn-a", "crawl", {"ctags": {"g:1": "a"}})
+    repo.delete("conn-never-existed", "crawl")
+    assert repo.get("conn-never-existed", "crawl") is None
+    assert repo.get("conn-a", "crawl") == {"ctags": {"g:1": "a"}}
 
 
 # ---------------------------------------------------------------------------
@@ -183,15 +186,19 @@ def test_a_different_connection_is_never_blocked(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     with repo.facts_pass_lock("conn-a"):
         with repo.facts_pass_lock("conn-b"):
-            pass  # must not raise — different connection, independent key
+            assert repo.any_facts_pass_running("conn-a") is True
+            assert repo.any_facts_pass_running("conn-b") is True
+        assert repo.any_facts_pass_running("conn-b") is False
+        assert repo.any_facts_pass_running("conn-a") is True
 
 
 def test_the_lock_releases_on_a_clean_exit_so_a_later_attempt_succeeds(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     with repo.facts_pass_lock("conn-a"):
         pass
+    assert repo.any_facts_pass_running("conn-a") is False
     with repo.facts_pass_lock("conn-a"):
-        pass  # must not raise — the first block already released it
+        assert repo.any_facts_pass_running("conn-a") is True
 
 
 def test_the_lock_releases_even_when_the_held_block_raises(pg_engine, monkeypatch):
@@ -201,8 +208,9 @@ def test_the_lock_releases_even_when_the_held_block_raises(pg_engine, monkeypatc
             raise RuntimeError("boom")
     except RuntimeError:
         pass
+    assert repo.any_facts_pass_running("conn-a") is False
     with repo.facts_pass_lock("conn-a"):
-        pass  # must not raise — a crash inside the pass must not wedge the lock
+        assert repo.any_facts_pass_running("conn-a") is True
 
 
 def test_the_lock_is_visible_from_a_second_engine_connection(pg_engine, monkeypatch):
@@ -234,9 +242,11 @@ def test_the_lock_is_visible_from_a_second_engine_connection(pg_engine, monkeypa
 
 def test_distinct_partitions_of_the_same_connection_never_contend(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
+    entered: list[int] = []
     with repo.facts_pass_lock("conn-a", partition=(0, 4)):
         with repo.facts_pass_lock("conn-a", partition=(1, 4)):
-            pass  # must not raise
+            entered.append(1)
+    assert entered == [1]
 
 
 def test_the_same_partition_index_is_refused_twice(pg_engine, monkeypatch):
@@ -257,7 +267,8 @@ def test_a_partition_lock_does_not_block_a_different_connections_same_index(pg_e
     repo = _make_repo(pg_engine, monkeypatch)
     with repo.facts_pass_lock("conn-a", partition=(0, 4)):
         with repo.facts_pass_lock("conn-b", partition=(0, 4)):
-            pass  # must not raise — the classid is derived per-connection
+            assert repo.any_facts_pass_running("conn-b") is True
+        assert repo.any_facts_pass_running("conn-b") is False
 
 
 def test_any_facts_pass_running_sees_the_legacy_whole_connection_lock(pg_engine, monkeypatch):

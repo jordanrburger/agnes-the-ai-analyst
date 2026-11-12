@@ -104,6 +104,8 @@ class OntologyDraftsPgRepository:
             params["dry_run_results"] = json.dumps(dry_run_results)
         if not sets:
             return self.get(draft_id)
+        if name is not None or node_types is not None or edge_types is not None:
+            sets.append("saved_model_slug = NULL")
         sets.append("updated_at = now()")
         with self._engine.begin() as conn:
             result = conn.execute(

@@ -1,0 +1,15 @@
+{
+  "path": "/me/personal-agent",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Your artifact agent",
+    "chrome": "app",
+    "guard": "personal_artifact_agent",
+    "admin": false,
+    "private": true
+  },
+  "gate": {}
+}

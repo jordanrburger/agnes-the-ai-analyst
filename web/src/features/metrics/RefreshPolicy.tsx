@@ -2,6 +2,7 @@ import { Checkbox } from '@keboola/design'
 import { useState } from 'react'
 import type { metricsApi, PolicyChange } from './api'
 import type { ApprovalBlock } from './types'
+import { humanError } from '../../api/errorMessages'
 
 type Client = ReturnType<typeof metricsApi>
 
@@ -52,7 +53,7 @@ export function RefreshPolicy({
       toast(message, 'success')
       await onChanged()
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Saving failed.', 'error')
+      toast(error instanceof Error ? humanError(error) : 'Saving failed.', 'error')
     } finally {
       setBusy(false)
     }

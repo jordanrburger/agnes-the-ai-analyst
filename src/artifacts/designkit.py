@@ -25,8 +25,8 @@ from __future__ import annotations
 import html
 import json
 import re
-from urllib.parse import urlsplit
 
+from src.artifacts.designs import BUNDLED_FONTS_HREF
 from src.artifacts.tokens import TokenSet, alias_target, concrete_value, to_css, variable_name
 
 TITLE_SLOT = "{{TITLE}}"
@@ -176,16 +176,10 @@ def _role_css(bundle: dict, base: TokenSet) -> str:
 
 
 def _font_links(bundle: dict) -> str:
-    hosts: list[str] = []
     lines = []
     for item in bundle.get("fonts") or []:
-        host = urlsplit(item["href"]).hostname or ""
-        if host and host not in hosts:
-            hosts.append(host)
-    for host in hosts:
-        lines.append(f'<link rel="preconnect" href="https://{html.escape(host, quote=True)}">')
-    for item in bundle.get("fonts") or []:
-        lines.append(f'<link rel="stylesheet" href="{html.escape(item["href"], quote=True)}">')
+        if item["href"] == BUNDLED_FONTS_HREF:
+            lines.append(f'<link rel="stylesheet" href="{html.escape(item["href"], quote=True)}">')
     return "\n".join(lines)
 
 

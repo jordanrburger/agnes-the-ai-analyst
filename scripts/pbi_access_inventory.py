@@ -104,6 +104,8 @@ _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]++(?:\.[\w-]++)++")
 
 _M_TOKEN = re.compile(
     r'#?"(?:[^"]|"")*+"'
+    r"|/\*(?:[^*]|\*(?!/))*+(?:\*/)?+"
+    r"|//[^\n]*+"
     r"|[A-Za-z_][\w.]*+"
     r"|\s++"
     r"|."
@@ -112,6 +114,10 @@ _M_SOURCE_VERBS = frozenset(
     {"Database", "Databases", "Catalogs", "Contents", "DataSource", "Workspace", "Lakehouse", "Warehouse", "Tables"}
 )
 _SQL_TABLE_REF = re.compile(r"\b(?:FROM|JOIN)\s++([\w.\"\[\]$`]++)", re.IGNORECASE)
+_M_ESCAPE = re.compile(r"#\(([^()]{1,40})\)")
+_M_HEX_ESCAPE = re.compile(r"[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}")
+_M_NAMED_ESCAPES = {"cr": "\r", "lf": "\n", "tab": "\t", "#": "#"}
+_WAREHOUSE_SECOND_ARGUMENT = frozenset({"Snowflake.Databases"})
 
 MAX_SHARED_EXPRESSION_DEPTH = 3
 
@@ -438,13 +444,49 @@ def scrub_connection_secrets(value: str) -> str:
     return _URL_QUERY.sub("?<redacted>", value)
 
 
+def _m_escape(match: re.Match[str]) -> str:
+    decoded = []
+    for part in match.group(1).split(","):
+        name = part.strip()
+        if name in _M_NAMED_ESCAPES:
+            decoded.append(_M_NAMED_ESCAPES[name])
+        elif _M_HEX_ESCAPE.fullmatch(name) and int(name, 16) <= 0x10FFFF:
+            decoded.append(chr(int(name, 16)))
+        else:
+            return match.group(0)
+    return "".join(decoded)
+
+
 def _unquote_m(literal: str) -> str:
     body = literal[2:-1] if literal.startswith("#") else literal[1:-1]
-    return body.replace('""', '"')
+    return _M_ESCAPE.sub(_m_escape, body.replace('""', '"'))
+
+
+def parameter_values(shared: dict[str, str]) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for name, expression in shared.items():
+        tokens = _m_tokens(expression[:2000])
+        if len(tokens) >= 2 and tokens[0].startswith('"') and tokens[1] == "meta":
+            values[name] = _unquote_m(tokens[0])
+    return values
+
+
+def _m_identifier(token: str) -> str:
+    return _unquote_m(token) if token.startswith('#"') else token
+
+
+def _m_text(token: str, params: dict[str, str]) -> str | None:
+    if token.startswith('"'):
+        return _unquote_m(token)
+    return params.get(_m_identifier(token))
 
 
 def _m_tokens(expression: str) -> list[str]:
-    return [m.group(0) for m in _M_TOKEN.finditer(expression) if not m.group(0).isspace()]
+    return [
+        m.group(0)
+        for m in _M_TOKEN.finditer(expression)
+        if not m.group(0).isspace() and not m.group(0).startswith(("/*", "//"))
+    ]
 
 
 def _is_m_string(token: str) -> bool:
@@ -471,7 +513,7 @@ def _call_arguments(tokens: list[str], open_index: int) -> tuple[list[list[str]]
     return arguments, len(tokens)
 
 
-def _source_calls(tokens: list[str]) -> list[dict[str, Any]]:
+def _source_calls(tokens: list[str], params: dict[str, str]) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
     for index, token in enumerate(tokens[:-1]):
         if token[0] == '"' or token[0] == "#" or "." not in token or tokens[index + 1] != "(":
@@ -480,14 +522,16 @@ def _source_calls(tokens: list[str]) -> list[dict[str, Any]]:
         if verb not in _M_SOURCE_VERBS or not vendor[:1].isupper():
             continue
         arguments, _ = _call_arguments(tokens, index + 1)
-        strings = [
-            scrub_connection_secrets(_unquote_m(t)) for argument in arguments for t in argument[:1] if _is_m_string(t)
-        ]
+        values = [_m_text(argument[0], params) if argument else None for argument in arguments]
+        texts = [scrub_connection_secrets(value) if value is not None else None for value in values]
+        second = texts[1] if len(texts) > 1 else None
+        has_warehouse = token in _WAREHOUSE_SECOND_ARGUMENT
         calls.append(
             {
                 "connector": token,
-                "server": strings[0] if strings else None,
-                "database": strings[1] if len(strings) > 1 else None,
+                "server": texts[0] if texts else None,
+                "warehouse": second if has_warehouse else None,
+                "database": None if has_warehouse else second,
                 "schema": None,
                 "item": None,
                 "native_query_tables": [],
@@ -497,8 +541,8 @@ def _source_calls(tokens: list[str]) -> list[dict[str, Any]]:
     return calls
 
 
-def _navigation_steps(tokens: list[str]) -> dict[str, Any]:
-    navigation: dict[str, Any] = {"items": []}
+def _navigation_steps(tokens: list[str], params: dict[str, str]) -> dict[str, Any]:
+    navigation: dict[str, Any] = {"items": [], "names": []}
     for index, token in enumerate(tokens[:-1]):
         if token != "{" or tokens[index + 1] != "[":
             continue
@@ -506,8 +550,9 @@ def _navigation_steps(tokens: list[str]) -> dict[str, Any]:
         cursor = index + 2
         while cursor + 2 < len(tokens) and tokens[cursor] != "]":
             name, equals, value = tokens[cursor], tokens[cursor + 1], tokens[cursor + 2]
-            if equals == "=" and _is_m_string(value):
-                fields[name] = _unquote_m(value)
+            text = _m_text(value, params) if equals == "=" else None
+            if text is not None:
+                fields[name] = text
             cursor += 1
         kind = fields.get("Kind")
         step_name = fields.get("Name")
@@ -521,6 +566,8 @@ def _navigation_steps(tokens: list[str]) -> dict[str, Any]:
             navigation["items"].append((fields.get("Schema") or navigation.get("Schema"), fields["Item"]))
         elif fields.get("Schema"):
             navigation.setdefault("Schema", fields["Schema"])
+        elif step_name and kind is None:
+            navigation["names"].append(step_name)
     return navigation
 
 
@@ -538,17 +585,24 @@ def _native_query_tables(tokens: list[str]) -> list[str]:
 def _step_references(tokens: list[str], shared: dict[str, str]) -> list[str]:
     names: list[str] = []
     for index, token in enumerate(tokens):
-        name = _unquote_m(token) if token.startswith("#") else token
+        name = _m_identifier(token)
         if name in shared and index > 0 and tokens[index - 1] == "=":
             names.append(name)
     return names
 
 
-def recover_sources(expression: str, shared: dict[str, str] | None = None, _depth: int = 0) -> list[dict[str, Any]]:
+def recover_sources(
+    expression: str,
+    shared: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+    _depth: int = 0,
+) -> list[dict[str, Any]]:
     shared = shared or {}
+    if params is None:
+        params = parameter_values(shared)
     tokens = _m_tokens(expression)
-    sources = _source_calls(tokens)
-    navigation = _navigation_steps(tokens)
+    sources = _source_calls(tokens, params)
+    navigation = _navigation_steps(tokens, params)
     native_tables = _native_query_tables(tokens)
     if sources:
         return _attach_navigation(sources, navigation, native_tables)
@@ -556,7 +610,8 @@ def recover_sources(expression: str, shared: dict[str, str] | None = None, _dept
         return []
     for name in _step_references(tokens, shared):
         inherited = [
-            dict(source, via_shared_expression=name) for source in recover_sources(shared[name], shared, _depth + 1)
+            dict(source, via_shared_expression=name)
+            for source in recover_sources(shared[name], shared, params, _depth + 1)
         ]
         if inherited:
             return _attach_navigation(inherited, navigation, native_tables)
@@ -569,6 +624,8 @@ def _attach_navigation(
     target = sources.pop()
     if target["database"] is None:
         target["database"] = navigation.get("Database")
+    if target["database"] is None and target["connector"] in _WAREHOUSE_SECOND_ARGUMENT and navigation["names"]:
+        target["database"] = navigation["names"][0]
     items: list[tuple[str | None, str]] = navigation["items"] or (
         [] if target["item"] else [(navigation.get("Schema"), "")]
     )
@@ -679,7 +736,7 @@ def build_inventory(
     shapes: dict[str, dict[str, Any]] = {}
     workspaces_out: list[dict[str, Any]] = []
     totals: Counter[str] = Counter()
-    unresolved_tables = 0
+    table_statuses: Counter[str] = Counter()
     resolved_tables: set[str] = set()
     schema_errors: Counter[str] = Counter()
     for ws in raw_workspaces:
@@ -694,23 +751,35 @@ def build_inventory(
                 for e in dataset.get("expressions") or []
                 if isinstance(e, dict) and isinstance(e.get("name"), str) and isinstance(e.get("expression"), str)
             }
+            params = parameter_values(shared)
             tables_out = []
             for table in dataset.get("tables") or []:
                 if not isinstance(table, dict):
                     continue
                 table_sources: list[dict[str, Any]] = []
-                for src in table.get("source") or []:
-                    if isinstance(src, dict) and isinstance(src.get("expression"), str):
-                        table_sources.extend(recover_sources(src["expression"], shared))
+                expressions = [
+                    src["expression"]
+                    for src in table.get("source") or []
+                    if isinstance(src, dict) and isinstance(src.get("expression"), str)
+                ]
+                for expression in expressions:
+                    table_sources.extend(recover_sources(expression, shared, params))
                 names = sorted({name for s in table_sources for name in source_table_names(s)})
+                resolved_tables.update(names)
                 if names:
-                    resolved_tables.update(names)
+                    status = "resolved"
+                elif table_sources:
+                    status = "connector_without_table"
+                elif expressions:
+                    status = "no_connector"
                 else:
-                    unresolved_tables += 1
+                    status = "no_expression"
+                table_statuses[status] += 1
                 tables_out.append(
                     {
                         "name": table.get("name"),
                         "is_hidden": table.get("isHidden"),
+                        "source_status": status,
                         "source_tables": names,
                         "sources": table_sources,
                     }
@@ -892,7 +961,8 @@ def build_inventory(
             "distinct_shapes": len(shape_list),
             "dynamic_patterns": sum(1 for p in pattern_list if p["dynamic"]),
             "resolved_source_tables": len(resolved_tables),
-            "unresolved_tables": unresolved_tables,
+            "unresolved_tables": table_statuses["connector_without_table"],
+            "tables_by_source_status": dict(table_statuses),
             "apps": len(apps_out),
             "apps_with_users_listed": sum(1 for a in apps_out if a["users_status"] == "listed"),
             "datasets_without_schema": dict(schema_errors),
@@ -941,8 +1011,10 @@ def render_text(inventory: dict[str, Any], limit: int = 25) -> str:
         "",
         (
             f"SOURCE TABLES: {s['resolved_source_tables']} distinct warehouse tables recovered from M expressions, "
-            f"{s['unresolved_tables']} model tables unresolved (see tables[].sources in the JSON)"
+            f"{s['unresolved_tables']} model tables with a connector but no table name (see tables[].sources in the JSON)"
         ),
+        "  model tables by source status: "
+        + ", ".join(f"{k}={v}" for k, v in sorted(s["tables_by_source_status"].items())),
         "",
         (
             f"APPS: {s['apps']} apps, users listed for {s['apps_with_users_listed']}; "

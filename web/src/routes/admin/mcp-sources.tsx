@@ -5,14 +5,18 @@ import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, Note } from '../../patterns'
 import { mcpSourcesApi } from '../../features/mcp-sources/api'
 import { CATALOG_QUERY_KEY, CatalogPanel } from '../../features/mcp-sources/CatalogPanel'
+import { sourceLabel } from '../../features/mcp-sources/displayName'
 import { duplicateNames } from '../../features/mcp-sources/duplicates'
-import { EmptyMessage } from '../../features/mcp-sources/EmptyMessage'
+import { emptyMessage } from '../../features/mcp-sources/EmptyMessage'
 import {
   MCP_SOURCE_COLUMNS,
   searchText,
   mcpSourceRowActions,
 } from '../../features/mcp-sources/columns'
 import type { MCPSource } from '../../features/mcp-sources/types'
+import { humanError } from '../../api/errorMessages'
+import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
+import { searchFlag } from '../../searchParams'
 
 const SUBTITLE_PREFIX = 'Inbound Model Context Protocol servers '
 const SUBTITLE_SUFFIX =
@@ -29,10 +33,14 @@ const without = (targets: readonly string[], one: string) => {
 
 interface McpSourcesSearch {
   add?: 1
+  q?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): McpSourcesSearch {
-  return raw.add === 1 || raw.add === '1' || raw.add === true ? { add: 1 } : {}
+  return {
+    ...listSearch(raw),
+    ...(searchFlag(raw.add) ? { add: 1 } : {}),
+  }
 }
 
 export const Route = createFileRoute('/admin/mcp-sources')({
@@ -48,7 +56,7 @@ function MCPSourcesRoute() {
   const router = useRouter()
   const openedInApp = useRef(false)
   const connecting = validateSearch(Route.useSearch()).add === 1
-  const [filter, setFilter] = useState('')
+  const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [deleting, setDeleting] = useState<MCPSource | null>(null)
   // One entry per write in flight, so a second row's toggle or delete is not
   // guarded by the first's — React Query's own `isPending` reports only the
@@ -64,7 +72,7 @@ function MCPSourcesRoute() {
   const sources = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
 
   useEffect(() => {
-    if (sources.error) toast('Failed to load sources: ' + sources.error.message, 'error')
+    if (sources.error) toast('Failed to load sources: ' + humanError(sources.error), 'error')
   }, [sources.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -72,7 +80,7 @@ function MCPSourcesRoute() {
     Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY })])
   const openCatalog = useCallback(() => {
     openedInApp.current = true
-    void navigate({ resetScroll: false, search: { add: 1 } })
+    void navigate({ resetScroll: false, search: (prev) => ({ q: prev.q, add: 1 }) })
   }, [navigate])
   const closeCatalog = useCallback(() => {
     if (openedInApp.current) {
@@ -80,7 +88,7 @@ function MCPSourcesRoute() {
       router.history.back()
       return
     }
-    void navigate({ resetScroll: false, search: {}, replace: true })
+    void navigate({ resetScroll: false, search: (prev) => ({ q: prev.q }), replace: true })
   }, [navigate, router])
   const duplicates = duplicateNames(sources.data)
   const brand = bootstrap.instance.brand || 'Agnes'
@@ -95,7 +103,7 @@ function MCPSourcesRoute() {
       toast(s.enabled ? 'Source disabled' : 'Source enabled', 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const remove = useMutation({
@@ -107,7 +115,7 @@ function MCPSourcesRoute() {
       setDeleting((current) => (current?.id === id ? null : current))
       return invalidate()
     },
-    onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Delete failed: ' + humanError(e), 'error'),
   })
 
   const closeConfirm = useCallback(() => setDeleting(null), [])
@@ -156,7 +164,7 @@ function MCPSourcesRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading MCP sources…',
-          empty: <EmptyMessage onConnect={openCatalog} />,
+          empty: emptyMessage(openCatalog),
           nothingFound: `No matches for "${filter}"`,
           failed: sources.error ? 'Failed to load: ' + sources.error.message : undefined,
         },
@@ -166,9 +174,7 @@ function MCPSourcesRoute() {
         open={deleting !== null}
         title="Delete MCP source?"
         body={
-          deleting
-            ? `Remove "${deleting.name || deleting.id}" and all its registered tools?`
-            : undefined
+          deleting ? `Remove "${sourceLabel(deleting)}" and all its registered tools?` : undefined
         }
         confirmLabel="Delete"
         busy={deletingThisSource}

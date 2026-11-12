@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
 from websockets.asyncio.server import serve
 
 from src.voice.gemini_live import GeminiLiveProvider, build_setup_message, parse_server_message
@@ -91,22 +92,37 @@ def test_provider_sends_setup_first_and_key_in_header():
 
 def test_session_sends_tool_response():
     received: list[dict[str, Any]] = []
+    arrived: dict[str, asyncio.Event] = {}
 
     async def handler(ws: Any) -> None:
         await ws.recv()
         await ws.send(json.dumps({"setupComplete": {}}))
         received.append(json.loads(await ws.recv()))
+        arrived["tool_response"].set()
         await ws.wait_closed()
 
     async def run() -> None:
+        arrived["tool_response"] = asyncio.Event()
         async with serve(handler, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             session = await GeminiLiveProvider(base_url=f"ws://127.0.0.1:{port}").connect(cfg())
             await session.send_tool_response(FunctionCall("fc-1", "end_call"), {"result": "ok"})
-            await asyncio.sleep(0.1)
+            await asyncio.wait_for(arrived["tool_response"].wait(), timeout=5)
             await session.close()
 
     asyncio.run(run())
     assert received == [
         {"toolResponse": {"functionResponses": [{"id": "fc-1", "name": "end_call", "response": {"result": "ok"}}]}}
     ]
+
+
+@pytest.mark.parametrize("hint", [False, True])
+@pytest.mark.parametrize(
+    ("language", "hinted"),
+    [("cs", {"languageCodes": ["cs-CZ"]}), ("en", {"languageCodes": ["en-US"]}), ("de", {}), ("", {})],
+)
+def test_input_transcription_names_the_call_language_only_when_enabled_and_known(monkeypatch, hint, language, hinted):
+    monkeypatch.setattr("src.voice.gemini_live.switch_value", lambda name: hint)
+    msg = build_setup_message(cfg(language=language))["setup"]
+    assert msg["inputAudioTranscription"] == (hinted if hint else {})
+    assert msg["outputAudioTranscription"] == {}

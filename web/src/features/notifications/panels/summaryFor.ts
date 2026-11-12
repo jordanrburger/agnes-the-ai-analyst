@@ -15,9 +15,14 @@ export interface SummaryView {
 type SummaryItem = Pick<NotificationItem, 'kind' | 'title' | 'body' | 'url'>
 
 const ACTION_LABELS: Record<string, string> = {
+  agent_shared_with_you: 'Start a conversation',
   agent_share_decision: 'Open agent',
   agent_share_declined: 'Change sharing',
   agent_share_changed: 'Open agent',
+  agent_transferred: 'Open agent',
+  template_shared_with_you: 'Open template',
+  template_share_decision: 'Open template',
+  template_share_declined: 'Change sharing',
   artifact_watch: 'Open the chat',
   store_submission: 'Open the store',
   store_verification: 'Open the store',

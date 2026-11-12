@@ -1,11 +1,11 @@
 ---
 name: agnes-test-writing
-description: How to decide whether a change needs a test at all, and how to write the few that do. Tests are the exception, not the default (CLAUDE.md); this skill covers the decision (is the feature covered, does the change fall under a named exception), where a test goes (extend the owning test), how many (a handful, never one per line or variant), the shape of a test that can fail, the speed rules (no time.sleep, own create_app() or needless subprocess), what a bug fix adds, and the kinds that are never written. Use before writing or changing any test, when fixing a bug, and when reviewing a PR that adds tests.
+description: How to decide whether a change needs a test at all, and how to write the few that do. Tests are the exception, not the default (CONTRIBUTING.md); this skill covers the decision (is the feature covered, does the change fall under a named exception), where a test goes (extend the owning test), how many (a handful, never one per line or variant), the shape of a test that can fail, the speed rules (no time.sleep, own create_app() or needless subprocess), what a bug fix adds, and the kinds that are never written. Use before writing or changing any test, when fixing a bug, and when reviewing a PR that adds tests.
 ---
 
 # agnes-test-writing
 
-The rule is in `CLAUDE.md` → *Tests are the exception, not the default*. This skill is how to apply
+The rule is in `CONTRIBUTING.md` → *Tests are the exception, not the default*. This skill is how to apply
 it. Most changes need **no new test**: they are verified by running them (the existing tests the lane
 selects, the app, the CLI, the smoke run). A few need one, and those must be able to fail.
 
@@ -49,7 +49,8 @@ feature and which case applies. `--uncovered` lists every feature with no test.
 - **Extend the owning test.** A new case is a `pytest.param` row in its table or a function in its
   file. A new test file only for a new feature or a new production module.
 - **One table, many cases.** Cases that differ in one input are rows of one parametrized test with
-  `pytest.param(..., id="...")`, not copies.
+  `pytest.param(..., id="...")`, not copies. A table is not conditional logic; a test whose
+  assertions branch on its input (`if` in the body) is two tests, or two tables.
 - **Search before you add.** A review round that asks for a test is answered by finding the owner
   first; review rounds and parallel fixes are how this suite got twin tests.
 
@@ -64,6 +65,9 @@ feature and which case applies. `--uncovered` lists every feature with no test.
 - **Make a wrong implementation unable to pass by coincidence**: seed decoys, seed the value a
   hard-coded constant would get wrong, and pair a negative check with a positive control.
 - **Prove visibility as a non-admin.** Admin short-circuits every check.
+- **Await what you check.** A coroutine that is created and never awaited does not run, and the
+  test passes without checking anything; `await` it in an `async def` test or run it with
+  `asyncio.run`.
 - **No comments, no docstrings.** The name states the behaviour; an issue id goes in the name or the
   `pytest.param` id.
 
@@ -126,9 +130,11 @@ assertion, a fixed sleep, a started process, an own app. Never raise a count in
 | A test of a hardcoded list or count, or a constant beside its declaration | test the behaviour the list or constant drives |
 | An existence-only test, or a test with no assertion | assert the outcome the use case depends on |
 | A mock of this repository's own code, or a CLI test against a mocked API | call the real endpoint through the app |
+| A test of the framework: FastAPI routing or request validation, Pydantic, SQLAlchemy or a library doing its own job | test the behaviour of this code that relies on it |
 | One test per field or variant, or a copy with one literal changed | one parametrized table |
 | A docstring narrating the test's history | the issue id in the name or the param id |
 | `time.sleep`, an own `create_app()`, a needless `subprocess` | section 5 |
+| A check at a phone width: a viewport below 768 px, a phone breakpoint, a mocked phone media query | nothing; phone widths are not tested until the mobile interface is supported |
 
 ## 9. Before you push
 

@@ -34,6 +34,8 @@ class MCPUserOAuthTokenRepository:
         refresh_token: Optional[str] = None,
         expires_at: Optional[datetime] = None,
         scopes: Optional[str] = None,
+        *,
+        reconnected: bool = False,
     ) -> None:
         now = datetime.now(timezone.utc)
         access_enc = encrypt_secret(access_token)
@@ -47,7 +49,8 @@ class MCPUserOAuthTokenRepository:
                    refresh_token_enc = excluded.refresh_token_enc,
                    expires_at        = excluded.expires_at,
                    scopes            = excluded.scopes,
-                   updated_at        = excluded.updated_at""",
+                   updated_at        = excluded.updated_at"""
+            + (", created_at = excluded.created_at" if reconnected else ""),
             [source_id, user_id, access_enc, refresh_enc, expires_at, scopes, now, now],
         )
 
@@ -100,3 +103,18 @@ class MCPUserOAuthTokenRepository:
             [source_id, user_id],
         ).fetchone()
         return row is not None
+
+    def list_for_source(self, source_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """SELECT user_id, expires_at, access_token_enc, refresh_token_enc
+               FROM mcp_user_oauth_tokens WHERE source_id = ? ORDER BY user_id""",
+            [source_id],
+        ).fetchall()
+        usable = []
+        for user_id, expires_at, access_enc, refresh_enc in rows:
+            context = f"mcp_user_oauth_tokens[{source_id}/{user_id}]"
+            if decrypt_optional(access_enc, context=f"{context}.access_token") is None:
+                continue
+            refresh = decrypt_optional(refresh_enc, context=f"{context}.refresh_token")
+            usable.append({"user_id": user_id, "expires_at": expires_at, "has_refresh_token": refresh is not None})
+        return usable

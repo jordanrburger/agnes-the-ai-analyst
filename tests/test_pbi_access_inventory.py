@@ -51,6 +51,27 @@ def test_recover_sources_reads_navigation_steps_and_shared_expressions():
     assert snowflake[0]["connector"] == "Snowflake.Databases"
     assert snowflake[0]["server"] == "acct.example.com"
     assert snowflake[0]["item"] == "FACT"
+    assert snowflake[0]["warehouse"] == "WH"
+    assert snowflake[0]["database"] == "SALES"
+    parameters = {"Account": '"acct.example.com" meta [IsParameterQuery=true, Type="Text"]', "Db": '"SALES" meta [x=1]'}
+    parameterized = recover_sources(
+        'let Source = Snowflake.Databases(Account, "WH", [Implementation="2.0"]),\n'
+        ' D = Source{[Name=Db, Kind="Database"]}[Data],\n'
+        ' /* S = Source{[Name="OLD", Kind="Schema"]}[Data], Old = Snowflake.Databases("x", "y"), */\n'
+        ' S = D{[Name=#"Db", Kind="Schema"]}[Data], // trailing note\n'
+        ' T = S{[Name="FACT", Kind="Table"]}[Data]\nin T',
+        parameters,
+    )
+    assert len(parameterized) == 1
+    assert parameterized[0]["server"] == "acct.example.com"
+    assert source_table_name(parameterized[0]) == "SALES.FACT"
+    assert parameterized[0]["database"] == "SALES"
+    native_query = recover_sources(
+        'let Source = Value.NativeQuery(Snowflake.Databases("acct", "WH"){[Name="SALES"]}[Data], '
+        '"SELECT *#(lf)FROM#(tab)SALES.PUBLIC.ORDERS#(cr,lf)WHERE 1 = 1", null, [EnableFolding=true]) in Source'
+    )
+    assert native_query[0]["database"] == "SALES"
+    assert source_table_names(native_query[0]) == ["SALES.PUBLIC.ORDERS"]
     shared = {"Warehouse": 'let Source = Sql.Database("db.example.com", "DWH") in Source'}
     via_shared = recover_sources(
         'let\n Source = Warehouse,\n T = Source{[Schema="security", Item="access"]}[Data]\nin T', shared
@@ -111,6 +132,7 @@ def test_replay_inventory_counts_patterns_and_redacts_principals(tmp_path):
     assert sales["tables"][0]["source_tables"] == ["PUBLIC.FACT_SALES"]
     assert sales["tables"][1]["source_tables"] == ["security.region_access"]
     assert sales["tables"][2]["source_tables"] == []
+    assert [t["source_status"] for t in sales["tables"]] == ["resolved", "resolved", "no_connector"]
     assert sales["datasources"][0]["server"] == "warehouse.example.com"
     assert inventory["apps"][0]["app_audiences"] == AUDIENCES_NOT_EXPOSED
     assert inventory["apps"][0]["users_status"] == "listed"

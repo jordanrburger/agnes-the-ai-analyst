@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -14,6 +15,9 @@ from tests.db_pg._issue_helpers import repo as _repo
 
 WIRE = 3_500_000
 BASE = "https://agnes.example.com"
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
 
 
 PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
@@ -477,8 +481,71 @@ class TestTheDownloadRoute:
         assert r.json()["detail"] == {"error": "issue_not_found", "message": "no such file"}
 
 
+@PG_ONLY
+class TestTheScreenshotLink:
+    @pytest.fixture
+    def shot(self, state_backend, seeded_app_both, monkeypatch, tmp_path):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: BASE)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file(c, tok)
+        put = c.put(
+            f"/api/issues/{row['id']}/screenshot",
+            content=PNG,
+            headers={**_auth(tok), "Content-Type": "image/png"},
+        )
+        assert put.status_code == 204, put.text
+        return c, tok, row
+
+    def test_the_link_shows_the_png_without_a_login(self, shot):
+        from app.services import issue_file_links
+
+        c, _, row = shot
+        link = issue_file_links.mint_screenshot(row["id"])
+        c.cookies.clear()
+
+        r = c.get(urlsplit(link.url).path)
+        assert r.status_code == 200, r.text
+        assert r.content == PNG
+        assert r.headers["content-type"] == "image/png"
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["cache-control"] == "private, no-store"
+        assert "sandbox" in r.headers["content-security-policy"]
+        assert "set-cookie" not in r.headers
+        [entry] = _audit("issue.screenshot_link_view")
+        assert entry["resource"] == row["id"] and entry["user_id"] is None
+
+    def test_every_refusal_is_the_same_404(self, shot):
+        from app.services import issue_file_links
+
+        c, tok, row = shot
+        other = _file(c, tok, title="another report")
+        good = urlsplit(issue_file_links.mint_screenshot(row["id"]).url).path
+        prefix, issue_id, expires, signature = good.rsplit("/", 3)
+        expired = issue_file_links.mint_screenshot(issue_id, now=datetime.now(UTC) - timedelta(days=31))
+        flipped = ("0" if signature[0] != "0" else "1") + signature[1:]
+        upload_signature = issue_file_links.sign(issue_id, "screenshot", int(expires))
+        refusals = {
+            "tampered": f"{prefix}/{issue_id}/{expires}/{flipped}",
+            "expired": urlsplit(expired.url).path,
+            "another report": f"{prefix}/{other['id']}/{expires}/{signature}",
+            "pushed-out expiry": f"{prefix}/{issue_id}/{int(expires) + 1}/{signature}",
+            "file-link key": f"{prefix}/{issue_id}/{expires}/{upload_signature}",
+            "report without a screenshot": urlsplit(issue_file_links.mint_screenshot(other["id"]).url).path,
+        }
+        answers = {label: c.get(path) for label, path in refusals.items()}
+        assert {label: r.status_code for label, r in answers.items()} == dict.fromkeys(refusals, 404)
+        assert len({r.text for r in answers.values()}) == 1
+        assert _audit("issue.screenshot_link_view") == []
+
+
 def test_a_bad_signature_is_404_on_either_backend(seeded_app_both):
     c = seeded_app_both["client"]
-    r = c.get(f"/api/issue-file-links/iss_0123456789abcdef/u1/9999999999/{'0' * 64}")
-    assert r.status_code == 404
-    assert r.json()["detail"] == {"error": "issue_not_found", "message": "no such file"}
+    for path in (
+        f"/api/issue-file-links/iss_0123456789abcdef/u1/9999999999/{'0' * 64}",
+        f"/api/issue-screenshot-links/iss_0123456789abcdef/9999999999/{'0' * 64}",
+    ):
+        r = c.get(path)
+        assert r.status_code == 404
+        assert r.json()["detail"] == {"error": "issue_not_found", "message": "no such file"}

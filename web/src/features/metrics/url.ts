@@ -1,5 +1,9 @@
 export const METRICS_PATH = '/metric-catalog'
 
+export function findingPath(proposalId: string): string {
+  return `/admin/improvement/proposals/${encodeURIComponent(proposalId)}`
+}
+
 export function metricPath(metricId: string): string {
   return `${METRICS_PATH}/${metricId.split('/').map(encodeURIComponent).join('/')}`
 }

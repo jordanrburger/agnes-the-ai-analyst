@@ -129,12 +129,13 @@ def test_facts_pass_lock_dispatches_to_postgres_and_refuses_a_second_attempt(pg_
 
 
 def test_facts_pass_lock_releases_after_the_block(pg_env):
-    from connectors.sharepoint.state_store import facts_pass_lock
+    from connectors.sharepoint.state_store import any_facts_pass_running, facts_pass_lock
 
     with facts_pass_lock("conn-a"):
         pass
+    assert any_facts_pass_running("conn-a") is False
     with facts_pass_lock("conn-a"):
-        pass  # must not raise
+        assert any_facts_pass_running("conn-a") is True
 
 
 # ---------------------------------------------------------------------------

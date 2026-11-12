@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { RestartState, SettingsChange, SettingValue } from '../../patterns/settingsParts'
+import { useCanEdit } from './access'
 import {
   OVERVIEW_QUERY_KEY,
   patchFor,
@@ -9,15 +10,12 @@ import {
   SETTINGS_QUERY_KEY,
   type SettingsResponse,
 } from './api'
-import { locator, pendingChanges, toItems } from './model'
-
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
-}
+import { locator, pendingChanges, savedMessage, toItems } from './model'
 
 export function useServerConfig(api: ApiClient) {
   const client = useMemo(() => serverConfigApi(api), [api])
   const queryClient = useQueryClient()
+  const canEdit = useCanEdit(api)
   const settings = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: client.settings })
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
 
@@ -28,11 +26,7 @@ export function useServerConfig(api: ApiClient) {
     if (!data) throw new Error('Settings are still loading.')
     const result = await client.save(patchFor(changes, locator(data)), confirmations)
     await refresh()
-    const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
-    if (!restart) return `Saved ${plural(changes.length, 'change')}.`
-    return changes.length === 1
-      ? 'Saved 1 change. It applies after Agnes restarts.'
-      : `Saved ${plural(changes.length, 'change')}. Some apply after Agnes restarts.`
+    return [savedMessage(changes.length, result), ...(result.warnings ?? [])].join(' ')
   }
 
   const importValues = async (
@@ -66,5 +60,5 @@ export function useServerConfig(api: ApiClient) {
     }
   }
 
-  return { client, settings, overview, save, importValues, restart }
+  return { client, settings, overview, canEdit, save, importValues, restart }
 }

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import gzip
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from scripts.ci import ci_scope
 from scripts.ci.ci_scope import (
     DOCS,
     FULL,
@@ -13,12 +15,15 @@ from scripts.ci.ci_scope import (
     SAMPLE,
     SAMPLE_MIN_SHARE,
     decide,
+    in_cq_plus,
     is_markdown_only_path,
     main,
     plan,
     sample_area,
+    selected_selector,
     string_literals,
     suite_groups,
+    touches_docker_build,
 )
 from scripts.dev.impacted_tests import ALWAYS_RUN, REPO_WIDE_GATES
 
@@ -80,6 +85,7 @@ def base(repo: Path) -> str:
         "docs/a/b.md",
         ".claude/skills/x/SKILL.md",
         "changelog.d/fix.md",
+        ".github/pull_request_template.md",
         "docs/product/product-pages/news/news.json",
         "docs/product/product-pages/site/build.py",
         "docs/product/product-pages/site/shots/p01-ask-agnes-1.jpg",
@@ -97,6 +103,7 @@ def test_markdown_only_paths(path: str) -> None:
         "docs/product/other.json",
         "docs/product-pages/site/build.py",
         ".claude/settings.json",
+        ".github/workflows/ci.yml",
         "connectors/jira/README.md",
         "LICENSE.txt",
         "app/main.py",
@@ -192,14 +199,32 @@ def test_main_prints_outputs(
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "scope=docs"
     assert lines[1].startswith("tests=") and "tests/test_readme.py" in lines[1]
-    assert lines[2:5] == ["main_groups=[]", "pg_groups=[]", "web=false"]
-    assert lines[5].startswith("# reason: ")
+    assert lines[2:6] == ["main_groups=[]", "pg_groups=[]", "web=false", "docker_build=true"]
+    assert lines[6].startswith("# reason: ")
 
 
 def test_main_without_shas_plans_the_full_suite(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--main-shards", "3", "--pg-shards", "2"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:5] == ["scope=full", "tests=", "main_groups=[1,2,3]", "pg_groups=[1,2]", "web=true"]
+    assert lines[:6] == [
+        "scope=full",
+        "tests=",
+        "main_groups=[1,2,3]",
+        "pg_groups=[1,2]",
+        "web=true",
+        "docker_build=true",
+    ]
+
+
+def test_docker_build_runs_for_what_the_build_context_holds(tmp_path: Path) -> None:
+    (tmp_path / ".dockerignore").write_text(
+        "tests/\ndocs/\n!docs/shipped.md\n.claude/\n*.pyc\n**/gha-creds-*.json\nweb/node_modules/\n"
+    )
+    for path in ["app/api/routes.py", "src/x.py", "scripts/ops/a.sh", "docs/shipped.md", "Dockerfile", "web/src/a.tsx"]:
+        assert touches_docker_build(tmp_path, [path]), path
+    assert touches_docker_build(tmp_path, [".github/workflows/ci.yml", "scripts/smoke-test.sh"])
+    for path in ["tests/test_a.py", "docs/a.md", ".claude/x.md", "web/node_modules/p/i.js", "a/b/gha-creds-1.json"]:
+        assert not touches_docker_build(tmp_path, [path]), path
 
 
 def test_main_rejects_a_single_sha(capsys: pytest.CaptureFixture[str]) -> None:
@@ -234,6 +259,63 @@ def test_root_markdown_named_by_runtime_code_runs_full_suite(repo: Path, base: s
     scope, _, reason = decide(repo, base, head)
     assert scope == FULL
     assert "cli/init.py" in reason
+
+
+def test_root_contributor_router_named_by_runtime_code_stays_docs(repo: Path, base: str) -> None:
+    start = _commit(repo, {"cli/init.py": 'PROMPT = workspace / "CLAUDE.md"\n'}, "cli")
+    head = _commit(repo, {"CLAUDE.md": "# router\n"}, "router")
+    assert decide(repo, start, head)[0] == DOCS
+
+
+def test_markdown_lane_runs_the_tests_measured_reading_the_change(repo: Path, base: str, tmp_path: Path) -> None:
+    measured = _commit(
+        repo,
+        {
+            "tests/test_workspace_prompt.py": 'PROMPT = workspace / "CLAUDE.md"\n',
+            "tests/test_router.py": "ROUTER = ROOT_FILE\n",
+            "tests/test_release_doc.py": 'DOC = "docs/release.md"\n',
+            "tests/test_skill_dirs.py": "SKILLS = SKILLS_DIR\n",
+            "tests/test_app_dirs.py": "APP = APP_DIR\n",
+        },
+        "tests",
+    )
+    start = _commit(repo, {"tests/test_new_router.py": 'ROUTER = REPO_ROOT / "CLAUDE.md"\n'}, "new test")
+    head = _commit(
+        repo,
+        {".claude/skills/x/SKILL.md": "# x\n", "CLAUDE.md": "# router\n", "docs/release.md": "# r\n"},
+        "markdown",
+    )
+    reads = tmp_path / "markdown-reads.json"
+    table = {
+        "version": 2,
+        "commit": measured,
+        "created": "2026-11-01",
+        "readers": {
+            ".claude/skills/x/SKILL.md": ["tests/test_skills_layout.py"],
+            "CLAUDE.md": ["tests/test_router.py"],
+            "docs/guide.md": ["tests/test_docs_links.py", "tests/test_all_markdown.py"],
+            "README.md": ["tests/test_readme.py"],
+        },
+        "listers": {".claude/skills": ["tests/test_skill_dirs.py"], "app": ["tests/test_app_dirs.py"]},
+    }
+    reads.write_text(json.dumps(table))
+    scope, tests, reason = decide(repo, start, head, markdown_reads=reads)
+    assert scope == DOCS
+    assert tests == sorted(
+        [
+            ALWAYS_RUN[0],
+            "tests/test_skills_layout.py",
+            "tests/test_skill_dirs.py",
+            "tests/test_router.py",
+            "tests/test_new_router.py",
+            "tests/test_docs_links.py",
+            "tests/test_all_markdown.py",
+            "tests/test_release_doc.py",
+        ]
+    )
+    assert f"measured at {measured[:10]}" in reason
+    reads.write_text(json.dumps({**table, "commit": "0" * 40}))
+    assert "tests/test_workspace_prompt.py" in decide(repo, start, head, markdown_reads=reads)[1]
 
 
 def test_generic_basename_in_runtime_code_does_not_escalate_tree_file(repo: Path, base: str) -> None:
@@ -319,6 +401,26 @@ def test_code_change_on_a_pull_request_runs_only_the_impacted_tests(repo: Path, 
     assert (result.main_groups, result.pg_groups, result.web) == ([1], [1], False)
 
 
+@pytest.mark.parametrize(
+    ("change", "scope"),
+    [
+        pytest.param({"src/orders.py": "def total():\n    return 2\n"}, IMPACTED, id="impacted"),
+        pytest.param({"src/db.py": "SCHEMA = 2\n"}, SAMPLE, id="sample"),
+    ],
+)
+def test_test_files_the_merge_queue_left_failed_are_added_to_the_lane(
+    repo: Path, impacted_base: str, change: dict[str, str], scope: str
+) -> None:
+    head = _commit(repo, change, "change")
+
+    result = plan(
+        repo, impacted_base, head, impacted=True, main_shards=4, pg_shards=4, also=["tests/test_left_by_queue.py"]
+    )
+
+    assert result.scope == scope
+    assert "tests/test_left_by_queue.py" in result.tests
+
+
 def test_a_change_to_the_c4_model_runs_its_test_instead_of_the_full_suite(repo: Path, impacted_base: str) -> None:
     base = _commit(repo, {"tests/test_c4_model.py": 'MODEL = "docs/c4/workspace.dsl"\n'}, "c4 test")
     head = _commit(repo, {"docs/c4/l2/containers.dsl": 'x = container "X"\n'}, "model")
@@ -351,7 +453,9 @@ def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: P
 
 
 @pytest.mark.parametrize("path", ["web/src/app.tsx", "tests/snapshots/openapi.json"])
-def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(repo: Path, impacted_base: str, path: str) -> None:
+def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(
+    repo: Path, impacted_base: str, path: str
+) -> None:
     head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", path: "changed\n"}, "both")
     assert _plan(repo, impacted_base, head, impacted=False).web is True
 
@@ -642,3 +746,163 @@ def test_markdown_read_at_runtime_runs_a_sample_on_a_pull_request(repo: Path, im
     start = _commit(repo, {"app/web/router.py": 'GUIDE = ROOT / "docs" / "api-reference.md"\n'}, "router")
     head = _commit(repo, {"docs/api-reference.md": "# API\n"}, "api guide")
     assert decide(repo, start, head, impacted=True)[0] == SAMPLE
+
+
+COVERAGE_SOURCE = "def total(rows):\n    return sum(rows)\n\n\ndef count(rows):\n    return len(rows)\n"
+
+
+@pytest.fixture
+def coverage_base(repo: Path, tmp_path: Path) -> tuple[str, Path]:
+    base = _commit(
+        repo,
+        {
+            "src/report.py": COVERAGE_SOURCE,
+            "tests/test_report.py": "def test_total(): pass\n\n\ndef test_count(): pass\n",
+            "tests/db_pg/test_report_pg.py": "def test_pg(): pass\n",
+            ".test_durations": _durations(
+                {
+                    "tests/test_report.py::test_total": 2.0,
+                    "tests/test_report.py::test_count": 6.0,
+                    "tests/db_pg/test_report_pg.py::test_pg": 2.0,
+                }
+            ),
+        },
+        "init",
+    )
+    coverage_map = {
+        "version": 1,
+        "commit": "abc",
+        "created": "2026-10-17T00:00:00+00:00",
+        "tests": ["tests/test_report.py::test_total", "tests/test_report.py::test_count"],
+        "files": {"src/report.py": {"<module>": [], "total": [0], "count": [1]}},
+    }
+    path = tmp_path / "coverage-map.json.gz"
+    path.write_bytes(gzip.compress(json.dumps(coverage_map).encode()))
+    return base, path
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("", "impacted"),
+        ("impacted", "impacted"),
+        ("unknown", "impacted"),
+        ("coverage", "coverage"),
+        ("Coverage", "impacted"),
+    ],
+)
+def test_only_the_coverage_value_switches_the_selector(value: str, expected: str) -> None:
+    assert selected_selector(value) == expected
+
+
+def test_the_coverage_selector_runs_test_ids_and_sizes_the_shards_from_them(
+    repo: Path, coverage_base: tuple[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, map_path = coverage_base
+    head = _commit(repo, {"src/report.py": COVERAGE_SOURCE.replace("sum(rows)", "sum(rows) + 1")}, "total")
+    result = plan(
+        repo, base, head, impacted=True, main_shards=4, pg_shards=4, selector="coverage", coverage_map=map_path
+    )
+    assert result.scope == IMPACTED
+    assert "tests/test_report.py::test_total" in result.tests
+    assert not any("test_count" in entry for entry in result.tests)
+    assert result.main_groups == [1]
+    assert result.selector == "coverage" and "1 test ids" in result.summary
+    monkeypatch.setattr(ci_scope, "TESTS_ARG_MAX_BYTES", len(" ".join(result.tests)) - 1)
+    widened = plan(
+        repo, base, head, impacted=True, main_shards=4, pg_shards=4, selector="coverage", coverage_map=map_path
+    )
+    assert "tests/test_report.py" in widened.tests
+    assert not any("::" in entry for entry in widened.tests)
+    monkeypatch.setattr(ci_scope, "TESTS_ARG_MAX_BYTES", 5)
+    overflowing = plan(
+        repo, base, head, impacted=True, main_shards=4, pg_shards=4, selector="coverage", coverage_map=map_path
+    )
+    assert (overflowing.scope, overflowing.tests) == (FULL, [])
+
+
+def test_the_coverage_selector_without_a_map_still_applies_the_rules(
+    repo: Path, coverage_base: tuple[str, Path]
+) -> None:
+    base, _ = coverage_base
+    head = _commit(repo, {"uv.lock": "x\n"}, "lock")
+    result = plan(repo, base, head, impacted=True, main_shards=4, pg_shards=4, selector="coverage")
+    assert (result.scope, result.selector) == (FULL, "coverage")
+
+
+def test_an_unset_selector_keeps_the_impacted_lane_even_when_a_map_is_passed(
+    repo: Path, coverage_base: tuple[str, Path]
+) -> None:
+    base, map_path = coverage_base
+    head = _commit(repo, {"src/report.py": COVERAGE_SOURCE.replace("sum(rows)", "sum(rows) + 1")}, "total")
+    kept = plan(repo, base, head, impacted=True, main_shards=4, pg_shards=4)
+    same = plan(
+        repo,
+        base,
+        head,
+        impacted=True,
+        main_shards=4,
+        pg_shards=4,
+        selector=selected_selector(""),
+        coverage_map=map_path,
+    )
+    assert kept == same
+    assert kept.selector == "impacted"
+
+
+def _queue_outputs(
+    base: str, head: str, percent: int, capsys: pytest.CaptureFixture[str], queue_scope: str = "selected"
+) -> dict[str, str]:
+    argv = ["--main-shards", "4", "--pg-shards", "3", "--queue-scope", queue_scope]
+    argv += ["--cq-plus-percent", str(percent), base, head]
+    assert main(argv) == 0
+    return dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines() if not line.startswith("#"))
+
+
+def test_a_selected_queue_entry_in_the_cq_plus_share_also_plans_the_full_suite(
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    monkeypatch.chdir(repo)
+    chosen = _queue_outputs(impacted_base, head, 100, capsys)
+    assert chosen["scope"] == IMPACTED
+    assert (chosen["cq_plus"], chosen["cq_plus_main_groups"], chosen["cq_plus_pg_groups"]) == (
+        "true",
+        "[1,2,3,4]",
+        "[1,2,3]",
+    )
+    skipped = _queue_outputs(impacted_base, head, 0, capsys)
+    assert (skipped["cq_plus"], skipped["cq_plus_main_groups"], skipped["cq_plus_pg_groups"]) == ("false", "[]", "[]")
+
+
+def test_a_full_scope_queue_entry_never_adds_a_cq_plus_run(
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _commit(repo, {"uv.lock": "pinned\n"}, "lock")
+    monkeypatch.chdir(repo)
+    outputs = _queue_outputs(impacted_base, head, 100, capsys)
+    assert (outputs["scope"], outputs["cq_plus"]) == (FULL, "false")
+
+
+@pytest.mark.parametrize("queue_scope", ["", "full", "Selected", "impacted"])
+def test_the_merge_queue_runs_the_full_suite_unless_the_variable_says_selected(
+    repo: Path,
+    impacted_base: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    queue_scope: str,
+) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    monkeypatch.chdir(repo)
+    outputs = _queue_outputs(impacted_base, head, 100, capsys, queue_scope)
+    assert (outputs["scope"], outputs["cq_plus"], outputs["main_groups"]) == (FULL, "false", "[1,2,3,4]")
+
+
+def test_the_cq_plus_share_follows_the_head_hash_and_the_percentage() -> None:
+    heads = [f"{number:040x}" for number in range(2000)]
+    picked = [head for head in heads if in_cq_plus(head, 15)]
+    assert 0.10 * len(heads) < len(picked) < 0.20 * len(heads)
+    assert picked == [head for head in heads if in_cq_plus(head, 15)]
+    assert set(picked) <= {head for head in heads if in_cq_plus(head, 30)}
+    assert not any(in_cq_plus(head, 0) for head in heads)
+    assert all(in_cq_plus(head, 100) for head in heads)

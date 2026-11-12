@@ -94,7 +94,7 @@ would point every reader at one company's instance.
 
 ## Which AI clients can connect (CON-5)
 
-The connector picker at `/how-it-works#connect` (`/me/ai-connector` and the
+The connector picker at `/home#connect` (`/me/ai-connector` and the
 older `/me/mcp` / `/me/cowork` aliases 302-redirect there) lists only clients
 that can complete an OAuth handshake against a *third-party, self-hosted* MCP
 server on their own. Gemini and Microsoft Copilot were removed from it in June 2026 for

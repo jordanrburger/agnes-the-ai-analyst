@@ -1,4 +1,6 @@
-import { Fragment, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { SearchInput } from '@keboola/design'
+import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 
 export interface ChoiceListItem<T extends string> {
   value: T
@@ -6,6 +8,8 @@ export interface ChoiceListItem<T extends string> {
   description?: ReactNode
   leading?: ReactNode
   detail?: ReactNode
+  searchText?: string
+  group?: string
 }
 
 export interface ChoiceListProps<T extends string> {
@@ -13,21 +17,31 @@ export interface ChoiceListProps<T extends string> {
   items: readonly ChoiceListItem<T>[]
   value: T
   onChange: (value: T) => void
+  describe?: 'chosen' | 'always'
+  followHover?: boolean
 }
+
+const HOVER_INTENT_MS = 90
 
 export function ChoiceList<T extends string>({
   label,
   items,
   value,
   onChange,
+  describe = 'chosen',
+  followHover = false,
 }: ChoiceListProps<T>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const hover = useRef<number | undefined>(undefined)
+  const [query, setQuery] = useState('')
+  const searchable = items.length > QUICK_FILTER_THRESHOLD
+  const shown = searchable ? items.filter((item) => matchesAllTerms(itemText(item), query)) : items
   const focusIndex = Math.max(
     0,
-    items.findIndex((item) => item.value === value),
+    shown.findIndex((item) => item.value === value),
   )
   const move = (event: KeyboardEvent, index: number) => {
-    const last = items.length - 1
+    const last = shown.length - 1
     const target: Record<string, number> = {
       ArrowDown: index === last ? 0 : index + 1,
       ArrowRight: index === last ? 0 : index + 1,
@@ -37,19 +51,21 @@ export function ChoiceList<T extends string>({
       End: last,
     }
     const next = target[event.key]
-    const item = next === undefined ? undefined : items[next]
+    const item = next === undefined ? undefined : shown[next]
     if (next === undefined || !item) return
     event.preventDefault()
     onChange(item.value)
     refs.current[next]?.focus()
   }
-  return (
+  const group = (
     <div role="radiogroup" aria-label={label} className="choice-list">
-      {items.map((item, index) => {
+      {shown.map((item, index) => {
         const chosen = item.value === value
         const tabStop = index === focusIndex
+        const opensGroup = item.group !== undefined && item.group !== shown[index - 1]?.group
         return (
           <Fragment key={item.value}>
+            {opensGroup && <p className="choice-list__group">{item.group}</p>}
             <button
               ref={(el) => {
                 refs.current[index] = el
@@ -61,11 +77,20 @@ export function ChoiceList<T extends string>({
               className={chosen ? 'choice-list__item is-chosen' : 'choice-list__item'}
               onClick={() => onChange(item.value)}
               onKeyDown={(event) => move(event, index)}
+              onMouseEnter={
+                followHover
+                  ? () => {
+                      window.clearTimeout(hover.current)
+                      hover.current = window.setTimeout(() => onChange(item.value), HOVER_INTENT_MS)
+                    }
+                  : undefined
+              }
+              onMouseLeave={followHover ? () => window.clearTimeout(hover.current) : undefined}
             >
               {item.leading && <span className="choice-list__leading">{item.leading}</span>}
               <span className="choice-list__text">
                 <span className="choice-list__title">{item.title}</span>
-                {chosen && item.description && (
+                {(chosen || describe === 'always') && item.description && (
                   <span className="choice-list__description">{item.description}</span>
                 )}
               </span>
@@ -76,4 +101,25 @@ export function ChoiceList<T extends string>({
       })}
     </div>
   )
+  if (!searchable) return group
+  return (
+    <div className="choice-list__filtered">
+      <SearchInput
+        type="search"
+        placeholder="Search…"
+        aria-label={`Search ${label}`}
+        autoComplete="off"
+        value={query}
+        disableDebounce
+        allowClear
+        onValueChange={setQuery}
+      />
+      {shown.length === 0 ? <p className="choice-list__empty">No matches</p> : group}
+    </div>
+  )
+}
+
+function itemText<T extends string>(item: ChoiceListItem<T>): string[] {
+  if (item.searchText !== undefined) return [item.searchText]
+  return [item.title, item.description].filter((part): part is string => typeof part === 'string')
 }

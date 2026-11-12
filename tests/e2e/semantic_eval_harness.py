@@ -353,7 +353,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # covered in tests/test_claude_md_renderer.py, not here.
         "has_cli": True,
         "instance": {"name": "Agnes Eval", "subtitle": ""},
-        "server": {"url": "https://agnes.example.com", "hostname": "agnes.example.com"},
+        "server": {"url": "https://agnes.example.com", "hostname": "agnes.example.com", "public_url": "https://agnes.example.com"},
         "sync_interval": "1h",
         "data_source": {"type": "local", "source_types": ["local"]},
         "tables": [
@@ -374,6 +374,14 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # graph feature is off for both arms, same as an instance that hasn't
         # enabled it.
         "graph": {"enabled": False},
+        "company_decisions": {"enabled": False},
+        "cant_answer_reports": {"enabled": False},
+        "metric_governance": {"enabled": False},
+        "short_answers": {"enabled": False},
+        "answer_card": {"enabled": False},
+        "quick_choices": {"enabled": False},
+        "agent_chat_setup": {"enabled": False},
+        "chief_of_staff": {"enabled": False},
         # Referenced unconditionally by the "Documents" section (TEAG-21). The
         # eval has no document corpus, so the inventory is empty — the rule
         # that connected file sources are collections still renders.
@@ -389,6 +397,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "now": "2026-01-01T00:00:00+00:00",
         "today": "2026-01-01",
         "is_sandbox": True,
+        "tool_search": {"enabled": False},
         # Referenced unconditionally (config/claude_md_template.txt:216, the
         # icon-syntax rule), not gated on has_models — both arms need it.
         "chat_icons": list(CHAT_INLINE_ICON_NAMES),

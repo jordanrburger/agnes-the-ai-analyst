@@ -102,6 +102,31 @@ def test_a_duckdb_server_is_explained(monkeypatch):
     result = runner.invoke(app, ["notifications", "list"])
     assert result.exit_code == 1
     assert "Postgres" in result.output
+    assert runner.invoke(app, ["notifications", "count"]).exit_code == 1
+
+
+def test_count_reports_the_four_counters_and_its_origin(monkeypatch):
+    counters = {"count": 4, "needs_you": 2, "needs_you_new": 1, "updates_unread": 3}
+    seen: list[str] = []
+
+    def fake_get(path, **kw):
+        seen.append(path)
+        return _resp(200, counters)
+
+    monkeypatch.setattr(mod, "api_get", fake_get)
+    as_json = runner.invoke(app, ["notifications", "count", "--json"])
+    human = runner.invoke(app, ["notifications", "count"])
+    assert as_json.exit_code == 0 and human.exit_code == 0, as_json.output + human.output
+    assert json.loads(as_json.output) == {**counters, "source": "server"}
+    assert human.output.rstrip().endswith("source: server")
+    assert seen == ["/api/notifications/unread-count"] * 2
+
+
+def test_seen_posts_once_and_marks_nothing_read(calls):
+    result = runner.invoke(app, ["notifications", "seen", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {"seen": True}
+    assert calls == [("POST", "/api/notifications/seen", {})]
 
 
 def test_list_pages_with_before_and_prints_the_next_cursor(monkeypatch):

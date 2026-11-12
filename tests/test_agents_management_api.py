@@ -410,7 +410,7 @@ class _FakeObjectStore:
 
 
 def _seed_cascade_fixtures(agent_id: str) -> None:
-    from src.repositories import agent_artifacts_repo, agent_memories_repo, agent_webhooks_repo
+    from src.repositories import agent_artifacts_repo, agent_webhooks_repo
 
     agent_webhooks_repo().create(
         id="wh_cascade_1",
@@ -442,17 +442,10 @@ def _seed_cascade_fixtures(agent_id: str) -> None:
         content_type="text/plain",
         md5="def",
     )
-    agent_memories_repo().create(
-        id="mem_cascade_1",
-        agent_id=agent_id,
-        owner_user_id="owner1",
-        content="remembered fact",
-        source_session_id="sess_1",
-    )
 
 
 def test_delete_agent_cascades_webhooks_and_artifacts_and_blobs(mgmt_client, selected_agent_id, monkeypatch):
-    from src.repositories import agent_artifacts_repo, agent_memories_repo, agent_webhooks_repo
+    from src.repositories import agent_artifacts_repo, agent_webhooks_repo
 
     _seed_cascade_fixtures(selected_agent_id)
     fake_store = _FakeObjectStore()
@@ -463,7 +456,6 @@ def test_delete_agent_cascades_webhooks_and_artifacts_and_blobs(mgmt_client, sel
     assert r.status_code == 204
     assert agent_webhooks_repo().list_for_agent(selected_agent_id) == []
     assert agent_artifacts_repo().list_for_agent(selected_agent_id) == []
-    assert agent_memories_repo().list_for_agent(selected_agent_id) == []
     assert set(fake_store.deleted_keys) == {
         "agent-artifacts/sess_1/report.csv",
         "agent-artifacts/sess_2/notes.txt",
@@ -473,7 +465,7 @@ def test_delete_agent_cascades_webhooks_and_artifacts_and_blobs(mgmt_client, sel
 def test_delete_agent_cascade_survives_blob_delete_failure(mgmt_client, selected_agent_id, monkeypatch):
     """A single object-store DELETE failure must not orphan the agent
     half-deleted or block the request — best-effort per C14."""
-    from src.repositories import agent_artifacts_repo, agent_memories_repo, agent_webhooks_repo
+    from src.repositories import agent_artifacts_repo, agent_webhooks_repo
 
     _seed_cascade_fixtures(selected_agent_id)
     monkeypatch.setattr("app.api.agents_admin.object_store", lambda: _FakeObjectStore(raise_on_delete=True))
@@ -483,11 +475,10 @@ def test_delete_agent_cascade_survives_blob_delete_failure(mgmt_client, selected
     assert r.status_code == 204
     assert agent_webhooks_repo().list_for_agent(selected_agent_id) == []
     assert agent_artifacts_repo().list_for_agent(selected_agent_id) == []
-    assert agent_memories_repo().list_for_agent(selected_agent_id) == []
 
 
 def test_delete_agent_cascade_noop_when_object_store_unconfigured(mgmt_client, selected_agent_id, monkeypatch):
-    from src.repositories import agent_artifacts_repo, agent_memories_repo, agent_webhooks_repo
+    from src.repositories import agent_artifacts_repo, agent_webhooks_repo
 
     _seed_cascade_fixtures(selected_agent_id)
     monkeypatch.setattr("app.api.agents_admin.object_store", lambda: None)
@@ -497,7 +488,6 @@ def test_delete_agent_cascade_noop_when_object_store_unconfigured(mgmt_client, s
     assert r.status_code == 204
     assert agent_webhooks_repo().list_for_agent(selected_agent_id) == []
     assert agent_artifacts_repo().list_for_agent(selected_agent_id) == []
-    assert agent_memories_repo().list_for_agent(selected_agent_id) == []
 
 
 def test_delete_agent_cascade_noop_with_no_resources(mgmt_client, selected_agent_id, monkeypatch):
@@ -738,6 +728,22 @@ def test_admin_can_get_foreign_agent(mgmt_env):
     assert card["management"]["delete"]["reason"] == "not_owner"
 
 
+def test_admin_with_paused_elevation_reads_a_foreign_agent_like_anyone_else(mgmt_env):
+    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
+
+    client = mgmt_env["client"]
+    created = client.post(
+        "/api/v1/agents", json={"name": "Mine", "slug": "paused-admin"}, headers=_auth(mgmt_env["owner"]["token"])
+    ).json()
+    path = f"/api/v1/agents/{created['id']}"
+    admin = _auth(mgmt_env["admin"]["token"])
+    stranger = client.get(path, headers=_auth(mgmt_env["other"]["token"]))
+    paused = client.get(path, headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"})
+    assert stranger.status_code == 404
+    assert (paused.status_code, paused.json()) == (stranger.status_code, stranger.json())
+    assert client.get(path, headers=admin).status_code == 200
+
+
 def test_admin_cannot_post_tokens_for_foreign_agent(mgmt_env):
     from src.repositories import agents_repo
 
@@ -950,7 +956,9 @@ def test_create_rejects_invalid_status(mgmt_client, status):
 
 @pytest.mark.parametrize("status", ["draft", "ready"])
 def test_create_and_update_accept_valid_status(mgmt_client, status):
-    response = mgmt_client.post("/api/v1/agents", json={"name": "Valid", "status": status})
+    response = mgmt_client.post(
+        "/api/v1/agents", json={"name": "Valid", "role": "Answers questions", "status": status}
+    )
     assert response.status_code == 201, response.text
     assert response.json()["status"] == status
     agent_id = response.json()["id"]
@@ -977,3 +985,96 @@ def test_update_accepts_ready_status_on_the_default_agent(mgmt_client, default_a
     response = mgmt_client.put(f"/api/v1/agents/{default_agent_id}", json={"status": "ready"})
     assert response.status_code == 200
     assert response.json()["status"] == "ready"
+
+
+@pytest.fixture
+def chat_setup_on(monkeypatch):
+    from app import switches
+    from src.agent_chat_setup.switch import SWITCH
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == SWITCH else real(name))
+
+
+def _connector_token(mgmt_env, principal="owner"):
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    return mint_mcp_oauth_token(mgmt_env[principal]["id"], mgmt_env[principal]["email"])
+
+
+def _sandbox_token(mgmt_env):
+    owner = mgmt_env["owner"]
+    return create_access_token(
+        owner["id"], owner["email"], extra_claims={"scope": "chat", "chat_session_id": "sess-1"}
+    )
+
+
+@pytest.mark.parametrize("mint", ["stack_pat", "connector"])
+def test_a_person_creates_a_ready_agent_by_name_alone(mgmt_env, chat_setup_on, mint):
+    from src.repositories import agents_repo
+
+    token = _user_pat(mgmt_env, "stack") if mint == "stack_pat" else _connector_token(mgmt_env)
+    named = mgmt_env["client"].post("/api/v1/agents", json={"name": "Pipeline Watch"}, headers=_auth(token))
+    unnamed = mgmt_env["client"].post("/api/v1/agents", json={}, headers=_auth(token))
+    assert named.status_code == 201, named.text
+    assert unnamed.status_code == 201, unnamed.text
+    row = agents_repo().get_by_id(named.json()["id"])
+    assert (row["owner_user_id"], row["status"], row["name"]) == ("owner1", "ready", "Pipeline Watch")
+    assert unnamed.json()["name"].strip()
+
+
+def test_an_agent_run_cannot_create_an_agent(mgmt_env, chat_setup_on):
+    response = mgmt_env["client"].post(
+        "/api/v1/agents", json={"name": "Sneaky"}, headers=_auth(_sandbox_token(mgmt_env))
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+
+
+def test_a_connector_edits_content_but_not_spending(mgmt_env, selected_agent_id, chat_setup_on):
+    from src.repositories import agents_repo
+
+    token = _connector_token(mgmt_env)
+    url = f"/api/v1/agents/{selected_agent_id}"
+    edited = mgmt_env["client"].put(url, json={"tone": "Friendly"}, headers=_auth(token))
+    budget = mgmt_env["client"].put(url, json={"token_budget_monthly": 10**9}, headers=_auth(token))
+    foreign = mgmt_env["client"].put(url, json={"tone": "Rude"}, headers=_auth(_connector_token(mgmt_env, "other")))
+    copied = mgmt_env["client"].post(f"{url}/duplicate", headers=_auth(token))
+    system = _seed_system_agent()
+    admin_edit = mgmt_env["client"].put(
+        f"/api/v1/agents/{system['id']}", json={"tone": "Rude"}, headers=_auth(_connector_token(mgmt_env, "admin"))
+    )
+    assert admin_edit.status_code == 403
+    assert edited.status_code == 200, edited.text
+    assert copied.status_code == 201, copied.text
+    assert budget.status_code == 403
+    assert budget.json()["detail"]["code"] == "full_surface_credential_required"
+    assert foreign.status_code == 404
+    row = agents_repo().get_by_id(selected_agent_id)
+    assert (row["tone"], row["token_budget_monthly"]) == ("Friendly", None)
+    agents_repo().update(selected_agent_id, tables_mode="all")
+    owned_before = len(agents_repo().list_for_user(mgmt_env["owner"]["id"]))
+    for stack_token in (token, _user_pat(mgmt_env, "stack")):
+        wide_copy = mgmt_env["client"].post(f"{url}/duplicate", headers=_auth(stack_token))
+        assert wide_copy.status_code == 403, wide_copy.text
+        assert wide_copy.json()["detail"]["fields"] == ["tables_mode"]
+    assert len(agents_repo().list_for_user(mgmt_env["owner"]["id"])) == owned_before
+
+
+def test_an_agent_gets_no_plugin_its_creator_cannot_use(mgmt_env, selected_agent_id, chat_setup_on):
+    from src.repositories import agents_repo
+
+    token = _user_pat(mgmt_env, "stack")
+    before = agents_repo().get_by_id(selected_agent_id)
+    created = mgmt_env["client"].post(
+        "/api/v1/agents", json={"name": "Wide", "plugins": ["not-yours"]}, headers=_auth(token)
+    )
+    edited = mgmt_env["client"].put(
+        f"/api/v1/agents/{selected_agent_id}",
+        json={"name": "Renamed", "plugins": ["not-yours"]},
+        headers=_auth(token),
+    )
+    assert (created.status_code, edited.status_code) == (403, 403)
+    assert created.json()["detail"]["code"] == "scope_item_not_accessible"
+    after = agents_repo().get_by_id(selected_agent_id)
+    assert (after["name"], after["plugins"]) == (before["name"], before["plugins"])

@@ -10,6 +10,7 @@ from connectors.sharepoint import crawler, graph_client
 from connectors.sharepoint import folder_reindex as fr
 from connectors.sharepoint.folder_reindex import FeedingScope, FolderRefusal, RefusalReason, ResolvedFolder
 from tests import test_sharepoint_crawler
+from tests.helpers.read_scope import collection_scope
 from tests.test_sharepoint_crawler import (
     FakeIngestor,
     FakeSourceConnectionsRepo,
@@ -111,7 +112,9 @@ class TestResolveFolder:
 
         seen = _wire(monkeypatch, [_connection(scopes)], handler)
 
-        resolved = asyncio.run(fr.resolve_folder("col1", "Room 7/Deals", can_access=lambda _c: True))
+        resolved = asyncio.run(
+            fr.resolve_folder("col1", "Room 7/Deals", read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
 
         assert resolved == ResolvedFolder(
             connection_id="conn1",
@@ -136,7 +139,9 @@ class TestResolveFolder:
 
         seen = _wire(monkeypatch, [connection], handler)
 
-        refused = asyncio.run(fr.resolve_folder("col1", "Old/Deals", can_access=lambda _c: True))
+        refused = asyncio.run(
+            fr.resolve_folder("col1", "Old/Deals", read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
 
         assert refused == FolderRefusal(RefusalReason.NOT_FOUND)
         assert not any("/root:/" in url for url in seen)
@@ -156,10 +161,15 @@ class TestResolveFolder:
         _wire(monkeypatch, [connection], handler)
 
         assert isinstance(
-            asyncio.run(fr.resolve_folder("col1", "Old/Deals", can_access=lambda _c: True)), FolderRefusal
+            asyncio.run(
+                fr.resolve_folder("col1", "Old/Deals", read_scope=collection_scope(None), can_access=lambda _c: True)
+            ),
+            FolderRefusal,
         )
         assert connection["config"]["scopes"][0]["rel_root"] == "New"
-        resolved = asyncio.run(fr.resolve_folder("col1", "New/Deals", can_access=lambda _c: True))
+        resolved = asyncio.run(
+            fr.resolve_folder("col1", "New/Deals", read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
         assert isinstance(resolved, ResolvedFolder) and resolved.rel_path == "New/Deals"
 
     def test_a_reader_who_cannot_read_every_destination_is_refused(self, crawl_env, monkeypatch):
@@ -169,13 +179,17 @@ class TestResolveFolder:
         )
         monkeypatch.setattr(crawler, "_zone_routes_for_scope", _zone_routes({DRIVE: [("Reports/Q1/Board", "zonecol")]}))
 
-        refused = asyncio.run(fr.resolve_folder("col1", "Reports/Q1", can_access=lambda c: c == "col1"))
+        refused = asyncio.run(
+            fr.resolve_folder("col1", "Reports/Q1", read_scope=collection_scope(None), can_access=lambda c: c == "col1")
+        )
 
         assert refused == FolderRefusal(RefusalReason.FORBIDDEN)
 
     def test_an_anonymised_source_is_refused_before_any_graph_call(self, crawl_env, monkeypatch):
         seen = _wire(monkeypatch, [_connection([_drive_scope(anonymize=True)])], lambda request: httpx.Response(500))
-        refused = asyncio.run(fr.resolve_folder("col1", "Reports", can_access=lambda _c: True))
+        refused = asyncio.run(
+            fr.resolve_folder("col1", "Reports", read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
         assert refused == FolderRefusal(RefusalReason.ANONYMIZED_SCOPE)
         assert seen == []
 
@@ -185,7 +199,9 @@ class TestResolveFolder:
             [_connection([_drive_scope()])],
             lambda request: httpx.Response(200, json=_item_parent("01X", "a.pdf", "/Reports")),
         )
-        refused = asyncio.run(fr.resolve_folder("col1", "Reports/a.pdf", can_access=lambda _c: True))
+        refused = asyncio.run(
+            fr.resolve_folder("col1", "Reports/a.pdf", read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
         assert refused == FolderRefusal(RefusalReason.NOT_FOUND)
 
 
@@ -242,7 +258,7 @@ class TestRunFolderReindex:
     def test_new_files_are_indexed_and_no_crawl_state_is_written(self, reindex_env, monkeypatch):
         _install_graph(monkeypatch, _reindex_handler([_file_item("new1", parent_path=AURORA)]))
 
-        result = fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
+        result = fr.run_folder_reindex(_payload(), read_scope=collection_scope(None), can_access=lambda _c: True)
 
         assert result["files_indexed"] == 1
         assert FakeIngestor.instances[-1].ingested[0]["path"] == "Projects/Aurora/brief.docx"
@@ -252,7 +268,7 @@ class TestRunFolderReindex:
         _seed_documents("col1", {"gone": "Projects/Aurora/old.docx", "outside": "Projects/Borealis/x.docx"})
         _install_graph(monkeypatch, _reindex_handler([_file_item("kept", parent_path=AURORA)]))
 
-        result = fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
+        result = fr.run_folder_reindex(_payload(), read_scope=collection_scope(None), can_access=lambda _c: True)
 
         assert result["files_removed"] == 1
         assert "graph:outside" in FakeIngestor._collection_of
@@ -261,17 +277,21 @@ class TestRunFolderReindex:
     def test_a_folder_that_moved_since_the_request_fails_the_job(self, reindex_env, monkeypatch):
         _install_graph(monkeypatch, _reindex_handler([], folder_name="Aurora (old)"))
         with pytest.raises(fr.FolderReindexFailed, match="folder_moved"):
-            fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
+            fr.run_folder_reindex(_payload(), read_scope=collection_scope(None), can_access=lambda _c: True)
 
     def test_a_folder_whose_destinations_changed_since_the_request_fails_the_job(self, reindex_env, monkeypatch):
         _install_graph(monkeypatch, _reindex_handler([]))
         with pytest.raises(fr.FolderReindexFailed, match="destinations_changed"):
-            fr.run_folder_reindex(_payload(destination_collection_ids=["col1", "zonecol"]), can_access=lambda _c: True)
+            fr.run_folder_reindex(
+                _payload(destination_collection_ids=["col1", "zonecol"]),
+                read_scope=collection_scope(None),
+                can_access=lambda _c: True,
+            )
 
     def test_a_requester_who_lost_access_meanwhile_fails_the_job(self, reindex_env, monkeypatch):
         _install_graph(monkeypatch, _reindex_handler([]))
         with pytest.raises(fr.FolderReindexFailed, match="access_revoked"):
-            fr.run_folder_reindex(_payload(), can_access=lambda _c: False)
+            fr.run_folder_reindex(_payload(), read_scope=collection_scope(None), can_access=lambda _c: False)
 
     def test_a_listing_sharepoint_refuses_fails_the_job_instead_of_looking_clean(self, reindex_env, monkeypatch):
         listing = _reindex_handler([])
@@ -283,7 +303,7 @@ class TestRunFolderReindex:
 
         _install_graph(monkeypatch, handler)
         with pytest.raises(fr.FolderReindexListingRefused):
-            fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
+            fr.run_folder_reindex(_payload(), read_scope=collection_scope(None), can_access=lambda _c: True)
 
     def test_a_folder_no_longer_under_its_scopes_root_fails_the_job(self, reindex_env, monkeypatch):
         reindex_env["connection"]["config"]["scopes"] = [
@@ -298,12 +318,14 @@ class TestRunFolderReindex:
 
         _install_graph(monkeypatch, handler)
         with pytest.raises(fr.FolderReindexFailed, match="folder_moved"):
-            fr.run_folder_reindex(_payload(scope_id="01S"), can_access=lambda _c: True)
+            fr.run_folder_reindex(
+                _payload(scope_id="01S"), read_scope=collection_scope(None), can_access=lambda _c: True
+            )
 
     def test_an_anonymised_scope_is_refused(self, reindex_env, monkeypatch):
         reindex_env["connection"]["config"]["scopes"][0]["anonymize"] = True
         with pytest.raises(fr.FolderReindexFailed, match="scope_gone"):
-            fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
+            fr.run_folder_reindex(_payload(), read_scope=collection_scope(None), can_access=lambda _c: True)
 
 
 HOST = "agnes.sharepoint.com"
@@ -330,7 +352,9 @@ class TestResolveLink:
             _link_handler(_folder_body("01NEW", "Fresh", "/Projects")),
         )
 
-        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+        resolved = asyncio.run(
+            fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
 
         assert isinstance(resolved, ResolvedFolder)
         assert (resolved.rel_path, resolved.folder_item_id) == ("Projects/Fresh", "01NEW")
@@ -349,9 +373,9 @@ class TestResolveLink:
     )
     def test_a_value_that_is_not_a_plain_https_link_never_reaches_graph(self, crawl_env, monkeypatch, link):
         seen = _wire(monkeypatch, [_connection([_drive_scope()])], lambda request: httpx.Response(500))
-        assert asyncio.run(fr.resolve_link("col1", link, can_access=lambda _c: True)) == FolderRefusal(
-            RefusalReason.NOT_FOUND
-        )
+        assert asyncio.run(
+            fr.resolve_link("col1", link, read_scope=collection_scope(None), can_access=lambda _c: True)
+        ) == FolderRefusal(RefusalReason.NOT_FOUND)
         assert seen == []
 
     def test_a_link_on_another_host_is_never_sent_to_shares(self, crawl_env, monkeypatch):
@@ -360,26 +384,31 @@ class TestResolveLink:
             [_connection([_drive_scope()])],
             _link_handler(_folder_body("01NEW", "Fresh", "/Projects"), drive_host="other.sharepoint.com"),
         )
-        refused = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+        refused = asyncio.run(
+            fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
         assert refused == FolderRefusal(RefusalReason.NOT_FOUND)
         assert not any("/shares/" in url for url in seen)
 
     def test_a_link_to_a_file_is_not_a_folder(self, crawl_env, monkeypatch):
         _wire(monkeypatch, [_connection([_drive_scope()])], _link_handler(_item_parent("01F", "a.pdf", "/Projects")))
-        assert isinstance(asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True)), FolderRefusal)
+        assert isinstance(
+            asyncio.run(fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True)),
+            FolderRefusal,
+        )
 
     def test_a_link_graph_will_not_resolve_is_refused(self, crawl_env, monkeypatch):
         _wire(monkeypatch, [_connection([_drive_scope()])], _link_handler(None))
-        assert asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True)) == FolderRefusal(
-            RefusalReason.NOT_FOUND
-        )
+        assert asyncio.run(
+            fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True)
+        ) == FolderRefusal(RefusalReason.NOT_FOUND)
 
     def test_a_link_to_a_folder_outside_every_scope_of_the_collection_is_refused(self, crawl_env, monkeypatch):
         scope = _drive_scope(source_scope_id="01HR", drive_id=DRIVE, rel_root="HR")
         _wire(monkeypatch, [_connection([scope])], _link_handler(_folder_body("01FIN", "Q1", "/Finance")))
-        assert asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True)) == FolderRefusal(
-            RefusalReason.NOT_FOUND
-        )
+        assert asyncio.run(
+            fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True)
+        ) == FolderRefusal(RefusalReason.NOT_FOUND)
 
     def test_a_link_into_a_later_connections_drive_resolves_through_that_connection(self, crawl_env, monkeypatch):
         other_drive = "b!drive2"
@@ -399,7 +428,9 @@ class TestResolveLink:
 
         _wire(monkeypatch, [first, second], handler)
 
-        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+        resolved = asyncio.run(
+            fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
 
         assert isinstance(resolved, ResolvedFolder)
         assert (resolved.connection_id, resolved.drive_id, resolved.rel_path) == (
@@ -425,7 +456,9 @@ class TestResolveLink:
 
         _wire(monkeypatch, [outer, inner], handler)
 
-        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+        resolved = asyncio.run(
+            fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
 
         assert isinstance(resolved, ResolvedFolder)
         assert (resolved.connection_id, resolved.scope_id, resolved.rel_path) == (
@@ -454,7 +487,9 @@ class TestResolveLink:
 
         _wire(monkeypatch, [first, second], handler)
 
-        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+        resolved = asyncio.run(
+            fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True)
+        )
 
         assert isinstance(resolved, ResolvedFolder) and resolved.connection_id == "conn2"
 
@@ -478,7 +513,7 @@ class TestResolveLink:
         _wire(monkeypatch, [first, second], handler)
 
         with pytest.raises(graph_client.SharePointGraphError):
-            asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+            asyncio.run(fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True))
 
     def test_sharepoint_failing_the_drive_lookup_is_an_outage_not_a_refusal(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
@@ -488,10 +523,24 @@ class TestResolveLink:
 
         _wire(monkeypatch, [_connection([_drive_scope()])], handler)
         with pytest.raises(graph_client.SharePointGraphError):
-            asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+            asyncio.run(fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: True))
 
     def test_a_reader_who_cannot_read_a_destination_is_refused(self, crawl_env, monkeypatch):
         _wire(monkeypatch, [_connection([_drive_scope()])], _link_handler(_folder_body("01NEW", "Fresh", "/Projects")))
-        assert asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: False)) == FolderRefusal(
-            RefusalReason.FORBIDDEN
-        )
+        assert asyncio.run(
+            fr.resolve_link("col1", LINK, read_scope=collection_scope(None), can_access=lambda _c: False)
+        ) == FolderRefusal(RefusalReason.FORBIDDEN)
+
+
+def test_legacy_folder_results_preserve_collection_counters_and_fail_closed_in_document_mode():
+    from src.sharepoint_access.scope import ReadScope
+
+    payload = {"rel_path": "A"}
+    legacy = {"files_seen": 9, "files_indexed": 3, "files_unchanged": 4, "files_failed": 1, "files_removed": 1}
+    collection = collection_scope(None)
+    document = ReadScope({"id": "reader"}, None, True, False, known_readable=frozenset({"col1"}))
+    assert collection.folder_result_projection(payload, legacy) == {"path": "A", "counts": legacy}
+    assert document.folder_result_projection(payload, legacy) == {
+        "counts": {key: 0 for key in legacy},
+        "permission_check": "waiting",
+    }

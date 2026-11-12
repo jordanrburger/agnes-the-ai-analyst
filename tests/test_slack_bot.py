@@ -16,7 +16,9 @@ from services.slack_bot.binding import (
     redeem_verification_code,
 )
 from src.db import _ensure_schema, get_system_db
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
+from tests.chat_fakes import _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -160,6 +162,74 @@ def test_slack_sink_strips_both_wire_trailers(monkeypatch):
     assert sent == [("D1", "1.1", "Revenue was 4.2M.")]
 
 
+def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    posts: list[list[dict]] = []
+    updates: list[list[dict]] = []
+
+    async def fake_post(ch, ts, text, blocks):
+        posts.append(blocks)
+        return "9.9"
+
+    async def fake_update(ch, ts, text, blocks):
+        updates.append(blocks)
+        return True
+
+    monkeypatch.setattr(sink_mod, "_rich_replies_on", lambda: True)
+    monkeypatch.setattr(sink_mod, "_LIVE_FIRST_POST_SECONDS", 0.0)
+    monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
+    monkeypatch.setattr(sink_mod, "update_message", fake_update)
+    uploads: list[str] = []
+
+    async def fake_upload(data, *, filename, title):
+        uploads.append(title)
+        return "F1"
+
+    monkeypatch.setattr(sink_mod, "upload_image", fake_upload)
+
+    chart = (
+        '```flint\n{"data": {"values": [{"r": "EMEA", "v": 520}, {"r": "NA", "v": 310}]}, '
+        '"chart_spec": {"chartType": "Bar Chart", "title": "Revenue by region", '
+        '"encodings": {"x": {"field": "r"}, "y": {"field": "v"}}}}\n```\n\n'
+    )
+    answer = (
+        "## Revenue\n\n- **Total:** 1.2M\n- **Growth:** 12 %\n\n| Region | Revenue |\n|---|---:|\n| EMEA | 520 |\n\n"
+        + chart
+        + "```next_actions\n- Split by product\n- Compare with Q2\n```"
+    )
+    narration = "Checking the revenue tables first.\n\n"
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="1.1", chat_id="c1", owner="a@x.test")
+        await bridge.send_json({"type": "token", "text": narration})
+        await bridge._settle_live()
+        await bridge.send_json({"type": "tool_call", "name": "query"})
+        cut = answer.index("```flint") + 10
+        await bridge.send_json({"type": "token", "text": answer[:cut]})
+        await bridge._settle_live()
+        await bridge.send_json({"type": "token", "text": answer[cut:]})
+        await bridge.send_json({"type": "assistant_message", "content": narration + answer})
+        await bridge.send_json({"type": "done"})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert len(posts) == 1
+    assert "flint" not in str(posts[0])
+    final, stripped = updates[-2], updates[-1]
+    assert "Checking the revenue" not in str(final)
+    assert any(b["type"] == "data_table" for b in final)
+    assert uploads == ["Revenue by region"]
+    assert any(b["type"] == "image" and b["slack_file"] == {"id": "F1"} for b in final)
+    prompts = next(b for b in final if b.get("block_id") == "agnes_prompts")
+    assert len(prompts["elements"]) == 2
+    assert any(e.get("action_id") == "agnes_stop" for b in final for e in b.get("elements", []))
+    assert not any(e.get("action_id") == "agnes_stop" for b in stripped for e in b.get("elements", []))
+    assert any(b.get("block_id") == "agnes_prompts" for b in stripped)
+
+
 def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):
     """Slack renders no approve/deny card, so an unattended approval_request
     posts the reason plus the Continue-on-web button — otherwise the turn
@@ -274,6 +344,38 @@ def test_slack_sink_forwards_error_and_cancelled(monkeypatch):
     assert "daily_budget" in sent[0][2]
     assert "exhausted" in sent[0][2]
     assert "stopped" in sent[1][2]
+
+
+def test_slack_sink_runner_restart_says_one_sentence_only_for_an_unfinished_turn(monkeypatch):
+    """TEAG-1582: a runner restart after the answer finished stays silent; one
+    that cuts a turn off posts one plain sentence, not the raw kinds, and does
+    not ask for a resend while the respawn may still redeliver the message."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    sent: list[str] = []
+
+    async def fake_send(ch, ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1")
+        await bridge.send_json({"type": "done", "turn_id": "t1"})
+        await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t1"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t1"})
+        assert sent == []
+        await bridge.send_json({"type": "error", "kind": "server_restarting", "auto_respawn": True, "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        assert sent == [sink_mod._RUNNER_RETRY_TEXT]
+        await bridge.send_json({"type": "tool_call", "turn_id": "t2"})
+        await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "auto_respawn": False, "turn_id": "t2"})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert sent == [sink_mod._RUNNER_RETRY_TEXT, sink_mod._RUNNER_GONE_TEXT]
 
 
 def test_slack_sink_nudges_on_confirmation_required_when_unattended(monkeypatch):
@@ -598,9 +700,7 @@ def test_slack_dm_assistant_message_reaches_thread(monkeypatch):
 
     async def _run():
         await ev.dispatch_event(app, event)
-        # The attach() task scheduled by _handle_dm runs in the same loop.
-        # Give it a beat to drain the simulated assistant_message frame.
-        await asyncio.sleep(0.2)
+        await _wait_until(lambda: any(text == "echo: hello agnes" and ch == "D1" for ch, _ts, text in sent))
 
     asyncio.run(_run())
 
@@ -618,12 +718,12 @@ class TestSinkBridgeChatId:
 
 
 class TestResolveBotUserId:
-    def test_returns_user_id_on_ok(self, monkeypatch):
+    def test_returns_user_id_on_ok(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
 
         class _Resp:
             def json(self):
@@ -646,12 +746,12 @@ class TestResolveBotUserId:
         monkeypatch.setattr(ident.httpx, "AsyncClient", _FakeClient)
         assert asyncio.run(ident.resolve_bot_user_id()) == "U07BOT"
 
-    def test_returns_none_on_not_ok(self, monkeypatch):
+    def test_returns_none_on_not_ok(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
 
         class _Resp:
             def json(self):
@@ -673,26 +773,27 @@ class TestResolveBotUserId:
         monkeypatch.setattr(ident.httpx, "AsyncClient", _FakeClient)
         assert asyncio.run(ident.resolve_bot_user_id()) is None
 
-    def test_returns_none_without_token(self, monkeypatch):
+    def test_returns_none_without_token(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        slack_vault()
         assert asyncio.run(ident.resolve_bot_user_id()) is None
 
 
 class TestSendEphemeralToUser:
-    def test_posts_ephemeral_with_user_and_token(self, monkeypatch):
+    def test_posts_ephemeral_with_user_and_token(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
-        monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
         captured = {}
 
         class _FakeResp:
-            pass
+            def json(self):
+                return {"ok": True}
 
         class _FakeClient:
             def __init__(self, *a, **k):
@@ -711,17 +812,17 @@ class TestSendEphemeralToUser:
                 return _FakeResp()
 
         monkeypatch.setattr(sender_mod.httpx, "AsyncClient", _FakeClient)
-        asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope"))
+        assert asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope", thread_ts="1.2")) is True
         assert captured["url"].endswith("/chat.postEphemeral")
-        assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope"}
+        assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope", "thread_ts": "1.2"}
         assert captured["headers"]["Authorization"] == "Bearer xoxb-test"
 
-    def test_no_token_is_noop(self, monkeypatch, caplog):
+    def test_no_token_is_noop(self, monkeypatch, slack_vault, caplog):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
-        monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+        slack_vault()
         posted = []
 
         class _FakeClient:
@@ -989,6 +1090,43 @@ def test_mention_happy_path_creates_thread_and_sends(monkeypatch):
     sink = mgr.attached[0][1]
     assert sink._owner == "u@x"
     assert sink._web_base == "https://example.com"
+
+
+@pytest.mark.parametrize("bot_user_id", [None, "U07BOT"], ids=["unresolved", "resolved"])
+@pytest.mark.parametrize("suffix", ["", " \ufeff\n"], ids=["bare", "bom"])
+def test_mention_without_question_never_creates_a_session(monkeypatch, slack_vault, bot_user_id, suffix):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.chat.persistence import ChatRepository
+    from services.slack_bot.events import _handle_mention
+
+    conn = get_system_db()
+    _seed_bound_chat_user(conn)
+    _allow_channel(conn)
+    slack_vault(SLACK_BOT_TOKEN="xoxb-test-only")
+    repo = ChatRepository(conn)
+    app = SimpleNamespace(state=SimpleNamespace(chat_repo=repo, chat_manager=None, slack_bot_user_id=bot_user_id))
+    requests = []
+
+    def slack_response(request):
+        requests.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: async_client(transport=httpx.MockTransport(slack_response), **kw)
+    )
+    asyncio.run(_handle_mention(app, {"channel": "C_OK", "ts": "9.1", "user": "U_OK", "text": f"<@U07BOT>{suffix}"}))
+    assert len(requests) == 1
+    url, payload = requests[0]
+    assert url == "https://slack.com/api/chat.postEphemeral"
+    assert payload["channel"] == "C_OK"
+    assert payload["user"] == "U_OK"
+    assert repo.get_slack_thread_session("C_OK", "9.1") is None
 
 
 def test_mention_ownership_reject_ephemeral(monkeypatch):
@@ -1859,18 +1997,22 @@ def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
     import asyncio
 
     import services.slack_bot.events as ev
+    from app.chat import claim_retry
     from app.chat.manager import claim_user_message, release_user_message_claim
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
-    monkeypatch.setattr(ev, "_CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_DELAY_SECONDS", 0.01)
     conn = _mention_env(monkeypatch, "dedup-busy")
 
     class _ClaimingMgr(_FakeMgr):
+        refusals = 0
+
         async def send_user_message(self, chat_id, text, **kw):
             from app.chat.manager import UserMessageClaimBusy
 
             if not await claim_user_message(chat_id, kw["client_msg_id"]):
+                self.refusals += 1
                 raise UserMessageClaimBusy(chat_id, kw["client_msg_id"])
             self.sent.append((chat_id, text))
 
@@ -1882,7 +2024,7 @@ def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
         handler = asyncio.create_task(
             ev._handle_mention(app, {"channel": "C_OK", "ts": "9.32", "user": "U_OK", "text": "<@U07BOT> hi"})
         )
-        await asyncio.sleep(0.05)
+        await _wait_until(lambda: mgr.refusals == 1)
         assert mgr.sent == []
         await release_user_message_claim("sess_new", "slack:C_OK:9.32")
         await handler
@@ -1892,6 +2034,7 @@ def test_claim_busy_is_retried_until_the_first_producer_lets_go(monkeypatch):
     finally:
         reset_coordination_for_tests()
     assert len(mgr.sent) == 1
+    assert mgr.refusals == 1
     assert mgr.sent[0][1].endswith("\nhi")
 
 
@@ -1901,12 +2044,13 @@ def test_claim_busy_that_never_clears_surfaces_instead_of_dropping(monkeypatch):
     import pytest
 
     import services.slack_bot.events as ev
+    from app.chat import claim_retry
     from app.chat.manager import UserMessageClaimBusy, claim_user_message
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
-    monkeypatch.setattr(ev, "_CLAIM_BUSY_DELAY_SECONDS", 0.01)
-    monkeypatch.setattr(ev, "_CLAIM_BUSY_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(claim_retry, "CLAIM_BUSY_WAIT_SECONDS", 0.05)
     conn = _mention_env(monkeypatch, "dedup-stuck")
     attempts = []
 
@@ -1984,8 +2128,9 @@ def test_overlapping_redelivery_waits_for_the_first_handler(monkeypatch):
         first = asyncio.create_task(ev.dispatch_event(None, event))
         await asyncio.sleep(0)
         second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         assert peak == [1]
+        assert not second.done()
         gate.set()
         await asyncio.gather(first, second)
 
@@ -2017,8 +2162,9 @@ def test_overlapping_redelivery_is_handled_when_the_first_handler_fails(monkeypa
         first = asyncio.create_task(ev.dispatch_event(None, event))
         await asyncio.sleep(0)
         second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
         assert calls == ["9.35"]
+        assert not second.done()
         gate.set()
         with pytest.raises(RuntimeError):
             await first

@@ -3,7 +3,7 @@
 One file per PR — a PR adds its own fragment and never edits another PR's
 (`scripts/verify_syncmap.py` counts only a fragment that is new in the PR;
 appending to an existing one is the shared-file edit that used to conflict on
-every merge). The daily release cut (`scripts/release_cut.py`, run by
+every merge). The release cut (`scripts/release_cut.py`, run by
 `.github/workflows/daily-cut.yml`) folds every fragment in this directory into
 the `## [Unreleased]` section of `CHANGELOG.md`, renames that section to the
 new version, and deletes the fragment files. Nothing here is shared between
@@ -36,11 +36,15 @@ spelled out in the failure message:
   Bullets are spliced into `CHANGELOG.md` verbatim, so write them in the
   finished style.
 - Breaking changes start with `**BREAKING**`.
+- A link goes to an absolute URL or an in-app path (`/documentation/...`), never a
+  repository path such as `docs/RBAC.md` or a placeholder such as `(url)`: the
+  What's new page renders these notes on every instance, where a repository path
+  is a dead link. Name a repository file in a code span instead.
 - Never write a pending bullet under `## [Unreleased]` in `CHANGELOG.md`
   itself. That section is assembled at the cut; the guard rejects inline
   bullets and tells you which fragment to move them into.
 - Never bump `pyproject.toml`'s version, edit `server.json`, or touch a
   released `## [X.Y.Z]` block in a feature PR. That is the cut PR's job.
 
-`python3 scripts/release_cut.py --dry-run` rehearses the fold locally and
+`python3 scripts/release_cut.py --version <this week's YYYY.W.P> --dry-run` rehearses the fold locally and
 prints exactly the bullets that would ship.

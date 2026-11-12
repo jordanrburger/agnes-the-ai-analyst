@@ -1,17 +1,17 @@
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.api.metric_catalog_models import ApprovalBlock, OwnerRef
-from app.api.metrics import _first_inaccessible_table
+from app.api.metrics import _first_inaccessible_table, metric_not_shared_message
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
-from src.rbac import get_accessible_tables, table_not_in_stack_message
+from src.rbac import get_accessible_tables
 from src.repositories import (
     certified_queries_repo,
     metric_approvals_repo,
@@ -29,7 +29,6 @@ from src.semantic.metric_approval import (
     approval_block,
     eligibility_findings,
     metric_table,
-    policy_fields,
     table_findings,
     time_column_type_findings,
 )
@@ -44,7 +43,7 @@ from src.semantic.metric_contract import (
 )
 
 
-def require_metric_governance() -> None:
+def require_metric_governance(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import get_metric_governance_enabled
 
     if not get_metric_governance_enabled():
@@ -55,6 +54,7 @@ def require_metric_governance() -> None:
 
 
 router = APIRouter(tags=["metrics"], dependencies=[Depends(require_metric_governance)])
+admin_router = APIRouter(tags=["metrics"], dependencies=[Depends(require_admin), Depends(require_metric_governance)])
 
 MAX_AGE_CEILING_S = 5 * 365 * 24 * 3600
 
@@ -142,9 +142,8 @@ def _authorize(user: Any, metric: dict[str, Any], owner: dict[str, Any] | None, 
     if not can_manage_approval(user, owner):
         raise _coded(403, "approval_forbidden", "only the metric owner or an admin can manage its approval")
     accessible = get_accessible_tables(user, conn)
-    denial = _first_inaccessible_table(metric, None if accessible is None else set(accessible))
-    if denial is not None:
-        raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial))
+    if _first_inaccessible_table(metric, None if accessible is None else set(accessible)) is not None:
+        raise HTTPException(status_code=403, detail=metric_not_shared_message(str(metric.get("id"))))
 
 
 def _may_see_reference_values(user: Any, cert: dict[str, Any]) -> bool:
@@ -263,7 +262,7 @@ def _resolve_owner(reference: str) -> dict[str, Any]:
     return row
 
 
-@router.put(
+@admin_router.put(
     "/api/admin/metric-owners/{metric_id:path}",
     response_model=OwnerAssignment,
     dependencies=[Depends(require_person_credential)],
@@ -298,7 +297,7 @@ def assign_metric_owner(
     }
 
 
-@router.delete(
+@admin_router.delete(
     "/api/admin/metric-owners/{metric_id:path}", status_code=204, dependencies=[Depends(require_person_credential)]
 )
 def remove_metric_owner(
@@ -341,34 +340,62 @@ def _invalid_time_warning(count: int | None, contract: dict[str, Any]) -> str:
     return "every time column value converts cleanly."
 
 
-@router.get("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
-def preview_metric_approval(
+class PreviewDraft(BaseModel):
+    time_column: str = Field(default="", max_length=128)
+    time_column_cast: Literal["DATE", "TIMESTAMP"] | None = None
+    required_predicates: list[str] = Field(default_factory=list, max_length=20)
+    dimensions: list[str] = Field(default_factory=list, max_length=50)
+    grains: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("required_predicates")
+    @classmethod
+    def _predicate_length(cls, value: list[str]) -> list[str]:
+        if any(len(item) > 2000 for item in value):
+            raise ValueError("a predicate exceeds 2000 characters")
+        return value
+
+
+def _managed_metric(
     metric_id: str,
-    time_column_cast: str | None = Query(default=None, pattern="^(DATE|TIMESTAMP)$"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Prefill an approval contract from the metric row so the approver can review and edit it.
-
-    ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
-    covers the metric row alone and is accepted as ``expected_definition_hash`` when the
-    contract is edited before approving. Prefilled predicates come from the metric's
-    ``filters`` and must be compared with ``canonical_sql`` before approving.
-    """
+) -> dict[str, Any]:
     metric = _load_metric(metric_id)
     owner = metric_owners_repo().get(metric_id)
     _authorize(user, metric, owner, conn)
+    return {"metric": metric, "owner": owner, "user": user}
+
+
+def _build_preview(
+    metric_id: str,
+    time_column_cast: str | None,
+    draft: PreviewDraft | None,
+    managed: dict[str, Any],
+) -> dict[str, Any]:
+    metric = managed["metric"]
+    owner = managed["owner"]
+    user = managed["user"]
     table = metric_table(metric)
     prefilled = prefill_contract(metric, table["id"] if table else None, time_column_cast)
+    if draft is not None:
+        prefilled.update(
+            time_column=draft.time_column,
+            required_predicates=list(draft.required_predicates),
+            dimensions=list(draft.dimensions),
+            grains=list(draft.grains),
+        )
     normalized, findings = eligibility_findings(metric, prefilled, _today())
     invalid_count = None
     warnings = [
         (
-            "required_predicates were prefilled from the metric's filters and may be incomplete; "
+            "required_predicates are the ones in the draft being edited; compare them with canonical_sql."
+            if draft is not None
+            else "required_predicates were prefilled from the metric's filters and may be incomplete; "
             "compare them with canonical_sql, which can hold predicates the filters omit."
         ),
-        "grains is empty: no time breakdown is approved until grains are listed.",
     ]
+    if not prefilled["grains"]:
+        warnings.append("grains is empty: no time breakdown is approved until grains are listed.")
     if normalized is not None and not findings and table is not None and time_column_cast:
         invalid_count = _invalid_time_count(user, normalized, table["name"])
         warnings.append(_invalid_time_warning(invalid_count, normalized))
@@ -384,6 +411,36 @@ def preview_metric_approval(
         "warnings": warnings,
         "invalid_time_count": invalid_count,
     }
+
+
+@router.get("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
+def preview_metric_approval(
+    metric_id: str,
+    time_column_cast: str | None = Query(default=None, pattern="^(DATE|TIMESTAMP)$"),
+    managed: dict[str, Any] = Depends(_managed_metric),
+):
+    """Prefill an approval contract from the metric row so the approver can review and edit it.
+
+    ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
+    covers the metric row alone and is accepted as ``expected_definition_hash`` when the
+    contract is edited before approving. Prefilled predicates come from the metric's
+    ``filters`` and must be compared with ``canonical_sql`` before approving.
+    """
+    return _build_preview(metric_id, time_column_cast, None, managed)
+
+
+@router.post("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
+def preview_metric_approval_draft(
+    metric_id: str,
+    body: PreviewDraft,
+    managed: dict[str, Any] = Depends(_managed_metric),
+):
+    """Validate the contract draft being edited (time column, conversion, predicates, dimensions, grains) against the metric.
+
+    Same response as the GET preview, but the draft in the body replaces the
+    metric row's values. Nothing is saved.
+    """
+    return _build_preview(metric_id, body.time_column_cast, body, managed)
 
 
 @router.put("/api/metric-approvals/{metric_id:path}/policy", response_model=ApprovalBlock)

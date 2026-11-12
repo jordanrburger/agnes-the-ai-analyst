@@ -18,6 +18,8 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     PrimaryKeyConstraint,
@@ -59,6 +61,10 @@ class MarketplaceRegistry(Base):
     # Mutually exclusive with `branch`, enforced at the admin API layer.
     ref: Mapped[str | None] = mapped_column(String, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    manifest_dir: Mapped[str | None] = mapped_column(String, nullable=True)
+    synced_manifest_dir: Mapped[str | None] = mapped_column(String, nullable=True)
+    first_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    contribution_history_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MarketplacePlugin(Base):
@@ -87,6 +93,7 @@ class MarketplacePlugin(Base):
     cover_photo_url: Mapped[str | None] = mapped_column(String, nullable=True)
     video_url: Mapped[str | None] = mapped_column(String, nullable=True)
     doc_links: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    version_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # DEAD SINCE 0098, and still here on purpose. It said "every account gets
     # this plugin, automatically" — one cell of a WHO x CHOICE grid wearing a
     # name that described neither axis, and a second implementation of an idea
@@ -350,3 +357,37 @@ class StoreLintEntityState(Base):
     content_hash: Mapped[str] = mapped_column(String, nullable=False)
     run_id: Mapped[str] = mapped_column(String, nullable=False)
     linted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MarketplacePluginHistory(Base):
+    __tablename__ = "marketplace_plugin_history"
+
+    marketplace_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("marketplace_registry.id", name="fk_marketplace_history_registry", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    name: Mapped[str] = mapped_column(String, primary_key=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    version: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_name: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class MarketplacePluginVersionEvent(Base):
+    __tablename__ = "marketplace_plugin_version_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    marketplace_id: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    version: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (
+        Index("idx_marketplace_plugin_version_events_occurred_at", "occurred_at"),
+        ForeignKeyConstraint(
+            ["marketplace_id", "name"],
+            ["marketplace_plugin_history.marketplace_id", "marketplace_plugin_history.name"],
+            name="fk_marketplace_version_history",
+            ondelete="CASCADE",
+        ),
+    )

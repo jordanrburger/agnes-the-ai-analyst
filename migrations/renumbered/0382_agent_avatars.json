@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0382_usage_events_file_idx",
+    "0383_artifact_working_copies"
+  ],
+  "stamp": "0384_agent_avatars"
+}

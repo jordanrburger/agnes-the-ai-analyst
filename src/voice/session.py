@@ -10,6 +10,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+import numpy as np
+
 from src.voice.lifecycle import (
     LEASE_RENEW_SECONDS,
     LEASE_TTL_SECONDS,
@@ -19,6 +21,7 @@ from src.voice.lifecycle import (
     renew_lease,
     take_stop_request,
 )
+from src.voice.outbound_prompt import opening_facts_turn, silence_goodbye_turn, silence_repeat_turn
 from src.voice.prompt import (
     apology_text,
     compose_voice_instruction,
@@ -48,6 +51,8 @@ from src.voice.provider import (
 logger = logging.getLogger(__name__)
 
 UPLINK_QUEUE_MAX = 50
+OPENING_HEARD_MARK = "(said before the call was connected)"
+OPENING_ANSWER_MARK = "(answer to the opening question, said before the call was connected)"
 DEFAULT_CONNECT_TIMEOUT_S = 5.0
 
 
@@ -115,6 +120,18 @@ class _Turn:
             return False
         return bool(CALLER_FAREWELL.search(caller) and AGENT_FAREWELL.search(agent))
 
+    def agent_text(self) -> str:
+        return " ".join(text for speaker, text in self.segments if speaker == "agent").strip()
+
+    def caller_spoke_last(self) -> bool:
+        return bool(self.segments) and self.segments[-1][0] == "caller" and bool(self.segments[-1][1].strip())
+
+    def is_agent_goodbye(self) -> bool:
+        agent = self.agent_text()
+        if not agent or "?" in agent or len(agent.split()) >= FAREWELL_REPLY_MAX_WORDS:
+            return False
+        return bool(AGENT_FAREWELL.search(agent))
+
     def strip_spoken_hangup_call(self) -> bool:
         agent_positions = [index for index, segment in enumerate(self.segments) if segment[0] == "agent"]
         if not agent_positions:
@@ -157,9 +174,30 @@ class VoiceSession:
     PLAYBACK_DRAIN_S = 5.0
     TICK_S = 0.5
     RESUME_MIN_INTERVAL_S = 60.0
+    SILENCE_REPEAT_S = 6.0
+    OPENING_FACTS_ATTEMPTS = 2
+    SILENCE_GOODBYE_S = 8.0
+    AGENT_HANGUP_GRACE_S = 2.5
+    UNCONFIRMED_QUIET_S = 4.0
+    MAX_HANGUP_REARMS = 2
+    CALLER_SPEECH_RMS = 500
+    CALLER_SPEECH_CHUNKS = 3
 
-    def __init__(self, call: dict, transport: Transport, provider: VoiceProvider, *, process_id: str) -> None:
+    def __init__(
+        self,
+        call: dict,
+        transport: Transport,
+        provider: VoiceProvider,
+        *,
+        process_id: str,
+        heard: str = "",
+        answer: str = "",
+        silent: bool = False,
+    ) -> None:
         self.call = call
+        self._heard = heard
+        self._answer = answer
+        self._silent = silent
         self.call_id = str(call["id"])
         self.transport = transport
         self.provider = provider
@@ -191,8 +229,23 @@ class VoiceSession:
         self._connected_at: float | None = None
         self._ended = False
         self._saying_goodbye = False
+        self._listens_first = False
+        self._caller_heard = False
+        self._opening_reply_pending = False
         self._hanging_up = False
+        self._exchanges = 0
+        self._agent_spoke = False
+        self._hangup_task: asyncio.Task[None] | None = None
+        self._loud_chunks = 0
+        self._last_loud_at: float | None = None
+        self._turn_started_at: float | None = None
+        self._goodbye_armed = False
+        self._unconfirmed_at: float | None = None
+        self._rearms = 0
+        self._agent_turn_open = False
         self._writes: set[asyncio.Future[None]] = set()
+        if hasattr(transport, "on_mark"):
+            transport.on_mark = self._poll_agent_hangup
 
     @property
     def outcome(self) -> tuple[str, str] | None:
@@ -252,13 +305,20 @@ class VoiceSession:
         self._last_connect_at = call_clock()
         if not await asyncio.to_thread(mark_connected, self.call_id):
             return "failed", "call_not_ringing"
+        await asyncio.to_thread(self._mark_outbound_connected)
         self._connected_at = call_clock()
         await self.transport.send_state("connected")
-        await self._session.send_text_turn(opening_turn(self.language))
-        tasks.extend(
-            asyncio.create_task(self._guard(step))
-            for step in (self._send_uplink, self._pump_events, self._keep_lease, self._watch_clock)
-        )
+        await self._persist_opening_heard()
+        self._listens_first = await asyncio.to_thread(self._outbound_listens_first)
+        if not self._listens_first:
+            await self._session.send_text_turn(await asyncio.to_thread(self._opening_turn))
+        elif not await self._announce_opening_facts():
+            await self.transport.say_and_close(apology_text(self.language))
+            return "failed", "opening_not_delivered"
+        steps = [self._send_uplink, self._pump_events, self._keep_lease, self._watch_clock]
+        if self._listens_first:
+            steps.append(self._watch_silence)
+        tasks.extend(asyncio.create_task(self._guard(step)) for step in steps)
         await self._done.wait()
         return self._outcome or ("failed", "gateway_error")
 
@@ -302,6 +362,45 @@ class VoiceSession:
             logger.warning("voice call %s: chat context unavailable", self.call_id, exc_info=True)
             return None
 
+    def _outbound_instruction(self, agent_name: str) -> str | None:
+        if not self._snapshot.get("outbound"):
+            return None
+        from src.voice.outbound import outbound_instruction
+
+        instruction = outbound_instruction(
+            self._snapshot, agent_name, self.language, heard=self._heard, silent=self._silent
+        )
+        if instruction is None:
+            raise RuntimeError("the outbound call record is missing")
+        return instruction
+
+    def _outbound_listens_first(self) -> bool:
+        if not self._snapshot.get("outbound"):
+            return False
+        from src.voice.outbound import outbound_listens_first
+
+        return outbound_listens_first(self._snapshot)
+
+    def _opening_turn(self) -> str:
+        if self._snapshot.get("outbound"):
+            from src.voice.outbound import outbound_opening_turn
+
+            opening = outbound_opening_turn(self._snapshot, str(self._snapshot.get("agent_name") or ""), self.language)
+            if not opening:
+                raise RuntimeError("the outbound call record is missing")
+            return opening
+        return opening_turn(self.language)
+
+    def _mark_outbound_connected(self) -> None:
+        if not self._snapshot.get("outbound"):
+            return
+        from src.voice.outbound import on_session_connected
+
+        try:
+            on_session_connected(self.call_id)
+        except Exception:
+            logger.warning("voice call %s: the outbound call was not marked in progress", self.call_id, exc_info=True)
+
     def _prepare(self) -> _Prepared | None:
         from src.voice.config import voice_config, voice_credentials
 
@@ -309,7 +408,7 @@ class VoiceSession:
         if credentials is None:
             return None
         agent_name = str(self._snapshot.get("agent_name") or "the agent")
-        instruction = compose_voice_instruction(
+        instruction = self._outbound_instruction(agent_name) or compose_voice_instruction(
             resolved_text=str(self._snapshot.get("instruction_text") or ""),
             agent_name=agent_name,
             language=self.language,
@@ -346,10 +445,20 @@ class VoiceSession:
                 return
             if not chunk:
                 continue
+            self._watch_caller_speech(chunk)
+            self._poll_agent_hangup()
             if self._uplink.full():
                 with contextlib.suppress(asyncio.QueueEmpty):
                     self._uplink.get_nowait()
             self._uplink.put_nowait(chunk)
+
+    def _watch_caller_speech(self, chunk: bytes) -> None:
+        samples = np.frombuffer(chunk[: len(chunk) // 2 * 2], dtype=np.int16)
+        loud = samples.size > 0 and float(np.sqrt(np.mean(samples.astype(np.float64) ** 2))) >= self.CALLER_SPEECH_RMS
+        self._loud_chunks = self._loud_chunks + 1 if loud else 0
+        if self._loud_chunks >= self.CALLER_SPEECH_CHUNKS:
+            self._last_loud_at = call_clock()
+            self._pause_agent_hangup()
 
     async def _send_uplink(self) -> None:
         while True:
@@ -391,16 +500,40 @@ class VoiceSession:
             self._next_mark += 1
             self._turn.marks.add(mark)
             self._pending_marks.add(mark)
+            self._open_agent_turn()
+            self._cancel_agent_hangup()
             await self.transport.play(event.pcm24k, mark)
         elif isinstance(event, InputTranscript):
+            if event.text.strip():
+                self._caller_heard = True
+                if self._agent_spoke:
+                    self._exchanges += 1
+                    self._agent_spoke = False
+                self._cancel_agent_hangup()
             self._turn.add("caller", event.text)
         elif isinstance(event, OutputTranscript):
+            self._open_agent_turn()
             self._turn.add("agent", event.text)
             if self._turn.strip_spoken_hangup_call():
                 await self._hang_up_on_spoken_marker()
         elif isinstance(event, TurnComplete):
             spoken_hangup = self._turn.strip_spoken_hangup()
+            self._agent_turn_open = False
             farewell = self._completed_turns > 0 and self._turn.is_farewell_exchange()
+            agent_goodbye = (
+                bool(self._snapshot.get("outbound"))
+                and self._exchanges > 0
+                and not (spoken_hangup or farewell)
+                and not self._turn.caller_spoke_last()
+                and self._turn.is_agent_goodbye()
+            )
+            spoke_during_goodbye = (
+                self._last_loud_at is not None
+                and self._turn_started_at is not None
+                and self._last_loud_at >= self._turn_started_at
+            )
+            if self._turn.agent_text():
+                self._agent_spoke = True
             self._completed_turns += 1
             await self.transport.end_turn()
             await self._persist(self._write_turn(interrupted=False))
@@ -408,7 +541,14 @@ class VoiceSession:
             if spoken_hangup or farewell:
                 await self._wait_played(self.PLAYBACK_DRAIN_S)
                 self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
+            elif agent_goodbye and not self._done.is_set():
+                self._cancel_agent_hangup()
+                self._goodbye_armed = True
+                self._rearms = 0
+                self._unconfirmed_at = self._last_loud_at if spoke_during_goodbye else None
+                self._poll_agent_hangup()
         elif isinstance(event, Interrupted):
+            self._cancel_agent_hangup()
             await self.transport.flush()
             await self._persist(self._settle_interrupted())
             self._pending_marks.clear()
@@ -419,6 +559,48 @@ class VoiceSession:
                 self._usage[key] = self._usage.get(key, 0) + int(value)
         elif isinstance(event, ToolCall):
             await self._on_tool_call(event)
+
+    def _open_agent_turn(self) -> None:
+        if not self._agent_turn_open:
+            self._agent_turn_open = True
+            self._turn_started_at = call_clock()
+
+    def _stop_hangup_task(self) -> None:
+        task = self._hangup_task
+        self._hangup_task = None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    def _cancel_agent_hangup(self) -> None:
+        self._goodbye_armed = False
+        self._unconfirmed_at = None
+        self._stop_hangup_task()
+
+    def _pause_agent_hangup(self) -> None:
+        if self._goodbye_armed:
+            self._unconfirmed_at = call_clock()
+            self._stop_hangup_task()
+
+    def _poll_agent_hangup(self) -> None:
+        if not self._goodbye_armed or self._hangup_task is not None or self._done.is_set():
+            return
+        if self._unconfirmed_at is not None:
+            if self._loud_chunks > 0 or call_clock() - self._unconfirmed_at < self.UNCONFIRMED_QUIET_S:
+                return
+            if self._rearms >= self.MAX_HANGUP_REARMS:
+                self._cancel_agent_hangup()
+                return
+            self._rearms += 1
+            self._unconfirmed_at = None
+        if self._pending_marks - self.transport.played_marks():
+            return
+        self._hangup_task = asyncio.create_task(self._hang_up_after_goodbye())
+
+    async def _hang_up_after_goodbye(self) -> None:
+        await asyncio.sleep(self.AGENT_HANGUP_GRACE_S)
+        if self._done.is_set():
+            return
+        self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
 
     async def _hang_up_on_spoken_marker(self) -> None:
         self._hanging_up = True
@@ -438,8 +620,11 @@ class VoiceSession:
             else:
                 await self._answer_tool(call, {"error": "unknown_function"})
         if hang_up:
+            self._cancel_agent_hangup()
             await self.transport.end_turn()
             await self._wait_played(self.PLAYBACK_DRAIN_S)
+            if self._done.is_set():
+                return
             self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
 
     async def _answer_tool(self, call: FunctionCall, response: dict) -> None:
@@ -545,6 +730,81 @@ class VoiceSession:
                 await self._text_turn(warning_turn(self.language, minutes_left))
             await asyncio.sleep(self.TICK_S)
 
+    async def _persist_opening_heard(self) -> None:
+        for mark, text in ((OPENING_HEARD_MARK, self._heard), (OPENING_ANSWER_MARK, self._answer)):
+            words = text.strip()
+            if not words:
+                continue
+            seq = self._seq
+            self._seq += 1
+            try:
+                await asyncio.to_thread(append_transcript, self.call_id, seq, "caller", f"{mark} {words}")
+            except Exception:
+                logger.warning(
+                    "voice call %s: the words heard before the stream were not stored", self.call_id, exc_info=True
+                )
+
+    async def _announce_opening_facts(self) -> bool:
+        facts_turn = opening_facts_turn(self.language, self._heard, self._answer)
+        if facts_turn is None:
+            return True
+        session = self._session
+        if session is None:
+            return False
+        self._turn_completed.clear()
+        for attempt in range(self.OPENING_FACTS_ATTEMPTS):
+            try:
+                await session.send_text_turn(facts_turn)
+            except Exception:
+                logger.warning(
+                    "voice call %s: opening facts not delivered (attempt %d)", self.call_id, attempt + 1, exc_info=True
+                )
+                continue
+            self._opening_reply_pending = True
+            if self._answer.strip():
+                self._caller_heard = True
+            return True
+        return False
+
+    def _silence_over(self) -> bool:
+        return self._caller_heard or self._done.is_set()
+
+    async def _wait_window(self, seconds: float) -> bool:
+        started = call_clock()
+        while not self._silence_over():
+            if call_clock() - started >= seconds:
+                return True
+            await asyncio.sleep(self.TICK_S)
+        return False
+
+    async def _await_agent_turn(self) -> None:
+        deadline = call_clock() + self.GOODBYE_TIMEOUT_S
+        while not self._turn_completed.is_set() and not self._silence_over() and call_clock() < deadline:
+            await asyncio.sleep(self.TICK_S)
+        await self._wait_played(self.PLAYBACK_DRAIN_S)
+
+    async def _watch_silence(self) -> None:
+        if self._opening_reply_pending:
+            await self._await_agent_turn()
+            if self._silence_over():
+                return
+        if not await self._wait_window(self.SILENCE_REPEAT_S):
+            return
+        self._turn_completed.clear()
+        await self._text_turn(silence_repeat_turn(self.language))
+        await self._await_agent_turn()
+        if await self._wait_window(self.SILENCE_GOODBYE_S):
+            await self._silence_goodbye()
+
+    async def _silence_goodbye(self) -> None:
+        if self._silence_over():
+            return
+        self._turn_completed.clear()
+        await self._text_turn(silence_goodbye_turn(self.language))
+        await self._await_agent_turn()
+        if not self._silence_over():
+            self.stop("ended", "silence")
+
     async def _text_turn(self, text: str) -> None:
         session = self._session
         if session is None:
@@ -555,6 +815,7 @@ class VoiceSession:
             logger.warning("voice call %s: text turn not delivered", self.call_id, exc_info=True)
 
     async def _goodbye(self) -> None:
+        self._cancel_agent_hangup()
         self._saying_goodbye = True
         self._turn_completed.clear()
         await self._text_turn(goodbye_turn(self.language))
@@ -563,10 +824,11 @@ class VoiceSession:
         await self._wait_played(self.PLAYBACK_DRAIN_S)
         self.stop("ended", "allowance_exhausted")
 
-    async def _wait_played(self, timeout_s: float) -> None:
+    async def _wait_played(self, timeout_s: float) -> bool:
         deadline = call_clock() + timeout_s
         while self._pending_marks - self.transport.played_marks() and call_clock() < deadline:
             await asyncio.sleep(0.1)
+        return not (self._pending_marks - self.transport.played_marks())
 
     async def _persist_usage(self) -> None:
         if self._lease_token is None or not self._usage:
@@ -582,6 +844,7 @@ class VoiceSession:
         if self._ended:
             return
         self._ended = True
+        self._cancel_agent_hangup()
         await asyncio.gather(*self._writes, return_exceptions=True)
         try:
             await self._write_turn(interrupted=True)

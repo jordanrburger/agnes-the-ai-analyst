@@ -1,8 +1,9 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Badge, Button, Modal, Tooltip } from '@keboola/design'
 import { Info, Maximize2, X } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import type { MouseEvent, ReactNode } from 'react'
-import { FitGuide, IndexBody, SidePanel, StateView } from '../../patterns'
+import { FitGuide, IndexBody, matchesAllTerms, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { KEYS, type FiltersApi } from './api'
 import { T } from './styles'
@@ -30,10 +31,7 @@ interface ContentSystemPayload {
 
 export function matchesContentSystem(row: ContentSystemRow, q: string | undefined): boolean {
   if (!q) return true
-  const needle = q.trim().toLowerCase()
-  return [row.title, row.purpose, row.when_to_use, row.publisher].some((v) =>
-    v?.toLowerCase().includes(needle),
-  )
+  return matchesAllTerms([row.title, row.purpose, row.when_to_use ?? '', row.publisher], q)
 }
 
 export function contentSystemKey(row: ContentSystemRow): string {
@@ -41,11 +39,15 @@ export function contentSystemKey(row: ContentSystemRow): string {
   return slug ?? row.ref.split('@', 1)[0] ?? row.ref
 }
 
+export function contentSystemSel(row: ContentSystemRow): string {
+  return `content:${contentSystemKey(row)}`
+}
+
 export function contentSystemHref(row: ContentSystemRow): string {
   return `/artifacts/content-systems/${row.kind === 'starter' ? contentSystemKey(row) : row.ref}`
 }
 
-const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
+export const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
 
 export function contentSystemChatPrompt(row: ContentSystemRow): string {
   return isStyle(row)
@@ -57,7 +59,7 @@ function plainClick(event: MouseEvent<HTMLElement>): boolean {
   return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 }
 
-function ContentSystemCard({
+export function ContentSystemCard({
   row,
   selected,
   onSelect,
@@ -71,10 +73,10 @@ function ContentSystemCard({
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
         <h3 className="tw:text-base tw:font-semibold" style={{ margin: 0 }}>
-          <a
+          <AppLink
             href={contentSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
-            data-row-title={contentSystemKey(row)}
+            data-row-title={contentSystemSel(row)}
             data-card-title=""
             onClick={(event) => {
               if (!plainClick(event)) return
@@ -85,7 +87,7 @@ function ContentSystemCard({
             style={{ textDecoration: 'none' }}
           >
             {row.title}
-          </a>
+          </AppLink>
         </h3>
         {row.kind !== 'starter' && <Badge color="gray-inverse">From the Store</Badge>}
       </div>
@@ -224,9 +226,9 @@ export function withLinks(
     if (!target) continue
     parts.push(text.slice(last, match.index))
     parts.push(
-      <a
+      <AppLink
         key={match.index}
-        href={`/artifacts?view=content-systems&sel=${encodeURIComponent(contentSystemKey(target))}`}
+        href={`/artifacts?view=systems&sel=${encodeURIComponent(contentSystemSel(target))}`}
         onClick={(event) => {
           if (!plainClick(event)) return
           event.preventDefault()
@@ -235,7 +237,7 @@ export function withLinks(
         style={{ color: T.link }}
       >
         {target.title}
-      </a>,
+      </AppLink>,
     )
     last = match.index + match[0].length
   }
@@ -279,9 +281,9 @@ export function ContentSystemDetails({
           <span className="tw:flex tw:items-center tw:gap-1">
             <Tooltip tooltip={guideLabel} triggerAsChild>
               <Button asChild variant="invisible" size="small">
-                <a href={contentSystemHref(row)} aria-label={guideLabel}>
+                <AppLink href={contentSystemHref(row)} aria-label={guideLabel}>
                   <Maximize2 aria-hidden size={16} />
-                </a>
+                </AppLink>
               </Button>
             </Tooltip>
             {!inSheet && (
@@ -319,6 +321,7 @@ export function ContentSystemDetails({
         <StateView state="loading" message="Loading details…" />
       ) : (
         <FitGuide
+          labelAs="h3"
           fits={row.when_to_use ? [withLinks(row.when_to_use, known, onSelect)] : []}
           misfits={
             payload.when_not_to_use ? [withLinks(payload.when_not_to_use, known, onSelect)] : []
@@ -369,9 +372,9 @@ export function ContentSystemDetails({
           </ul>
         </section>
       )}
-      <a href={contentSystemHref(row)} className="tw:text-sm" style={{ color: T.link }}>
+      <AppLink href={contentSystemHref(row)} className="tw:text-sm" style={{ color: T.link }}>
         {guideLabel}
-      </a>
+      </AppLink>
     </div>
   )
 }
@@ -389,7 +392,7 @@ const LAYERS = [
   },
   {
     title: 'Design system',
-    href: '/artifacts?view=design-systems',
+    href: '/artifacts?view=systems',
     text: 'How it looks: colours, fonts and components.',
     example: 'Executive report: navy and gold, serif headings.',
   },
@@ -419,10 +422,10 @@ export function SystemsExplainerButton() {
                 style={{ background: T.surfaceDim }}
               >
                 <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
-                  {'href' in layer ? (
-                    <a href={layer.href} style={{ color: T.link }}>
+                  {'href' in layer && layer.href ? (
+                    <AppLink href={layer.href} style={{ color: T.link }}>
                       {layer.title}
-                    </a>
+                    </AppLink>
                   ) : (
                     layer.title
                   )}

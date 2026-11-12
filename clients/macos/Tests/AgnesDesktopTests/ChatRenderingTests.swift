@@ -44,8 +44,14 @@ final class ChatRenderingTests: XCTestCase {
     let app = AppModel(cli: ChatTestCLI())
     let account = AccountModel(cli: ChatTestCLI())
     let dashboard = ChatDashboardModel(cli: ChatTestCLI())
-    let first = ChatView(model: model, app: app, account: account, dashboard: dashboard).cache
-    let second = ChatView(model: model, app: app, account: account, dashboard: dashboard).cache
+    let first = ChatView(
+      model: model, app: app, account: account, dashboard: dashboard,
+      agentConversations: AgentConversationsModel(cli: ChatTestCLI())
+    ).cache
+    let second = ChatView(
+      model: model, app: app, account: account, dashboard: dashboard,
+      agentConversations: AgentConversationsModel(cli: ChatTestCLI())
+    ).cache
 
     XCTAssertTrue(first === second, "every ChatView over one model must share one markdown cache")
     XCTAssertTrue(first === model.markdownCache)

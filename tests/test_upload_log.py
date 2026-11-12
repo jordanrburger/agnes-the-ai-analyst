@@ -75,8 +75,9 @@ def test_mark_failed_permanent_format(tmp_path):
 
 def test_read_failed_sessions(tmp_path):
     assert read_failed_sessions(tmp_path) == set()
-    mark_failed_permanent(tmp_path, "sid-a", "/p/a.jsonl", 413)
+    mark_failed_permanent(tmp_path, "sid-a", "/p/a.jsonl", 413, after_compaction=True)
     mark_failed_permanent(tmp_path, "sid-b", "/p/b.jsonl", 400)
+    mark_failed_permanent(tmp_path, "sid-old", "/p/old.jsonl", 413)
     assert read_failed_sessions(tmp_path) == {"sid-a", "sid-b"}
 
 

@@ -20,30 +20,13 @@ def test_status_endpoint_before_first_run(seeded_app, monkeypatch):
     assert r.json() == {"state": "never_run"}
 
 
-def test_run_endpoint_starts_warmup(seeded_app, monkeypatch):
-    """POST /run schedules a warmup and returns 200."""
-    from app.api import cache_warmup
-
-    monkeypatch.setattr(cache_warmup, "WARMUP_STATE", None)
-    # Patch the actual warmup so the test doesn't run a real one.
-    monkeypatch.setattr(cache_warmup, "_warm_catalog_caches_bg", lambda trigger="manual", state=None: _async_noop())
-
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.post(
-        "/api/admin/cache-warmup/run",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert r.status_code == 200
-
-
 def test_run_endpoint_returns_run_id_not_none(seeded_app, monkeypatch):
     """POST /run returns a non-null run_id even when the bg task hasn't
     started running yet (no race between create_task and the handler return)."""
     from app.api import cache_warmup
 
     async def fake_bg(trigger="manual", state=None):
-        await asyncio.sleep(0.01)  # don't actually warm
+        return None
 
     monkeypatch.setattr(cache_warmup, "WARMUP_STATE", None)
     monkeypatch.setattr(cache_warmup, "_warm_catalog_caches_bg", fake_bg)
@@ -96,10 +79,6 @@ def test_list_remote_rows_filters_to_bigquery_source_type(monkeypatch):
     result = cache_warmup._list_remote_rows()
     ids = sorted(r["id"] for r in result)
     assert ids == ["bq_remote", "bq_remote2"], f"only remote+bigquery rows should be warmed, got {ids}"
-
-
-async def _async_noop():
-    return None
 
 
 def _run_warmup(monkeypatch, trigger, registered_at=None, cache_repo_error=None):

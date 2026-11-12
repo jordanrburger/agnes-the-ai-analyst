@@ -69,6 +69,7 @@ def test_body_is_the_spec_shape(client):
         "first_name",
         "email",
         "is_admin",
+        "is_super_admin",
         "admin_elevated",
         "credential",
         "features",
@@ -79,8 +80,26 @@ def test_body_is_the_spec_shape(client):
         "conversations",
         "telemetry",
     }
-    assert set(body["telemetry"]) == {"required"}
-    assert set(body["features"]) == {"can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps"}
+    assert set(body["telemetry"]) == {"required", "off_notice"}
+    assert set(body["features"]) == {
+        "can_chat",
+        "can_agent_profiles",
+        "can_news",
+        "can_agnes_features",
+        "password_auth",
+        "data_apps",
+        "can_agent_conversations",
+        "can_agent_topics",
+        "can_chat_channels",
+        "can_agent_panel",
+        "can_notifications",
+        "can_personal_agent",
+        "can_artifacts",
+        "can_wallet",
+        "can_user_memory",
+        "can_review_memory",
+    }
+    assert all(isinstance(value, bool) for value in body["features"].values())
     assert set(body["brand"]) == {"name", "short"}
     assert set(body["instance"]) == {"id", "web_url"}
     assert set(body["journey"]) == {"started", "completed_steps", "total_steps"}
@@ -301,12 +320,12 @@ def test_telemetry_required_follows_the_group_policy(client):
     r = c.post("/api/admin/server-config", headers=admin, json=policy)
     assert r.status_code == 200, r.text
     try:
-        assert _get(client, client["analyst_token"]).json()["telemetry"] == {"required": True}
-        assert _get(client, client["viewer_token"]).json()["telemetry"] == {"required": False}
+        assert _get(client, client["analyst_token"]).json()["telemetry"]["required"] is True
+        assert _get(client, client["viewer_token"]).json()["telemetry"]["required"] is False
     finally:
         c.post(
             "/api/admin/server-config",
             headers=admin,
             json={"sections": {"session_telemetry": {"required_for_groups": []}}},
         )
-    assert _get(client, client["analyst_token"]).json()["telemetry"] == {"required": False}
+    assert _get(client, client["analyst_token"]).json()["telemetry"]["required"] is False

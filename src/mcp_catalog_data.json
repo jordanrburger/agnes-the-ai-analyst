@@ -124,14 +124,35 @@
     },
     {
       "slug": "intercom",
-      "name": "Intercom",
-      "description": "Search and fetch Intercom conversations, contacts, companies, and help-center articles.",
+      "name": "Intercom (US)",
+      "description": "Ask Intercom Support to approve your Agnes callback URL before connecting. For US workspaces: search conversations, contacts, companies and articles; add notes and manage articles when permitted.",
       "category": "Communication",
       "endpoint": "https://mcp.intercom.com/mcp",
       "transport": "http",
-      "auth_type": "bearer",
+      "auth_type": "oauth",
       "docs_url": "https://developers.intercom.com/docs/guides/mcp",
-      "verified_note": "A separate EU endpoint exists (mcp.eu.intercom.com); AU-hosted workspaces are explicitly not yet supported. Direct API-token bearer auth is also supported. Mostly read-only tool set."
+      "verified_note": "OAuth supports dynamic client registration, but hosted callback URLs must first be allowlisted by Intercom Support. EU workspaces use https://mcp.eu.intercom.com/mcp; AU workspaces are unsupported. An API bearer token is an alternative. Fin Operator tools require separate access and sending Operator messages consumes credits.",
+      "summary": "Find customer conversations and help-center articles in your Intercom workspace.",
+      "can_do_read": ["Search and read conversations, contacts and companies", "Find and read help-center articles"],
+      "can_do_write": ["Add internal notes to conversations", "Create and update help-center articles"],
+      "cannot_do_read": "Agnes cannot add notes, change articles or apply changes in Intercom.",
+      "example_question": "What are the open conversations for this customer?"
+    },
+    {
+      "slug": "intercom-eu",
+      "name": "Intercom (EU)",
+      "description": "Ask Intercom Support to approve your Agnes callback URL before connecting. For EU workspaces: search conversations, contacts, companies and articles; add notes and manage articles when permitted.",
+      "category": "Communication",
+      "endpoint": "https://mcp.eu.intercom.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developers.intercom.com/docs/guides/mcp",
+      "verified_note": "OAuth supports dynamic client registration, but hosted callback URLs must first be allowlisted by Intercom Support. US workspaces use https://mcp.intercom.com/mcp; AU workspaces are unsupported. An API bearer token is an alternative. Fin Operator tools require separate access and sending Operator messages consumes credits.",
+      "summary": "Find customer conversations and help-center articles in your EU-hosted Intercom workspace.",
+      "can_do_read": ["Search and read conversations, contacts and companies", "Find and read help-center articles"],
+      "can_do_write": ["Add internal notes to conversations", "Create and update help-center articles"],
+      "cannot_do_read": "Agnes cannot add notes, change articles or apply changes in Intercom.",
+      "example_question": "What are the open conversations for this customer?"
     },
     {
       "slug": "slack",
@@ -142,7 +163,17 @@
       "transport": "http",
       "auth_type": "oauth",
       "docs_url": "https://docs.slack.dev/ai/slack-mcp-server/",
-      "verified_note": "GA. Requires a Slack app (directory-published or internal) authorized by a workspace admin \u2014 not a bare personal connect flow. Slack explicitly does not support SSE or Dynamic Client Registration."
+      "verified_note": "GA. Requires a Slack app (directory-published or internal) authorized by a workspace admin \u2014 not a bare personal connect flow. Slack explicitly does not support SSE or Dynamic Client Registration.",
+      "summary": "Search conversations and catch up on the channels you follow.",
+      "can_do_read": [
+        "Search messages, channels and files",
+        "Summarise threads and channels"
+      ],
+      "can_do_write": [
+        "Send messages and reply in threads"
+      ],
+      "cannot_do_read": "Agnes cannot post or send messages.",
+      "example_question": "What did the team decide in the project channel this week?"
     },
     {
       "slug": "bigquery",
@@ -164,7 +195,18 @@
       "transport": "http",
       "auth_type": "bearer",
       "docs_url": "https://developers.keboola.com/mcp/",
-      "verified_note": "Verified against this Agnes instance's own already-registered production connection to this exact endpoint."
+      "verified_note": "Verified against this Agnes instance's own already-registered production connection to this exact endpoint.",
+      "summary": "Work with your Keboola projects: data, jobs and flows.",
+      "can_do_read": [
+        "Browse your tables, buckets and configurations",
+        "Check jobs and flow runs"
+      ],
+      "can_do_write": [
+        "Run jobs and flows",
+        "Create and change configurations"
+      ],
+      "cannot_do_read": "Agnes cannot run jobs or change configurations.",
+      "example_question": "Which jobs failed in my project in the last 24 hours?"
     },
     {
       "slug": "keboola-eu-aws",
@@ -175,7 +217,18 @@
       "transport": "http",
       "auth_type": "bearer",
       "docs_url": "https://developers.keboola.com/mcp/",
-      "verified_note": "Verified against this Agnes instance's own already-registered, actively-used production connection to this exact endpoint (Admin -> MCP sources), not a public docs fetch \u2014 developers.keboola.com requires a Keboola account and returned 403 to an anonymous fetch."
+      "verified_note": "Verified against this Agnes instance's own already-registered, actively-used production connection to this exact endpoint (Admin -> MCP sources), not a public docs fetch \u2014 developers.keboola.com requires a Keboola account and returned 403 to an anonymous fetch.",
+      "summary": "Work with your Keboola projects: data, jobs and flows.",
+      "can_do_read": [
+        "Browse your tables, buckets and configurations",
+        "Check jobs and flow runs"
+      ],
+      "can_do_write": [
+        "Run jobs and flows",
+        "Create and change configurations"
+      ],
+      "cannot_do_read": "Agnes cannot run jobs or change configurations.",
+      "example_question": "Which jobs failed in my project in the last 24 hours?"
     },
     {
       "slug": "keboola-gcp-europe-west3",
@@ -186,7 +239,18 @@
       "transport": "http",
       "auth_type": "bearer",
       "docs_url": "https://developers.keboola.com/mcp/",
-      "verified_note": "Verified against this Agnes instance's own already-registered production connection to this exact endpoint."
+      "verified_note": "Verified against this Agnes instance's own already-registered production connection to this exact endpoint.",
+      "summary": "Work with your Keboola projects: data, jobs and flows.",
+      "can_do_read": [
+        "Browse your tables, buckets and configurations",
+        "Check jobs and flow runs"
+      ],
+      "can_do_write": [
+        "Run jobs and flows",
+        "Create and change configurations"
+      ],
+      "cannot_do_read": "Agnes cannot run jobs or change configurations.",
+      "example_question": "Which jobs failed in my project in the last 24 hours?"
     },
     {
       "slug": "keboola-gcp-us-east4",
@@ -197,7 +261,18 @@
       "transport": "http",
       "auth_type": "bearer",
       "docs_url": "https://developers.keboola.com/mcp/",
-      "verified_note": "Verified against this Agnes instance's own already-registered production connection to this exact endpoint."
+      "verified_note": "Verified against this Agnes instance's own already-registered production connection to this exact endpoint.",
+      "summary": "Work with your Keboola projects: data, jobs and flows.",
+      "can_do_read": [
+        "Browse your tables, buckets and configurations",
+        "Check jobs and flow runs"
+      ],
+      "can_do_write": [
+        "Run jobs and flows",
+        "Create and change configurations"
+      ],
+      "cannot_do_read": "Agnes cannot run jobs or change configurations.",
+      "example_question": "Which jobs failed in my project in the last 24 hours?"
     },
     {
       "slug": "keboola-us-aws",
@@ -208,7 +283,18 @@
       "transport": "http",
       "auth_type": "bearer",
       "docs_url": "https://developers.keboola.com/mcp/",
-      "verified_note": "Verified against this Agnes instance's own already-registered production connection to this exact endpoint."
+      "verified_note": "Verified against this Agnes instance's own already-registered production connection to this exact endpoint.",
+      "summary": "Work with your Keboola projects: data, jobs and flows.",
+      "can_do_read": [
+        "Browse your tables, buckets and configurations",
+        "Check jobs and flow runs"
+      ],
+      "can_do_write": [
+        "Run jobs and flows",
+        "Create and change configurations"
+      ],
+      "cannot_do_read": "Agnes cannot run jobs or change configurations.",
+      "example_question": "Which jobs failed in my project in the last 24 hours?"
     },
     {
       "slug": "mongodb-atlas",
@@ -318,7 +404,18 @@
       "transport": "http",
       "auth_type": "oauth",
       "docs_url": "https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp-in-your-ide/set-up-the-github-mcp-server",
-      "verified_note": "GA. Requires an active GitHub Copilot seat/subscription; org policies can restrict scope. A PAT can be used as a bearer token instead of OAuth."
+      "verified_note": "GA. Requires an active GitHub Copilot seat/subscription; org policies can restrict scope. A PAT can be used as a bearer token instead of OAuth.",
+      "summary": "Look up repositories, issues and pull requests without leaving the chat.",
+      "can_do_read": [
+        "Search code, issues and pull requests",
+        "Read repository files and history"
+      ],
+      "can_do_write": [
+        "Open and comment on issues and pull requests",
+        "Create branches and commit changes"
+      ],
+      "cannot_do_read": "Agnes cannot open, comment on or change anything in GitHub.",
+      "example_question": "Which pull requests are waiting for my review?"
     },
     {
       "slug": "launchdarkly-feature-management",
@@ -415,9 +512,14 @@
       "category": "Finance",
       "endpoint": "https://mcp.stripe.com",
       "transport": "http",
-      "auth_type": "bearer",
+      "auth_type": "oauth",
       "docs_url": "https://docs.stripe.com/mcp",
-      "verified_note": "Live, not beta-labeled. Also supports bearer_token via Stripe 'Agent API keys' (required for autonomous/non-interactive clients). Starting Oct 31, 2026 Stripe stops accepting plain secret/restricted keys without the 'Agent' tag."
+      "verified_note": "OAuth supports dynamic client registration and PKCE S256. Select the accounts or sandboxes and permissions on Stripe's consent page. Agent API keys are an alternative for non-interactive clients. Starting December 2026, bearer authentication requires an Agent-tagged API key. Analytics tools may require a separate Stripe entitlement.",
+      "summary": "Review customers, subscriptions and invoices in the Stripe accounts you connect.",
+      "can_do_read": ["Look up customers, subscriptions and invoices", "Read payment records and search Stripe documentation"],
+      "can_do_write": ["Create or update customers and subscriptions", "Create or update invoices, subject to your Stripe permissions"],
+      "cannot_do_read": "Agnes cannot create or change customers, subscriptions, invoices or payments in Stripe.",
+      "example_question": "Which subscriptions are active for this customer?"
     },
     {
       "slug": "airtable",
@@ -483,7 +585,18 @@
       "transport": "http",
       "auth_type": "oauth",
       "docs_url": "https://github.com/atlassian/atlassian-mcp-server",
-      "verified_note": "GA since February 2026 (Claude was the first official client partner). Jira and Confluence are NOT separate servers \u2014 one unified remote server covers both, plus Bitbucket/JSM/Compass \u2014 so do not create a duplicate 'Confluence' catalog entry. Also supports api_key auth via Atlassian API tokens for headless/service setups. A v1 endpoint (/v1/mcp) also exists but v2 is current/recommended."
+      "verified_note": "GA since February 2026 (Claude was the first official client partner). Jira and Confluence are NOT separate servers \u2014 one unified remote server covers both, plus Bitbucket/JSM/Compass \u2014 so do not create a duplicate 'Confluence' catalog entry. Also supports api_key auth via Atlassian API tokens for headless/service setups. A v1 endpoint (/v1/mcp) also exists but v2 is current/recommended.",
+      "summary": "Find Jira issues and Confluence pages and keep them up to date.",
+      "can_do_read": [
+        "Search Jira issues and Confluence pages",
+        "Read comments and page history"
+      ],
+      "can_do_write": [
+        "Create and update Jira issues",
+        "Create and edit Confluence pages"
+      ],
+      "cannot_do_read": "Agnes cannot create or change issues or pages.",
+      "example_question": "Which Jira issues assigned to me are due this week?"
     },
     {
       "slug": "clickup",
@@ -505,7 +618,18 @@
       "transport": "http",
       "auth_type": "oauth",
       "docs_url": "https://linear.app/docs/mcp",
-      "verified_note": "GA, centrally hosted by Linear. Also accepts a bearer token / Linear API key directly. A read-only variant exists at /mcp/readonly; the /sse path is deprecated in favor of Streamable HTTP."
+      "verified_note": "GA, centrally hosted by Linear. Also accepts a bearer token / Linear API key directly. A read-only variant exists at /mcp/readonly; the /sse path is deprecated in favor of Streamable HTTP.",
+      "summary": "Track issues and projects and keep your team's work up to date.",
+      "can_do_read": [
+        "Find issues, projects and comments",
+        "See what is assigned to you"
+      ],
+      "can_do_write": [
+        "Create and update issues",
+        "Add comments"
+      ],
+      "cannot_do_read": "Agnes cannot create, change or comment on issues.",
+      "example_question": "What are my open issues for this cycle?"
     },
     {
       "slug": "monday-com",
@@ -791,7 +915,17 @@
       "transport": "http",
       "auth_type": "oauth",
       "docs_url": "https://developers.google.com/workspace/drive/api/guides/configure-mcp-server",
-      "verified_note": "Google's own first-party server, but currently gated behind the Google Workspace Developer Preview Program (application-based enrollment, Workspace account + a GCP project required) \u2014 not yet a plain self-serve connect. Access inherits the connecting user's own Drive permissions."
+      "verified_note": "Google's own first-party server, but currently gated behind the Google Workspace Developer Preview Program (application-based enrollment, Workspace account + a GCP project required) \u2014 not yet a plain self-serve connect. Access inherits the connecting user's own Drive permissions.",
+      "summary": "Find and read your documents, spreadsheets and files.",
+      "can_do_read": [
+        "Search your files and folders",
+        "Read the documents and spreadsheets you can open"
+      ],
+      "can_do_write": [
+        "Create new files in your Drive"
+      ],
+      "cannot_do_read": "Agnes cannot create or change files.",
+      "example_question": "Find the latest version of our quarterly planning document."
     },
     {
       "slug": "google-sheets",
@@ -824,7 +958,40 @@
       "transport": "http",
       "auth_type": "oauth",
       "docs_url": "https://developers.google.com/workspace/calendar/api/v3/reference/mcp",
-      "verified_note": "Same Google Workspace Developer Preview Program gate as Google Drive. Read and write (create/update/delete/respond to events), not read-only."
+      "verified_note": "Same Google Workspace Developer Preview Program gate as Google Drive. Read and write (create/update/delete/respond to events), not read-only.",
+      "summary": "See your schedule, find free time and set up meetings.",
+      "can_do_read": [
+        "See your calendars and events",
+        "Check when you and your colleagues are free"
+      ],
+      "can_do_write": [
+        "Create, move and cancel meetings",
+        "Reply to invitations"
+      ],
+      "cannot_do_read": "Agnes cannot create, change or cancel meetings.",
+      "example_question": "When am I free for an hour with my team next week?"
+    },
+    {
+      "slug": "gmail",
+      "name": "Gmail",
+      "description": "Search, read and draft email in Gmail.",
+      "category": "Productivity",
+      "endpoint": "https://gmailmcp.googleapis.com/mcp/v1",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+      "verified_note": "Google's own first-party Gmail MCP server, part of the Google Workspace Developer Preview Program (same gate as Google Drive). Access inherits the connecting user's own mailbox permissions.",
+      "summary": "Find emails and threads and catch up on what needs a reply.",
+      "can_do_read": [
+        "Search your email and read threads",
+        "Read your labels and drafts"
+      ],
+      "can_do_write": [
+        "Draft replies and new emails for you to review",
+        "Add and remove labels"
+      ],
+      "cannot_do_read": "Agnes cannot send, delete or move email.",
+      "example_question": "Which emails from customers this week still need a reply?"
     }
   ]
 }

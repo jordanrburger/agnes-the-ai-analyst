@@ -171,11 +171,6 @@ class TestTablesWithoutSemanticCoverage:
         ids = {r["id"] for r in tables_without_semantic_coverage()}
         assert "shop_orders" not in ids
 
-    def test_table_with_no_model_at_all_is_uncovered(self, system_db):
-        _register("lonely", "lonely")
-        ids = {r["id"] for r in tables_without_semantic_coverage()}
-        assert "lonely" in ids
-
     def test_dataset_with_zero_metrics_still_covers_its_table(self, system_db):
         """The coverage check reads datasets directly, not through
         metric_definitions.table_name — a dataset with no metrics at all
@@ -260,6 +255,19 @@ class TestTablesWithoutSemanticCoverage:
         )
         ids = {r["id"] for r in tables_without_semantic_coverage()}
         assert "raw_orders" not in ids
+
+
+def test_internal_usage_tables_are_never_uncovered(system_db):
+    from connectors.internal.access import INTERNAL_TABLES
+
+    internal = INTERNAL_TABLES[0].registry_id
+    _register(internal, internal)
+    _register("lonely", "lonely")
+
+    ids = {r["id"] for r in tables_without_semantic_coverage()}
+
+    assert "lonely" in ids
+    assert not ids & {table.registry_id for table in INTERNAL_TABLES}
 
 
 def _auth(token: str) -> dict:

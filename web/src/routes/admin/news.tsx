@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { sectionTabsFor } from '../../bootstrap'
-import { ConfirmAction, IndexPage, Note, SectionTabs } from '../../patterns'
+import { ConfirmAction, IndexPage, Note, SectionTabs, Timestamp } from '../../patterns'
 import { useFormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import {
@@ -12,7 +12,7 @@ import {
 } from '../../features/admin-news/api'
 import { searchText, VERSION_COLUMNS, versionRowActions } from '../../features/admin-news/columns'
 import { DraftPanel } from '../../features/admin-news/DraftPanel'
-import { formatUtc } from '../../features/admin-news/format'
+import { humanError } from '../../api/errorMessages'
 
 const QUERY_KEY = ['admin-news'] as const
 
@@ -57,7 +57,7 @@ function AdminNewsRoute() {
       queryClient.setQueryData([...QUERY_KEY, 'draft'], saved)
       return invalidate()
     },
-    onError: (e: Error) => toast('Save failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Save failed: ' + humanError(e), 'error'),
   })
 
   const publish = useMutation({
@@ -68,7 +68,7 @@ function AdminNewsRoute() {
       setEditing(false)
       return invalidate()
     },
-    onError: (e: Error) => toast('Publish failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Publish failed: ' + humanError(e), 'error'),
   })
 
   const unpublish = useMutation({
@@ -78,7 +78,7 @@ function AdminNewsRoute() {
       setUnpublishing(null)
       return invalidate()
     },
-    onError: (e: Error) => toast('Unpublish failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Unpublish failed: ' + humanError(e), 'error'),
   })
 
   const tabs = sectionTabsFor(bootstrap, '/admin/news')
@@ -95,7 +95,7 @@ function AdminNewsRoute() {
       notice={
         current.isPending ? null : current.isError ? (
           <Note tone="warn" heading="Currently published">
-            {'Could not load the published version: ' + current.error.message}
+            {'Could not load the published version: ' + humanError(current.error)}
           </Note>
         ) : live ? (
           <Note
@@ -103,9 +103,9 @@ function AdminNewsRoute() {
             heading="Currently published"
             action={{ label: 'View live at /news', href: '/news' }}
           >
-            {`Version ${live.version} · published ${formatUtc(live.published_at)}${
-              live.published_by ? ` by ${live.published_by}` : ''
-            }`}
+            {`Version ${live.version} · published `}
+            <Timestamp value={live.published_at} />
+            {live.published_by ? ` by ${live.published_by}` : ''}
           </Note>
         ) : (
           <Note tone="neutral" heading="Currently published">
@@ -137,12 +137,7 @@ function AdminNewsRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading versions…',
-          empty: (
-            <>
-              <div className="big">No versions yet</div>
-              <div>Write the first draft with New draft.</div>
-            </>
-          ),
+          empty: { title: 'No versions yet', message: 'Write the first draft with New draft.' },
           nothingFound: `No versions match "${filter}"`,
           failed: versions.error ? 'Failed to load: ' + versions.error.message : undefined,
         },

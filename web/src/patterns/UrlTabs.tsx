@@ -17,6 +17,7 @@ export interface UrlTabsProps {
   defaultTab?: string
   rememberKey?: string
   keepMounted?: boolean
+  resetParams?: string[]
 }
 
 function readRemembered(key: string | undefined): string | null {
@@ -61,6 +62,7 @@ export function UrlTabs({
   defaultTab,
   rememberKey,
   keepMounted = false,
+  resetParams = [],
 }: UrlTabsProps) {
   const router = useRouter()
   const location = useRouterState({ select: (state) => state.location })
@@ -97,6 +99,7 @@ export function UrlTabs({
     } else {
       const params = new URLSearchParams(searchStr)
       params.set(source.param, id)
+      for (const param of resetParams) params.delete(param)
       href = `${pathname}?${params.toString()}${hash ? `#${hash}` : ''}`
     }
     void router.navigate({ href, resetScroll: false, hashScrollIntoView: false })

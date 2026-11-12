@@ -36,4 +36,4 @@ def test_qualified_refused(validate_body, body):
 
 @pytest.mark.parametrize("body", CASES_ALLOWED)
 def test_unqualified_or_main_allowed(validate_body, body):
-    validate_body(body, table_name="orders", mapping_table_names={"mapping_t"})
+    assert validate_body(body, table_name="orders", mapping_table_names={"mapping_t"}) is None

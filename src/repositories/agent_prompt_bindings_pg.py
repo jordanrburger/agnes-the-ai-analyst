@@ -29,6 +29,8 @@ routes let it surface as a typed 501.
 
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
+
 from datetime import UTC, datetime
 from typing import Any
 
@@ -85,6 +87,7 @@ class AgentPromptBindingsPgRepository:
         }
 
     def bind(self, agent_id: str, *, git_path: str, base_sha: str | None, updated_by: str) -> None:
+        assert_unmanaged(agent_id)
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
@@ -104,6 +107,7 @@ class AgentPromptBindingsPgRepository:
             _delete_artifact_row(conn, agent_id)
 
     def bind_artifact(self, agent_id: str, *, artifact_id: str, updated_by: str) -> None:
+        assert_unmanaged(agent_id)
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
@@ -133,6 +137,7 @@ class AgentPromptBindingsPgRepository:
             )
 
     def unbind(self, agent_id: str, *, updated_by: str) -> None:
+        assert_unmanaged(agent_id)
         """Return the agent to editor mode. Idempotent: unbinding an agent that
         was never bound is a no-op, not an error — the delete cascade calls
         this for every agent without first checking."""
@@ -153,6 +158,7 @@ class AgentPromptBindingsPgRepository:
             _delete_artifact_row(conn, agent_id)
 
     def delete(self, agent_id: str) -> None:
+        assert_unmanaged(agent_id)
         """Remove the row entirely — for a DELETED agent, where ``unbind``'s
         editor-mode row would be a permanent orphan nothing reaps (the key
         has no foreign key to ``agents``). Distinct from ``unbind``, which

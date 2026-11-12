@@ -183,11 +183,6 @@ def seal(actions: list[dict[str, Any]], author_user_id: str | None) -> list[dict
                 f"action {action['id']!r}: you cannot run agent {action['agent_id']!r}",
                 hint="pin an agent profile you own or that has been shared with you",
             )
-        if not template_policy_digest(runnable["id"]):
-            raise _refuse(
-                f"action {action['id']!r}: agent {action['agent_id']!r} has no action policy",
-                hint="an owner sets the tools the agent may call with `agnes agent action-policy`",
-            )
         fingerprint = template_fingerprint(runnable["id"])
         if fingerprint is None:
             raise _refuse(f"action {action['id']!r}: agent {action['agent_id']!r} no longer exists")

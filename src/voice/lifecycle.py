@@ -236,7 +236,9 @@ def stream_start_refusal(call: dict) -> str | None:
         assert_caller_may_use(user, agent)
     except InstructionAccessDenied:
         return "instructions_not_accessible"
-    return None
+    from app.auth.run_identity import agent_run_block
+
+    return agent_run_block(agent, user.get("id"))
 
 
 def admit_call(
@@ -258,10 +260,11 @@ def admit_call(
         raise _refuse(user, agent, channel, "voice_not_configured", str(exc)) from exc
     if not caller_may_run_agent(user, agent):
         raise _refuse(user, agent, channel, "agent_not_accessible")
-    from app.auth.run_identity import agent_owner_paused
+    from app.auth.run_identity import agent_run_block
 
-    if agent_owner_paused(agent, user.get("id")):
-        raise _refuse(user, agent, channel, "agent_owner_deactivated")
+    block = agent_run_block(agent, user.get("id"))
+    if block:
+        raise _refuse(user, agent, channel, block)
     settings = agent_voice_settings_repo().get(str(agent["id"]))
     if not settings.get("enabled"):
         raise _refuse(user, agent, channel, "agent_voice_disabled")
@@ -445,8 +448,33 @@ def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
         complete_post_end(call_id)
     except Exception:
         logger.exception("voice call %s: post-end steps failed; the sweeper retries them", call_id)
+    if is_outbound_call(row):
+        _notify_outbound(call_id)
     _publish_for(_reloaded(call_id, row))
     return True
+
+
+def _stop_outbound(call_id: str) -> bool:
+    from src.voice.outbound import stop_for_voice_call
+
+    try:
+        return stop_for_voice_call(call_id, "gateway_lost")
+    except Exception:
+        logger.exception("voice sweep: stopping outbound call %s failed", call_id)
+        return False
+
+
+def is_outbound_call(call: dict) -> bool:
+    return bool((call.get("config_snapshot") or {}).get("outbound"))
+
+
+def _notify_outbound(call_id: str) -> None:
+    from src.voice.outbound import on_voice_call_finalized
+
+    try:
+        on_voice_call_finalized(call_id)
+    except Exception:
+        logger.exception("voice call %s: the outbound call was not told the call ended; the sweeper retries", call_id)
 
 
 def _reloaded(call_id: str, row: dict) -> dict:
@@ -480,7 +508,9 @@ def _session_title(call: dict, agent_name: str) -> str:
 
 def _seed(call: dict, chunks: list[dict], agent_name: str) -> str:
     lines: list[str] = []
-    if call.get("channel") == "phone":
+    if is_outbound_call(call):
+        lines.append(f"Outbound phone call placed by {agent_name} to {call.get('caller_number') or 'a number'}")
+    elif call.get("channel") == "phone":
         lines.append(f"Phone call from {call.get('caller_number') or 'an unknown number'} (identified by caller ID)")
     lines.append(f"This conversation is the transcript of a voice call with {agent_name}, held in voice mode.")
     if call.get("artifact_version") is not None:
@@ -619,6 +649,9 @@ def sweep(now: datetime | None = None) -> SweepResult:
     now = now or datetime.now(UTC)
     expired = 0
     for call in repo.expired_leases(now):
+        if is_outbound_call(call) and _stop_outbound(str(call["id"])):
+            expired += 1
+            continue
         if finalize_call(str(call["id"]), "failed", "gateway_lost"):
             expired += 1
             if call.get("channel") == "phone" and call.get("twilio_call_sid"):
@@ -640,6 +673,12 @@ def sweep(now: datetime | None = None) -> SweepResult:
             continue
         if call.get("chat_session_id"):
             _publish_for(_reloaded(str(call["id"]), call))
+    try:
+        from src.voice.outbound import sweep as sweep_outbound
+
+        sweep_outbound(now)
+    except Exception:
+        logger.exception("voice sweep: reconciling outbound calls failed")
     return SweepResult(expired=expired, hung_up=hung_up, post_end=post_end)
 
 

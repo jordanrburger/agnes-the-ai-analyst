@@ -1,6 +1,7 @@
-import { Button, Checkbox, FileUpload, Textarea, copyToClipboard } from '@keboola/design'
+import { Button, Checkbox, FileUpload, Textarea } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { useCopy } from '../../patterns/useCopy'
 import {
   SettingsConfirmationRequired,
   shownValue,
@@ -15,6 +16,7 @@ import {
   planImport,
   type ImportPlan,
 } from './transfer'
+import { pluralize } from '../../patterns/pluralize'
 
 function download(filename: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/yaml' }))
@@ -36,21 +38,15 @@ function List({ label, values }: { label: string; values: string[] }) {
   )
 }
 
-export function ClassicPageLink() {
-  return (
-    <Button variant="inline" size="small" asChild>
-      <a href="/admin/server-config/classic">Open the classic page</a>
-    </Button>
-  )
-}
-
 export function TransferActions({
   items,
   instanceName,
+  canImport = true,
   onImport,
 }: {
   items: SettingItem[]
   instanceName: string
+  canImport?: boolean
   onImport: (values: Record<string, SettingValue>, confirmations: string[]) => Promise<string>
 }) {
   const [exporting, setExporting] = useState(false)
@@ -59,7 +55,7 @@ export function TransferActions({
   const [files, setFiles] = useState<File[]>([])
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const { copy, copied } = useCopy()
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState<string | null>(null)
   const [asked, setAsked] = useState<SettingsConfirmationRequired | null>(null)
@@ -109,7 +105,14 @@ export function TransferActions({
       <Button variant="secondary" size="small" onClick={() => setExporting(true)}>
         Export
       </Button>
-      <Button variant="secondary" size="small" onClick={() => setImporting(true)}>
+      <Button
+        variant="secondary"
+        size="small"
+        disabledReason={
+          canImport ? undefined : 'Only an admin who can edit settings can import them.'
+        }
+        onClick={() => setImporting(true)}
+      >
         Import
       </Button>
 
@@ -122,13 +125,7 @@ export function TransferActions({
             <Button variant="invisible" onClick={() => setExporting(false)}>
               Close
             </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                void copyToClipboard(text)
-                setCopied(true)
-              }}
-            >
+            <Button variant="secondary" onClick={() => void copy(text)}>
               {copied ? 'Copied' : 'Copy'}
             </Button>
             <Button onClick={() => download(`server-config-${today}.yaml`, text)}>Download</Button>
@@ -137,8 +134,8 @@ export function TransferActions({
       >
         <div className="tw:flex tw:flex-col tw:gap-3">
           <p className="tw:m-0">
-            {count} setting{count === 1 ? ' differs' : 's differ'} from the defaults. Download them
-            as a backup, or to set up another instance the same way with Import. Secrets and
+            {pluralize(count, 'setting differs', 'settings differ')} from the defaults. Download
+            them as a backup, or to set up another instance the same way with Import. Secrets and
             settings fixed by the server aren't included.
           </p>
           <pre
@@ -161,7 +158,10 @@ export function TransferActions({
             </Button>
             {done ? null : plan && toApply > 0 ? (
               <Button
-                disabled={saving || (risky.length > 0 && !ack)}
+                disabled={saving}
+                disabledReason={
+                  risky.length > 0 && !ack ? 'Confirm the risky changes first.' : undefined
+                }
                 onClick={() => {
                   const given = asked ? [...confirmations, asked.confirmation] : confirmations
                   setSaving(true)
@@ -185,10 +185,15 @@ export function TransferActions({
                   ? 'Saving…'
                   : asked
                     ? 'Confirm and save'
-                    : `Save ${toApply} change${toApply === 1 ? '' : 's'}`}
+                    : `Save ${pluralize(toApply, 'change')}`}
               </Button>
             ) : (
-              <Button onClick={() => check(source)} disabled={!source.trim()}>
+              <Button
+                onClick={() => check(source)}
+                disabledReason={
+                  source.trim() ? undefined : 'Paste or choose a settings file first.'
+                }
+              >
                 Check file
               </Button>
             )}
@@ -246,14 +251,11 @@ export function TransferActions({
           )}
           {plan && (
             <div
-              className="tw:p-3 tw:rounded-md tw:border tw:border-border tw:text-sm"
+              className="settings__review-changes tw:p-3 tw:rounded-md tw:border tw:border-border tw:text-sm"
               role="status"
             >
               <p className="tw:m-0">
-                <strong>
-                  {toApply} change{toApply === 1 ? '' : 's'}
-                </strong>{' '}
-                to save.
+                <strong>{pluralize(toApply, 'change')}</strong> to save.
                 {plan.same.length > 0 && ` Already the same here: ${plan.same.join(', ')}.`}
               </p>
               <ul className="tw:m-0 tw:mt-2">

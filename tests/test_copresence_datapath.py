@@ -37,9 +37,9 @@ def test_get_accessible_tables_with_principal_returns_list_not_none(rbac_conn):
     result = get_accessible_tables(p, rbac_conn)
     assert result is not None  # never "all" for a principal
     assert "t2" in result
-    from connectors.internal.access import INTERNAL_TABLES
+    from connectors.internal.access import INTERNAL_TABLES, is_switch_gated
     for t in INTERNAL_TABLES:
-        assert t.registry_id in result
+        assert (t.registry_id in result) is (not is_switch_gated(t.registry_id))
 
 
 from fastapi.testclient import TestClient
@@ -47,11 +47,7 @@ from fastapi.testclient import TestClient
 
 def _seed_co_app_base(conn):
     """Seed two users, register tables, return (ua_id, ub_id, co_session_id)."""
-    from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories.users import UserRepository
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.table_registry import TableRegistryRepository
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface

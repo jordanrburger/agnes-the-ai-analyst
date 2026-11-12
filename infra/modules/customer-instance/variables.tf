@@ -35,6 +35,19 @@ variable "prod_instance" {
     them. Existing VMs are unaffected by this constraint — the module
     sets `lifecycle { ignore_changes = [metadata_startup_script] }` so
     the new script only runs on freshly-created VMs.
+
+    `capacity_reservation = true` keeps a standing GCE reservation of one VM
+    of this `machine_type` in `zone`, which only this VM consumes (specific
+    affinity). The capacity stays held while the VM is replaced, so a
+    same-shape replacement cannot fail on a zone stockout. It costs nothing
+    while the VM runs and is billed as a running VM while the VM is stopped
+    or absent. Turning it on, and changing `machine_type` while it is on,
+    replace the VM, because the provider treats `reservation_affinity` as
+    ForceNew. Turning it off needs `-replace` of the VM in the same apply;
+    without it the apply stops when it tries to delete the reservation the VM
+    still consumes. Run `scripts/capacity-guard.sh` around any apply that
+    creates, replaces or resizes a VM (docs/DEPLOYMENT.md). Same field on
+    `dev_instances`.
   EOT
   type = object({
     name         = string
@@ -52,7 +65,8 @@ variable "prod_instance" {
     # band with gcloud, without this field, gets the flag reverted on the next
     # apply: the provider's own default is false, and a module that never
     # declares the attribute hands the provider that default every time.
-    deletion_protection = optional(bool, false)
+    deletion_protection  = optional(bool, false)
+    capacity_reservation = optional(bool, false)
     # "rapid" = every main merge; "daily" = promoted once a day (docs/RELEASING.md).
     # Older names still move with them: "stable" (the default) for rapid, "standard" for daily.
     image_tag    = optional(string, "stable")
@@ -227,7 +241,8 @@ variable "prod_instance" {
     # (`deployment.environment`) carries — written as AGNES_DEPLOYMENT_ENV.
     # Empty = this VM's name, which is what an operator filters on anyway
     # (until now the line was absent and the logs said `unknown`).
-    deployment_env = optional(string, "")
+    deployment_env         = optional(string, "")
+    otel_collector_enabled = optional(bool, false)
     # Per-VM additions to the module-wide `runtime_secret_env`, merged over
     # it for THIS VM only. Same shape and rules; startup-script-owned, so it
     # lands on VM recreate rather than on apply.
@@ -491,19 +506,6 @@ variable "dev_instances" {
   type = list(object({
     name         = string
     machine_type = optional(string, "e2-small")
-    # Disk sizes, per dev VM. MUST be declared on the object type — Terraform
-    # silently drops attributes absent from the type during conversion, so a
-    # caller's `data_disk_gb = 60` never reached the merge with dev_defaults
-    # and every dev VM was stuck at the default. Same defaults as
-    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place resize
-    # and leaves the VM running. The startup script grows the filesystem onto
-    # the bigger device, but only at boot, and this resource ignores
-    # `metadata_startup_script` changes — so a VM provisioned before that
-    # script version needs a replacement (`-replace`) to pick it up. On a
-    # running VM, `resize2fs /dev/disk/by-id/google-data` claims the space
-    # immediately and without an outage. A smaller value is not an in-place
-    # shrink: the provider plans a replacement of `google_compute_disk.data`,
-    # which destroys the instance's state.
     disk_size_gb = optional(number, 30)
     data_disk_gb = optional(number, 20)
     image_tag    = optional(string, "dev")
@@ -514,7 +516,8 @@ variable "dev_instances" {
     # setting it against an object type that does not declare it would be
     # discarded without an error, which is the failure mode this file keeps
     # calling out.
-    deletion_protection = optional(bool, false)
+    deletion_protection  = optional(bool, false)
+    capacity_reservation = optional(bool, false)
     # Legacy hostname to 308 onto `domain` during a domain migration. Same
     # semantics as prod_instance.domain_alias — see there. MUST be declared on
     # this object type: Terraform silently drops attributes absent from the
@@ -548,9 +551,7 @@ variable "dev_instances" {
     # Per-VM app origin base — see prod_instance for the DNS/TLS prerequisites
     # and the session-cookie widening this value drives.
     data_apps_subdomain_base = optional(string, "")
-    # Per-VM Artifacts reader host — see prod_instance. A dev VM does NOT
-    # inherit the module-wide `artifacts_host`; empty = Artifacts off here.
-    artifacts_host = optional(string, "")
+    artifacts_host           = optional(string, "")
     # Per-VM embedded kai-agent turn engine — see prod_instance for the
     # rationale. Same "must be on the type" rule as the fields above.
     kai_agent_enabled = optional(bool, false)
@@ -572,6 +573,7 @@ variable "dev_instances" {
 
     kai_agent_broker_otlp_enabled = optional(bool, false)
     deployment_env                = optional(string, "")
+    otel_collector_enabled        = optional(bool, false)
     # Per-VM additions to the module-wide `runtime_secret_env` — see
     # prod_instance for the full contract (and for why this scopes the .env
     # line, not read access); same default, same "must be on the type" rule.
@@ -1043,13 +1045,13 @@ variable "notification_channel_ids" {
 }
 
 variable "runtime_secrets" {
-  description = "Names of existing Secret Manager secrets the VM needs to read at runtime (e.g. Keboola Storage token). VM SA gets scoped secretAccessor on each. Use this for secrets the startup script handles explicitly (KEBOOLA_STORAGE_TOKEN, GOOGLE_CLIENT_ID/SECRET — names are hardcoded in startup-script.sh.tpl). For new app-level secrets (ANTHROPIC_API_KEY, SLACK_*), prefer `runtime_secret_env` below."
+  description = "Names of existing Secret Manager secrets the VM needs to read at runtime (e.g. Keboola Storage token). VM SA gets scoped secretAccessor on each. Use this for secrets the startup script handles explicitly (KEBOOLA_STORAGE_TOKEN, GOOGLE_CLIENT_ID/SECRET — names are hardcoded in startup-script.sh.tpl). For new app-level secrets (ANTHROPIC_API_KEY), prefer `runtime_secret_env` below. Slack bot tokens are not read from the environment; set them in /admin/server-config."
   type        = list(string)
   default     = ["keboola-storage-token"]
 }
 
 variable "runtime_secret_env" {
-  description = "Map of Secret Manager secret name to env var name to inject into /opt/agnes/.env. Module auto-grants secretAccessor and the startup script fetches each via gcloud secrets versions access latest --secret=<key> and writes a line <env_var>=<fetched> to .env. Missing/403 -> empty string (silent), so production deploys can roll out a secret name before the value lands. Example map: anthropic-api-key -> ANTHROPIC_API_KEY, slack-bot-token -> SLACK_BOT_TOKEN. Values are written double-quoted with shell escaping, so a single-line value may safely contain spaces, quotes, `$` or backticks. Single-line values ONLY — the startup script refuses a multiline value (a PEM certificate, an SA key JSON) with a boot-log warning and writes an empty string, because raw it would corrupt the .env for both of its consumers (the startup script's own bash source and compose's dotenv parser); map those through `runtime_secret_env_multiline` instead."
+  description = "Map of Secret Manager secret name to env var name to inject into /opt/agnes/.env. Module auto-grants secretAccessor and the startup script fetches each via gcloud secrets versions access latest --secret=<key> and writes a line <env_var>=<fetched> to .env. Missing/403 -> empty string (silent), so production deploys can roll out a secret name before the value lands. Example map: anthropic-api-key -> ANTHROPIC_API_KEY. Values are written double-quoted with shell escaping, so a single-line value may safely contain spaces, quotes, `$` or backticks. Single-line values ONLY — the startup script refuses a multiline value (a PEM certificate, an SA key JSON) with a boot-log warning and writes an empty string, because raw it would corrupt the .env for both of its consumers (the startup script's own bash source and compose's dotenv parser); map those through `runtime_secret_env_multiline` instead."
   type        = map(string)
   default     = {}
 }
@@ -1076,16 +1078,21 @@ variable "artifacts_enabled" {
     not include it; scripts/bootstrap-gcp.sh grants it). Without it the
     apply fails with `Error 403: ... storage.hmacKeys.create access`.
 
-    On every VM that resolves a reader host (prod: `artifacts_host` below
-    or its own `prod_instance.artifacts_host`; a dev VM: only its own
-    `artifacts_host`) the startup script also turns the feature on:
+    On every VM that resolves a reader host (see `artifacts_host` below:
+    prod gets an explicit host, else `artifacts.<prod domain>`; a dev VM
+    only its own explicit `artifacts_host`) the startup script also turns
+    the feature on:
     AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
-    the shipped Caddyfile's reader-host site block, which then gets its own
-    Let's Encrypt certificate) and the object-store settings, with a
+    the shipped Caddyfile's reader-host site block, which with
+    tls_mode = "caddy" and a non-empty VM `domain` gets its own public
+    ACME certificate through Caddy's automatic HTTPS, and in
+    corporate-PKI cert-file mode needs the reader host on the loaded
+    certificate) and the object-store settings, with a
     per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
     bucket never share object keys. No instance.yaml edit is needed. What
     stays manual: a DNS record for each reader host pointing at that VM's
-    IP (this module manages no DNS; see docs/artifacts.md). The startup
+    IP (this module manages no DNS; see docs/artifacts.md) — the
+    `artifacts_hosts` output lists them, derived ones included. The startup
     script is ignore_changes on existing VMs — see the `-replace` note on
     google_compute_instance.vm.
 
@@ -1142,8 +1149,20 @@ variable "artifacts_host" {
     Module-wide by position only: it applies to prod, never to a dev VM
     (two VMs claiming one hostname cannot both be reached) — a dev VM sets
     its own `dev_instances[].artifacts_host`. A non-empty
-    `prod_instance.artifacts_host` wins over this. When
-    `artifacts_enabled = true`, at least one VM must resolve a host.
+    `prod_instance.artifacts_host` wins over this.
+
+    Optional: with `artifacts_enabled = true` and neither this variable nor
+    `prod_instance.artifacts_host` set, the prod VM gets
+    `artifacts.<prod_instance.domain>`; with an empty `domain` it derives
+    nothing. Set a host explicitly only when prod's reader host is not
+    `artifacts.<domain>`. Nothing is derived for a dev VM: it serves
+    Artifacts only with its own `dev_instances[].artifacts_host`, so turning
+    the feature on never replaces a dev VM that did not ask for it. At
+    least one VM must resolve a host. Serving it needs DNS for the name and
+    TLS on that VM: `tls_mode = "caddy"` with a non-empty VM `domain` (an
+    explicit reader host does not stand in for it), or corporate-PKI
+    cert-file mode
+    (`tls_mode = "none"` with certificate files covering the reader host).
   EOT
   type        = string
   default     = ""
@@ -1447,7 +1466,7 @@ variable "kai_agent_utility_model" {
     suggestions). Same override rule as kai_agent_model.
   EOT
   type        = string
-  default     = "claude-haiku-4-5"
+  default     = "claude-haiku-5-5"
 
   validation {
     condition     = trimspace(var.kai_agent_utility_model) != "" && !strcontains(var.kai_agent_utility_model, "\n")
@@ -1576,7 +1595,7 @@ variable "alert_webhook_url" {
 variable "data_apps_runtime_image" {
   description = "Full runtime image (with tag) the data-app containers run, instance-wide. The registry prefix (everything before the last `:`) is also handed to the apps-runner as APPS_RUNNER_IMAGE_PREFIX to gate which images it may pull. Only consulted on VMs with data_apps_enabled = true."
   type        = string
-  default     = "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24"
+  default     = "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24"
 }
 
 # --- Opt-in Datadog host monitoring --------------------------------------
@@ -1720,6 +1739,52 @@ variable "datadog_extra_tags" {
       !contains(["env", "customer", "app", "service", "role", "agnes_instance", "managed"], split(":", t)[0])
     ])
     error_message = "datadog_extra_tags must not redefine a module-owned tag key (env, customer, app, service, role, agnes_instance, managed) — use datadog_env for the env dimension."
+  }
+}
+
+variable "otel_collector" {
+  description = <<-EOT
+    Where the OpenTelemetry Collector sends, for every VM whose instance sets
+    `otel_collector_enabled = true`. Any OTLP-compatible backend works (Dash0,
+    Grafana Cloud, a self-hosted collector); it runs next to the Datadog agent,
+    never instead of it, and like the agent reaches a running VM only through a
+    recreate.
+
+      * `endpoint`: OTLP/gRPC `host:port`.
+      * `token_secret`: Secret Manager secret NAME (not the value) holding the
+        bearer token sent as `Authorization: Bearer <token>`. The module grants
+        the VM service account secretAccessor on exactly this secret; the
+        startup script writes the value only into a root-only environment file
+        of the collector service, never into /opt/agnes/.env.
+      * `headers`: additional, non-secret request headers, e.g.
+        `{ "Dash0-Dataset" = "agnes" }`.
+  EOT
+  type = object({
+    endpoint     = optional(string, "")
+    token_secret = optional(string, "")
+    headers      = optional(map(string), {})
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = var.otel_collector.endpoint == "" || can(regex("^[A-Za-z0-9.-]+:[0-9]{1,5}$", var.otel_collector.endpoint))
+    error_message = "otel_collector.endpoint must be host:port, e.g. ingress.europe-west4.gcp.dash0.com:4317."
+  }
+
+  validation {
+    condition     = var.otel_collector.token_secret == "" || can(regex("^[A-Za-z0-9_-]{1,255}$", var.otel_collector.token_secret))
+    error_message = "otel_collector.token_secret must be a Secret Manager secret NAME (letters, digits, _ and -), not a secret value or a full resource path."
+  }
+
+  validation {
+    condition     = alltrue([for k in keys(var.otel_collector.headers) : can(regex("^[A-Za-z0-9-]+$", k)) && lower(k) != "authorization"])
+    error_message = "otel_collector.headers keys must be header names (letters, digits, -); Authorization comes from otel_collector.token_secret."
+  }
+
+  validation {
+    condition     = alltrue([for v in values(var.otel_collector.headers) : !can(regex("[\"\\n]", v))])
+    error_message = "otel_collector.headers values must not contain quotes or newlines."
   }
 }
 

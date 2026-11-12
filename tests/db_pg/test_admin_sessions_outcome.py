@@ -27,6 +27,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.db_pg._conversation_paths import place
+
 
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -64,7 +66,6 @@ def _seed_facet(
     *,
     succeeded: bool = True,
     failure_type: str | None = None,
-    category: str = "analysis",
     confidence: float = 0.9,
     signal: str = "explicit_user_feedback",
     label: str = "Quarterly revenue pull",
@@ -83,13 +84,18 @@ def _seed_facet(
             "prompt_version": 1,
             "task_succeeded": succeeded,
             "failure_type": failure_type,
-            "task_category": category,
             "task_success_confidence": confidence,
             "success_signal_source": signal,
             "task_label": label,
             "outcome_type": "delivered" if succeeded else "abandoned",
         }
     )
+
+
+def _place(placements: dict[str, str | None]) -> dict:
+    from src import db_pg
+
+    return place(db_pg.get_engine(), {("analyst", thread_id): name for thread_id, name in placements.items()})
 
 
 def _rows(client, token, **params) -> list[dict]:
@@ -113,19 +119,20 @@ def _body(client, token, **params) -> dict:
 
 
 class TestTheOutcomeRidesOnTheRow:
+    @pytest.mark.pg_only
     def test_an_analyst_session_carries_its_verdict(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only; the DuckDB path is pinned below")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("u-1/9f3c.jsonl", "9f3c-session")
         _seed_facet("analyst", "9f3c-session", succeeded=False, failure_type="tool_error", confidence=0.72)
+        category_id = _place({"9f3c-session": "Analysis"})["categories"]["Analysis"]
 
         row = next(r for r in _rows(c, token) if r["session_file"] == "u-1/9f3c.jsonl")
         assert row["outcome"] == {
             "succeeded": False,
             "outcome_type": "abandoned",
             "failure_type": "tool_error",
-            "category": "analysis",
+            "category": "Analysis",
+            "category_id": category_id,
             "confidence": 0.72,
             "decided_by": "explicit_user_feedback",
             "label": "Quarterly revenue pull",
@@ -135,11 +142,10 @@ class TestTheOutcomeRidesOnTheRow:
             "source": "analyst",
         }
 
+    @pytest.mark.pg_only
     def test_an_exported_chat_session_reads_the_chat_corpus(self, seeded_app_both):
         """The chat driver owns an exported conversation, keyed by chat id —
         looking it up under `analyst` would find nothing forever."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("u-2/chat-abc123.jsonl", "abc123")
         _seed_facet("chat", "abc123", succeeded=True, label="Slack question")
@@ -148,12 +154,11 @@ class TestTheOutcomeRidesOnTheRow:
         assert row["outcome"]["source"] == "chat"
         assert row["outcome"]["succeeded"] is True
 
+    @pytest.mark.pg_only
     def test_a_file_only_named_like_an_export_is_still_an_analyst_session(self, seeded_app_both):
         """`chat-quarterly-review.jsonl` uploaded from a laptop carries its own
         session id, so the export signature does not match and the row belongs
         to the analyst corpus — the same test `facets.py` applies."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("u-3/chat-quarterly-review.jsonl", "7b21-real-session-id")
         _seed_facet("analyst", "7b21-real-session-id", label="Uploaded, not exported")
@@ -162,9 +167,8 @@ class TestTheOutcomeRidesOnTheRow:
         assert row["outcome"]["source"] == "analyst"
         assert row["outcome"]["label"] == "Uploaded, not exported"
 
+    @pytest.mark.pg_only
     def test_a_session_with_no_facet_has_no_outcome(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("u-4/unanalyzed.jsonl", "unanalyzed-id")
 
@@ -204,11 +208,10 @@ class TestItFailsCleanWithoutPostgres:
         assert resp.status_code == 501, resp.text
         assert resp.json()["error"] == "requires_postgres_backend"
 
+    @pytest.mark.pg_only
     def test_the_response_says_whether_extraction_is_on(self, seeded_app_both):
         """Stored outcomes stay readable with the feature off, but they stop
         updating — the page has to be able to say so."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("reads the store, which is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("u-6/any.jsonl", "any-id")
 
@@ -221,11 +224,13 @@ class TestItFailsCleanWithoutPostgres:
 class TestFilteringByOutcome:
     def _seed_three(self) -> None:
         _seed_session("f-1/good.jsonl", "good-id")
-        _seed_facet("analyst", "good-id", succeeded=True, category="analysis")
+        _seed_facet("analyst", "good-id", succeeded=True)
         _seed_session("f-2/bad.jsonl", "bad-id")
-        _seed_facet("analyst", "bad-id", succeeded=False, failure_type="wrong_answer", category="debugging")
+        _seed_facet("analyst", "bad-id", succeeded=False, failure_type="wrong_answer")
         _seed_session("f-3/unknown.jsonl", "unknown-id")
+        _place({"good-id": None, "bad-id": "Debugging"})
 
+    @pytest.mark.pg_only
     @pytest.mark.parametrize(
         ("params", "expected"),
         [
@@ -233,20 +238,18 @@ class TestFilteringByOutcome:
             pytest.param({"outcome": "succeeded"}, {"f-1/good.jsonl"}, id="succeeded_excludes_the_unanalyzed_one"),
             pytest.param({"outcome": "unknown"}, {"f-3/unknown.jsonl"}, id="unanalyzed_is_selectable_in_its_own_right"),
             pytest.param({"category": "debugging"}, {"f-2/bad.jsonl"}, id="category_narrows_to_that_kind_of_work"),
+            pytest.param({"category": "__unplaced__"}, {"f-1/good.jsonl"}, id="unplaced_selects_the_analysed_rest"),
         ],
     )
     def test_a_filter_selects_exactly(self, seeded_app_both, params, expected):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         self._seed_three()
 
         files = {r["session_file"] for r in _rows(c, token, **params)}
         assert files == expected
 
+    @pytest.mark.pg_only
     def test_the_kpis_honour_the_same_filter(self, seeded_app_both):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         self._seed_three()
 
@@ -272,12 +275,11 @@ class TestTheVerdictFilterIsAJoin:
     things; the EXISTS join gets each of them back. Every case here failed
     against the id-list implementation."""
 
+    @pytest.mark.pg_only
     def test_two_corpora_sharing_one_id_keep_their_own_verdicts(self, seeded_app_both):
         """A facet's identity is `(source, thread_id)` precisely because a
         chat id and an analyst id may coincide. An id list drops the corpus,
         and one verdict then speaks for both sessions."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         # Same id, different corpora: the chat one succeeded, the CLI one failed.
         _seed_session("u-a/chat-dupe.jsonl", "dupe")
@@ -290,12 +292,11 @@ class TestTheVerdictFilterIsAJoin:
         succeeded = {r["session_file"] for r in _rows(c, token, outcome="succeeded")}
         assert succeeded == {"u-a/chat-dupe.jsonl"}
 
+    @pytest.mark.pg_only
     def test_a_late_upload_keeps_its_verdict(self, seeded_app_both):
         """The listing windows on ARRIVAL by default; a facet has no arrival
         clock. Pre-windowing verdicts by `conversation_start` dropped a
         month-old conversation uploaded today out of its own filter."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         from src.repositories import session_facets_repo, usage_repo
 
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
@@ -342,12 +343,11 @@ class TestTheVerdictFilterIsAJoin:
             r["session_file"] for r in _rows(c, token, since_minutes=1440, outcome="unknown")
         }
 
+    @pytest.mark.pg_only
     def test_a_narrow_filter_is_never_refused_for_someone_elses_volume(self, seeded_app_both):
         """The cap counted every matching verdict in the window, so one
         user's single failure was refused because thousands of other
         conversations also failed. There is no id list to cap now."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         for i in range(30):
             _seed_session(f"noise/{i}.jsonl", f"noise-{i}", username="someone@example.com")
@@ -358,17 +358,17 @@ class TestTheVerdictFilterIsAJoin:
         rows = _rows(c, token, outcome="failed", username="alice@example.com")
         assert [r["session_file"] for r in rows] == ["mine/one.jsonl"]
 
+    @pytest.mark.pg_only
     def test_unknown_and_a_category_select_nothing(self, seeded_app_both):
-        """"Nobody analyzed it" and "its analyzed category is X" have an
+        """ "Nobody analyzed it" and "its analyzed category is X" have an
         empty intersection — the category lives on the row whose absence
         `unknown` asserts."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("mix/analyzed.jsonl", "analyzed", username="x@example.com")
-        _seed_facet("analyst", "analyzed", category="analysis")
+        _seed_facet("analyst", "analyzed")
         _seed_session("mix/other.jsonl", "other-cat", username="x@example.com")
-        _seed_facet("analyst", "other-cat", category="debugging")
+        _seed_facet("analyst", "other-cat")
+        _place({"analyzed": "Analysis", "other-cat": "Debugging"})
         _seed_session("mix/none.jsonl", "unanalyzed-one", username="x@example.com")
 
         assert _rows(c, token, outcome="unknown", category="analysis") == []
@@ -380,9 +380,8 @@ class TestAnUnreadableVerdictStoreIsDeclared:
     exact shape of "nobody has analyzed this conversation". Serving that
     silently turns an outage into a measurement."""
 
+    @pytest.mark.pg_only
     def test_a_failed_read_hides_the_column_instead_of_dashing_it(self, seeded_app_both, monkeypatch):
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("boom/one.jsonl", "boom-one")
         _seed_facet("analyst", "boom-one", succeeded=True)
@@ -408,10 +407,9 @@ class TestAnUnreadableVerdictStoreIsDeclared:
         assert body["outcomes"]["available"] is False
         assert body["outcomes"]["reason"] == "read_failed"
 
+    @pytest.mark.pg_only
     def test_a_readable_store_stays_available(self, seeded_app_both):
         """The failure path must not be the only path that sets a reason."""
-        if seeded_app_both["backend"] != "pg":
-            pytest.skip("session_facets is Postgres-only")
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
         _seed_session("fine/one.jsonl", "fine-one")
         body = c.get("/api/admin/sessions/list", headers=_h(token), params={"since_minutes": 1440}).json()

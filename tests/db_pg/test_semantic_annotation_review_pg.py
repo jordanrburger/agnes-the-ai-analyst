@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import copy
 import hashlib
 from datetime import UTC, datetime
@@ -452,7 +454,7 @@ def test_an_unknown_target_kind_is_never_applied_as_memory(tmp_path, monkeypatch
     with pytest.raises(ReviewError) as exc:
         _decide(proposal["id"], decision="approve")
     assert (exc.value.code, exc.value.status) == ("unsupported_target_kind", 422)
-    assert memory_items_repo().count() == 0
+    assert memory_items_repo().count(reader=MemoryReader.organisation()) == 0
 
 
 def test_agnes_owned_models_are_refused(tmp_path, monkeypatch, pg_engine):
@@ -501,8 +503,8 @@ def test_the_memory_queue_stays_memory_only(tmp_path, monkeypatch, pg_engine):
     _setup(tmp_path, monkeypatch, pg_engine)
     proposal = _submit()
     repo = improvement_proposals_repo()
-    assert proposal["id"] not in {p["id"] for p in repo.list()}
-    assert [p["id"] for p in repo.list(target_kind="semantic_model")] == [proposal["id"]]
+    assert proposal["id"] not in {p["id"] for p in repo.list(reader=MemoryReader.organisation())}
+    assert [p["id"] for p in repo.list(target_kind="semantic_model", reader=MemoryReader.organisation())] == [proposal["id"]]
 
 
 def test_a_decision_reprojects_the_model_source_scope(tmp_path, monkeypatch, pg_engine):
@@ -525,5 +527,5 @@ def test_a_disabled_switch_leaves_a_proposal_pending(tmp_path, monkeypatch, pg_e
     with pytest.raises(ReviewError) as exc:
         _decide(proposal["id"], decision=decision, note="checked")
     assert (exc.value.code, exc.value.status) == ("feature_disabled", 409)
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
     assert semantic_annotations_repo().list(model_id=MODEL_ID) == []

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SharePreview, SharePreviewItem } from '../admin-agents/types'
 import {
-  agoText,
   composition,
   groupItems,
   alreadyTheirs,
@@ -404,15 +403,5 @@ describe('memberView', () => {
     )
     expect(view.ordered.map((p) => p.user_id)).toEqual(['a', 'b', 'o', 'd'])
     expect(view.counted).toBe(2)
-  })
-})
-
-describe('agoText', () => {
-  it('reads “just now” inside the first hour', () => {
-    expect(agoText(60_000)).toBe('just now')
-    expect(agoText(3 * 3_600_000)).toBe('3 hours ago')
-    expect(agoText(3_600_000)).toBe('1 hour ago')
-    expect(agoText(3 * 86_400_000)).toBe('3 days ago')
-    expect(agoText(86_400_000)).toBe('1 day ago')
   })
 })

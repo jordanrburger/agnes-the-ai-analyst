@@ -12,6 +12,13 @@ GitHub issue titled `SR-XX: <title>` with the label `security-review`; all of
 them are sub-issues of the index issue **#3554**. The seven findings accepted
 as a risk have no issue; their reasoning is listed in #3554.
 
+**Status (2026-10-16): the backlog is nearly worked through.** 32 issues are
+closed and 7 stay open: #3926 and six `sr:later` issues (#3766, #3767,
+#3769, #3770, #3771, #3772). None
+carries `sr:ready`, so `next` finds nothing to take. Check the live state with
+`gh issue list --label security-review --state open` before starting; a
+finding moves only after a decision relabels it.
+
 **GitHub is the source of truth.** Who is responsible is the issue's assignee;
 the state is the labels, the linked PR and whether the issue is closed. The
 triage artifact
@@ -159,9 +166,10 @@ Fold in or explicitly rebut each point in the plan file, then re-run A3.
 ### A6. Implement
 
 Follow `CLAUDE.md` and the `agnes-conventions` skill: a code fix starts with a
-test that fails without it; no comments in code; config and secrets
-runtime-resolved; Postgres-first. A text-only fix needs no unit test unless a
-guard test can pin the agent-facing wording that must not come back.
+test that fails without it, under the root `CLAUDE.md` test exceptions (a
+found bug or a security property); no comments in code; config and secrets
+runtime-resolved; Postgres-first. A text-only fix needs no test: an assertion
+on wording is a kind the test rule never allows.
 
 Add a CHANGELOG fragment `changelog.d/sr-<id-lowercase>-<slug>.md` under
 `### Fixed` (or `### Internal` when nobody outside the team can notice it),
@@ -186,7 +194,7 @@ bullet starting with the ID: `- SR-H1: ...`.
 
 - Title `SR-XX: <what the fix does>`. Body: what was wrong and for whom (one
   paragraph, product language), what the change does, how it was verified, the
-  second-opinion and review findings with how each was handled, then
+  test exception each new test uses, the second-opinion and review findings with how each was handled, then
   `Fixes #<N>` and `Part of #3554`.
 - Open it **ready, not draft**: Devin reviews only ready PRs, and its clean
   verdict is what approves an org member's PR.

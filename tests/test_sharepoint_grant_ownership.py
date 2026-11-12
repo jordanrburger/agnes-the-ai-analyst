@@ -37,13 +37,6 @@ class TestTheWizardsGrantsCanBeManagedHere:
     def test_it_lands_in_the_actionable_section(self):
         assert section_for("sharepoint_wizard") == "change_here"
 
-    def test_and_says_what_would_overwrite_it(self):
-        """Revocable is not the same as unowned. The row still has to warn
-        that re-submitting the scope in the wizard replaces what you set."""
-        d = describe("sharepoint_wizard")
-        assert "wizard" in d["reason"].lower()
-        assert "overwrite" in d["reason"].lower()
-
 
 class TestTheAclSyncsGrantsCannotBe:
     def test_a_mirrored_grant_is_not_revocable(self):
@@ -155,7 +148,6 @@ class TestTheClassificationWorksOnBothBackends:
         monkeypatch.setattr(access_mod, "user_groups_repo", lambda: _Groups())
         monkeypatch.setattr(access_mod, "user_group_members_repo", lambda: _Members())
         quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-        monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
         monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
         payload = access_mod.access_overview(

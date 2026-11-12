@@ -286,7 +286,6 @@ def test_resolve_seed_file_rejects_path_traversal(monkeypatch, tmp_path: Path):
 @pytest.fixture
 def admin_client(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
     from app.main import app
 
     client = TestClient(app)
@@ -323,6 +322,18 @@ def test_put_then_get_roundtrip(admin_client):
     assert r.status_code == 200, r.text
     r = client.get("/api/admin/prompts/workspace", headers=_hdr(token))
     assert r.json()["content"] == content
+
+
+def test_put_accepts_the_shipped_workspace_template(admin_client):
+    from src.claude_md import _load_default_template
+
+    client, token = admin_client
+    r = client.put(
+        "/api/admin/prompts/workspace",
+        headers=_hdr(token),
+        json={"content": _load_default_template()},
+    )
+    assert r.status_code == 200, r.text
 
 
 def test_put_invalid_template_400(admin_client):
@@ -478,7 +489,6 @@ def test_put_in_git_mode_409(admin_client, monkeypatch):
 
 def test_endpoints_require_admin(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
     from app.main import app
 
     client = TestClient(app)
@@ -611,7 +621,6 @@ def test_picker_value_binds(admin_client, tmp_path, monkeypatch):
 
 def test_iwt_files_requires_admin(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DISABLE_GUARDRAILS", "1")
     from app.main import app
 
     client = TestClient(app)
@@ -632,7 +641,7 @@ def test_admin_prompts_page_renders(admin_client):
     client, token = admin_client
     r = client.get("/admin/prompts", headers=_hdr(token), follow_redirects=False)
     assert r.status_code == 200, r.text
-    assert "Workspace prompt" in r.text and "Install prompt" in r.text
+    assert 'id="agnes-spa"' in r.text
 
 
 def test_legacy_prompt_pages_redirect(admin_client):

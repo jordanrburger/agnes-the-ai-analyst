@@ -48,6 +48,23 @@ final class WebLinkOpenerTests: XCTestCase {
       WebLinkOpener.url(webUrl: "https://agnes.example.com", path: "//evil.com"))
   }
 
+  func testHostilePathsNeverLeaveTheInstance() {
+    let hostile = [
+      "//evil.com/x", "/\\evil.com", "/\\\\evil.com", "/%2F%2Fevil.com", "/%2f%2fevil.com",
+      "/%5Cevil.com", "/a\\b", "/x\u{0000}y", "/x\ny", "/x y", "/\tevil", "/@evil.com",
+      "/x%40evil.com", "javascript:alert(1)", "https:evil.com", "/%E0%A4%A",
+    ]
+    for path in hostile {
+      XCTAssertNil(WebLinkOpener.url(webUrl: "https://agnes.example.com", path: path), path)
+      XCTAssertEqual(
+        InboxRoute.resolve(NotificationItem(id: "n", kind: "k", title: "t", url: path)), .none, path)
+    }
+    XCTAssertEqual(
+      WebLinkOpener.url(webUrl: "https://agnes.example.com:8443", path: "/inbox?x=a@b")?
+        .absoluteString,
+      "https://agnes.example.com:8443/inbox?x=a@b")
+  }
+
   func testAbsoluteURLAsPathIsRejected() {
     XCTAssertNil(
       WebLinkOpener.url(webUrl: "https://agnes.example.com", path: "https://evil.com"))
@@ -88,5 +105,39 @@ final class WebLinkOpenerTests: XCTestCase {
       WebLinkOpener.url(webUrl: "https://agnes.example.com/app", path: "/library/crm")?
         .absoluteString,
       "https://agnes.example.com/library/crm")
+  }
+
+  func testArtifactLinksOpenOnlyOnTheReaderOriginOrTheInstanceOrigin() {
+    let reader = "https://artifacts.example.com/p/s_1"
+    func opens(
+      _ candidate: String?, readerURL: String? = reader, web: String = "https://agnes.example.com"
+    ) -> Bool {
+      var opened: [URL] = []
+      let result = WebLinkOpener.openArtifact(
+        candidate, readerURL: readerURL, webUrl: web, opener: { opened.append($0); return true })
+      XCTAssertEqual(result, !opened.isEmpty)
+      return result
+    }
+    XCTAssertTrue(opens("https://artifacts.example.com/p/s_1"))
+    XCTAssertTrue(opens("https://ARTIFACTS.example.com:443/p/s_2"))
+    XCTAssertTrue(opens("https://agnes.example.com/artifacts/a_1"))
+    XCTAssertFalse(opens("https://artifacts.example.com:8443/p/s_1"))
+    XCTAssertFalse(opens("https://agnes.example.com:8443/artifacts/a_1"))
+    XCTAssertTrue(
+      opens("https://artifacts.example.com:8443/p/s_1", readerURL: "https://artifacts.example.com:8443/p/x"))
+    XCTAssertFalse(
+      opens("https://artifacts.example.com/p/s_1", readerURL: "https://artifacts.example.com:8443/p/x"))
+    XCTAssertFalse(opens("https://evil.example.org/p/s_1"))
+    XCTAssertFalse(opens("https://artifacts.example.com.evil.org/p/s_1"))
+    XCTAssertFalse(opens("http://artifacts.example.com/p/s_1"))
+    XCTAssertFalse(opens("https://user:pw@artifacts.example.com/p/s_1"))
+    XCTAssertFalse(opens("https://user@artifacts.example.com/p/s_1"))
+    XCTAssertFalse(opens("https://artifacts.example.com/p/s_1", readerURL: "https://u@artifacts.example.com/p/x"))
+    XCTAssertFalse(opens("http://agnes.internal/artifacts", web: "http://agnes.internal"))
+    XCTAssertFalse(opens("javascript:alert(1)"))
+    XCTAssertFalse(opens("file:///etc/passwd"))
+    XCTAssertFalse(opens("/p/s_1"))
+    XCTAssertFalse(opens(nil))
+    XCTAssertFalse(opens("https://artifacts.example.com/p/s_1", readerURL: nil))
   }
 }

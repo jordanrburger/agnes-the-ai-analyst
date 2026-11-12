@@ -90,6 +90,6 @@ export const OpenedFromTrigger: Story = {
   play: async ({ canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Delete package' }))
     const dialog = within(document.body).getByRole('dialog', { name: /Delete Sales orders/ })
-    await expect(dialog).toHaveClass('is-open')
+    await expect(dialog).toBeVisible()
   },
 }

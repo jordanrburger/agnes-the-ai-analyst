@@ -242,14 +242,13 @@ def test_pull_outside_a_workspace_names_the_problem(signed_in_cli):
     assert not raw_code, f"CLI: a missing workspace must not surface as a raw error code (C6-008); {result.summary()}"
 
 
-def test_whoami_with_a_revoked_token_says_rejected(cli, throwaway_pat, admin):
+def test_whoami_with_a_revoked_token_says_revoked(cli, throwaway_pat, admin):
     token_id, token = throwaway_pat
     cli.sign_in(token)
     revoked = admin.delete(f"/auth/admin/tokens/{token_id}")
     assert revoked.status_code in (200, 204), f"CLI: revoking the throwaway PAT must succeed; {brief(revoked)}"
     result = cli.run("whoami", "--json")
     assert result.code != 0, f"CLI: whoami with a revoked token must fail; {result.summary()}"
-    code = _json(result).get("error")
-    assert code == "credential_rejected", (
-        f"CLI: whoami must report a revoked token as rejected, got error={code!r} (C6-004)"
-    )
+    body = _json(result)
+    assert body.get("error") == "credential_expired", f"CLI: a revoked token must be fixable by signing in; {body!r}"
+    assert "revoked" in str(body.get("message", "")).lower(), f"CLI: whoami must say the token was revoked; {body!r}"

@@ -54,17 +54,22 @@ lists:
 - the **artifacts** it read (if your instance has Artifacts turned on),
   shown by title with the version read and, for a live-data query, when
   its data was last computed — see
-  [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
+  [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation),
+- the **corporate-memory items** it relied on, shown by title, whether it
+  searched for them or already had them when the conversation started. An
+  item appears only if it was given to this conversation and you can still
+  see it.
 
 Each source is a chip you can click — a table opens its page, a metric or
-term opens it in Definitions, an artifact opens the published page.
+term opens it in Definitions, an artifact opens the published page. A
+corporate-memory item's chip only names the item; it does not open anything.
 {{ brand }} checks each listed source against
 what it actually ran during that answer: a source that nothing in the answer
 touched is marked with a warning as unverified. An answer that shows a figure
 but declares no source shows **none declared** in its Sources row. Treat both as
 a prompt to ask a follow-up question.
 
-Under the sources there may also be an **Assumptions** row, collapsed by
+Next to the sources there may also be an **Assumptions** toggle, collapsed by
 default. It lists choices the answer depended on — a date range, a filter, a
 column used as a stand-in — each with where the choice came from: your
 question, a definition, the data itself, or {{ brand }}'s own judgment, plus a
@@ -105,7 +110,8 @@ clear, complete question often gives a cleaner answer.
 | "…as an Excel file" / "export to CSV" | A file you can download or save to your Library. |
 | "…as a slide deck" / "a Word summary" | A document file, also delivered as a download. |
 
-Files appear in the conversation's **Files** panel. See
+Files appear in the conversation's **Files** panel (on the Agents page, the
+agent panel's **Files** tab). See
 [Chats, files and sharing](/documentation/chats) for details.
 
 ## When it says it cannot see something

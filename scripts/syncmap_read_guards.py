@@ -41,9 +41,11 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "list_for_corpus",
         "list_for_corpus_batch",
         "count_for_corpus",
+        "list_missing_embeddings",
+        "set_missing_embeddings",
     )
 )
-_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora",))
+_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
 _CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
     (
         "count_for_corpora",
@@ -61,6 +63,7 @@ _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
         "pending_extraction_candidates",
         "resolve",
         "resolve_doc_labels",
+        "source_modified_at_for",
     )
 )
 
@@ -68,7 +71,14 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
     "read_tables": {
         "prefixes": (
             "src/sharepoint_access/scope.py",
+            "src/sharepoint_access/acl_facets.py",
             "src/repositories/sp_origin_pg.py",
+            "src/repositories/graph_alias_provenance_pg.py",
+            "src/repositories/graph_merge_pg.py",
+            "src/facts/merge_plan.py",
+            "scripts/facts_merge_plan.py",
+            "src/repositories/source_anchors_pg.py",
+            "src/source_anchors.py",
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",
@@ -79,6 +89,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "migrations/",
             "tests/",
             "scripts/syncmap_read_guards.py",
+            "scripts/facts_quality_report.py",
         ),
         "functions": (
             *_pairs(
@@ -86,10 +97,9 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository.add_alias_source",
                 "GraphPgRepository.create_edge",
                 "GraphPgRepository.delete_claims_for_file",
+                "GraphPgRepository._delete_file_evidence",
                 "GraphPgRepository.reassign_file_corpus",
                 "GraphPgRepository.ingest_batch",
-                "GraphPgRepository.merge_nodes",
-                "GraphPgRepository.split_node",
                 "GraphPgRepository.sweep_orphans",
                 "GraphPgRepository._resolve_alias",
                 "GraphPgRepository._propose_duplicate_candidates",
@@ -104,11 +114,12 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository._subject_label",
                 "GraphPgRepository._subject_status",
                 "GraphPgRepository._subject_statuses",
-                "GraphPgRepository._revealed_with_evidence",
                 "GraphPgRepository._node_visible_sql",
                 "GraphPgRepository.facet_top_values_for_collections",
                 "_latest_date_attribute_conflicts_sql",
             ),
+            *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
+            *_pairs("src/repositories/file_corpora.py", "FileCorporaRepository.retire_if_empty"),
             *_pairs(
                 "src/repositories/corpus_files_pg.py",
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesPgRepository"),
@@ -135,7 +146,13 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "src/repositories/sharepoint_acl_pg.py",
                 "SharePointAclPgRepository.ingested_items",
                 "SharePointAclPgRepository.unbound_sharepoint_files",
+                "SharePointAclPgRepository.orphan_files",
                 "SharePointAclPgRepository.files_not_ready",
+                "SharePointAclPgRepository._collections_of",
+            ),
+            *_pairs(
+                "src/repositories/sp_content_dependencies_pg.py",
+                "SpContentDependenciesPgRepository.sharepoint_files",
             ),
             *_pairs(
                 "src/repositories/sharepoint_collection_consolidation_pg.py",
@@ -161,7 +178,10 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/sharepoint_access/predicate.py",
             "src/sharepoint_access/dependencies.py",
             "src/repositories/sharepoint_acl_pg.py",
+            "src/repositories/sharepoint_drive_sync_pg.py",
+            "src/repositories/sharepoint_fence_pg.py",
             "src/repositories/sharepoint_memberships_pg.py",
+            "src/repositories/sp_content_dependencies_pg.py",
             "migrations/",
             "scripts/migrate_duckdb_to_pg/__init__.py",
             "src/models/",
@@ -190,7 +210,9 @@ READ_TABLES = (
     "edges",
     "node_aliases",
     "node_alias_sources",
+    "node_alias_file_sources",
     "node_collection_membership",
+    "node_collection_acl_membership",
     "edge_collection_membership",
     "graph_collection_stats",
     "node_collection_type_counts",
@@ -204,7 +226,9 @@ READ_MODELS = (
     "Edge",
     "NodeAlias",
     "NodeAliasSource",
+    "NodeAliasFileSource",
     "NodeCollectionMembership",
+    "NodeCollectionAclMembership",
     "EdgeCollectionMembership",
     "GraphCollectionStats",
     "NodeCollectionTypeCounts",

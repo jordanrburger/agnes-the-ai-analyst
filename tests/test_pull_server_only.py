@@ -400,3 +400,77 @@ def test_pull_full_deauth_is_not_reported_as_server_only_removed(tmp_path, monke
     result2 = run_pull(server_url="http://x", token="t", workspace=tmp_path)
     assert not (parquet_dir / "gone_tbl.parquet").exists(), "de-authorized table's stale parquet must still be pruned"
     assert result2.server_only_removed == []
+
+
+def test_pull_prunes_local_copies_of_tables_switched_to_remote(tmp_path, monkeypatch):
+    canned_manifest = {
+        "direct_tables": [
+            {"name": "flat_tbl", "query_mode": "remote"},
+            {"name": "part_tbl", "query_mode": "remote"},
+            {"name": "kept_tbl", "query_mode": "local"},
+            {"name": "foreign_tbl", "query_mode": "remote"},
+            {"name": "untracked_tbl", "query_mode": "remote"},
+        ],
+        "tables": {
+            "flat_tbl": {"hash": "", "rows": 0, "size_bytes": 0, "query_mode": "remote", "server_only": False},
+            "part_tbl": {"hash": "", "rows": 0, "size_bytes": 0, "query_mode": "remote", "server_only": False},
+            "kept_tbl": {"hash": "h_kept", "rows": 0, "size_bytes": 0, "query_mode": "local", "server_only": False},
+            "foreign_tbl": {"hash": "", "rows": 0, "size_bytes": 0, "query_mode": "remote", "server_only": False},
+            "untracked_tbl": {"hash": "", "rows": 0, "size_bytes": 0, "query_mode": "remote", "server_only": False},
+        },
+    }
+
+    def _api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = canned_manifest if path == "/api/sync/manifest" else {"mandatory": [], "approved": []}
+        resp.raise_for_status = lambda: None
+        return resp
+
+    monkeypatch.setattr("cli.lib.pull.api_get", _api_get, raising=False)
+    monkeypatch.setattr(
+        "cli.lib.pull.stream_download",
+        lambda *a, **k: pytest.fail("neither a remote nor an up-to-date table may download"),
+        raising=False,
+    )
+    monkeypatch.setattr("cli.lib.pull._is_valid_parquet", lambda p: True, raising=False)
+
+    from cli.config import get_sync_state, save_sync_state
+
+    parquet_bytes = b"PAR1" + b"\x00" * 100 + b"PAR1"
+    save_sync_state(
+        {
+            "tables": {
+                "flat_tbl": {"hash": "h_flat", "rows": 0, "size_bytes": 0},
+                "part_tbl": {"hash": "h_part", "rows": 0, "size_bytes": 0},
+                "kept_tbl": {"hash": "h_kept", "rows": 0, "size_bytes": 0},
+            },
+            "last_sync": "2026-01-01T00:00:00+00:00",
+        },
+        workspace=tmp_path,
+    )
+    parquet_dir = tmp_path / "server" / "parquet"
+    (parquet_dir / "part_tbl").mkdir(parents=True)
+    (parquet_dir / "flat_tbl.parquet").write_bytes(parquet_bytes)
+    (parquet_dir / "part_tbl" / "part-0.parquet").write_bytes(parquet_bytes)
+    (parquet_dir / "kept_tbl.parquet").write_bytes(parquet_bytes)
+    (parquet_dir / "foreign_tbl").mkdir()
+    (parquet_dir / "foreign_tbl" / "part-0.parquet").write_bytes(parquet_bytes)
+    (parquet_dir / "foreign_tbl" / "notes.txt").write_text("not written by pull")
+    (parquet_dir / "untracked_tbl.parquet").write_bytes(parquet_bytes)
+    snapshot = tmp_path / "user" / "snapshots" / "flat_tbl_slice.parquet"
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_bytes(parquet_bytes)
+
+    result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+    assert not (parquet_dir / "flat_tbl.parquet").exists()
+    assert not (parquet_dir / "part_tbl").exists()
+    assert (parquet_dir / "kept_tbl.parquet").exists()
+    assert (parquet_dir / "foreign_tbl" / "notes.txt").exists()
+    assert not (parquet_dir / "untracked_tbl.parquet").exists()
+    assert snapshot.exists()
+    assert result.tables_removed == 3
+    assert result.remote_removed == ["flat_tbl", "part_tbl", "untracked_tbl"]
+    assert result.server_only_removed == []
+    assert sorted(get_sync_state(workspace=tmp_path)["tables"]) == ["kept_tbl"]

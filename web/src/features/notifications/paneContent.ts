@@ -4,7 +4,7 @@ import { panelFor, type PanelSpec } from './panels/panelFor'
 
 export const INBOX_PATH = '/inbox'
 
-export type PaneRoute = ServerRoute & { stylesheets?: string[] }
+export type PaneRoute = ServerRoute & { stylesheets?: string[]; app_screen?: boolean }
 
 export type PaneContent =
   | { kind: 'native'; href: string; stylesheets: string[] }
@@ -38,7 +38,7 @@ function routeFor(routes: PaneRoute[], pathname: string): PaneRoute | undefined 
 
 export function paneContent(
   item: Pick<NotificationItem, 'kind' | 'url' | 'frame_url' | 'target_id'> &
-    Partial<Pick<NotificationItem, 'target_type'>>,
+    Partial<Pick<NotificationItem, 'target_type' | 'body'>>,
   routes: PaneRoute[],
   origin: string = window.location.origin,
 ): PaneContent {
@@ -49,7 +49,9 @@ export function paneContent(
   const pathname = new URL(href, origin).pathname
   if (pathname === INBOX_PATH) return { kind: 'summary' }
   if (servedAsSpa(routes, pathname)) {
-    return { kind: 'native', href, stylesheets: routeFor(routes, pathname)?.stylesheets ?? [] }
+    const route = routeFor(routes, pathname)
+    if (route?.app_screen) return { kind: 'summary' }
+    return { kind: 'native', href, stylesheets: route?.stylesheets ?? [] }
   }
   const src = localHref(item.frame_url, origin)
   return src ? { kind: 'framed', src } : { kind: 'summary' }

@@ -10,7 +10,16 @@ from typing import Any, Dict, List, Sequence
 
 import duckdb
 
-from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUS_SQL
+from src.repositories.store_submissions import review_quarantine_sql
+
+_LIVE_SUBMISSION_ID_SQL = (
+    "(SELECT json_extract_string(h.value, '$.submission_id') FROM json_each(se.version_history) AS h"
+    " WHERE json_extract_string(h.value, '$.n') = CAST(se.version_no AS VARCHAR) LIMIT 1)"
+)
+_HISTORY_SUBMISSION_IDS_SQL = (
+    "SELECT json_extract_string(h.value, '$.submission_id') AS sid FROM json_each(se.version_history) AS h"
+)
+_QUARANTINED_SQL = review_quarantine_sql(_LIVE_SUBMISSION_ID_SQL, _HISTORY_SUBMISSION_IDS_SQL)
 
 
 class UserStoreInstallsRepository:
@@ -107,16 +116,6 @@ class UserStoreInstallsRepository:
           else's ``list_for_user`` can see it, because the branch is gated on
           ``se.owner_user_id = user_id``. No escalation: the author could
           equally have written the same file into their own workspace by hand.
-
-        **Excluded** — pending / blocked, plus any hidden entity with a
-        blocking submission in its history. A previously-installed entity
-        that subsequently gets blocked by guardrail review must NOT continue
-        serving until an admin override re-approves it, otherwise a known-bad
-        bundle keeps reaching Claude Code. ``hidden`` is the status BOTH the
-        Private choice and guardrail quarantine write, so the blocked-review
-        probe is what separates the two — deliberately over ANY submission in
-        the entity's history rather than only the latest one, so the safe
-        direction wins on an ambiguous chain.
         """
         # Parameterized one-per-id, never interpolated: these arrive from a
         # grant table but they are still values in a query.
@@ -124,8 +123,7 @@ class UserStoreInstallsRepository:
         granted_sql = (
             " OR (se.visibility_status = 'hidden' AND se.id IN ("
             + ",".join("?" for _ in granted)
-            + ") AND NOT EXISTS (SELECT 1 FROM store_submissions ss2 WHERE ss2.entity_id = se.id"
-            + f" AND ss2.status IN ({BLOCKING_SUBMISSION_STATUS_SQL})))"
+            + f") AND NOT {_QUARANTINED_SQL})"
             if granted
             else ""
         )
@@ -146,11 +144,7 @@ class UserStoreInstallsRepository:
                    OR (
                      se.visibility_status = 'hidden'
                      AND se.owner_user_id = ?
-                     AND NOT EXISTS (
-                       SELECT 1 FROM store_submissions ss
-                       WHERE ss.entity_id = se.id
-                         AND ss.status IN ({BLOCKING_SUBMISSION_STATUS_SQL})
-                     )
+                     AND NOT {_QUARANTINED_SQL}
                    )
                    {granted_sql}
                  )

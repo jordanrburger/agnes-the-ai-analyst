@@ -48,7 +48,7 @@ class TestCLIHelp:
 
 
 class TestAuth:
-    def test_login_with_mock_server(self, tmp_config, monkeypatch):
+    def test_login_with_mock_server(self, tmp_config, monkeypatch, shared_app):
         """Test login against a real FastAPI test server."""
         from src.db import get_system_db
         from src.repositories.users import UserRepository
@@ -61,11 +61,8 @@ class TestAuth:
         conn.close()
 
         from fastapi.testclient import TestClient
-        from app.main import create_app
 
-        test_app = create_app()
-
-        client = TestClient(test_app)
+        client = TestClient(shared_app)
         monkeypatch.setenv("AGNES_SERVER", str(client.base_url))
         monkeypatch.setattr(httpx, "get", client.get)
 

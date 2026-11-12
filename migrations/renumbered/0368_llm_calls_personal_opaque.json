@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0368_private_batches_purged",
+    "0369_telemetry_batch_session_ids",
+    "0370_knowledge_repositories"
+  ],
+  "stamp": "0371_llm_calls_personal_opaque"
+}

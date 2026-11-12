@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { SettingsResponse } from './api'
-import { legacyTarget } from './model'
+import { legacyTarget, savedMessage } from './model'
 
 const data = {
   areas: [],
   settings: [{ key: 'chat.enabled', section: 'chat', area: 'chat' }],
   cards: [
-    { card_id: 'chat-section', area: 'chat', href: '/admin/server-config/classic#chat-section' },
+    { card_id: 'chat-section', area: 'chat', href: '/admin/server-config/chat#card-chat-section' },
     { card_id: 'iw-section', area: 'server', href: '/admin/initial-workspace' },
   ],
 } as unknown as SettingsResponse
@@ -28,5 +28,28 @@ describe('legacyTarget', () => {
   it('leaves everything else on the overview', () => {
     expect(legacyTarget(data, '')).toBeUndefined()
     expect(legacyTarget(data, '#nothing-here')).toBeUndefined()
+  })
+})
+
+describe('savedMessage', () => {
+  it('says only saved when every change is live', () => {
+    expect(savedMessage(1, { sections_effect: { email: 'live' }, restart_targets: [] })).toBe(
+      'Saved 1 change.',
+    )
+  })
+
+  it('says Agnes restarts it when Agnes can restart what reads it', () => {
+    expect(
+      savedMessage(2, {
+        sections_effect: { chat: 'restart' },
+        restart_targets: ['api', 'gateway'],
+      }),
+    ).toBe('Saved 2 changes. Some apply after Agnes restarts.')
+  })
+
+  it('sends the admin to the server operator when no Agnes restart applies it', () => {
+    expect(savedMessage(1, { sections_effect: { telegram: 'restart' }, restart_targets: [] })).toBe(
+      'Saved 1 change. It applies only after whoever runs the server restarts it.',
+    )
   })
 })

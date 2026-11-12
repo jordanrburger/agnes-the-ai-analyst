@@ -55,19 +55,29 @@ export function asNotice(detail: unknown): NoticeDetail | null {
   }
 }
 
-const READER_URL = /^https:\/\/[^/]+\/p\/[A-Za-z0-9_-]+$/
+const READER_URL = /^https?:\/\/[^/]+\/p\/[A-Za-z0-9_-]+$/
+
+function readerOrigin(): string {
+  return document.body?.dataset.artifactReaderOrigin ?? ''
+}
+
+function isReaderUrl(url: string): boolean {
+  if (!READER_URL.test(url)) return false
+  if (url.startsWith('https://')) return true
+  const origin = readerOrigin()
+  try {
+    return origin !== '' && new URL(url).origin === origin
+  } catch {
+    return false
+  }
+}
 
 export function asArtifact(detail: unknown): ArtifactDetail | null {
   const d = record(detail)
   const a = record(d?.artifact)
   if (!d || !a || typeof d.id !== 'string' || !(d.slot instanceof HTMLElement)) return null
   const url = typeof a.url === 'string' ? a.url.replace(/\/+$/, '') : ''
-  if (
-    !READER_URL.test(url) ||
-    !text(a.id) ||
-    !Number.isInteger(a.version) ||
-    (a.version as number) < 1
-  )
+  if (!isReaderUrl(url) || !text(a.id) || !Number.isInteger(a.version) || (a.version as number) < 1)
     return null
   return {
     id: d.id,

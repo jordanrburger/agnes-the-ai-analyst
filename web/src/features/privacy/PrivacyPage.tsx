@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import type { Bootstrap } from '../../bootstrap'
 
 export function PrivacyPage({ instance }: { instance: Bootstrap['instance'] }) {
@@ -54,7 +55,8 @@ export function PrivacyPage({ instance }: { instance: Bootstrap['instance'] }) {
               <strong>You can keep a session private.</strong> Run{' '}
               <span className="pv-code">/agnes-private</span> in Claude Code (
               <span className="pv-code">agnes mark-private</span> in Codex): the session is not
-              uploaded, and a copy already uploaded is deleted. Live telemetry is not stopped by it.
+              uploaded, a copy already uploaded is deleted, and live telemetry of it is kept without
+              its content.
             </div>
           </div>
         </div>
@@ -72,9 +74,9 @@ export function PrivacyPage({ instance }: { instance: Bootstrap['instance'] }) {
               Support contact for this instance:{' '}
               {instance.support.map((part, index) =>
                 part.href ? (
-                  <a key={index} href={part.href} rel="noopener noreferrer">
+                  <AppLink key={index} href={part.href} rel="noopener noreferrer">
                     {part.text}
-                  </a>
+                  </AppLink>
                 ) : (
                   <span key={index}>{part.text}</span>
                 ),

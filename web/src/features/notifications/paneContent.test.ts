@@ -57,4 +57,39 @@ describe('paneContent', () => {
       ),
     ).toEqual({ kind: 'framed', src: '/admin/store/submissions?embedded=1' })
   })
+
+  it('chooses the shared-with-you view for an agent shared with the reader', () => {
+    expect(
+      paneContent(
+        {
+          kind: 'agent_shared_with_you',
+          url: '/agents?open=ag1',
+          frame_url: null,
+          target_id: 'ag1',
+        },
+        [{ path: '/agents', spa: true, app_screen: true }],
+        ORIGIN,
+      ),
+    ).toEqual({ kind: 'panel', panel: { name: 'agent_shared', agentId: 'ag1' } })
+  })
+
+  it('never opens a full app screen inside the pane', () => {
+    expect(
+      paneContent(
+        { kind: 'artifact_watch', url: '/agents?open=ag1', frame_url: null, target_id: 'ag1' },
+        [{ path: '/agents', spa: true, app_screen: true }],
+        ORIGIN,
+      ),
+    ).toEqual({ kind: 'summary' })
+  })
+
+  it('still renders an ordinary page natively', () => {
+    expect(
+      paneContent(
+        { kind: 'artifact_watch', url: '/artifacts/a1', frame_url: null, target_id: 'a1' },
+        [{ path: '/artifacts/{id}', spa: true }],
+        ORIGIN,
+      ),
+    ).toEqual({ kind: 'native', href: '/artifacts/a1', stylesheets: [] })
+  })
 })

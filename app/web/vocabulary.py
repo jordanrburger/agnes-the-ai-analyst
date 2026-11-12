@@ -16,6 +16,13 @@ HAS = "Agents can use this"
 CAN_QUERY = "Agents can query this"
 
 ADD_TOOLTIP = "You can reach this, but your agents cannot use it until you add it."
+NOT_GRANTED = "Not granted to your groups"
+WRITES_NOT_ALLOWED = "Writes not allowed"
+NOT_GRANTED_TOOLTIP = (
+    "You can call these tools as an admin, in your own chats too, but agents you create cannot: an agent gets "
+    "only the tools, and the permission to change data, granted to its owner's groups. Grant them to one of "
+    "your groups in MCP sources."
+)
 HAS_TOOLTIP = (
     "Your agents can use this — click to remove it. An agent with a narrowed scope still only "
     "sees what that scope allows."
@@ -137,3 +144,21 @@ def install(env) -> None:
     render these templates" a thing you can ask for in one call.
     """
     env.globals["words"] = WORDS
+
+SHARING_FIELD = "Sharing"
+SHARING_PRIVATE = "Private"
+SHARING_GROUPS = "Groups"
+SHARING_EVERYONE = "Everyone"
+SHARING_PUBLIC = "Public link"
+SHARING_LABELS = (SHARING_PRIVATE, SHARING_GROUPS, SHARING_EVERYONE, SHARING_PUBLIC)
+SHARING_PENDING = "Waiting for approval"
+SHARING_PENDING_HELP = "An admin reviews it"
+
+
+def sharing_tooltip(label: str, instance_name: str) -> str:
+    return {
+        SHARING_PRIVATE: "Only the owner can open it.",
+        SHARING_GROUPS: "Only the groups it is shared with can open it.",
+        SHARING_EVERYONE: f"Everyone signed in to {instance_name}.",
+        SHARING_PUBLIC: "Anyone with the link.",
+    }[label]

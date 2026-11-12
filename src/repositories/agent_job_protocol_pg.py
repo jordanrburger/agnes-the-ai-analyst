@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
+import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -33,6 +35,8 @@ from src.repositories.agent_runs_pg import (
 from src.repositories.chat_messages_pg import insert_message_on
 from src.repositories.jobs_pg import decode_job_row, insert_job_row, notify_job_waiters, select_live_job_by_key
 
+logger = logging.getLogger(__name__)
+
 DURABLE_AGENT_JOB_KIND = "agent_run"
 
 NOT_STARTED = "not_started"
@@ -55,6 +59,9 @@ DESTINATION_WATCH_RELAY = "watch_relay"
 
 NOT_DISPATCHED_ERROR = "agent job ended before its prompt was sent"
 UNKNOWN_OUTCOME_ERROR = "agent turn outcome unknown: the prompt may or may not have run"
+SERVER_RESTART_ERROR = "Interrupted by a server restart before it finished. Run it again."
+UNKNOWN_OUTCOME_ERRORS = frozenset({UNKNOWN_OUTCOME_ERROR, SERVER_RESTART_ERROR})
+SERVER_RESTART_INTERRUPTIONS = frozenset({"server_shutdown", "gateway_handover"})
 
 _RUN_STATUS_FOR_JOB_STATUS = {"done": "succeeded", "failed": "failed"}
 _CREATE_ATTEMPTS = 4
@@ -236,6 +243,23 @@ def _decode_delivery(row: Any) -> dict[str, Any]:
     return d
 
 
+class AgentJobRoutingClaim:
+    def __init__(self, conn: Connection, transaction: Any, snapshot: dict[str, Any]) -> None:
+        self._conn: Connection | None = conn
+        self._transaction = transaction
+        self._release_lock = threading.Lock()
+        self.snapshot = snapshot
+
+    def release(self) -> None:
+        with self._release_lock:
+            conn, self._conn = self._conn, None
+        if conn is not None:
+            try:
+                self._transaction.rollback()
+            finally:
+                conn.close()
+
+
 class AgentJobProtocolPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -254,6 +278,8 @@ class AgentJobProtocolPgRepository:
         require_sql: str | None = None,
         require_params: dict | None = None,
         lock_key: str | None = None,
+        lock_shared: bool = False,
+        in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
         bind: bool = True,
     ) -> dict[str, Any] | None:
         if job_kind == DURABLE_AGENT_JOB_KIND and run is None and run_id is None:
@@ -266,7 +292,12 @@ class AgentJobProtocolPgRepository:
         now = _now()
         with self._engine.begin() as conn:
             if lock_key is not None:
-                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
+                if lock_key.startswith("copilot-background:"):
+                    from src.repositories.copilot_background_runs_pg import lock_privacy_on
+
+                    lock_privacy_on(conn)
+                lock_fn = "pg_advisory_xact_lock_shared" if lock_shared else "pg_advisory_xact_lock"
+                conn.execute(sa.text(f"SELECT {lock_fn}(hashtext(:k))"), {"k": lock_key})
             row = None
             deduped = False
             for _ in range(_CREATE_ATTEMPTS):
@@ -320,6 +351,8 @@ class AgentJobProtocolPgRepository:
                         ),
                         {"job_id": job["id"], "run_id": bound_run_id, "now": now},
                     )
+                if in_txn is not None:
+                    in_txn(conn, {**job, "run_id": bound_run_id})
         if not deduped:
             notify_job_waiters(self._engine)
         job["deduped"] = deduped
@@ -352,6 +385,102 @@ class AgentJobProtocolPgRepository:
             {"c": chat_id, "t": turn_id},
         )
         return rows[0] if rows else None
+
+    def hold_routing_turn(
+        self,
+        chat_id: str,
+        turn_id: str,
+        agent_id: str,
+        owner_gateway: str,
+        *,
+        expected_generation: int | None = None,
+    ) -> AgentJobRoutingClaim | None:
+        from src.repositories.agent_pauses_pg import is_paused_on, lock_agent_shared_on
+
+        conn = self._engine.connect()
+        transaction = None
+        retained = False
+        try:
+            transaction = conn.begin()
+            conn.execute(sa.text("SET LOCAL lock_timeout = 2000"))
+            conn.execute(sa.text("SET LOCAL statement_timeout = 2000"))
+            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout = 60000"))
+            _lock_chat(conn, chat_id)
+            job_id = conn.execute(
+                sa.text("SELECT job_id FROM agent_job_bindings WHERE chat_id = :chat AND turn_id = :turn"),
+                {"chat": chat_id, "turn": turn_id},
+            ).scalar()
+            if job_id is None:
+                return None
+            job = _lock_job(conn, job_id)
+            binding = _lock_binding(conn, job_id)
+            if (
+                job is None
+                or binding is None
+                or job["kind"] != DURABLE_AGENT_JOB_KIND
+                or job["status"] != "running"
+                or binding["chat_id"] != chat_id
+                or binding["turn_id"] != turn_id
+                or binding["owner_gateway"] != owner_gateway
+                or binding["state"] not in (DISPATCHING, RUNNING)
+                or (expected_generation is not None and binding["generation"] != expected_generation)
+                or binding["run_id"] is None
+            ):
+                return None
+            lock_agent_shared_on(conn, agent_id)
+            run = lock_run_on(conn, binding["run_id"])
+            if (
+                run is None
+                or run["job_id"] != job_id
+                or run["session_id"] != chat_id
+                or run["turn_id"] != turn_id
+                or run["agent_id"] != agent_id
+                or run["status"] not in ("queued", "running")
+                or run["cancel_requested_at"] is not None
+                or is_paused_on(conn, agent_id)
+                or conn.execute(
+                    sa.text("SELECT 1 FROM agent_turn_outcomes WHERE chat_id = :chat AND turn_id = :turn"),
+                    {"chat": chat_id, "turn": turn_id},
+                ).first()
+                is not None
+            ):
+                return None
+            now = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+            if binding["state"] == DISPATCHING:
+                live_lease = (
+                    job["lease_token"] is not None
+                    and job["lease_expires_at"] is not None
+                    and job["lease_expires_at"] > now
+                )
+            else:
+                live_lease = (
+                    binding["owner_lease_expires_at"] is not None
+                    and binding["owner_lease_expires_at"] > now
+                    and binding["lease_token"] is not None
+                    and binding["lease_token"] == job["lease_token"]
+                    and job["leased_by"] == gateway_worker_id(owner_gateway)
+                )
+            if not live_lease:
+                return None
+            snapshot = {
+                "job_id": job_id,
+                "run_id": binding["run_id"],
+                "chat_id": chat_id,
+                "turn_id": turn_id,
+                "generation": binding["generation"],
+                "state": binding["state"],
+                "owner_gateway": owner_gateway,
+                "agent_id": agent_id,
+            }
+            retained = True
+            return AgentJobRoutingClaim(conn, transaction, snapshot)
+        finally:
+            if not retained:
+                try:
+                    if transaction is not None:
+                        transaction.rollback()
+                finally:
+                    conn.close()
 
     def get_open_binding_for_chat(self, chat_id: str) -> dict[str, Any] | None:
         rows = self._select(
@@ -387,6 +516,9 @@ class AgentJobProtocolPgRepository:
     ) -> int | None:
         refused: RunDispatchRefused | None = None
         with self._engine.begin() as conn:
+            from src.repositories.copilot_background_runs_pg import lock_job_root_on
+
+            lock_job_root_on(conn, job_id)
             _lock_chat(conn, chat_id)
             job = _lock_job(conn, job_id)
             if job is None or job["status"] != "running" or job["lease_token"] != lease_token:
@@ -871,6 +1003,9 @@ class AgentJobProtocolPgRepository:
     ) -> dict[str, Any]:
         now = _now()
         with self._engine.begin() as conn:
+            from src.repositories.copilot_background_runs_pg import lock_job_root_on
+
+            lock_job_root_on(conn, job_id)
             job, binding = _enter(conn, job_id)
             run = lock_run_on(conn, run_id)
             if run is None or binding is None or binding["run_id"] != run_id:
@@ -879,28 +1014,29 @@ class AgentJobProtocolPgRepository:
             if state is None:
                 set_cancel_flag_on(conn, run_id, user_id, now)
                 state = CANCEL_REQUESTED
-                if (
-                    job is not None
-                    and job["status"] in ("queued", "running")
-                    and binding["state"] == NOT_STARTED
-                    and run["dispatched_at"] is None
-                ):
-                    self._finalize_decided(
-                        conn,
-                        job,
-                        binding,
-                        None,
-                        "failed",
-                        result=None,
-                        error=NOT_DISPATCHED_ERROR,
-                        outcome=OUTCOME_FAILED,
-                        run_status=None,
-                        run_fields=None,
-                        deliveries=(),
-                        deliveries_for=deliveries_for,
-                    )
-                    confirm_cancel_on(conn, run_id, now)
-                    state = CANCEL_STOPPED
+            if (
+                state == CANCEL_REQUESTED
+                and job is not None
+                and job["status"] in ("queued", "running")
+                and binding["state"] == NOT_STARTED
+                and run["dispatched_at"] is None
+            ):
+                self._finalize_decided(
+                    conn,
+                    job,
+                    binding,
+                    None,
+                    "failed",
+                    result=None,
+                    error=NOT_DISPATCHED_ERROR,
+                    outcome=OUTCOME_FAILED,
+                    run_status=None,
+                    run_fields=None,
+                    deliveries=(),
+                    deliveries_for=deliveries_for,
+                )
+                confirm_cancel_on(conn, run_id, now)
+                state = CANCEL_STOPPED
             return cancel_view_on(conn, run_id, state)
 
     @staticmethod
@@ -945,7 +1081,9 @@ class AgentJobProtocolPgRepository:
             kind = row["error_kind"] or "turn_failed"
             message = row["error_message"] or kind
             return {"status": "failed", "outcome": OUTCOME_FAILED, "error": f"{kind}: {message}"}
-        return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": UNKNOWN_OUTCOME_ERROR}
+        restarted = row is None or row["error_kind"] is None or row["error_kind"] in SERVER_RESTART_INTERRUPTIONS
+        error = SERVER_RESTART_ERROR if restarted else UNKNOWN_OUTCOME_ERROR
+        return {"status": "failed", "outcome": OUTCOME_UNKNOWN, "error": error}
 
     def reconcile_terminal(
         self, job_id: str, *, deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None
@@ -1020,6 +1158,15 @@ class AgentJobProtocolPgRepository:
     def lease_due_deliveries(
         self, limit: int, lease_seconds: int, max_attempts: int | None = None
     ) -> list[dict[str, Any]]:
+        from src.repositories.copilot_background_runs_pg import scrub_orphans_on
+
+        try:
+            with self._engine.begin() as conn:
+                scrub_orphans_on(conn)
+        except sa.exc.OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "55P03":
+                raise
+            logger.warning("Background orphan cleanup hit lock contention; retrying on the next delivery tick")
         now = _now()
         with self._engine.begin() as conn:
             if max_attempts is not None:
@@ -1078,6 +1225,14 @@ class AgentJobProtocolPgRepository:
             claim_token,
             "next_attempt_at = :next, last_error = :error",
             {"next": next_attempt_at, "error": error[:2000]},
+        )
+
+    def mark_deferred(self, delivery_id: str, claim_token: str, next_attempt_at: datetime) -> bool:
+        return self._settle_delivery(
+            delivery_id,
+            claim_token,
+            "next_attempt_at = :next, attempts = GREATEST(attempts - 1, 0), last_error = 'delivery_paused'",
+            {"next": next_attempt_at},
         )
 
     def mark_dead(self, delivery_id: str, claim_token: str, error: str) -> bool:

@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0288_drop_empty_analyst_facets"
+  ],
+  "stamp": "0295_sharepoint_freshness"
+}

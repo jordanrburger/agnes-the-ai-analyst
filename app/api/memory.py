@@ -2,23 +2,23 @@
 
 import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import identity_for_audit, log_safe
 from src.repositories import memory_domains_repo
+from src.sharepoint_access import turn_marks
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
-
-BUNDLE_TOKEN_BUDGET = 6000
 
 
 class MemoryDomainOut(BaseModel):
@@ -61,7 +61,7 @@ async def list_memory_domains(
 
 @router.get("/admin/detection-runs")
 async def admin_detection_runs(
-    page: int = 1,
+    page: Annotated[int, Query(le=MAX_OFFSET)] = 1,
     per_page: int = 20,
     user: dict = Depends(require_admin),
 ):
@@ -108,13 +108,14 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
         params={"slug": slug},
     )
     if delivery_enabled():
-        body, _items = domain_bundle(audience_for(user), dom)
+        body, items = domain_bundle(audience_for(user), dom)
+        turn_marks.note_memory_items(items)
     else:
         body = render_domain_bundle(dom, [])
     return Response(content=body, media_type="text/markdown; charset=utf-8")
 
 
-def build_agent_bundle(user, conn=None, *, now=None, delivery=None) -> dict:
+def build_agent_bundle(user, conn=None, *, now=None, delivery=None, ranked_only: bool = False) -> dict:
     """The token-budgeted bundle of memory items this caller receives.
 
     The whole of ``GET /api/memory/bundle``'s selection, lifted out of the
@@ -122,16 +123,27 @@ def build_agent_bundle(user, conn=None, *, now=None, delivery=None) -> dict:
     workspace tarball) computes the same answer without an HTTP round trip.
     Empty while ``corporate_memory_v2`` is off or on the DuckDB backend.
     """
+    from app.instance_config import get_memory_rules_budget
     from src.corporate_memory.delivery import agent_bundle, delivery_enabled
 
+    budget = None if ranked_only else get_memory_rules_budget().total
     if delivery_enabled():
-        return agent_bundle(user, budget_tokens=BUNDLE_TOKEN_BUDGET, now=now, delivery=delivery)
-    return {"mandatory": [], "approved": [], "token_estimate": 0, "token_budget": BUNDLE_TOKEN_BUDGET}
+        return agent_bundle(user, budget_tokens=budget, now=now, delivery=delivery)
+    return {"mandatory": [], "approved": [], "token_estimate": 0, "token_budget": budget}
 
 
 @router.get("/bundle")
 async def get_bundle(
+    request: Request,
     domain: str | None = None,
+    include: Literal["personal"] | None = Query(
+        None,
+        description=(
+            "`personal` adds the caller's own notes under `personal` (`{notes, text}`), within the personal share "
+            "of the memory budget, for `agnes pull` to write to their workspace. Only for the person's own "
+            "sign-in or personal access token, never a chat session's token; `null` when it does not apply."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -152,14 +164,21 @@ async def get_bundle(
         return _build_per_domain_markdown(domain, user, conn)
 
     bundle = build_agent_bundle(user, conn)
+    turn_marks.note_memory_items([*bundle["mandatory"], *bundle["approved"]])
 
+    params: dict = {"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])}
+    if include == "personal":
+        from app.chat.session_memory import own_credential, personal_bundle
+
+        try:
+            personal = personal_bundle(user, own=own_credential(request, user))
+        except Exception:
+            logger.exception("memory bundle: personal notes unavailable; the response leaves them out")
+        else:
+            bundle = {**bundle, "personal": personal}
+            params["personal_count"] = (personal or {}).get("notes", 0)
     user_id, _email = identity_for_audit(user)
-    log_safe(
-        user_id=user_id,
-        action="memory.bundle_download",
-        resource="memory:bundle",
-        params={"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])},
-    )
+    log_safe(user_id=user_id, action="memory.bundle_download", resource="memory:bundle", params=params)
     return bundle
 
 
@@ -194,6 +213,15 @@ class JudgementRowOut(BaseModel):
     approved_edited: int
     rejected: int
     open: int
+    approved_auto: int = Field(
+        default=0,
+        description="Of approved_as_is, the proposals approved with no reviewer: applied automatically under the "
+        "approval policy. A decision is a reviewer's only when its policy decision is `review`.",
+    )
+    rejected_auto: int = Field(
+        default=0,
+        description="Of rejected, the proposals closed with no reviewer: already known, or their evidence withdrawn.",
+    )
 
 
 class EmbeddingsOut(BaseModel):
@@ -206,16 +234,111 @@ class KaiOut(BaseModel):
     withdrawn: int
 
 
+class CaptureHealthOut(BaseModel):
+    refs: int = Field(description="Knowledge-signal references found in conversations; the sum of every bucket below.")
+    stored: int = Field(description="References stored as memory signals.")
+    questions: int = Field(description="Missing-knowledge references stored as Open Knowledge Questions.")
+    dropped: dict[str, int] = Field(description="References the signal pass dropped, by reason.")
+    pending: int = Field(description="References on captures waiting for a retry.")
+    abandoned: int = Field(description="References on captures abandoned after repeated failures.")
+    untracked: int = Field(description="References on captures stored before per-reference outcomes were recorded.")
+    pending_conversations: int = Field(description="Conversations whose capture is waiting for a retry.")
+    abandoned_conversations: int = Field(description="Conversations whose capture was abandoned.")
+
+
+class UnbackedProposalOut(BaseModel):
+    id: str
+    subject: str
+    status: str
+
+
+class UnbackedEvidenceOut(BaseModel):
+    count: int = Field(
+        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs."
+    )
+    proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
+
+
+class ReviewBucketOut(BaseModel):
+    count: int
+    oldest_at: datetime | None = Field(
+        default=None, description="Since when the longest-waiting proposal in this group has waited."
+    )
+
+
+class ReviewWorkOut(BaseModel):
+    open: int = Field(
+        description="Every proposal still open for review, of any age: the number Review shows as Waiting."
+    )
+    open_by_kind: dict[str, int] = Field(
+        description="The same open proposals by target kind: memory, semantic_model and, when skill proposals are on, "
+        "skill."
+    )
+    waiting_on_person: ReviewBucketOut = Field(
+        description="Open proposals only a person can move: checks finished or not run for this kind, or sent to a "
+        "person (budget too small, checks never ran, statement to revise, an item's check stopped passing). Age is "
+        "since the proposal was made."
+    )
+    stuck_on_budget: ReviewBucketOut = Field(
+        description="Memory proposals whose checks stopped because the daily check budget ran out. Age is since that "
+        "run stopped."
+    )
+    stuck_unchecked: ReviewBucketOut = Field(
+        description="Memory proposals with no checks and none queued. Age is since the proposal last changed."
+    )
+    stuck_on_neighbour_recheck: ReviewBucketOut | None = Field(
+        default=None,
+        description="Memory proposals that would be applied automatically but wait for a neighbouring item's "
+        "re-check first, at most 3 days; one that needs a person anyway stays in waiting_on_person. Age is since "
+        "their checks finished. Null while fair check scoring is off.",
+    )
+
+
 class PipelineOut(BaseModel):
     days: int
+    authors_outside_listed_groups: int = Field(
+        default=0,
+        description="Open proposals from authors in none of the groups that keep their own knowledge: they can reach "
+        "everyone, so an admin may want to add the author to a group.",
+    )
     stages: list[StageOut]
     cost: list[CostRowOut]
     check_budget_usd: float
     check_spent_today_usd: float
+    check_budget_state: Literal["off", "ok", "near", "spent", "over", "too_small"] = Field(
+        description="off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start "
+        "today; over: today's spend passed the budget; too_small: one check costs more than the whole budget."
+    )
+    check_budget_too_small: bool = Field(
+        description="One check costs more than the whole daily budget, so no reset lets checks run until it is raised."
+    )
+    check_estimate_usd: float = Field(
+        description="What one memory check attempt is expected to cost: the dearest recent attempt with its grading."
+    )
+    check_budget_resets_at: datetime = Field(
+        description="When the daily memory check budget starts again (UTC midnight)."
+    )
+    checks_waiting: int = Field(
+        description="Memory proposals waiting for their checks, including those stopped by a spent budget."
+    )
     signals: SignalVolumeOut
+    proposals_open: int = Field(
+        description="Distinct memory proposals created in the window that are still open, each counted once."
+    )
     judgement: list[JudgementRowOut]
+    review_work: ReviewWorkOut | None = Field(
+        default=None,
+        description="What is open for review and what waits on whom; null while the memory_check_recovery switch is "
+        "off.",
+    )
     embeddings: EmbeddingsOut
     kai: KaiOut
+    captures: CaptureHealthOut
+    unbacked_evidence: UnbackedEvidenceOut
+    honest_numbers: bool = Field(
+        default=False,
+        description="The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.",
+    )
 
 
 class ImpactComparisonOut(BaseModel):
@@ -224,27 +347,100 @@ class ImpactComparisonOut(BaseModel):
     unattributed_success_rate: float | None
 
 
-class TopicImpactOut(BaseModel):
-    topic_id: int
-    name: str
+class CorpusImpactOut(BaseModel):
+    corpus: Literal["chat", "analyst"]
+    attributable: bool = Field(
+        description="Whether usage is recorded for this corpus in the window. Analyst usage is recorded only from clients that report it, so an analyst corpus with no attributed conversation is not attributable yet: its conversations are left out of the comparison rather than counted as unattributed."
+    )
+    conversations: int
+    conversations_attributed: int
+    attributed_success_rate: float | None
+
+
+class NodeFindingOut(BaseModel):
+    id: str
+    node_id: str = Field(description="The node the finding is on: this node, or its parent Category.")
+    kind: str
+    metrics: dict[str, float | int | None]
+
+
+class NodeItemOut(BaseModel):
+    id: str
+    title: str
+
+
+class NodeImpactOut(BaseModel):
+    node_id: str
+    name: str | None
+    parent_id: str | None
     attributed: int
     attributed_succeeded: int
-    unattributed: int
+    attributed_success_rate: float | None
+    unattributed: int = Field(
+        description="Conversations under this node that no item reached, in Conversation Topics where an item reached some conversation."
+    )
     unattributed_succeeded: int
+    unattributed_success_rate: float | None
+    comparable: bool = Field(
+        default=True,
+        description="Both sides have at least 10 conversations, so the two rates can be set side by side. Set while "
+        "`honest_numbers` is on.",
+    )
+    worse_with_items: bool = Field(
+        default=False,
+        description="Comparable, and conversations an item reached succeeded at least 15 points less often than "
+        "those no item reached. On a Category or Theme the gap must also hold inside its Topics, weighted by the "
+        "conversations an item reached. Not a measure of effect. Set while `honest_numbers` is on.",
+    )
+    findings: list[NodeFindingOut] = Field(
+        default_factory=list,
+        description="On a node flagged worse_with_items: the open or acted-on Topic Findings on it or on its parent, "
+        "while session analysis is on.",
+    )
+    items: list[NodeItemOut] = Field(
+        default_factory=list,
+        description="On a node flagged worse_with_items: up to five organisation items that reached its conversations.",
+    )
+    items_total: int = Field(default=0, description="How many organisation items reached its conversations.")
 
 
 class ImpactOut(BaseModel):
     days: int
-    corpus: Literal["chat"]
+    corpora: list[CorpusImpactOut]
     proposals_created: int
     proposals_open: int
+    proposals_decided: int = Field(description="Proposals made in the window that someone has approved or rejected.")
+    proposals_applied: int = Field(description="Decided proposals that were approved.")
+    proposals_applied_auto: int = Field(
+        default=0, description="Of proposals_applied, those approved with no reviewer, under the approval policy."
+    )
+    proposals_rejected_auto: int = Field(
+        default=0,
+        description="Of the decided proposals that were rejected, those closed with no reviewer: already known, or "
+        "their evidence withdrawn.",
+    )
+    proposals_checked: int = Field(description="Proposals made in the window whose memory checks have finished.")
+    proposals_verified: int = Field(description="Checked proposals whose checks showed a clear lift.")
     share_approved: float | None
     share_verified: float | None
     items_delivered: int
+    items_reached: int = Field(
+        default=0,
+        description="Distinct organisation items with a usage row (delivered, returned by a search or cited) in the "
+        "conversations counted in conversations_attributed, so the two agree. A personal or agent note is private "
+        "and not counted. Set while `honest_numbers` is on.",
+    )
+    honest_numbers: bool = Field(
+        default=False,
+        description="The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page "
+        "shows them.",
+    )
     conversations_attributed: int
     attributed_success_rate: float | None
     comparison: ImpactComparisonOut
-    topics: list[TopicImpactOut]
+    topics: list[NodeImpactOut] = Field(description="Conversation Topics with an attributed conversation, most first.")
+    categories: list[NodeImpactOut] = Field(description="The same comparison rolled up to Conversation Categories.")
+    themes: list[NodeImpactOut] = Field(description="The same comparison rolled up to Conversation Themes.")
 
 
 def _iso_value(value: object) -> object:
@@ -256,11 +452,13 @@ def memory_pipeline(
     days: int = Query(7, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> PipelineOut:
-    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
+    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind with the decisions made without a reviewer counted apart, and whether embeddings or the lexical fallback are in use. Admin only."""
     from app.instance_config import get_memory_config
+    from app.switches import switch_value
     from src.corporate_memory.loop_health import pipeline
 
     body = pipeline(days=days, now=datetime.now(UTC), config=get_memory_config() or {})
+    body["honest_numbers"] = bool(switch_value("memory_impact_honest_numbers"))
     for stage in body["stages"]:
         for run in stage["recent"]:
             run["created_at"] = _iso_value(run["created_at"])
@@ -273,7 +471,18 @@ def memory_impact(
     days: int = Query(14, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
-    """Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only."""
+    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only."""
+    from app.auth.super_admin import reads_transcript_derived
+    from app.switches import switch_value
     from src.corporate_memory.impact import compute_impact
 
-    return ImpactOut(**compute_impact(days, datetime.now(UTC)))
+    body = compute_impact(
+        days,
+        datetime.now(UTC),
+        honest=bool(switch_value("memory_impact_honest_numbers")),
+        findings_on=bool(switch_value("session_analysis")),
+    )
+    if not reads_transcript_derived(_user):
+        for key in ("topics", "categories", "themes"):
+            body[key] = [{**node, "name": None} for node in body[key]]
+    return ImpactOut(**body)

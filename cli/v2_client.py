@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from cli import maintenance
+from cli.client import query_timeout
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.server_moved import is_redirect, redirect_body
@@ -64,7 +65,7 @@ def _send(method: str, send: Callable[[float | None], httpx.Response]) -> httpx.
     return r
 
 
-def _raise_for_status(r: httpx.Response) -> None:
+def _raise_for_status(r: httpx.Response, request: httpx.Request | None = None) -> None:
     """Turn a non-success response into a V2ClientError — or, for a 401, one
     of the two typed credential errors (`cli/auth_errors.py`, spec §5.2).
 
@@ -86,9 +87,10 @@ def _raise_for_status(r: httpx.Response) -> None:
     if is_redirect(r.status_code):
         raise V2ClientError(status_code=r.status_code, body=redirect_body(r, get_server_url()))
     if r.status_code == 401:
-        from cli.auth_errors import classify_401
+        from cli.auth_errors import classify_401, response_request
 
-        raise classify_401(_parse_error_body(r))
+        sent = request if request is not None else response_request(r)
+        raise classify_401(_parse_error_body(r), request=sent)
     if r.status_code >= 400:
         raise V2ClientError(status_code=r.status_code, body=_parse_error_body(r))
 
@@ -151,6 +153,15 @@ def api_put_json(path: str, payload: dict) -> dict:
     return r.json()
 
 
+def api_put_bytes(path: str, data: bytes, content_type: str, *, timeout: float = 120) -> dict:
+    url = f"{get_server_url().rstrip('/')}{path}"
+    r = httpx.put(url, content=data, headers={**_headers(), "Content-Type": content_type}, timeout=timeout)
+    _raise_for_status(r)
+    if not r.content:
+        return {}
+    return r.json()
+
+
 def api_patch_json(path: str, payload: dict) -> dict:
     url = f"{get_server_url().rstrip('/')}{path}"
     r = _send("PATCH", lambda _cap: httpx.patch(url, json=payload, headers=_headers(), timeout=30))
@@ -175,7 +186,9 @@ def api_post_multipart(
     url = f"{get_server_url().rstrip('/')}{path}"
     r = _send(
         "POST",
-        lambda _cap: httpx.post(url, files=files or None, data=data or None, headers=_headers(), timeout=600),
+        lambda _cap: httpx.post(
+            url, files=files or None, data=data or None, headers=_headers(), timeout=query_timeout(600)
+        ),
     )
     _raise_for_status(r)
     return r.json()
@@ -190,7 +203,9 @@ def api_put_multipart(
     url = f"{get_server_url().rstrip('/')}{path}"
     r = _send(
         "PUT",
-        lambda _cap: httpx.put(url, files=files or None, data=data or None, headers=_headers(), timeout=600),
+        lambda _cap: httpx.put(
+            url, files=files or None, data=data or None, headers=_headers(), timeout=query_timeout(600)
+        ),
     )
     _raise_for_status(r)
     return r.json()
@@ -217,7 +232,7 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
         url,
         headers=_headers(),
         params=params or None,
-        timeout=600,
+        timeout=query_timeout(600),
     ) as r:
         # A redirect here is worse than elsewhere: without this the 3xx is
         # not an error, so the loop below writes the redirect's (empty) body
@@ -233,10 +248,14 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
             # `V2ClientError` that reports an expired credential as an
             # unexplained download failure.
             body = b"".join(r.iter_bytes())
-            buffered = httpx.Response(r.status_code, content=body, headers=r.headers)
+            headers = {k: v for k, v in r.headers.items() if k.lower() not in ("content-encoding", "content-length")}
+            buffered = httpx.Response(r.status_code, content=body, headers=headers)
+            from cli.auth_errors import response_request
+
+            sent_request = response_request(r)
             if maintenance.is_maintenance_response(buffered):
                 raise V2MaintenanceError("GET", buffered)
-            _raise_for_status(buffered)
+            _raise_for_status(buffered, sent_request)
         if not isinstance(dest, str):
             total = 0
             for chunk in r.iter_bytes():
@@ -295,7 +314,7 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
 
 def _post_arrow(path: str, payload: dict) -> tuple[pa.Table, httpx.Headers]:
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = _send("POST", lambda _cap: httpx.post(url, json=payload, headers=_headers(), timeout=600))
+    r = _send("POST", lambda _cap: httpx.post(url, json=payload, headers=_headers(), timeout=query_timeout(600)))
     _raise_for_status(r)
     import pyarrow as pa
 

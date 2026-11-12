@@ -6,7 +6,6 @@ import io
 import json
 import random
 import struct
-import unicodedata
 import zipfile
 import zlib
 from collections.abc import Iterator
@@ -81,8 +80,6 @@ CSV_KINDS = (
     "dup_header",
     "only_newline",
 )
-JSON_KINDS = ("empty_array", "empty_object", "scalar", "nested", "jsonl_bad_line", "jsonl_non_object")
-PARQUET_KINDS = ("empty",)
 ZIP_KINDS = (
     "nested",
     "junk",
@@ -217,14 +214,6 @@ def write_exact(path: Path, ext: str, nbytes: int, token: str) -> Path:
         for chunk in exact_chunks(ext, nbytes, token):
             out.write(chunk)
     return path
-
-
-def tiny_texts(count: int, *, seed: int) -> list[tuple[str, bytes, str]]:
-    files = []
-    for index in range(count):
-        token = f"TINY-{seed}-{index:04d}"
-        files.append((f"tiny-{seed}-{index:04d}.txt", f"{token}\n".encode(), token))
-    return files
 
 
 def attachment_set(count: int, size: int, *, seed: int) -> list[tuple[str, bytes, str]]:
@@ -424,32 +413,6 @@ def csv_variant(kind: str, *, token: str) -> Variant:
     if kind == "dup_header":
         return Variant("dup-header.csv", f"a,a\n1,{token}\n2,b\n".encode(), 2, (token,))
     raise ValueError(f"csv_variant supports {CSV_KINDS}, got {kind!r}")
-
-
-def json_variant(kind: str, *, token: str) -> Variant:
-    if kind == "empty_array":
-        return Variant("empty-array.json", b"[]", 0)
-    if kind == "empty_object":
-        return Variant("empty-object.json", b"{}", None, (), "object or scalar: the expected shape is an open question")
-    if kind == "scalar":
-        return Variant("scalar.json", b"42", None, (), "object or scalar: the expected shape is an open question")
-    if kind == "nested":
-        rows = [{"id": 1, "note": token, "meta": {"tags": ["a", "b"], "score": 1.5}}, {"id": 2, "meta": {}}]
-        return Variant("nested.json", json.dumps(rows).encode(), 2, (token,))
-    if kind == "jsonl_bad_line":
-        lines = [json.dumps({"id": i, "note": token if i == 0 else f"row {i}"}) for i in range(100)]
-        lines[49] = '{"id": 49, "note": "unterminated'
-        return Variant("bad-line.jsonl", ("\n".join(lines) + "\n").encode(), None, (token,), "line 50 is malformed")
-    if kind == "jsonl_non_object":
-        lines = [json.dumps({"id": 1, "note": token}), "[1, 2]", '"text"', json.dumps({"id": 2, "note": "b"})]
-        return Variant("non-object.jsonl", ("\n".join(lines) + "\n").encode(), None, (token,), "mixed line shapes")
-    raise ValueError(f"json_variant supports {JSON_KINDS}, got {kind!r}")
-
-
-def parquet_variant(kind: str) -> Variant:
-    if kind == "empty":
-        return Variant("empty.parquet", _parquet([], {"id": "int64", "note": "string"}), 0)
-    raise ValueError(f"parquet_variant supports {PARQUET_KINDS}, got {kind!r}")
 
 
 def _sheet_xml(rows: list[list[object]]) -> bytes:
@@ -699,17 +662,6 @@ def multi_member_gzip(parts: list[bytes]) -> bytes:
     return b"".join(gzip.compress(part, mtime=0) for part in parts)
 
 
-def truncated_gzip(data: bytes, cut: int) -> bytes:
-    wire = gzip.compress(data, mtime=0)
-    if not 0 < cut < len(wire):
-        raise ValueError(f"cut must be inside the {len(wire)}-byte gzip stream, got {cut}")
-    return wire[:cut]
-
-
-def not_gzip(name_hint: str = "plain") -> bytes:
-    return f'{{"type": "user", "note": "{name_hint} is plain JSONL, not gzip"}}\n'.encode()
-
-
 def gzip_exact_decompressed(nbytes: int, *, token: str) -> bytes:
     compressor = zlib.compressobj(9, zlib.DEFLATED, 31)
     parts = [compressor.compress(chunk) for chunk in exact_chunks("jsonl", nbytes, token)]
@@ -773,30 +725,3 @@ def impostor(kind: str, *, token: str) -> tuple[str, bytes]:
     if kind == "tiny_webp":
         return "tiny.webp", b"RIFF\x04\x00\x00\x00WEB"
     raise ValueError(f"impostor supports {IMPOSTOR_KINDS}, got {kind!r}")
-
-
-def svg_with_tag_offset(offset: int) -> bytes:
-    head = b"<?xml version='1.0'?>"
-    if offset < len(head):
-        raise ValueError(f"offset {offset} is inside the {len(head)}-byte XML declaration")
-    return head + b" " * (offset - len(head)) + b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
-
-
-def filename_of_length(length: int, ext: str, *, first_char: str = "a") -> str:
-    suffix = f".{ext}"
-    stem_len = length - len(suffix)
-    if stem_len < 1:
-        raise ValueError(f"a {length}-character name cannot hold a stem and {suffix!r}")
-    return first_char + "n" * (stem_len - 1) + suffix
-
-
-def unicode_names() -> dict[str, str]:
-    return {
-        "nfc": unicodedata.normalize("NFC", "Přehled.md"),
-        "nfd": unicodedata.normalize("NFD", "Přehled.md"),
-        "emoji": "report-\U0001f4ca.md",
-        "rtl": "דוח.md",
-        "long_stem": "s" * 240 + ".md",
-        "nested_path": "dir/sub/x.md",
-        "cjk_only": "数据.csv",
-    }

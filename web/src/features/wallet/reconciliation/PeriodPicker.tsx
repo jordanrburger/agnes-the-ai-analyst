@@ -28,7 +28,6 @@ export function PeriodPicker({ period, onChange }: PeriodPickerProps) {
         <Select
           id="wallet-recon-period"
           aria-label="Period"
-          sizing="small"
           items={items}
           value={presetFor(period, presets)}
           onValueChange={(value) => {
@@ -58,7 +57,11 @@ export function PeriodPicker({ period, onChange }: PeriodPickerProps) {
           <Label htmlFor="wallet-recon-to">To (inclusive)</Label>
           <FormGroup.TextInput id="wallet-recon-to" type="date" value={to} onValueChange={setTo} />
         </FormGroup>
-        <Button type="submit" variant="secondary" disabled={!rangeValid}>
+        <Button
+          type="submit"
+          variant="secondary"
+          disabledReason={rangeValid ? undefined : 'Pick a start date on or before the end date.'}
+        >
           Apply range
         </Button>
       </form>

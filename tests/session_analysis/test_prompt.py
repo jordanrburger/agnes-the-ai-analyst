@@ -5,12 +5,14 @@ from datetime import UTC, datetime
 from src.session_analysis.deterministic import compute_deterministic
 from src.session_analysis.prompt import (
     FACET_SCHEMA,
+    MAX_PERSONAL_TRANSCRIPT_CHARS,
     MAX_TRANSCRIPT_CHARS,
     SYSTEM_PROMPT,
     build_prompt,
     facet_schema,
     render_marked_transcript,
     render_transcript,
+    system_prompt,
 )
 from src.session_analysis.record import (
     ConversationRecord,
@@ -153,7 +155,43 @@ def test_a_signals_prompt_renders_marked_turns_and_keeps_them_when_clipped():
     assert "[t0]" not in build_prompt(rec, compute_deterministic(rec))
 
 
+def test_a_shortened_long_run_keeps_the_end_of_its_final_reply():
+    request = "Please pull the quarterly figures. " + "r" * 250
+    reply = "The ret" + "urn" * 2000 + " The figures are in the table above."
+    messages = (
+        Message("user", request),
+        *(Message("tool", "row " * 200) for _ in range(43)),
+        Message("user", "Use net revenue. " + "n" * 250),
+        Message("assistant", reply),
+    )
+    rec = _record(messages=messages, tool_call_count=43, tool_names=("query",) * 43)
+
+    prompt = build_prompt(rec, compute_deterministic(rec), knowledge_signals=True, personal_signals=True)
+    transcript = prompt.split("BEGIN TRANSCRIPT\n")[1].removesuffix("\nEND TRANSCRIPT\n")
+
+    assert len(transcript) <= MAX_PERSONAL_TRANSCRIPT_CHARS
+    assert transcript.endswith("The figures are in the table above.")
+    assert transcript.split("\n")[-1].startswith("[t45] assistant: The ret")
+    assert [line.split(":")[0].split()[0] for line in transcript.split("\n")] == [f"[t{i}]" for i in range(46)]
+    assert request in transcript and messages[44].content in transcript
+
+
 def test_schema_uses_no_numeric_or_length_bounds_the_provider_rejects():
     text = json.dumps(facet_schema(knowledge_signals=True))
     for keyword in ('"minimum"', '"maximum"', '"maxItems"', '"minItems"'):
         assert keyword not in text
+
+
+def test_the_personal_kind_is_offered_only_to_a_run_that_captures_personal_notes():
+    from src.session_analysis.record import facets_prompt_version
+    from src.session_analysis.signals import PERSONAL_KIND
+
+    def offered(**flags):
+        kinds = facet_schema(**flags)["properties"]["knowledge_signals"]["items"]["properties"]["kind"]["enum"]
+        return PERSONAL_KIND in kinds, PERSONAL_KIND in system_prompt(**flags)
+
+    assert offered(knowledge_signals=True) == (False, False)
+    assert offered(knowledge_signals=True, personal_signals=True) == (True, True)
+    assert facets_prompt_version(knowledge_signals=True, personal_signals=True) > facets_prompt_version(
+        knowledge_signals=True
+    )

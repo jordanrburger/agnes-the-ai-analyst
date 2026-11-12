@@ -25,6 +25,7 @@ class SessionClaims:
     identity: ClientIdentity | None
     management_email: str | None
     client_email: str | None
+    os_type: str | None = None
 
 
 def _email(value: Any) -> str | None:
@@ -45,9 +46,19 @@ def _identity(attrs: dict[str, Any]) -> ClientIdentity | None:
     return None
 
 
+def _os_type(resource: dict[str, Any]) -> str | None:
+    text = as_id(resource.get("os.type"))
+    return (text.strip().lower()[:32] or None) if text else None
+
+
 def _claim(client: str, sid: str, attrs: dict[str, Any], resource: dict[str, Any]) -> SessionClaims:
     return SessionClaims(
-        client, sid, _identity(attrs), _email(resource.get("agnes.user")), _email(attrs.get("user.email"))
+        client,
+        sid,
+        _identity(attrs),
+        _email(resource.get("agnes.user")),
+        _email(attrs.get("user.email")),
+        _os_type(resource),
     )
 
 
@@ -63,6 +74,7 @@ def _merge(found: dict[tuple[str, str], SessionClaims], claim: SessionClaims) ->
         current.identity or claim.identity,
         current.management_email or claim.management_email,
         current.client_email or claim.client_email,
+        current.os_type or claim.os_type,
     )
 
 

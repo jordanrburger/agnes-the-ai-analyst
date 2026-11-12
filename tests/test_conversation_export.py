@@ -16,7 +16,7 @@ from src.conversation_export import (
     decode_cursor,
     iter_conversations,
 )
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 
 
 def _dt(s: str) -> datetime:
@@ -462,6 +462,7 @@ class TestFeedbackAndMemoryJoins:
                 "user_id": "user_123",
                 "verdict": "down",
                 "comment": "wrong number",
+                "reasons": [],
                 "created_at": "2026-01-01T10:05:00+00:00",
                 "updated_at": "2026-01-01T10:06:00+00:00",
                 # A row read before migration 0149 carries no `source`: a thumb.
@@ -496,7 +497,7 @@ class TestFeedbackAndMemoryJoins:
                 "id": "mem_1",
                 "agent_id": "agent_1",
                 "owner_user_id": "user_123",
-                "content": "remember this fact",
+                "content_length": len("remember this fact"),
                 "source_session_id": "chat_1",
                 "status": "pending",
                 "created_at": _dt("2026-01-01T10:06:00"),
@@ -508,7 +509,7 @@ class TestFeedbackAndMemoryJoins:
         assert record["memory_writes_json"] == [
             {"memory_id": "mem_1", "turn_id": "t1", "status": "pending", "content_length": len("remember this fact")}
         ]
-        assert "remember this fact" not in json.dumps(record)
+        assert "content" not in record["memory_writes_json"][0]
 
 
 class TestContentPolicy:
@@ -606,6 +607,20 @@ class TestContentPolicy:
 
 
 class TestCostStatus:
+    @pytest.mark.parametrize("model", ["mixed", "routed"])
+    def test_mixed_transcript_fallback_keeps_cost_unavailable(self, model):
+        record = build_conversation_record(
+            _session(),
+            [_msg(role="assistant", model=model, tokens_in=1_000_000, tokens_out=200)],
+            None,
+            [],
+            [],
+            content_mode="full",
+        )
+        assert record["total_cost"] is None
+        assert record["cost_status"] == "unavailable"
+        assert record["total_prompt_tokens"] == 1_000_000
+
     def test_transcript_fallback_from_message_token_columns(self):
         messages = [
             _msg(
@@ -624,7 +639,7 @@ class TestCostStatus:
         assert record["primary_model"] == "claude-haiku-4-5"
         # No provider column on chat_messages — reported unknown, not guessed.
         assert record["provider"] is None
-        expected_cost = round(cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=200), 6)
+        expected_cost = round(aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=200), 6)
         assert record["total_cost"] == expected_cost
 
 
@@ -763,7 +778,7 @@ class _FakeBulkRepo:
         self._by_session = by_session or {}
         self.calls = 0
 
-    def list_for_sessions(self, session_ids):
+    def list_for_sessions(self, session_ids, **_kwargs):
         self.calls += 1
         return {sid: self._by_session[sid] for sid in session_ids if sid in self._by_session}
 
@@ -860,3 +875,12 @@ class TestIterConversations:
         # the key is the SESSION row's own (last_message_at, id) -- never
         # derived from the built record's conversation_end.
         assert keys == [(rows[0]["last_message_at"], rows[0]["id"]), (rows[2]["last_message_at"], rows[2]["id"])]
+
+
+def test_a_turn_someone_else_wrote_is_flagged_without_its_email():
+    messages = [_msg(sender_email="guest@example.com"), _msg(), _msg(sender_email=None)]
+    record = build_conversation_record(
+        _session(), messages, None, [], [], content_mode="full", owner_email="alice@example.com"
+    )
+    assert [m["by_other_person"] for m in record["messages_json"]] == [True, False, False]
+    assert "guest@example.com" not in str(record) and "alice@example.com" not in str(record)

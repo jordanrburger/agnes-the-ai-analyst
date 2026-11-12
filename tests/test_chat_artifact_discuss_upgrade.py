@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-import pytest
-from fastapi.testclient import TestClient
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 
-from tests.test_chat_web_route import _grant_chat_access, _make_app  # noqa: F401  (autouse fixture)
+import pytest
+from starlette.requests import Request
+
+from app.web.route_helpers import upgrade_discuss_to_bound
 
 PUB = {"id": "art_1", "share_id": "shr_1", "chat_enabled": True, "title": "Doc"}
 
@@ -22,24 +25,31 @@ def askable(monkeypatch):
         "app.instance_config.artifacts_config", lambda: {"enabled": state["artifacts"], "host": "reader.example.com"}
     )
     monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: state["may_chat"])
-    monkeypatch.setattr("app.web.router._bound_artifact_chat_supported", lambda: state["pg"])
+    monkeypatch.setattr("app.web.route_helpers.bound_artifact_chat_supported", lambda: state["pg"])
     return state
 
 
-def _get(url: str):
-    return TestClient(_make_app(chat_enabled=True)).get(url, follow_redirects=False)
+def _upgrade(url: str):
+    parts = urlsplit(url)
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": parts.path,
+            "query_string": parts.query.encode(),
+            "headers": [],
+            "app": SimpleNamespace(state=SimpleNamespace(chat_config=SimpleNamespace(enabled=True))),
+        }
+    )
+    return upgrade_discuss_to_bound(request, {"id": "u1", "email": "u@example.com"})
 
 
 def test_an_askable_artifact_is_upgraded_to_the_bound_conversation(askable):
-    r = _get("/chat?artifact=shr_1")
-    assert r.status_code == 302
-    assert r.headers["location"] == "/chat?artifact=shr_1&ask=1"
+    assert _upgrade("/chat?artifact=shr_1") == "/chat?artifact=shr_1&ask=1"
 
 
 def test_the_fold_comment_rides_along(askable):
-    r = _get("/chat?artifact=shr_1&comment=cmt_9")
-    assert r.status_code == 302
-    assert r.headers["location"] == "/chat?artifact=shr_1&comment=cmt_9&ask=1"
+    assert _upgrade("/chat?artifact=shr_1&comment=cmt_9") == "/chat?artifact=shr_1&comment=cmt_9&ask=1"
 
 
 @pytest.mark.parametrize(
@@ -54,16 +64,15 @@ def test_the_fold_comment_rides_along(askable):
     ],
     ids=["switch-off", "no-chat-grant", "duckdb", "artifacts-off", "unreadable", "artifact-not-opted-in"],
 )
-def test_otherwise_the_page_renders_for_the_unbound_discuss_conversation(askable, change):
+def test_otherwise_the_unbound_discuss_conversation_is_left_alone(askable, change):
     askable.update(change)
-    r = _get("/chat?artifact=shr_1")
-    assert r.status_code == 200
+    assert _upgrade("/chat?artifact=shr_1") is None
 
 
-def test_an_unknown_ref_renders_the_page(askable):
-    assert _get("/chat?artifact=nope").status_code == 200
+def test_an_unknown_ref_is_left_alone(askable):
+    assert _upgrade("/chat?artifact=nope") is None
 
 
 def test_an_explicit_ask_or_a_session_link_is_left_alone(askable):
-    assert _get("/chat?artifact=shr_1&ask=1").status_code == 200
-    assert _get("/chat?session=abc&artifact=shr_1").status_code == 200
+    assert _upgrade("/chat?artifact=shr_1&ask=1") is None
+    assert _upgrade("/chat?session=abc&artifact=shr_1") is None

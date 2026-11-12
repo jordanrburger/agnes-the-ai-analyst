@@ -65,7 +65,6 @@ def test_the_view_as_fallback_declines_off_dev_mode(dev_user, monkeypatch):
     monkeypatch.setattr(deps, "is_local_dev_mode", lambda: False)
     from app.auth import view_as as va_mod
 
-    monkeypatch.setattr(va_mod, "is_local_dev_mode", lambda: False, raising=False)
     assert va_mod.local_dev_viewer_id() is None
 
     ticket = va_mod.ViewAsTicket("dev-user-1", "dev@local", "target-1", "t@x")

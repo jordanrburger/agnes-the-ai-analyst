@@ -1,0 +1,14 @@
+{
+  "path": "/admin/apps",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Apps",
+    "chrome": "admin",
+    "admin": true,
+    "guard": "data_apps"
+  },
+  "gate": {}
+}

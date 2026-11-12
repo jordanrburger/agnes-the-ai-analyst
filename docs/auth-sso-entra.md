@@ -250,6 +250,9 @@ overlapping the SSO allowlist if the offboarding guarantee is to be
 complete. Within its scope the external IdP's MFA/conditional-access
 posture protects the only door these domains have.
 
+Invitations follow the same rule: an invited address in an allowlisted domain
+gets a sign-in link and no setup token, so the email never asks for a password.
+
 **Accepted risks (v1), documented rather than mitigated:** first-login email
 attach itself (same semantics as every Agnes provider); no session revocation
 on unlink/disable (sessions are 30-day stateless JWTs — `users.active` is the
@@ -262,7 +265,7 @@ is the detective control.
 
 - `GET /api/me/external-identity` — the caller's own linkage
   (`{linked, provider_type, tenant_id, subject, linked_at, last_login_at}`);
-  also the *Linked identity* line on `/me/profile` and in `agnes whoami`.
+  also the *Linked identity* line on `/settings/profile` and in `agnes whoami`.
 - `agnes admin sso identities [--limit --offset --json]` — all linked
   identities, newest first, paginated.
 - `agnes admin sso unlink <user-id>` — hard-deletes one binding (the

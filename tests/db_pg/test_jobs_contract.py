@@ -10,13 +10,15 @@ Follows the pattern established in ``test_ticket_contract.py``.
 
 from __future__ import annotations
 
+import itertools
+import sys
 import threading
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,12 +44,9 @@ def _make_duckdb_repo(tmp_path):
     # the session timezone is pinned to UTC — keeps `tests/db_pg/`'s
     # `test_no_bare_duckdb_connect_in_production_code` regression guard
     # green on new files.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.jobs import JobsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return JobsRepository(conn), conn
 
 
@@ -61,6 +60,18 @@ def _make_pg_repo(pg_engine_at_head, monkeypatch):
     from src.repositories.jobs_pg import JobsPgRepository
 
     return JobsPgRepository(db_pg.get_engine()), None
+
+
+def _stepping_clock(monkeypatch, repo) -> None:
+    start = datetime.now(UTC) - timedelta(hours=1)
+    ticks = itertools.count(1)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start + timedelta(seconds=next(ticks))
+
+    monkeypatch.setattr(sys.modules[type(repo).__module__], "datetime", _Clock)
 
 
 @pytest.fixture(params=["duckdb", "pg"])
@@ -250,6 +261,25 @@ def test_enqueue_require_sql_false_wins_over_a_live_dedup_match_on_both_backends
     matches = repo.list_by_idempotency_prefix("guard-vs-dedup-key")
     assert len(matches) == 1
     assert matches[0]["id"] == first["id"]
+
+
+def test_enqueue_retries_when_the_guard_flips_true_between_insert_and_recheck(pg_engine_at_head, monkeypatch):
+    """Replays the 2026-10-30 production AssertionError: a keyless enqueue
+    whose ``require_sql`` guard was false for the INSERT and true by the
+    recheck (a worker claimed the queued projection in between). The guard
+    now allows the job, so the insert is retried instead of asserting on a
+    missing idempotency key."""
+    import sqlalchemy as sa
+
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("CREATE SEQUENCE guard_flip_seq"))
+
+    row = repo.enqueue("client-session-projection", {"session_id": "s1"}, require_sql="nextval('guard_flip_seq') > 1")
+
+    assert row is not None
+    assert row["deduped"] is False
+    assert [j["id"] for j in repo.list(kind="client-session-projection")] == [row["id"]]
 
 
 def test_list_filters_by_status(repo):
@@ -462,11 +492,10 @@ def test_claim_next_claims_job_with_past_run_after(repo):
     assert claimed["id"] == job["id"]
 
 
-def test_claim_next_orders_by_priority_then_fifo(repo):
+def test_claim_next_orders_by_priority_then_fifo(repo, monkeypatch):
+    _stepping_clock(monkeypatch, repo)
     low = repo.enqueue("ordered", {}, priority=0)
-    time.sleep(0.02)
     high1 = repo.enqueue("ordered", {}, priority=5)
-    time.sleep(0.02)
     high2 = repo.enqueue("ordered", {}, priority=5)
 
     first = repo.claim_next(kinds=["ordered"], worker_id="w1")
@@ -485,7 +514,6 @@ def test_claim_next_prefers_a_queued_facts_pass_over_a_queued_shard(repo):
     threshold — or the finalizer — enqueues) is never starved behind a
     fresh site's initial K-shard fan-out."""
     shard = repo.enqueue("corpus-extraction-shard", {"connection_id": "conn-1"}, priority=-1)
-    time.sleep(0.02)
     facts = repo.enqueue("sharepoint-facts-extraction", {"connection_id": "conn-1"}, priority=0)
 
     first = repo.claim_next(kinds=["corpus-extraction-shard", "sharepoint-facts-extraction"], worker_id="w1")
@@ -1069,6 +1097,82 @@ def test_concurrent_claim_never_double_claims_two_jobs_two_threads(repo_factory)
     assert sorted(claimed_ids) == sorted([job_a["id"], job_b["id"]])
 
 
+def test_claimers_that_all_read_before_any_commits_never_share_a_job_on_pg(pg_engine_at_head):
+    import sqlalchemy as sa
+    from sqlalchemy.pool import NullPool
+
+    from src.repositories.jobs_pg import JobsPgRepository
+    from tests._wait import wait_until
+
+    n = 3
+    seeded = JobsPgRepository(pg_engine_at_head)
+    job_ids = {seeded.enqueue("row_lock_claim", {"i": i})["id"] for i in range(n)}
+
+    pids: list[int | None] = [None] * n
+    arrived = [threading.Event() for _ in range(n)]
+    finished = [threading.Event() for _ in range(n)]
+    results: list[dict | None] = [None] * n
+    errors: list[BaseException] = []
+    engines = [sa.create_engine(pg_engine_at_head.url, poolclass=NullPool) for _ in range(n)]
+    observer = pg_engine_at_head.connect()
+    observer_lock = threading.Lock()
+
+    def blocked_on_a_lock(pid: int | None) -> bool:
+        if pid is None:
+            return False
+        with observer_lock:
+            return bool(
+                observer.execute(sa.text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": pid}).scalar()
+            )
+
+    def others_have_read(i: int) -> bool:
+        return all(
+            arrived[k].is_set() or finished[k].is_set() or blocked_on_a_lock(pids[k]) for k in range(n) if k != i
+        )
+
+    def record_pid(i: int):
+        def listener(conn, cursor, statement, parameters, context, executemany):
+            pids[i] = conn.connection.dbapi_connection.info.backend_pid
+
+        return listener
+
+    def hold_commit(i: int):
+        def listener(conn):
+            arrived[i].set()
+            wait_until(lambda: others_have_read(i), timeout=30)
+
+        return listener
+
+    for i, engine in enumerate(engines):
+        sa.event.listen(engine, "before_cursor_execute", record_pid(i))
+        sa.event.listen(engine, "commit", hold_commit(i))
+
+    def claimer(i: int) -> None:
+        try:
+            results[i] = JobsPgRepository(engines[i]).claim_next(kinds=["row_lock_claim"], worker_id=f"w{i}")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            finished[i].set()
+
+    threads = [threading.Thread(target=claimer, args=(i,), daemon=True) for i in range(n)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        assert not any(t.is_alive() for t in threads), "a claimer never finished"
+    finally:
+        observer.close()
+        for engine in engines:
+            engine.dispose()
+
+    assert not errors, f"claim_next raised under concurrency: {errors}"
+    claimed_ids = [r["id"] for r in results if r is not None]
+    assert len(claimed_ids) == len(set(claimed_ids)), f"a job was claimed twice: {claimed_ids}"
+    assert set(claimed_ids) == job_ids
+
+
 def test_concurrent_enqueue_same_key_dedups_to_exactly_one_row(repo_factory):
     """Regression test for the PG dedup race: 8 threads enqueue the same
     ``idempotency_key`` concurrently. Under a plain SELECT-then-INSERT on
@@ -1205,7 +1309,6 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine_at_head
     assert {winner["id"], second["id"]} <= ids
 
 
-
 def _raw_update(repo, sql: str, params: dict) -> None:
     if hasattr(repo, "conn"):
         import re as _re
@@ -1244,12 +1347,14 @@ def test_defer_requeues_refunds_the_attempt_and_clears_the_lease(repo):
 
 
 def test_defer_with_a_due_run_after_is_claimable_again(repo):
-    job = repo.enqueue("deferrable_due", {}, max_attempts=1)
+    job = repo.enqueue("deferrable_due", {"cursor": 0}, max_attempts=1)
     claimed = repo.claim_next(kinds=["deferrable_due"], worker_id="w1")
     assert repo.defer(job["id"], claimed["lease_token"], datetime.now(timezone.utc) - timedelta(seconds=1))
     again = repo.claim_next(kinds=["deferrable_due"], worker_id="w2")
     assert again is not None and again["id"] == job["id"]
-    assert again["attempts"] == 1
+    assert again["attempts"] == 1 and again["payload_json"] == {"cursor": 0}
+    assert repo.defer(job["id"], again["lease_token"], datetime.now(UTC), payload={"cursor": 7})
+    assert repo.claim_next(kinds=["deferrable_due"], worker_id="w3")["payload_json"] == {"cursor": 7}
 
 
 def test_defer_is_noop_for_a_wrong_or_stale_token_and_when_repeated(repo):

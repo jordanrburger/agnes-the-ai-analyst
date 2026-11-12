@@ -16,11 +16,15 @@ that factory call raises ``RequiresPostgresBackend`` (translated to a
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 
 class CorpusFileSourcesPgRepository:
@@ -57,6 +61,47 @@ class CorpusFileSourcesPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def source_urls_for_ids(self, scope: ReadScope, corpus_file_ids: list[str]) -> dict[str, str]:
+        if not corpus_file_ids:
+            return {}
+        readable = scope.readable_file_sources("cfs")
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT cfs.corpus_file_id, cfs.source_url FROM {readable.text} "
+                    "WHERE cfs.corpus_file_id = ANY(:ids) AND cfs.source_url IS NOT NULL"
+                ),
+                {**readable.params, "ids": list(corpus_file_ids)},
+            ).all()
+        return {row[0]: row[1] for row in rows}
+
+    def source_modified_at_for(self, corpus_file_ids: list[str]) -> dict[str, Any]:
+        if not corpus_file_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT corpus_file_id, source_modified_at FROM corpus_file_sources "
+                    "WHERE corpus_file_id = ANY(:ids) AND source_doc_id IS NOT NULL"
+                ),
+                {"ids": list(corpus_file_ids)},
+            ).all()
+        return {str(row[0]): row[1] for row in rows}
+
+    def set_source_modified_at(self, corpus_file_id: str, modified_at: datetime | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE corpus_file_sources SET source_modified_at = :at WHERE corpus_file_id = :id"),
+                {"at": modified_at, "id": corpus_file_id},
+            )
+
+    def set_source_url(self, corpus_file_id: str, source_url: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE corpus_file_sources SET source_url = :url WHERE corpus_file_id = :id"),
+                {"url": source_url, "id": corpus_file_id},
+            )
 
     def get_by_source_doc_id(self, source_doc_id: str) -> dict[str, Any] | None:
         """Look up the mapping row for a producer's ``source_doc_id`` (the
@@ -156,7 +201,9 @@ class CorpusFileSourcesPgRepository:
             ).all()
         return [r[0] for r in rows]
 
-    def pending_extraction_candidates(self, corpus_ids: list[str]) -> list[dict[str, Any]]:
+    def pending_extraction_candidates(
+        self, corpus_ids: list[str], *, excluded_path_likes: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
         """Every indexed, source-anchored file across ``corpus_ids``,
         projected to ``{file_id, sha256}`` — ONE query, regardless of how
         many files the corpora hold (TCRD-296 gap #72).
@@ -177,14 +224,16 @@ class CorpusFileSourcesPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT cf.id AS file_id, cf.sha256 AS sha256 "
+                        "SELECT cf.id AS file_id, cf.sha256 AS sha256, cf.path AS path, cf.filename AS filename, "
+                        "cfs.source_modified_at AS source_modified_at, cfs.source_doc_id AS source_doc_id "
                         "FROM corpus_files cf "
                         "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                         "WHERE cf.corpus_id = ANY(:corpus_ids) "
                         "AND cf.processing_status = 'indexed' "
                         "AND cfs.source_doc_id IS NOT NULL"
+                        + (" AND (cf.path IS NULL OR NOT cf.path ILIKE ANY(:likes))" if excluded_path_likes else "")
                     ),
-                    {"corpus_ids": list(corpus_ids)},
+                    {"corpus_ids": list(corpus_ids), "likes": list(excluded_path_likes)},
                 )
                 .mappings()
                 .all()

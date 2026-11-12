@@ -1,0 +1,14 @@
+{
+  "path": "/workflows",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Workflows",
+    "chrome": "app",
+    "guard": "agent_workflows",
+    "admin": false
+  },
+  "gate": {}
+}

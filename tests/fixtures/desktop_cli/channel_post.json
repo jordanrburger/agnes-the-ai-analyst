@@ -1,0 +1,15 @@
+{
+  "message": {
+    "id": "msg_<hex>",
+    "thread_id": "<thread_id>",
+    "seq": 1,
+    "author_kind": "person",
+    "author_user_id": "admin1",
+    "author_name": "Admin",
+    "body": "Hello team",
+    "mentions_agent": false,
+    "turn_id": null,
+    "created_at": "<timestamp>"
+  },
+  "turn": null
+}

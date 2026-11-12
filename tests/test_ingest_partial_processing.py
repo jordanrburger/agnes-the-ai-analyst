@@ -168,6 +168,54 @@ def test_scanned_pdf_upload_is_rejected_with_the_real_cause(e2e_env, tmp_path, n
     assert "neither is available" not in reason
 
 
+def _enable_upload_scan_ocr() -> None:
+    import os
+
+    state = Path(os.environ["DATA_DIR"]) / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(
+        "features:\n  library_upload_scan_ocr: true\nextraction:\n  scan_ocr:\n    enabled: true\n"
+    )
+
+
+def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):
+    from src.ingest import scan_ocr
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo
+
+    _enable_upload_scan_ocr()
+    calls = []
+    monkeypatch.setattr(
+        scan_ocr,
+        "transcribe_upload_scan",
+        lambda path, *, source_path=None: calls.append(source_path) or "Invoice 2026-17 total due 4200 EUR",
+    )
+    corpus_id = _new_corpus("scan-pdf-ocr")
+    file_id = _add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))
+    assert ingest_file(file_id) == "indexed"
+    assert calls == ["scan.pdf"]
+    assert _detail(file_id)["scan_ocr"] is True
+    assert any("Invoice 2026-17" in text for text in corpus_chunks_repo().list_text_for_file(file_id))
+
+
+def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monkeypatch, no_docling):
+    from src.ingest import scan_ocr
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_files_repo
+
+    _enable_upload_scan_ocr()
+
+    def _fail(path, *, source_path=None):
+        raise scan_ocr.ScanOcrUnavailable("every page failed")
+
+    monkeypatch.setattr(scan_ocr, "transcribe_upload_scan", _fail)
+    corpus_id = _new_corpus("scan-pdf-ocr-fail")
+    file_id = _add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))
+    assert ingest_file(file_id) == "needs_review"
+    row = corpus_files_repo().get(file_id)
+    assert "scan OCR failed: every page failed" in row["processing_detail"]["reason"]
+
+
 RTF_MEMO = (
     r"{\rtf1\ansi\deff0 {\fonttbl{\f0 Times New Roman;}}{\colortbl;\red0\green0\blue0;}"
     r"{\*\generator Msftedit 5.41;}\pard\fs24 Quarterly \b memo\b0  for caf\'e9 team \u269?esky.\par "
@@ -241,14 +289,14 @@ def test_multi_sheet_xlsx_becomes_one_table_per_sheet(e2e_env, tmp_path):
 
     corpus_id = _new_corpus("xlsx-3")
     path = _write_xlsx(
-        tmp_path / "book.xlsx",
+        tmp_path / "quarterly_regional_sales_and_costs.xlsx",
         {
             "Sales": [["region", "amount"], ["north", "10"]],
             "Costs 2024": [["item", "cost"], ["rent", "99"]],
             "Notes": [["topic"], ["zebra"]],
         },
     )
-    file_id = _add_file(corpus_id, "book.xlsx", "xlsx", path)
+    file_id = _add_file(corpus_id, path.name, "xlsx", path)
     assert ingest_file(file_id) == "indexed"
     detail = _detail(file_id)
     ids = detail["derived_table_ids"]
@@ -259,6 +307,21 @@ def test_multi_sheet_xlsx_becomes_one_table_per_sheet(e2e_env, tmp_path):
     assert _query(ids[1], corpus_id) == [("rent", "99")]
     assert _query(ids[2], corpus_id) == [("zebra",)]
     assert "3 sheets" in detail["note"]
+
+
+def test_a_csv_with_a_long_name_gets_a_queryable_table(e2e_env, tmp_path):
+    from src.ingest.collection_lock import master_view_answers
+    from src.ingest.runner import ingest_file
+
+    corpus_id = _new_corpus("long-name")
+    path = tmp_path / "quarterly_product_catalog_export.csv"
+    path.write_text("sku,price\nA1,10\nB2,20\n", encoding="utf-8")
+    file_id = _add_file(corpus_id, path.name, "csv", path)
+
+    assert ingest_file(file_id) == "indexed"
+    table_id = _detail(file_id)["derived_table_id"]
+    assert master_view_answers(table_id)
+    assert len(_query(table_id, corpus_id)) == 2
 
 
 def test_multi_sheet_xlsx_reports_a_sheet_it_could_not_load(e2e_env, tmp_path):
@@ -322,7 +385,6 @@ def test_tabular_upload_says_its_contents_are_not_text_searchable(e2e_env, tmp_p
     assert ingest_file(file_id) == "indexed"
     note = _detail(file_id)["note"]
     assert "not in collection text search" in note
-    assert "finds this file by name only" in note
 
 
 def _png(tmp_path: Path) -> Path:

@@ -304,3 +304,60 @@ def test_a_legacy_rollup_is_unchanged_by_the_identity_line(tmp_path):
     text = (_write(tmp_path, _bundle(approved=[{"title": "Recap", "content": INCIDENT}])) / "km_approved.md").read_text()
     assert "_Memory item" not in text
     assert "written by" in text and "status *approved*" in text
+
+
+def _pull_rules(tmp_path: Path, bundle: dict, decisions_status: int, decisions: dict | None = None) -> Path:
+    def _api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        if path == "/api/decisions/bundle":
+            resp.status_code = decisions_status
+            resp.json.return_value = decisions
+            if decisions_status >= 400 and decisions_status not in (404, 501):
+                resp.raise_for_status.side_effect = RuntimeError(f"HTTP {decisions_status}")
+        else:
+            resp.status_code = 200
+            resp.json.return_value = bundle
+        return resp
+
+    with patch.object(pullmod, "api_get", side_effect=_api_get):
+        pullmod._fetch_and_write_rules(tmp_path)
+    return tmp_path / ".claude" / "rules"
+
+
+DECISIONS = {
+    "decisions": [
+        {
+            "id": "dec_1",
+            "title": "Travel policy",
+            "statement": "Economy class for flights under 6 hours.",
+            "domain": "Finance",
+            "decided_by_name": "Head of Finance",
+            "decided_at": "2026-10-01T10:00:00+00:00",
+            "review_overdue": False,
+        }
+    ],
+    "index": [],
+    "unlisted": 0,
+    "budget_tokens": 4000,
+}
+
+
+def test_decisions_file_follows_the_decisions_endpoint(tmp_path):
+    approved = [{"title": "Recap", "content": INCIDENT}]
+    rules = _pull_rules(tmp_path, _bundle(approved=approved), 404)
+    assert (rules / "km_approved.md").exists()
+    assert not (rules / "km_decisions.md").exists()
+    rules = _pull_rules(tmp_path, _bundle(approved=approved), 200, DECISIONS)
+    written = (rules / "km_decisions.md").read_text()
+    assert "dec_1" in written and "Economy class for flights under 6 hours." in written
+    rules = _pull_rules(tmp_path, _bundle(approved=approved), 404)
+    assert not (rules / "km_decisions.md").exists()
+    assert (rules / "km_approved.md").exists()
+
+
+def test_a_failing_decisions_endpoint_leaves_the_rules_on_disk_untouched(tmp_path):
+    rules = _pull_rules(tmp_path, _bundle(), 200, DECISIONS)
+    assert (rules / "km_decisions.md").exists()
+    with pytest.raises(RuntimeError):
+        _pull_rules(tmp_path, _bundle(), 500)
+    assert (rules / "km_decisions.md").exists()

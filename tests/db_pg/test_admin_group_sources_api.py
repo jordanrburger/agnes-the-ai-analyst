@@ -200,6 +200,65 @@ def test_changing_domain_disables_the_source(env):
     assert _configure(client, admin_token, domain="other.okta.com", group_prefix="x-").status_code == 200
 
 
+def test_admin_group_is_validated_kept_cleared_and_leaves_the_source_on(env):
+    client, admin_token, analyst_token, pg_engine = env
+    _configure(client, admin_token)
+    fake = _connect_fake(client, admin_token)
+    fake.add_user("00u1", ADMIN_EMAIL)
+    client.put(f"{BASE}/state", json={"enabled": True}, headers=_h(admin_token))
+
+    assert _configure(client, admin_token, admin_group="Okta Admins").status_code == 422
+    assert client.get(BASE, headers=_h(admin_token)).json()["admin_group"] == ""
+
+    saved = _configure(client, admin_token, admin_group=" 00gADM ").json()
+    assert (saved["admin_group"], saved["enabled"]) == ("00gADM", True)
+    assert _configure(client, admin_token).json()["admin_group"] == "00gADM"
+    assert _configure(client, admin_token, admin_group="").json()["admin_group"] == ""
+
+    with pg_engine.connect() as conn:
+        params = conn.execute(
+            sa.text("SELECT params FROM audit_log WHERE action = 'group_source.config_update' ORDER BY timestamp")
+        ).fetchall()
+    assert "00gADM" in str(params)
+    resp = client.put(
+        f"{BASE}/config",
+        json={"domain": "acme.okta.com", "client_id": "0oaCLIENT", "admin_group": "00gADM"},
+        headers=_h(analyst_token),
+    )
+    assert resp.status_code == 403
+
+
+def test_test_reports_whether_the_admin_group_is_read(env):
+    client, admin_token, _, _ = env
+    _configure(client, admin_token, admin_group="00gADM")
+    fake = _connect_fake(client, admin_token)
+    fake.add_user("00u1", ADMIN_EMAIL)
+    fake.set_groups("00u1", [("00gADM", "agnes-admins", "OKTA_GROUP")])
+    per_user = client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()["admin_group"]
+    assert (per_user["id"], per_user["name"], per_user["readable"], per_user["login_is_member"]) == (
+        "00gADM",
+        "agnes-admins",
+        True,
+        True,
+    )
+
+    _configure(client, admin_token, membership_mode="group", group_prefix="grp_sales_", admin_group="00gOUT")
+    fake.group_names = {"00gA": "grp_sales_viewer", "00gOUT": "other_team"}
+    fake.group_members = {"00gA": ["00u1"], "00gOUT": ["00u1"]}
+    per_group = client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()["admin_group"]
+    assert (per_group["readable"], per_group["error_code"]) == (False, "admin_group_not_read")
+    assert per_group["hint"]
+
+    _configure(client, admin_token, membership_mode="group", group_prefix="grp_sales_", admin_group="00gA")
+    found = client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()["admin_group"]
+    assert (found["name"], found["member_count"], found["readable"], found["login_is_member"]) == (
+        "grp_sales_viewer",
+        1,
+        True,
+        True,
+    )
+
+
 def test_rotating_the_key_disables_the_source(env):
     client, admin_token, _, _ = env
     _configure(client, admin_token)

@@ -310,6 +310,19 @@ def parse_command(raw: bytes, seen_op_ids: _OpIdMemory) -> Command | Rejected:
             if not 1 <= limit <= ARTIFACTS_LIMIT_MAX:
                 return Rejected("invalid_field", op_id, None, f"limit must be between 1 and {ARTIFACTS_LIMIT_MAX}")
         fields.update(cursor=cursor, limit=limit)
+    elif op == "history":
+        before = obj.get("before")
+        if before is not None and (not isinstance(before, str) or not before):
+            return Rejected("invalid_field", op_id, None, "before must be a non-empty string")
+        limit = obj.get("limit")
+        if limit is not None:
+            if not isinstance(limit, int) or isinstance(limit, bool):
+                return Rejected("invalid_field", op_id, None, "limit must be an integer")
+            if not 1 <= limit <= LIMITS["history_messages"]:
+                return Rejected(
+                    "invalid_field", op_id, None, f"limit must be between 1 and {LIMITS['history_messages']}"
+                )
+        fields.update(before=before, limit=limit)
     return Command(op, op_id, fields)
 
 
@@ -337,6 +350,7 @@ def session_record(
     resumed: bool,
     messages: list[dict],
     history_truncated: bool,
+    watermark: dict | None = None,
 ) -> dict:
     return {
         "type": "SESSION",
@@ -348,7 +362,19 @@ def session_record(
         "resumed": resumed,
         "messages": messages,
         "history_truncated": history_truncated,
+        **(watermark or {}),
     }
+
+
+def history_watermark(body: dict) -> dict:
+    out: dict[str, Any] = {}
+    seq = body.get("agent_post_seq")
+    if isinstance(seq, int) and not isinstance(seq, bool):
+        out["agent_post_seq"] = seq
+    cursor = body.get("next_cursor")
+    if isinstance(cursor, str) and cursor:
+        out["before"] = cursor
+    return out
 
 
 def event_record(op_id: str, sse_id: str | None, event: dict) -> dict:
@@ -1123,7 +1149,10 @@ class Coordinator:
     # ---- history / upload: the worker pool + upload's own lane -----------
 
     def _op_history(self, cmd: Command) -> None:
-        self._submit_pool_op(cmd.op_id, "history", lambda: self._run_history(cmd.op_id), self.pool_runner)
+        before, limit = cmd.fields.get("before"), cmd.fields.get("limit")
+        self._submit_pool_op(
+            cmd.op_id, "history", lambda: self._run_history(cmd.op_id, before=before, limit=limit), self.pool_runner
+        )
 
     def _op_upload(self, cmd: Command) -> None:
         op_id = cmd.op_id
@@ -1505,7 +1534,7 @@ class Coordinator:
             self.consumed.add(op_id)
             self.emit_locked(record)
 
-    def _run_history(self, op_id: str) -> None:
+    def _run_history(self, op_id: str, *, before: str | None = None, limit: int | None = None) -> None:
         """Pool worker body for `history`: `GET /sessions/{id}`, capped.
 
         `history` never clears `uncertain_op_id` — it is a snapshot of
@@ -1513,8 +1542,16 @@ class Coordinator:
         """
         deadline = HISTORY_DEADLINE_S
         canceller = _RequestCancel()
+        paged = before is not None or limit is not None
+        params: dict[str, Any] | None = None
+        if paged:
+            params = {"direction": "backward", "limit": limit or LIMITS["history_messages"]}
+            if before is not None:
+                params["cursor"] = before
         status, resp, failure = _call_with_deadline(
-            lambda: api_get(f"/api/v1/sessions/{self.session_id}", timeout=deadline, on_client=canceller.adopt),
+            lambda: api_get(
+                f"/api/v1/sessions/{self.session_id}", timeout=deadline, on_client=canceller.adopt, params=params
+            ),
             deadline,
             cancel=canceller.cancel,
         )
@@ -1588,12 +1625,18 @@ class Coordinator:
                 ),
             )
         messages, truncated = cap_messages(body.get("messages", []))
-        result = {
+        watermark = history_watermark(body)
+        result: dict[str, Any] = {
             "state": body.get("state"),
             "agent_id": body.get("agent_id"),
             "messages": messages,
-            "history_truncated": truncated,
+            "history_truncated": truncated or "before" in watermark,
         }
+        if "agent_post_seq" in watermark:
+            result["agent_post_seq"] = watermark["agent_post_seq"]
+        if paged:
+            result["has_more"] = "before" in watermark
+            result["before"] = watermark.get("before")
         self._finish_pool_op(op_id, op_result(op_id, "history", result))
 
     def _run_upload(self, op_id: str, path: str, kind: str, as_table: str | None) -> None:
@@ -2554,7 +2597,7 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
             return 0
 
 
-def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: int | None) -> int:
+def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: int | None, new: bool = False) -> int:
     """The `--jsonl` entry point: `HELLO`, open/resume, then the stdin loop.
 
     Returns the exit code. Unreachable in practice — `hard_exit` calls
@@ -2616,6 +2659,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     ).start()
 
     created: str | None = None
+    main_opened = False
     body: dict[str, Any] | None = None
     try:
         # Signal first, then a buffered `exit`/EOF, at every checkpoint: both
@@ -2628,18 +2672,20 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
             return _abort_during_startup(guard, out, abort, None)
         if session_id is None:
             assert slug is not None  # typer's own option validation guarantees one of the two
-            created, err = chat_mod._open_session(slug)
+            session_id, owned, err = chat_mod._open_agent_session(slug, new=new)
             if err is not None:
                 return _startup_failed(guard, out, err, None)
-            guard.created = created  # a signal timer firing from here on can name it
-            session_id = created
+            main_opened = not owned
+            if owned:
+                created = session_id
+                guard.created = created
         if signal_state.reason is not None:
             return _signal_during_startup(guard, out, signal_state.reason, created)
         abort = _startup_abort_reason(lines)
         if abort is not None:
             return _abort_during_startup(guard, out, abort, created)
         assert session_id is not None
-        body, err = chat_mod._resume_session(session_id)
+        body, err = chat_mod._resume_session(session_id, recent=main_opened)
         if err is not None:
             return _startup_failed(guard, out, err, created)
         if signal_state.reason is not None:
@@ -2660,6 +2706,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     guard.claim()
     signal_state.startup_exit = None
     messages, truncated = cap_messages(body.get("messages", []))
+    truncated = truncated or body.get("next_cursor") is not None
     out.write(
         session_record(
             session_id,
@@ -2669,6 +2716,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
             created is None,
             messages,
             truncated,
+            history_watermark(body),
         )
     )
 

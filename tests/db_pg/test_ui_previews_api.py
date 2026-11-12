@@ -5,7 +5,7 @@ import pytest
 from app.api.ui_previews import PREVIEW_SWITCHES
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
-from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
+from tests.db_pg.test_artifacts_api_pg import _auth
 
 KEY = "example-preview"
 
@@ -26,8 +26,8 @@ def _put(c, tok, vote=1, comment=None, key=KEY, **kw):
     return c.put(f"/api/ui-previews/{key}/feedback", json=body, headers=_auth(tok), **kw)
 
 
+@pytest.mark.pg_only
 def test_unknown_key_404_wins_over_disabled(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     switch_on["on"] = False
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     r = c.get("/api/ui-previews/nope", headers=_auth(tok))
@@ -35,8 +35,8 @@ def test_unknown_key_404_wins_over_disabled(state_backend, seeded_app_both, swit
     assert _put(c, tok, key="nope").json()["detail"]["error"] == "unknown_preview"
 
 
+@pytest.mark.pg_only
 def test_disabled_switch_404(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     switch_on["on"] = False
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     visit = c.post(f"/api/ui-previews/{KEY}/visit", headers=_auth(tok))
@@ -44,8 +44,8 @@ def test_disabled_switch_404(state_backend, seeded_app_both, switch_on):
         assert r.status_code == 404 and r.json()["detail"]["error"] == "preview_disabled"
 
 
+@pytest.mark.pg_only
 def test_artifacts_disabled_is_disabled(state_backend, seeded_app_both, switch_on, monkeypatch):
-    _skip_unless_pg(state_backend)
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
     from app.api.ui_previews import preview_enabled
 
@@ -53,8 +53,8 @@ def test_artifacts_disabled_is_disabled(state_backend, seeded_app_both, switch_o
     assert preview_enabled("nope") is False
 
 
+@pytest.mark.pg_only
 def test_visit_and_feedback_round_trip(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     first = c.post(f"/api/ui-previews/{KEY}/visit", headers=_auth(tok))
     assert first.status_code == 200, first.text
@@ -66,8 +66,8 @@ def test_visit_and_feedback_round_trip(state_backend, seeded_app_both, switch_on
     assert again["my_feedback"] == {"vote": -1, "comment": "too busy"}
 
 
+@pytest.mark.pg_only
 def test_get_is_read_only_and_post_records_the_visit(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     from src.repositories import ui_preview_feedback_repo
 
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
@@ -77,8 +77,8 @@ def test_get_is_read_only_and_post_records_the_visit(state_backend, seeded_app_b
     assert ui_preview_feedback_repo().summary(KEY)["visitors"] == 1
 
 
+@pytest.mark.pg_only
 def test_cross_origin_cookie_visit_rejected(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     cross = c.post(
         f"/api/ui-previews/{KEY}/visit",
@@ -88,22 +88,22 @@ def test_cross_origin_cookie_visit_rejected(state_backend, seeded_app_both, swit
     assert cross.status_code == 403
 
 
+@pytest.mark.pg_only
 def test_vote_must_be_plus_or_minus_one(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     for vote in (0, 2, "up"):
         assert _put(c, tok, vote=vote).status_code == 422
 
 
+@pytest.mark.pg_only
 def test_comment_over_2000_rejected(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     assert _put(c, tok, comment="x" * 2001).status_code == 422
     assert _put(c, tok, comment="x" * 2000).status_code == 200
 
 
+@pytest.mark.pg_only
 def test_restricted_principal_403_person_required(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]
     agent = AgentPrincipal(
         session_id="s",
@@ -129,14 +129,14 @@ def test_restricted_principal_403_person_required(state_backend, seeded_app_both
         app.dependency_overrides.pop(get_current_user, None)
 
 
+@pytest.mark.pg_only
 def test_non_admin_summary_403(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     assert c.get(f"/api/admin/ui-previews/{KEY}/feedback", headers=_auth(tok)).status_code == 403
 
 
+@pytest.mark.pg_only
 def test_admin_summary_reads_votes(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]
     _put(c, seeded_app_both["analyst_token"], vote=1, comment="great")
     r = c.get(f"/api/admin/ui-previews/{KEY}/feedback", headers=_auth(seeded_app_both["admin_token"]))
@@ -148,8 +148,8 @@ def test_admin_summary_reads_votes(state_backend, seeded_app_both, switch_on):
     assert unknown.status_code == 404
 
 
+@pytest.mark.pg_only
 def test_cross_origin_cookie_put_rejected(state_backend, seeded_app_both, switch_on):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
     cookies = {"access_token": tok}
     cross = c.put(
@@ -182,8 +182,8 @@ def test_duckdb_backend_typed_501(state_backend, seeded_app_both, switch_on):
         assert r.json()["error"] == "requires_postgres_backend"
 
 
+@pytest.mark.pg_only
 def test_audit_record_has_no_comment(state_backend, seeded_app_both, switch_on, monkeypatch):
-    _skip_unless_pg(state_backend)
     calls = []
     monkeypatch.setattr("app.api.ui_previews.log_safe", lambda **kw: calls.append(kw))
     c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]

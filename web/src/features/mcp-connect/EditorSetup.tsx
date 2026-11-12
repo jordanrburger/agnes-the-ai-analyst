@@ -1,4 +1,5 @@
-import { CopyField, Markdown, Tabs, TabsContent, TooltipProvider } from '@keboola/design'
+import { CopyField, Tabs, TabsContent, TooltipProvider } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { Fragment } from 'react'
 import { LogoOrMonogram } from '../../patterns'
 import type { McpConnectConfig, McpConnectEditor } from './types'

@@ -1,0 +1,673 @@
+import AgnesCore
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class ConversationModel {
+  enum Connection: Equatable {
+    case idle
+    case connecting
+    case connected
+    case reconnecting
+    case offline
+    case closed(String)
+  }
+
+  struct PendingSubmission: Equatable {
+    let clientMsgID: String
+    let itemID: String
+    let text: String
+  }
+
+  static let reconnectDelays: [UInt64] = [1, 2, 5, 10]
+  static let pingInterval: UInt64 = 20
+  static let historyPageSize = 50
+
+  let sessionID: String
+  let readTarget: AgentThreadTarget
+
+  private(set) var items: [TranscriptItem] = []
+  private(set) var connection: Connection = .idle
+  private(set) var turnRunning = false
+  private(set) var nextCursor: String?
+  private(set) var loadingEarlier = false
+  private(set) var loaded = false
+  private(set) var notice: String?
+  private(set) var loadError: String?
+  private(set) var pending: PendingSubmission?
+  private(set) var turnNotice: String?
+  private(set) var sendCount = 0
+  private(set) var finishCount = 0
+  var draft = ""
+
+  @ObservationIgnored private let api: any ConversationBackend
+  @ObservationIgnored private let onUnauthorized: () -> Void
+  @ObservationIgnored private let onRead: (String, Int) -> Void
+  @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
+  @ObservationIgnored private var reducer = TranscriptReducer()
+  @ObservationIgnored private var adapter = ChatFrameAdapter()
+  @ObservationIgnored private var socket: ChatSocket?
+  @ObservationIgnored private var listenTask: Task<Void, Never>?
+  @ObservationIgnored private var pingTask: Task<Void, Never>?
+  @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+  @ObservationIgnored private var flushTask: Task<Void, Never>?
+  @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var failedAttempts = 0
+  @ObservationIgnored private var active = false
+  @ObservationIgnored private var reconcileOnIdleReady = false
+  @ObservationIgnored private var turnOpID: String?
+  @ObservationIgnored private var acknowledgedSeq = 0
+  @ObservationIgnored private var historyRevision = 0
+  @ObservationIgnored private var visible = false
+  @ObservationIgnored private var newestVisible = false
+  @ObservationIgnored private var snapshotSeq: Int?
+
+  init(
+    sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
+    onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
+    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }
+  ) {
+    self.sessionID = sessionID
+    self.readTarget = readTarget
+    self.api = api
+    self.onUnauthorized = onUnauthorized
+    self.onRead = onRead
+    self.onVisibilityChange = onVisibilityChange
+  }
+
+  var awaitsOutput: Bool { ToolSteps.awaitsOutput(items, turnActive: turnRunning) }
+
+  var canSend: Bool {
+    connection == .connected && pending == nil && !turnRunning
+      && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  func activate() {
+    guard !active else { return }
+    active = true
+    failedAttempts = 0
+    Task { await recover() }
+  }
+
+  func suspend() {
+    guard active else { return }
+    active = false
+    generation += 1
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    closeSocket()
+    connection = .idle
+  }
+
+  func retry() {
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    failedAttempts = 0
+    active = true
+    Task { await recover() }
+  }
+
+  func send() {
+    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    guard pending == nil else {
+      notice = PhoneText.oneAtATime
+      return
+    }
+    guard let socket, connection == .connected else {
+      notice = PhoneText.offline
+      return
+    }
+    let frame = beginSubmission(text: text)
+    Task {
+      do { try await socket.send(frame) } catch { self.abandonPending() }
+    }
+  }
+
+  func beginSubmission(text: String) -> JSONValue {
+    let clientMsgID = UUID().uuidString.lowercased()
+    let itemID = "local-\(clientMsgID)"
+    items.append(TranscriptItem(id: itemID, kind: .user, role: "user", text: text, isUnconfirmed: true))
+    pending = PendingSubmission(clientMsgID: clientMsgID, itemID: itemID, text: text)
+    draft = ""
+    notice = nil
+    turnNotice = nil
+    reducer.beginTurn()
+    turnOpID = itemID
+    turnRunning = true
+    sendCount += 1
+    return .object([
+      "type": .string("user_msg"), "text": .string(text), "client_msg_id": .string(clientMsgID),
+    ])
+  }
+
+  func stop() {
+    guard turnRunning, let socket else { return }
+    Task { try? await socket.send(.object(["type": .string("cancel")])) }
+  }
+
+  func answerApproval(requestID: String, decision: ApprovalDecision) {
+    sendCardAnswer(
+      requestID: requestID,
+      frame: .object([
+        "type": .string("approval_decision"), "request_id": .string(requestID),
+        "decision": .string(decision.rawValue),
+      ]))
+  }
+
+  func answerQuestion(requestID: String, answers: [String: String]) {
+    sendCardAnswer(
+      requestID: requestID,
+      frame: .object([
+        "type": .string("question_answer"), "request_id": .string(requestID),
+        "answers": .object(answers.mapValues(JSONValue.string)),
+      ]))
+  }
+
+  func dismissQuestion(requestID: String) {
+    sendCardAnswer(
+      requestID: requestID,
+      frame: .object([
+        "type": .string("question_answer"), "request_id": .string(requestID), "dismissed": .bool(true),
+      ]))
+  }
+
+  func loadEarlier() async {
+    guard let cursor = nextCursor, !loadingEarlier else { return }
+    loadingEarlier = true
+    defer { loadingEarlier = false }
+    let startGeneration = generation
+    let startRevision = historyRevision
+    do {
+      let page = try await api.history(sessionID: sessionID, cursor: cursor, limit: Self.historyPageSize)
+      guard startGeneration == generation, startRevision == historyRevision else { return }
+      let known = Set(items.map(\.id))
+      items.insert(contentsOf: Self.items(from: page).filter { !known.contains($0.id) }, at: 0)
+      nextCursor = page.nextCursor
+    } catch {
+      guard startGeneration == generation, startRevision == historyRevision else { return }
+      handleFailure(error)
+    }
+  }
+
+  enum Interruption: Equatable {
+    case cancelled
+    case interrupted(reason: String?)
+
+    static let paused = Interruption.interrupted(reason: "turn_paused")
+  }
+
+  static func items(from page: HistoryPage) -> [TranscriptItem] {
+    var result: [TranscriptItem] = []
+    for message in page.messages {
+      guard message.role == "assistant" else {
+        result.append(TranscriptItem(historyMessage: message))
+        continue
+      }
+      let interruption = interruption(of: message)
+      if let parts = page.parts[message.id],
+        let turn = turnItems(message, parts: parts, contentIsAnswer: interruption == nil || interruption == .paused)
+      {
+        result += turn.items
+        if let interruption {
+          result.append(notice(for: message, interruption: interruption, streamed: turn.streamed))
+        }
+        continue
+      }
+      result += legacySteps(for: message)
+      let contentIsNotice = interruption == .interrupted(reason: "human_input_timeout")
+      let item = TranscriptItem(historyMessage: message)
+      if !contentIsNotice, !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        result.append(item)
+      }
+      if let interruption {
+        result.append(
+          notice(for: message, interruption: interruption, streamed: contentIsNotice ? "" : message.content))
+      }
+    }
+    return result
+  }
+
+  static func interruption(of message: ChatHistoryMessage) -> Interruption? {
+    for entry in message.toolCalls?.arrayValue ?? [] {
+      if entry["interrupted"]?.boolValue == true { return .interrupted(reason: entry["reason"]?.stringValue) }
+      if entry["cancelled"]?.boolValue == true { return .cancelled }
+    }
+    return nil
+  }
+
+  enum HistoryNotice: String {
+    case stored
+    case stopped
+    case interrupted
+    case interruptedBeforeWriting
+    case paused
+
+    var text: String? {
+      switch self {
+      case .stored: nil
+      case .stopped: PhoneText.stopped
+      case .interrupted: PhoneText.interrupted
+      case .interruptedBeforeWriting: PhoneText.interruptedBeforeWriting
+      case .paused: PhoneText.turnPaused
+      }
+    }
+
+    static func of(_ item: TranscriptItem) -> HistoryNotice? {
+      item.raw?["history_notice"]?.stringValue.flatMap(HistoryNotice.init(rawValue:))
+    }
+  }
+
+  static func notice(for message: ChatHistoryMessage, interruption: Interruption, streamed: String)
+    -> TranscriptItem
+  {
+    let stored = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+    let written = streamed.trimmingCharacters(in: .whitespacesAndNewlines)
+    let kind: HistoryNotice
+    if interruption == .paused {
+      kind = .paused
+    } else if !stored.isEmpty, stored.filter({ !$0.isWhitespace }) != written.filter({ !$0.isWhitespace }) {
+      kind = .stored
+    } else if interruption == .cancelled {
+      kind = .stopped
+    } else {
+      kind = written.isEmpty ? .interruptedBeforeWriting : .interrupted
+    }
+    return TranscriptItem(
+      id: "\(message.id)-interrupted", kind: .activity, role: "system", text: kind.text ?? stored,
+      isPersisted: true, raw: .object(["history_notice": .string(kind.rawValue)]), createdAt: message.createdAt)
+  }
+
+  static func turnItems(_ message: ChatHistoryMessage, parts: [JSONValue], contentIsAnswer: Bool)
+    -> (items: [TranscriptItem], streamed: String)?
+  {
+    let kinds = parts.compactMap { $0["type"]?.stringValue }
+    guard kinds.contains("tool") || kinds.contains("text") else { return nil }
+    var result: [TranscriptItem] = []
+    var streamed: [String] = []
+    for (index, part) in parts.enumerated() {
+      switch part["type"]?.stringValue {
+      case "text":
+        let raw = part["text"]?.stringValue ?? ""
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+        let parsed = NextActionsTrailer.parse(raw)
+        result.append(
+          TranscriptItem(
+            id: streamed.isEmpty ? message.id : "\(message.id)-text-\(index)", kind: .agent, role: "assistant",
+            text: parsed.text, actions: parsed.actions, isPersisted: true,
+            contentTruncated: message.contentTruncated, createdAt: message.createdAt))
+        streamed.append(raw)
+      case "tool":
+        guard let tool = part["tool"]?.stringValue, !tool.isEmpty else { continue }
+        let id = "\(message.id)-step-\(index)"
+        result.append(
+          TranscriptItem(id: id, kind: .activity, role: ToolSteps.callRole, text: tool, isPersisted: true, raw: part["args"]))
+        if let output = part["result"], !output.isNull {
+          result.append(
+            TranscriptItem(
+              id: id + "-result", kind: .activity, role: ToolSteps.resultRole, text: "Tool result", isPersisted: true,
+              raw: output))
+        }
+      default:
+        continue
+      }
+    }
+    if streamed.isEmpty, contentIsAnswer {
+      let item = TranscriptItem(historyMessage: message)
+      if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.append(item) }
+    }
+    return (result, streamed.joined())
+  }
+
+  static func legacySteps(for message: ChatHistoryMessage) -> [TranscriptItem] {
+    (message.toolCalls?.arrayValue ?? []).enumerated().compactMap { index, call in
+      guard let tool = call["tool"]?.stringValue, !tool.isEmpty else { return nil }
+      return TranscriptItem(
+        id: "\(message.id)-step-\(index)", kind: .activity, role: ToolSteps.callRole,
+        text: tool, isPersisted: true, raw: call["args"])
+    }
+  }
+
+  private func recover() async {
+    generation += 1
+    let current = generation
+    reconnectTask = nil
+    closeSocket()
+    connection = failedAttempts == 0 ? .connecting : connection
+    do {
+      try await reloadHistory(replacingAll: true, generation: current)
+    } catch {
+      guard current == generation else { return }
+      if handleFailure(error) { scheduleReconnect(generation: current, immediate: false) }
+      return
+    }
+    guard current == generation, active else { return }
+    reconcileOnIdleReady = true
+    connect(generation: current)
+  }
+
+  private func reloadHistory(replacingAll: Bool, generation current: Int) async throws {
+    historyRevision += 1
+    let revision = historyRevision
+    let page = try await api.history(sessionID: sessionID, cursor: nil, limit: Self.historyPageSize)
+    guard revision == historyRevision, current == generation, replacingAll || !turnRunning else { return }
+    let fresh = Self.items(from: page)
+    if replacingAll {
+      reducer.reset()
+      adapter.reset()
+      turnRunning = false
+      turnOpID = nil
+      items = fresh
+      nextCursor = page.nextCursor
+    } else if let firstID = fresh.first?.id, let index = items.firstIndex(where: { $0.id == firstID }) {
+      let older = items[..<index].filter(\.isPersisted)
+      items = Array(older) + fresh
+    } else {
+      items = fresh
+      nextCursor = page.nextCursor
+    }
+    if let pending, !items.contains(where: { $0.id == pending.itemID }) {
+      items.append(
+        TranscriptItem(id: pending.itemID, kind: .user, role: "user", text: pending.text, isUnconfirmed: true))
+    }
+    loaded = true
+    loadError = nil
+    if let seq = page.agentPostSeq { snapshotSeq = seq }
+    acknowledgeIfShown()
+  }
+
+  func setVisible(_ value: Bool) {
+    visible = value
+    onVisibilityChange(sessionID, value)
+    acknowledgeIfShown()
+  }
+
+  func setNewestVisible(_ value: Bool) {
+    newestVisible = value
+    acknowledgeIfShown()
+  }
+
+  static func seqToAcknowledge(
+    snapshotSeq: Int?, newestVisible: Bool, screenVisible: Bool, alreadyAcknowledged: Int
+  ) -> Int? {
+    guard let snapshotSeq, snapshotSeq > 0, newestVisible, screenVisible else { return nil }
+    return snapshotSeq > alreadyAcknowledged ? snapshotSeq : nil
+  }
+
+  private func reconcileIfIdle() async {
+    guard active else { return }
+    await reconcile()
+  }
+
+  func reconcile() async {
+    guard !turnRunning else { return }
+    do {
+      try await reloadHistory(replacingAll: false, generation: generation)
+    } catch APIError.unauthorized {
+      handleFailure(APIError.unauthorized)
+    } catch {
+      return
+    }
+  }
+
+  private func acknowledgeIfShown() {
+    guard
+      let seq = Self.seqToAcknowledge(
+        snapshotSeq: snapshotSeq, newestVisible: newestVisible, screenVisible: visible,
+        alreadyAcknowledged: acknowledgedSeq)
+    else { return }
+    acknowledgedSeq = seq
+    let api = api
+    let target = readTarget
+    let sessionID = sessionID
+    Task {
+      do {
+        try await api.markRead(target, seq: seq)
+        self.onRead(sessionID, seq)
+      } catch {
+        self.acknowledgedSeq = 0
+      }
+    }
+  }
+
+  private func connect(generation current: Int) {
+    listenTask = Task {
+      do {
+        let ticket = try await api.ticket(sessionID: sessionID)
+        guard current == generation, active else { return }
+        if ticket.turnInFlight { turnRunning = true }
+        let socket = api.openSocket(url: ticket.socketURL)
+        self.socket = socket
+        socket.start()
+        startPing(socket, generation: current)
+        for await event in socket.events {
+          guard current == generation else { break }
+          switch event {
+          case .frame(let frame): handle(frame)
+          case .closed(let code, _, let status): handleClose(code: code, httpStatus: status, generation: current)
+          }
+        }
+      } catch {
+        guard current == generation else { return }
+        if handleFailure(error) { scheduleReconnect(generation: current, immediate: false) }
+      }
+    }
+  }
+
+  private func startPing(_ socket: ChatSocket, generation current: Int) {
+    pingTask?.cancel()
+    pingTask = Task {
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: Self.pingInterval * 1_000_000_000)
+        guard !Task.isCancelled, current == generation else { return }
+        try? await socket.send(.object(["type": .string("ping")]))
+      }
+    }
+  }
+
+  private func handleClose(code: Int, httpStatus: Int?, generation current: Int) {
+    socket = nil
+    pingTask?.cancel()
+    abandonPending()
+    abandonSendingCards()
+    guard current == generation, active else { return }
+    if code == ChatSocket.sessionNotFoundCode {
+      connection = .closed("This conversation is no longer available.")
+      return
+    }
+    let ticketRejected = code == ChatSocket.ticketRejectedCode || httpStatus == 401 || httpStatus == 403
+    scheduleReconnect(generation: current, immediate: ticketRejected && failedAttempts == 0)
+  }
+
+  private func scheduleReconnect(generation current: Int, immediate: Bool) {
+    guard current == generation, active else { return }
+    failedAttempts += 1
+    connection = failedAttempts > Self.reconnectDelays.count ? .offline : .reconnecting
+    let delay = immediate ? 0 : Self.reconnectDelays[min(failedAttempts - 1, Self.reconnectDelays.count - 1)]
+    reconnectTask = Task {
+      if delay > 0 { try? await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+      guard !Task.isCancelled, current == generation, active else { return }
+      await recover()
+    }
+  }
+
+  private func closeSocket() {
+    pingTask?.cancel()
+    pingTask = nil
+    listenTask?.cancel()
+    listenTask = nil
+    flushTask?.cancel()
+    flushTask = nil
+    socket?.close()
+    socket = nil
+    abandonPending()
+    abandonSendingCards()
+  }
+
+  private func abandonPending() {
+    guard let pending else { return }
+    self.pending = nil
+    items.removeAll { $0.id == pending.itemID }
+    if draft.isEmpty { draft = pending.text }
+    notice = PhoneText.messageNotConfirmed
+  }
+
+  private func abandonSendingCards() {
+    for card in items.compactMap(\.card) {
+      guard case .sending = card.phase else { continue }
+      items.updateCard(requestID: card.requestID) {
+        $0.phase = .uncertain
+        $0.notice = Vocabulary.chatCardDeliveryUnconfirmed
+      }
+    }
+  }
+
+  private func sendCardAnswer(requestID: String, frame: JSONValue) {
+    guard let card = items.card(requestID: requestID), card.phase.acceptsInput else { return }
+    guard let socket, connection == .connected else {
+      items.updateCard(requestID: requestID) { $0.notice = Vocabulary.chatCardNotSent }
+      return
+    }
+    items.updateCard(requestID: requestID) {
+      $0.phase = .sending(opID: requestID)
+      $0.notice = nil
+    }
+    Task {
+      do { try await socket.send(frame) } catch { self.abandonSendingCards() }
+    }
+  }
+
+  @discardableResult
+  private func handleFailure(_ error: Error) -> Bool {
+    guard let apiError = error as? APIError else {
+      loadError = APIError.transport(error.localizedDescription).userMessage
+      return true
+    }
+    switch apiError {
+    case .unauthorized:
+      suspend()
+      onUnauthorized()
+      return false
+    case .agentsDisabled, .conversationsDisabled, .requiresPostgres, .chatAccessDenied, .chatDisabled:
+      connection = .closed(apiError.userMessage)
+      return false
+    case .server(let status, _, _) where status == 404:
+      connection = .closed("This conversation is no longer available.")
+      return false
+    default:
+      loadError = loaded ? nil : apiError.userMessage
+      return true
+    }
+  }
+
+  func handle(_ frame: JSONValue) {
+    for output in adapter.adapt(frame) {
+      switch output {
+      case .event(let event, let raw): apply(event, raw: raw)
+      case .signal(let signal): apply(signal)
+      }
+    }
+    scheduleFlush()
+  }
+
+  private func apply(_ event: AGUIEvent, raw: JSONValue) {
+    switch event {
+    case .textDelta, .toolCallStart, .toolCallEnd:
+      turnRunning = true
+    default:
+      break
+    }
+    if case .runError(let message, _) = event, raw["request_id"] == nil {
+      turnNotice = message
+      finishTurn(announce: false)
+      return
+    }
+    _ = reducer.apply(event, opID: turnOpID, raw: raw, to: &items)
+    if case .runFinished = event { finishTurn() }
+  }
+
+  private func apply(_ signal: TransportSignal) {
+    switch signal {
+    case .ready(let inFlight):
+      failedAttempts = 0
+      connection = .connected
+      if inFlight == true {
+        turnRunning = true
+      } else if inFlight == false, pending == nil {
+        if turnRunning { finishTurn(announce: false) }
+        if reconcileOnIdleReady {
+          reconcileOnIdleReady = false
+          Task { await reconcileIfIdle() }
+        }
+      }
+    case .acknowledged(let clientMsgID, _, _):
+      guard let pending, clientMsgID == nil || clientMsgID == pending.clientMsgID else { return }
+      items.markPersisted(itemID: pending.itemID)
+      self.pending = nil
+    case .submissionRefused(let clientMsgID, let reason, let message, let persisted):
+      guard let pending, clientMsgID == nil || clientMsgID == pending.clientMsgID else { return }
+      self.pending = nil
+      if persisted {
+        items.markPersisted(itemID: pending.itemID)
+        notice = PhoneText.savedNotDelivered
+      } else {
+        items.removeAll { $0.id == pending.itemID }
+        if draft.isEmpty { draft = pending.text }
+        notice = Self.refusalText(reason: reason, message: message)
+      }
+      if turnOpID == pending.itemID {
+        reducer.flushBufferedText(into: &items)
+        turnOpID = nil
+        turnRunning = false
+      }
+    case .pong(let inFlight):
+      if inFlight == false, turnRunning, pending == nil { finishTurn(announce: false) }
+    case .turnState(_, let outcome, let execState):
+      if outcome != nil || execState == "ended" {
+        Task { await reconcileIfIdle() }
+      }
+    case .fullRefresh:
+      Task { await reconcileIfIdle() }
+    case .cancelResult:
+      break
+    case .cancelled:
+      turnNotice = PhoneText.stopped
+    case .questionAnswerRefused(let requestID, let reason):
+      items.updateCard(requestID: requestID) {
+        $0.phase = .awaiting
+        $0.notice = reason == "concurrency_cap" ? Vocabulary.chatCardBusy : Vocabulary.chatCardNotSent
+      }
+    }
+  }
+
+  private func finishTurn(announce: Bool = true) {
+    flushTask?.cancel()
+    flushTask = nil
+    _ = reducer.finishTurn(opID: turnOpID ?? "", tags: [], markPersisted: true, items: &items)
+    turnOpID = nil
+    turnRunning = false
+    if announce { finishCount += 1 }
+    Task { await reconcileIfIdle() }
+  }
+
+  private func scheduleFlush() {
+    guard flushTask == nil, reducer.hasBufferedText else { return }
+    flushTask = Task {
+      try? await Task.sleep(nanoseconds: 80_000_000)
+      guard !Task.isCancelled else { return }
+      reducer.flushBufferedText(into: &items)
+      flushTask = nil
+      scheduleFlush()
+    }
+  }
+
+  static func refusalText(reason: String, message: String?) -> String {
+    switch reason {
+    case "concurrency_cap": "Too many conversations are running. Try again in a moment."
+    case "agent_paused": "This agent is paused."
+    case "job_session_busy": "The agent is busy in this conversation. Try again when it has finished."
+    default: message.map { "\(PhoneText.messageNotSent) (\($0))" } ?? PhoneText.messageNotSent
+    }
+  }
+}

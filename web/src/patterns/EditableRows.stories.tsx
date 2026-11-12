@@ -1,5 +1,6 @@
 import { Badge } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import {
   DetailPage,
@@ -198,4 +199,179 @@ export const SaveFailed: Story = {
       await canvas.findByText('The exposed name list_orders is taken.'),
     ).toBeInTheDocument()
   },
+}
+
+interface Relationship {
+  key: string
+  name: string
+  from: string
+  to: string
+  evidence: boolean
+}
+
+const ENTITY_TYPES = [
+  'Customer',
+  'Order',
+  'Product',
+  'Invoice',
+  'Shipment',
+  'Supplier',
+  'Warehouse',
+].map((label) => ({ value: label.toLowerCase(), label }))
+
+const RELATIONSHIP_COLUMNS: EditableColumn[] = [
+  {
+    id: 'name',
+    header: 'Name',
+    kind: 'text',
+    placeholder: 'places',
+    validate: (value) => (value.trim() ? undefined : 'Name the relationship.'),
+  },
+  { id: 'from', header: 'From', kind: 'select', options: ENTITY_TYPES, placeholder: 'Type' },
+  {
+    id: 'to',
+    header: 'To',
+    kind: 'select',
+    options: (values) => ENTITY_TYPES.filter((type) => type.value !== values.from),
+    placeholder: 'Type',
+    validate: (value) => (value ? undefined : 'Pick a type.'),
+  },
+  { id: 'evidence', header: 'Evidence required', kind: 'toggle' },
+]
+
+const RELATIONSHIPS: Relationship[] = [
+  { key: 'places', name: 'places', from: 'customer', to: 'order', evidence: true },
+  { key: 'contains', name: 'contains', from: 'order', to: 'product', evidence: false },
+]
+
+function RelationshipRows({ rows }: { rows: Relationship[] }) {
+  return (
+    <EditableRows<Relationship>
+      label="Relationships"
+      rows={rows}
+      rowKey={(row) => row.key}
+      rowLabel={(row) => row.name || row.key}
+      columns={RELATIONSHIP_COLUMNS}
+      initial={(row) => ({
+        name: row.name,
+        from: row.from,
+        to: row.to,
+        evidence: row.evidence ? 'true' : 'false',
+      })}
+      submitLabel="Save draft"
+      empty={<p>No relationships yet.</p>}
+      add={{
+        label: 'Add relationship',
+        create: (entries) => ({
+          key: `new_relationship_${entries.length + 1}`,
+          name: '',
+          from: '',
+          to: '',
+          evidence: true,
+        }),
+      }}
+      removable
+      onSubmit={() => Promise.resolve()}
+    />
+  )
+}
+
+export const AddAndRemove: Story = {
+  render: () => <RelationshipRows rows={RELATIONSHIPS} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Remove contains' }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Add relationship' }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Save draft' }))
+    await expect(canvas.getByText('Fix 2 fields before saving.')).toBeInTheDocument()
+  },
+}
+
+export const EmptyWithAdd: Story = {
+  render: () => <RelationshipRows rows={[]} />,
+}
+
+function LiveRelationshipRows() {
+  const [summary, setSummary] = useState('')
+  return (
+    <>
+      <EditableRows<Relationship>
+        label="Relationships"
+        rows={RELATIONSHIPS}
+        rowKey={(row) => row.key}
+        rowLabel={(row) => row.name || row.key}
+        columns={RELATIONSHIP_COLUMNS}
+        initial={(row) => ({
+          name: row.name,
+          from: row.from,
+          to: row.to,
+          evidence: row.evidence ? 'true' : 'false',
+        })}
+        removable
+        onChange={(entries, invalid) => setSummary(`${entries.length} rows, ${invalid} to fix`)}
+      />
+      <p>{summary}</p>
+    </>
+  )
+}
+
+export const LiveWithoutSave: Story = {
+  render: () => <LiveRelationshipRows />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.queryByRole('button', { name: 'Save draft' })).toBeNull()
+    await userEvent.click(canvas.getByRole('button', { name: 'Remove contains' }))
+    await expect(canvas.getByText(`${RELATIONSHIPS.length - 1} rows, 0 to fix`)).toBeInTheDocument()
+  },
+}
+
+function FilteredDraftExample() {
+  const [search, setSearch] = useState('')
+  const [rows] = useState(() =>
+    Array.from({ length: 8 }, (_, index) => ({
+      id: `member-${index}`,
+      title: `Artifact ${index + 1}`,
+    })),
+  )
+  return (
+    <EditableRows
+      label="Collection members"
+      rows={rows}
+      rowKey={(row) => row.id}
+      rowLabel={(row) => row.title}
+      describe={{ header: 'Artifact', cell: (row) => row.title }}
+      columns={[{ id: 'group', header: 'Group', kind: 'text' }]}
+      initial={() => ({ group: '' })}
+      search={{
+        value: search,
+        onChange: setSearch,
+        searchText: (row, values) => [row.title, values.group ?? ''],
+      }}
+      onSubmit={async () => undefined}
+      submitLabel="Save collection"
+    />
+  )
+}
+
+export const FilteredDraft: Story = {
+  render: () => <FilteredDraftExample />,
+}
+
+export const IndependentRowActions: Story = {
+  render: () => (
+    <EditableRows
+      label="Collection documents"
+      rows={SOURCE.proposals}
+      rowKey={(row) => row.name}
+      rowLabel={(row) => row.name}
+      describe={{ header: 'Document', cell: (row) => row.description }}
+      columns={COLUMNS}
+      initial={(row) => ({ mode: row.suggested, exposed: row.name, schedule: '' })}
+      disabled
+      rowActions={{
+        label: (row) => `Actions for ${row.name}`,
+        menu: (row) => [{ label: 'Manage', href: `/sources/${encodeURIComponent(row.name)}` }],
+      }}
+    />
+  ),
 }

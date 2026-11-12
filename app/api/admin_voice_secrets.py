@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.repositories import system_secrets_repo
 from src.voice.config import SECRET_NAMES, VAULT_KEYS
@@ -47,7 +48,7 @@ async def list_voice_secrets(_admin: dict = Depends(require_admin)) -> VoiceSecr
 async def set_voice_secret(
     name: str,
     body: VoiceSecretBody,
-    _admin: dict = Depends(require_admin),
+    _admin: dict = Depends(require_super_admin),
 ) -> VoiceSecretStatus:
     """Store or rotate one voice-call secret in the vault. Write-only; the next call uses it."""
     vault_key = _require_known(name)
@@ -65,6 +66,6 @@ async def set_voice_secret(
 
 
 @router.delete("/voice-secrets/{name}", status_code=204)
-async def delete_voice_secret(name: str, _admin: dict = Depends(require_admin)) -> None:
+def delete_voice_secret(name: str, _admin: dict = Depends(require_super_admin)) -> None:
     """Clear one voice-call secret from the vault. Calls that need it answer `voice_not_configured`."""
     system_secrets_repo().delete(_require_known(name))

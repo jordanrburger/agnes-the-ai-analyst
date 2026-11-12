@@ -4,6 +4,8 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.api.server_config_layout import setting_label, setting_path
+
 logger = logging.getLogger(__name__)
 
 JOB_KIND = "sharepoint-crawl-watch"
@@ -15,7 +17,9 @@ OVERDUE_HOURS_DEFAULT = 24
 OVERDUE_HOURS_MIN = 1
 OVERDUE_HOURS_MAX = 720
 FLEET_URL = "/admin/extraction"
-SCHEDULE_URL = "/admin/server-config"
+SCHEDULE_SETTING = "extraction.schedule"
+SCHEDULE_URL = setting_path(SCHEDULE_SETTING)
+SCHEDULE_LABEL = setting_label(SCHEDULE_SETTING)
 
 
 def connection_event_key(connection_id: str) -> str:
@@ -99,11 +103,17 @@ def schedule_problem(configured: str, sweep: str, sweep_source: str | None) -> s
     from src.scheduler import is_valid_schedule
 
     if sweep_source and not is_valid_schedule(sweep):
-        return f"{sweep_source} {sweep!r} is not a valid cadence, so the scheduled crawl sweep never runs."
+        return (
+            f"The scheduler's document crawl schedule, set by the server's environment, isn't valid ({sweep!r}). "
+            "Ask whoever runs the server to fix it."
+        )
     if not configured:
-        return "extraction.schedule is empty, so no connection is crawled on a schedule."
+        return f"The {SCHEDULE_LABEL.lower()} is empty, so no SharePoint connection is crawled on its own."
     if not is_valid_schedule(configured):
-        return f"extraction.schedule {configured!r} is not a valid cadence, so no connection is crawled on a schedule."
+        return (
+            f"The {SCHEDULE_LABEL.lower()} {configured!r} isn't a schedule Agnes understands "
+            "(try 'every 6h' or 'daily 03:00'), so no SharePoint connection is crawled on its own."
+        )
     return None
 
 
@@ -115,23 +125,14 @@ def _schedule_alert(body: str) -> dict:
         "url": SCHEDULE_URL,
         "event_key": SCHEDULE_EVENT_KEY,
         "target_type": SCHEDULE_TARGET,
-        "target_id": "extraction.schedule",
+        "target_id": SCHEDULE_SETTING,
     }
 
 
-def _raise(inbox: Any, payload: dict, recipient_ids: list[str], already_open: bool) -> None:
-    from app.notifications import inbox_envelope, publish_notification
+def _raise(payload: dict, recipient_ids: list[str], already_open: bool) -> None:
+    from app.services.rolling_notify import announce_to_admins
 
-    envelope = inbox_envelope(payload)
-    if envelope is None:
-        return
-    announced = False
-    for user_id in recipient_ids:
-        if inbox.upsert_rolling(user_id=user_id, rearm=False, **envelope):
-            publish_notification(user_id, {**payload, **envelope}, inbox=False)
-            announced = True
-    inbox.resolve_except(envelope["event_key"], recipient_ids, "You are no longer an admin")
-    if announced and not already_open:
+    if announce_to_admins(payload, recipient_ids) and not already_open:
         _post_alert_webhook(payload)
 
 
@@ -156,6 +157,7 @@ def _resolve_all(inbox: Any, resolution: str) -> None:
 def run_sharepoint_crawl_watch(payload: dict | None = None) -> dict[str, Any]:
     from app.instance_config import feature_enabled
     from app.notifications import admin_recipients
+    from connectors.sharepoint.access.gates import all_drives_content_managed
     from connectors.sharepoint.crawler import CRAWL_SCHEDULE_INSTANCE, CRAWL_SCHEDULE_OFF, resolve_crawl_schedule
     from src.repositories import extraction_runs_repo, notifications_inbox_repo, source_connections_repo, use_pg
 
@@ -173,7 +175,7 @@ def run_sharepoint_crawl_watch(payload: dict | None = None) -> dict[str, Any]:
     connections = [
         row
         for row in source_connections_repo().list(source_type="sharepoint")
-        if resolve_crawl_schedule(row)[0] != CRAWL_SCHEDULE_OFF
+        if resolve_crawl_schedule(row)[0] != CRAWL_SCHEDULE_OFF and not all_drives_content_managed(row)
     ]
     configured, sweep, sweep_source = sweep_schedules()
     problem = schedule_problem(configured, sweep, sweep_source)
@@ -181,7 +183,7 @@ def run_sharepoint_crawl_watch(payload: dict | None = None) -> dict[str, Any]:
         inbox.resolve_target(OVERDUE_KIND, CONNECTION_TARGET, None, "Covered by the missing schedule")
         if connections:
             open_schedule = _open_targets(inbox, SCHEDULE_TARGET)
-            _raise(inbox, _schedule_alert(problem), recipient_ids, bool(open_schedule))
+            _raise(_schedule_alert(problem), recipient_ids, bool(open_schedule))
         else:
             inbox.resolve(SCHEDULE_EVENT_KEY, "No SharePoint connections crawled on a schedule")
         return {"status": "ok", "schedule": "missing", "overdue": []}
@@ -208,7 +210,7 @@ def run_sharepoint_crawl_watch(payload: dict | None = None) -> dict[str, Any]:
                 continue
             overdue.append(connection_id)
             alert = _connection_alert(row, last_crawl_at, due_at, now)
-            _raise(inbox, alert, recipient_ids, connection_id in open_connections)
+            _raise(alert, recipient_ids, connection_id in open_connections)
         except Exception:
             logger.exception("sharepoint-crawl-watch: connection %s could not be checked", connection_id)
 

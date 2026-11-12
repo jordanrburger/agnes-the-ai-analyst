@@ -40,8 +40,10 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from connectors.sharepoint.drive_paths import (
+    DRIVE_ROOT_PREFIX_RE,
     ITEM_REL_PATH_SELECT,
     ItemPathUnavailable,
+    drive_relative_path,
     item_rel_path_endpoint,
     item_rel_path_from_body,
 )
@@ -482,6 +484,34 @@ async def get_item_web_url(access_token: str, drive_id: str, item_id: Optional[s
         return None
     web_url = body.get("webUrl")
     return str(web_url) if web_url else None
+
+
+async def get_item_location(access_token: str, drive_id: str, item_id: str) -> Optional[Dict[str, Any]]:
+    try:
+        body = await _graph_get(
+            access_token,
+            f"/drives/{drive_id}/items/{item_id}",
+            params={"$select": "id,name,webUrl,parentReference,root"},
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("sharepoint get_item_location failed for drive %s item %s", drive_id, item_id, exc_info=True)
+        return None
+    parent = body.get("parentReference") or {}
+    name = str(body.get("name") or "")
+    parent_path: Optional[str] = None
+    path: Optional[str] = None
+    if body.get("root") is None and parent.get("path"):
+        parent_path = DRIVE_ROOT_PREFIX_RE.sub("", str(parent["path"])).strip("/")
+        path = drive_relative_path(parent, name)
+    web_url = body.get("webUrl")
+    return {
+        "web_url": str(web_url) if web_url else None,
+        "name": name,
+        "parent_id": parent.get("id"),
+        "parent_path": parent_path,
+        "site_id": parent.get("siteId"),
+        "path": path,
+    }
 
 
 async def get_root_web_url(access_token: str, drive_id: str) -> Optional[str]:
@@ -1183,6 +1213,7 @@ async def _graph_write(
     json_body: Optional[Dict[str, Any]] = None,
     ok_statuses: Tuple[int, ...],
     timeout: float = _GRAPH_TIMEOUT_S,
+    headers: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """One mutating Graph call. Returns the parsed JSON body (``{}`` for a
     bodyless success such as ``204``); raises :class:`SharePointGraphError`
@@ -1197,7 +1228,7 @@ async def _graph_write(
                 method,
                 f"{GRAPH_BASE}{path}",
                 json=json_body,
-                headers={"Authorization": f"Bearer {access_token}"},
+                headers={"Authorization": f"Bearer {access_token}", **(headers or {})},
                 timeout=timeout,
             )
     except httpx.HTTPError as exc:
@@ -1219,7 +1250,9 @@ async def _graph_write(
     return body if isinstance(body, dict) else {}
 
 
-async def create_subscription(access_token: str, body: Dict[str, Any]) -> Dict[str, Any]:
+async def create_subscription(
+    access_token: str, body: Dict[str, Any], *, prefer: Optional[str] = None
+) -> Dict[str, Any]:
     """``POST /subscriptions`` — returns the created subscription object
     (``id``, ``expirationDateTime``, ...).
 
@@ -1229,7 +1262,13 @@ async def create_subscription(access_token: str, body: Dict[str, Any]) -> Dict[s
     lacks the subscription permission" — the caller reports the status
     rather than guessing between them."""
     return await _graph_write(
-        access_token, "POST", "/subscriptions", json_body=body, ok_statuses=(201,), timeout=_SUBSCRIPTION_TIMEOUT_S
+        access_token,
+        "POST",
+        "/subscriptions",
+        json_body=body,
+        ok_statuses=(201,),
+        timeout=_SUBSCRIPTION_TIMEOUT_S,
+        headers={"Prefer": prefer} if prefer else None,
     )
 
 

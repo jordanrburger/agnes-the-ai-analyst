@@ -1,0 +1,113 @@
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import { humanError } from '../../api/errorMessages'
+import { sectionTabsFor } from '../../bootstrap'
+import { handoverApi } from '../../features/artifact-handover/api'
+import { FindPerson } from '../../features/artifact-handover/FindPerson'
+import { personName } from '../../features/artifact-handover/copy'
+import { HandoverDialog } from '../../features/artifact-handover/HandoverDialog'
+import type { HandoverPerson, OwnerRow } from '../../features/artifact-handover/types'
+import { IndexPage, SectionTabs, StatusMark, type Column } from '../../patterns'
+import { relativeAgo } from '../../patterns/moment'
+import { pluralize } from '../../patterns/pluralize'
+
+export const Route = createFileRoute('/admin/artifact-handover')({
+  component: AdminArtifactHandoverRoute,
+})
+
+const COLUMNS: Column<OwnerRow>[] = [
+  {
+    id: 'person',
+    header: 'Person',
+    cell: (row) => (
+      <>
+        <strong>{personName(row.owner)}</strong>
+        {row.owner.name && <div className="index-cell-muted">{row.owner.email}</div>}
+      </>
+    ),
+  },
+  {
+    id: 'deactivated',
+    header: 'Deactivated',
+    cell: (row) => relativeAgo(row.owner.deactivated_at) || 'Unknown',
+  },
+  { id: 'artifacts', header: 'Artifacts', cell: (row) => row.artifact_count },
+  {
+    id: 'status',
+    header: 'Handover',
+    cell: (row) =>
+      row.can_reassign ? null : <StatusMark tone="needs-you" label="Super admin only" />,
+  },
+]
+
+function AdminArtifactHandoverRoute() {
+  const { api, bootstrap } = Route.useRouteContext()
+  const client = useMemo(() => handoverApi(api), [api])
+  const [opened, setOpened] = useState<HandoverPerson | null>(null)
+
+  const owners = useInfiniteQuery({
+    queryKey: ['artifact-handover', 'owners'],
+    queryFn: ({ pageParam }) => client.owners(pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
+  })
+  const rows = useMemo(() => owners.data?.pages.flatMap((page) => page.data), [owners.data])
+  const head = owners.data?.pages[0]
+
+  return (
+    <IndexPage
+      header={{
+        title: 'Artifact handover',
+        subtitle:
+          'Artifacts stay with the person who owns them after they are deactivated. Hand them to an active person so sharing and live data keep working.',
+        count: head
+          ? `${pluralize(head.total_owners, 'person', 'people')} · ${pluralize(head.total_artifacts, 'artifact')}`
+          : undefined,
+      }}
+      tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/artifact-handover')} />}
+      intro={<FindPerson api={api} onPick={setOpened} />}
+      query={{
+        data: rows,
+        isPending: owners.isPending,
+        isError: owners.isError,
+        error: owners.error,
+        more: owners.hasNextPage
+          ? { busy: owners.isFetchingNextPage, onLoad: () => void owners.fetchNextPage() }
+          : undefined,
+        refetch: () => owners.refetch(),
+      }}
+      body={{
+        columns: COLUMNS,
+        rowKey: (row) => row.owner.id,
+        onRowActivate: (row) =>
+          row.can_reassign &&
+          setOpened({ id: row.owner.id, email: row.owner.email, name: row.owner.name }),
+        rowActions: {
+          label: (row) => `Actions for ${personName(row.owner)}`,
+          menu: (row) => [
+            {
+              label: 'Hand over…',
+              disabled: !row.can_reassign,
+              disabledReason: 'Only a super admin can move a protected account’s artifacts.',
+              onSelect: () =>
+                setOpened({ id: row.owner.id, email: row.owner.email, name: row.owner.name }),
+            },
+          ],
+        },
+        messages: {
+          loading: 'Loading deactivated people…',
+          empty: {
+            title: 'No deactivated person owns artifacts',
+            message: 'Use Find a person to hand over the artifacts of anyone else.',
+          },
+          failed: owners.error ? 'Failed to load: ' + humanError(owners.error) : undefined,
+        },
+      }}
+    >
+      {opened && (
+        <HandoverDialog key={opened.id} api={api} person={opened} onClose={() => setOpened(null)} />
+      )}
+    </IndexPage>
+  )
+}

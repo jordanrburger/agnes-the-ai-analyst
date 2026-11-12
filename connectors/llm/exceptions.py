@@ -60,6 +60,10 @@ class LLMFormatError(LLMError):
     """
 
 
+class LLMTruncatedError(LLMFormatError):
+    """The response stopped at ``max_tokens`` before the JSON was complete."""
+
+
 class LLMUnsupportedError(LLMError):
     """Provider does not support a required feature.
 
@@ -103,3 +107,6 @@ class LLMRefusalError(LLMError):
 
     Typically triggered by safety filters or content policy violations.
     """
+
+
+TRANSIENT_LLM_ERRORS: tuple[type[LLMError], ...] = (LLMRateLimitError, LLMTimeoutError)

@@ -235,3 +235,129 @@ def test_root_callback_silent_under_quiet(monkeypatch, tmp_path):
 
     result = runner.invoke(app, ["pull", "--quiet"])
     assert "expires in" not in (result.stderr or "")
+
+
+def test_nudge_for_service_account_names_admin_mint_not_login():
+    token = _make_token(exp=datetime.now(timezone.utc) + timedelta(days=2), email="nightly-publisher@service.local")
+    msg = ts.format_nudge(2.0, service_account=ts.service_account_slug(token))
+    assert "agnes admin service-account token nightly-publisher" in msg
+    assert "agnes auth login" not in msg
+
+
+def test_nudge_for_person_keeps_login_hint():
+    token = _make_token(exp=datetime.now(timezone.utc) + timedelta(days=2))
+    assert ts.service_account_slug(token) is None
+    assert "agnes auth login" in ts.format_nudge(2.0, service_account=ts.service_account_slug(token))
+    assert "agnes auth login" in ts.format_nudge(-1.0)
+
+
+def test_service_account_slug_none_on_garbage():
+    assert ts.service_account_slug("not-a-jwt") is None
+    assert ts.service_account_slug("") is None
+    assert ts.service_account_slug(None) is None
+
+
+def test_root_callback_nudge_for_service_account_token(monkeypatch):
+    token = _make_token(exp=datetime.now(timezone.utc) + timedelta(days=2), email="bot@service.local")
+    monkeypatch.setattr("cli.token_status.get_token", lambda: token)
+    monkeypatch.setattr("sys.argv", ["agnes", "catalog", "--help"])
+    result = runner.invoke(app, ["catalog", "--help"])
+    assert "agnes admin service-account token bot" in result.stderr
+    assert "agnes auth login" not in result.stderr
+
+
+@pytest.mark.parametrize("detail", ["Invalid or expired token", "Token revoked", "Token expired"])
+def test_classify_401_service_account_gets_admin_hint(monkeypatch, detail):
+    from cli.auth_errors import classify_401
+
+    token = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: token)
+    msg = str(classify_401({"detail": detail}))
+    assert "agnes admin service-account token bot --name" in msg
+    assert "agnes auth login" not in msg
+
+
+def test_classify_401_person_keeps_login_hint(monkeypatch):
+    from cli.auth_errors import classify_401
+
+    token = _make_token()
+    monkeypatch.setattr("cli.config.get_token", lambda: token)
+    assert "agnes auth login" in str(classify_401({"detail": "Invalid or expired token"}))
+
+
+def _bearer_request(token):
+    import httpx
+
+    return httpx.Request("GET", "http://example.test/x", headers={"Authorization": f"Bearer {token}"})
+
+
+def test_classify_401_follows_the_sent_token_not_the_configured_one(monkeypatch):
+    from cli.auth_errors import classify_401
+
+    person = _make_token()
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: person)
+    msg = str(classify_401({"detail": "Invalid or expired token"}, request=_bearer_request(bot)))
+    assert "agnes admin service-account token bot" in msg
+    assert "agnes auth login" not in msg
+
+
+def test_classify_401_person_sent_token_wins_over_configured_service_account(monkeypatch):
+    from cli.auth_errors import classify_401
+
+    person = _make_token()
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: bot)
+    msg = str(classify_401({"detail": "Invalid or expired token"}, request=_bearer_request(person)))
+    assert "agnes auth login" in msg
+    assert "agnes admin service-account token" not in msg
+
+
+def test_raise_for_status_uses_the_response_request_token(monkeypatch):
+    import httpx
+
+    from cli.auth_errors import CredentialExpired
+    from cli.v2_client import _raise_for_status
+
+    person = _make_token()
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: person)
+    r = httpx.Response(401, json={"detail": "Invalid or expired token"}, request=_bearer_request(bot))
+    with pytest.raises(CredentialExpired) as exc:
+        _raise_for_status(r)
+    assert "agnes admin service-account token bot" in str(exc.value)
+
+
+def test_buffered_stream_401_uses_the_original_request_token(monkeypatch, tmp_path):
+    import contextlib
+
+    import httpx
+
+    from cli import v2_client
+    from cli.auth_errors import CredentialExpired
+
+    person = _make_token()
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: person)
+    monkeypatch.setattr(v2_client, "_headers", lambda: {})
+    response = httpx.Response(401, json={"detail": "Invalid or expired token"}, request=_bearer_request(bot))
+
+    @contextlib.contextmanager
+    def fake_stream(*args, **kwargs):
+        yield response
+
+    monkeypatch.setattr(v2_client.httpx, "stream", fake_stream)
+    with pytest.raises(CredentialExpired) as exc:
+        v2_client.api_get_stream("/x", str(tmp_path / "out"))
+    assert "agnes admin service-account token bot" in str(exc.value)
+
+
+def test_token_create_401_follows_the_sent_token(monkeypatch):
+    import httpx
+
+    bot = _make_token(email="bot@service.local")
+    monkeypatch.setattr("cli.config.get_token", lambda: _make_token())
+    response = httpx.Response(401, json={"detail": "Invalid or expired token"}, request=_bearer_request(bot))
+    monkeypatch.setattr("cli.commands.tokens.api_post", lambda *a, **k: response)
+    result = runner.invoke(app, ["auth", "token", "create", "--name", "x"])
+    assert "agnes admin service-account token bot" in result.output + (result.stderr or "")

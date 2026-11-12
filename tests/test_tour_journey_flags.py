@@ -22,7 +22,6 @@ import re
 from pathlib import Path
 
 TOUR_JS = Path("app/web/static/js/tour.js")
-ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
 
 
 def _js() -> str:
@@ -83,14 +82,6 @@ def test_connect_button_marks_use_anywhere():
     js = _js()
     assert "markUseAnywhereDone" in js
     assert "use_anywhere: true" in js
-
-
-def test_gap_resolver_still_gated_on_stack_setup_done():
-    """The invariant the first test protects is real: chat_onboarding.js does
-    gate its gap resolver on stack_setup_done. If that ever changes, the
-    reasoning above needs revisiting rather than silently rotting."""
-    onboarding = ONBOARDING_JS.read_text(encoding="utf-8")
-    assert "stack_setup_done" in onboarding
 
 
 # --- Progress dots -------------------------------------------------------

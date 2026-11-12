@@ -5,7 +5,7 @@ surface:
 
 * ``connect`` / ``disconnect`` / ``my-secret`` — supported, user-facing:
   your own credential for an admin-registered MCP source (the CLI half of
-  ``/me/connections``). Documented in ``docs/api-reference.md``.
+  ``/settings/connections``). Documented in ``docs/api-reference.md``.
 * bare ``agnes mcp`` (and its explicit spelling ``agnes mcp serve``) —
   **internal**: starts the stdio MCP server (:mod:`cli.mcp.server`). Retired
   as a documented end-user path in #1707 Block 6; nobody should wire it up by
@@ -32,6 +32,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_post, api_put
 from cli.config import get_server_url, get_token
+from cli.error_render import render_response_error
 
 mcp_app = typer.Typer(
     # First line only is what `agnes --help` shows, so it names what a USER
@@ -142,13 +143,7 @@ def _helper_target_mismatch() -> str | None:
 
 
 def _fail(resp) -> None:
-    """Print server error body to stderr and exit with the resp status code."""
-    body = ""
-    try:
-        body = resp.text
-    except Exception:
-        pass
-    typer.echo(f"HTTP {resp.status_code}: {body}", err=True)
+    typer.echo(render_response_error(resp), err=True)
     raise typer.Exit(1)
 
 
@@ -256,7 +251,7 @@ def mcp_connect(
     """Connect your account to an OAuth-authenticated MCP source.
 
     Opens ``GET /api/mcp/sources/{id}/oauth/authorize`` in your default
-    browser — the same URL the Connect button on ``/me/connections`` uses —
+    browser — the same URL the Connect button on ``/settings/connections`` uses —
     then polls ``GET .../my-secret`` every few seconds until it reports
     ``has_secret: true`` or ``--timeout`` elapses (device-style UX, same
     shape as a CLI OAuth device flow). Your browser must already carry a

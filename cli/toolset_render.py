@@ -26,10 +26,10 @@ def render_toolset(body: dict, *, as_json: bool, heading: str | None = None) -> 
     if not tools and not sources and not hidden:
         typer.echo("No passthrough tools apply to this agent.")
         return
-    typer.echo(f"{'STATUS':<12}{'TOOL':<32}{'CONNECTION':<24}WHY")
+    typer.echo(f"{'STATUS':<12}{'TOOL':<32} {'CONNECTION':<24} WHY")
     for tool in tools:
         typer.echo(
-            f"{tool.get('status', ''):<12}{tool.get('name', ''):<32}{tool.get('source_name', ''):<24}"
+            f"{tool.get('status', ''):<12}{tool.get('name', ''):<32} {tool.get('source_name', ''):<24} "
             f"{tool.get('code') or ''}"
         )
         if tool.get("status") != "available":
@@ -39,7 +39,9 @@ def render_toolset(body: dict, *, as_json: bool, heading: str | None = None) -> 
         elif tool.get("asks_approval"):
             typer.echo(f"{'':<12}You may be asked to approve each use.")
     for source in sources:
-        typer.echo(f"{'unavailable':<12}{'(connection)':<32}{source.get('source_name') or '':<24}{source.get('code')}")
+        typer.echo(
+            f"{'unavailable':<12}{'(connection)':<32} {source.get('source_name') or '':<24} {source.get('code')}"
+        )
         typer.echo(f"{'':<12}{source.get('message') or ''}")
     if hidden:
         typer.echo(f"{hidden} more tool(s) are unavailable; the agent's owner can say why.")

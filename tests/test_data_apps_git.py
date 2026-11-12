@@ -581,6 +581,42 @@ class TestDataAppsGitHttp:
         )
         assert r.status_code == 404
 
+    @pytest.mark.parametrize("kind", ["linked", "external", "draft"])
+    def test_a_leftover_repository_is_not_served_for_a_row_agnes_does_not_host(self, data_apps_git_env, kind):
+        from src.data_apps.git_repos import init_app_repo
+        from src.repositories import data_apps_repo
+
+        apps = data_apps_repo()
+        if kind == "linked":
+            apps.create_linked(
+                slug="leftover",
+                name="Linked",
+                external_url="https://apps.example.test/x",
+                source_ref="kbc:conn:x",
+                owner_user_id="owner1",
+            )
+        elif kind == "external":
+            apps.create(
+                slug="leftover",
+                name="External",
+                owner_user_id="owner1",
+                repo_mode="external",
+                repo_url="https://code.example.test/x",
+            )
+        else:
+            parent = apps.get_by_slug("sales")
+            apps.create_draft(parent_app_id=parent["id"], slug="leftover", branch="feature", owner_user_id="owner1")
+        init_app_repo("leftover")
+        _seed_commit("leftover", data_apps_git_env["data_dir"], {"app.py": b"deleted app code"})
+
+        c = data_apps_git_env["client"]
+        for pat in ("owner_pat", "admin_pat"):
+            r = c.get(
+                "/data-apps.git/leftover/info/refs?service=git-upload-pack",
+                headers={"Authorization": _basic("x", data_apps_git_env[pat])},
+            )
+            assert r.status_code == 404, pat
+
     def test_syntactically_invalid_slug_404s_not_500(self, data_apps_git_env):
         """A URL-encoded path-traversal slug (`..%2Fevil`) must never reach
         `repo_path`'s SLUG_RE check as a 500 — `data_apps_repo().get_by_slug`

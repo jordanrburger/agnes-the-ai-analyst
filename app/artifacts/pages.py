@@ -40,8 +40,12 @@ import json
 import mimetypes
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
+
+from src.artifacts import embeds
+from src.artifacts.embeds import EmbedRef
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -382,6 +386,22 @@ def _badge(text: str, kind: str = "") -> str:
     return f'<span class="badge{suffix}">{html.escape(str(text))}</span>'
 
 
+def _when(value: object, empty: str = "") -> str:
+    raw = str(value or "")
+    if not raw:
+        return html.escape(empty)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return html.escape(raw)
+    try:
+        moment = datetime.fromisoformat(raw)
+    except ValueError:
+        return html.escape(raw)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    fallback = moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    return f'<time datetime="{html.escape(moment.isoformat(), quote=True)}" data-when>{fallback}</time>'
+
+
 def _card(heading: str, text: str) -> str:
     return f'<div class="card"><h3>{html.escape(heading)}</h3><p>{text}</p></div>'
 
@@ -464,7 +484,7 @@ _SHARE_SAFE = re.compile(r"[^A-Za-z0-9_-]")
 
 #: Where a user mints the personal access token an assistant needs, on the
 #: main origin (the Tokens section of the profile page).
-PAT_PAGE_PATH = "/me/profile#tokens"
+PAT_PAGE_PATH = "/settings/api"
 
 
 def _safe_share(share_id: str) -> str:
@@ -740,13 +760,285 @@ site is not affected.</p>
     )
 
 
+def space_return_path(parent: dict) -> str:
+    href = "/p/" + quote(parent["share_id"], safe="")
+    query = {name: parent[name] for name in ("offset", "limit", "q") if name in parent}
+    chain = str(parent.get("path") or parent["share_id"]).split(",")[:-1]
+    if "position" in parent and not chain:
+        query["space_position"] = parent["position"]
+    if chain:
+        query.update({"space": chain[-1], "space_path": ",".join(chain)})
+    return href + ("?" + urlencode(query) if query else "")
+
+
+def space_context_query(parent: dict) -> dict[str, str]:
+    query = {"space": parent["share_id"]}
+    if parent.get("path"):
+        query["space_path"] = parent["path"]
+    query.update({"space_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent})
+    return query
+
+
+def space_reader_script_tag(
+    share_id: str,
+    *,
+    parent: dict | None,
+    authored_home: bool,
+    index_home: bool = False,
+    home_title: str | None = None,
+    navigation_enabled: bool = True,
+    current_title: str | None = None,
+    page_title: str | None = None,
+    page_trail: list[dict] | None = None,
+    space_scope: bool = False,
+) -> str:
+    attrs = f' data-share="{html.escape(share_id, quote=True)}"'
+    chain = str(parent.get("path") or parent["share_id"]).split(",") if parent else []
+    attrs += f' data-space-path="{html.escape(",".join(chain), quote=True)}"'
+    if parent:
+        context_query = urlencode(space_context_query(parent))
+        attrs += f' data-space-query="{html.escape(context_query, quote=True)}"'
+    if space_scope:
+        attrs += ' data-space-scope="1"'
+    if page_title is not None:
+        attrs += ' data-page-reader="1"'
+    if authored_home:
+        attrs += ' data-authored-home="1"'
+    if index_home:
+        attrs += ' data-index-home="1"'
+    crumbs = []
+    if parent is not None:
+        ancestors = parent.get("ancestors") or [parent]
+        for index, item in enumerate(ancestors):
+            query = {}
+            if index:
+                prefix = chain[:index]
+                query = {"space": prefix[-1], "space_path": ",".join(prefix)}
+            href = "/p/" + quote(item["share_id"], safe="")
+            if index == len(ancestors) - 1:
+                href = space_return_path(parent)
+            elif query:
+                href += "?" + urlencode(query)
+            crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(item["title"])}</a>')
+    title = current_title or home_title or "Document"
+    if page_title is not None:
+        href = "/p/" + quote(share_id, safe="")
+        if parent is not None:
+            href += "?" + urlencode(space_context_query(parent))
+        crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(title)}</a>')
+        crumbs.extend(
+            f'<a href="{html.escape(step["url"], quote=True)}">{html.escape(step["title"])}</a>'
+            for step in page_trail or []
+        )
+        title = page_title
+    crumbs.append(f'<span aria-current="page">{html.escape(title)}</span>')
+    header = (
+        '<header class="pubspace-return" data-agnes-chrome="">'
+        '<nav aria-label="Breadcrumb">'
+        + '<span aria-hidden="true"> / </span>'.join(crumbs)
+        + '</nav><span data-reader-menu-slot=""></span></header>'
+        if navigation_enabled
+        else ""
+    )
+    return header + '<script src="/_static/space-reader.js"' + attrs + "></script>"
+
+
+def reader_document_list(
+    title: str,
+    items: list[dict],
+    *,
+    previous: str | None = None,
+    following: str | None = None,
+    filter_url: str | None = None,
+    q: str = "",
+) -> str:
+    rows = "".join(
+        "<li"
+        + (f' class="d{min(int(item["depth"]), 11)}"' if item.get("depth") else "")
+        + '><a href="'
+        + html.escape(item["url"], quote=True)
+        + '">'
+        + html.escape(item["title"])
+        + "</a>"
+        + ("<p>" + html.escape(str(item["note"])) + "</p>" if item.get("note") else "")
+        + "</li>"
+        for item in items
+    )
+    links = "".join(
+        '<a href="' + html.escape(url, quote=True) + '">' + label + "</a> "
+        for label, url in (("Previous", previous), ("Next", following))
+        if url
+    )
+    filters = ""
+    if filter_url is not None:
+        target = urlsplit(filter_url)
+        fields = "".join(
+            '<input type="hidden" name="'
+            + html.escape(key, quote=True)
+            + '" value="'
+            + html.escape(value, quote=True)
+            + '">'
+            for key, value in parse_qsl(target.query)
+        )
+        filters = (
+            '<form method="get" action="' + html.escape(target.path, quote=True) + '">'
+            '<label>Filter Pages <input type="search" name="q" maxlength="200" value="'
+            + html.escape(q, quote=True)
+            + '"></label>'
+            + fields
+            + '<button type="submit">Apply filter</button> <a href="'
+            + html.escape(filter_url, quote=True)
+            + '">Clear filter</a></form>'
+        )
+    return _page(
+        title,
+        "".join(f"li.d{n}{{margin-left:{n * 1.25}rem}}" for n in range(1, 12)),
+        "<main><h1>" + html.escape(title) + "</h1>" + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
+    )
+
+
+def space_index_page(
+    projection: dict,
+    *,
+    share_id: str,
+    previous: str | None,
+    following: str | None,
+    markdown_url: str,
+    parent: dict | None,
+    q: str = "",
+    filter_url: str = "",
+) -> str:
+    escape = html.escape
+    groups = []
+    count = 0
+    for group in projection["groups"]:
+        items = []
+        sizes = (
+            "(max-width: 35.75rem) calc(100vw - 2.5rem), "
+            "(max-width: 53rem) calc((100vw - 3.75rem) / 2), "
+            "(max-width: 60rem) calc((100vw - 5rem) / 3), 18.333rem"
+        )
+        if len(group["items"]) == 1:
+            sizes = "(max-width: 60rem) calc(100vw - 2.5rem), 57.5rem"
+        elif len(group["items"]) == 2:
+            sizes = (
+                "(max-width: 35.75rem) calc(100vw - 2.5rem), (max-width: 60rem) calc((100vw - 3.75rem) / 2), 28.125rem"
+            )
+        for item in group["items"]:
+            count += 1
+            cover = (
+                f'<img src="{escape(item["cover_url"], quote=True)}?w=480" '
+                f'srcset="{escape(item["cover_url"], quote=True)}?w=480 480w, '
+                f'{escape(item["cover_url"], quote=True)}?w=960 960w" '
+                f'sizes="{html.escape(sizes, quote=True)}" '
+                'alt="" loading="lazy" decoding="async" width="1200" height="630">'
+                if item.get("cover_url") and projection["index_layout"] in {"cards", "compact"}
+                else ""
+            )
+            summary = f"<p>{escape(item['summary'])}</p>" if item.get("summary") else ""
+            items.append(
+                "<li data-index-item>"
+                f'<a href="{escape(item["url"], quote=True)}">{cover}'
+                f"<div><h3>{escape(item['title'])}</h3>{summary}</div></a></li>"
+            )
+        heading = escape(str(group["label"] or "Other documents"))
+        groups.append(f"<section data-index-group><h2>{heading}</h2><ul>{''.join(items)}</ul></section>")
+    filter_path = urlsplit(filter_url)
+    filter_fields = "".join(
+        f'<input type="hidden" name="{escape(key, quote=True)}" value="{escape(value, quote=True)}">'
+        for key, value in parse_qsl(filter_path.query)
+    )
+    filters = (
+        f'<form method="get" action="{escape(filter_path.path, quote=True)}" class="pubindex-filter">'
+        '<label for="pubindex-query">Filter documents</label>'
+        f'<input id="pubindex-query" type="search" name="q" value="{escape(q, quote=True)}" '
+        'maxlength="200" autocomplete="off" aria-controls="pubindex-documents">'
+        f'{filter_fields}<button type="submit">Apply filter</button>'
+        f'<a href="{escape(filter_url, quote=True)}">Clear filter</a></form>'
+        if count or q or previous or following
+        else ""
+    )
+    empty = (
+        (
+            '<p role="status">No documents match. Clear the filter to see the space.</p>'
+            if q
+            else "<p>No documents are available on this page. Ask the space owner about access or use the previous page.</p>"
+        )
+        if count == 0
+        else ""
+    )
+    partial = "<p>Some connected artifacts are unavailable.</p>" if projection["partial"] else ""
+    pagination = []
+    if previous:
+        pagination.append(f'<a rel="prev" href="{escape(previous, quote=True)}">Previous documents</a>')
+    if following:
+        pagination.append(f'<a rel="next" href="{escape(following, quote=True)}">Next documents</a>')
+    navigation = f'<nav class="pubindex-pagination" aria-label="Index pages">{"".join(pagination)}</nav>'
+    body = (
+        '<main class="pubindex">'
+        f"<header><h1>{escape(projection['title'])}</h1>"
+        "<p>Explore the documents in this space.</p>"
+        f'<a href="{escape(markdown_url, quote=True)}">Read as Markdown</a></header>'
+        f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
+        f"{''.join(groups)}{empty}</div>"
+        f"{partial}{navigation}</main>"
+        + space_reader_script_tag(
+            share_id,
+            parent=parent,
+            authored_home=False,
+            index_home=True,
+            home_title=str(projection["title"]),
+            space_scope=True,
+            navigation_enabled=bool(
+                parent.get("navigation_enabled", True) if parent else projection.get("navigation_enabled", True)
+            ),
+        )
+    )
+    css = """
+.pubindex { padding-bottom: 8rem; }
+.pubindex header { margin-bottom: 2rem; }
+.pubindex h1, .pubindex h2, .pubindex h3 { overflow-wrap: anywhere; }
+.pubindex section { margin-block: 2rem; }
+.pubindex ul { list-style: none; padding: 0; margin: 0; }
+.pubindex li { min-width: 0; }
+.pubindex li a { display: block; height: 100%; color: var(--ink); text-decoration: none; }
+.pubindex li a:hover h3 { text-decoration: underline; }
+.pubindex li h3 { margin: 0; }
+.pubindex li p { font-size: .9rem; margin-bottom: 0; overflow-wrap: anywhere; }
+.pubindex-cards ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.25rem; }
+.pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.pubindex-cards li a > div { padding: 1rem; }
+.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-compact ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
+.pubindex-compact li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.pubindex-compact li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.pubindex-compact li a > div { padding: .65rem; }
+.pubindex-compact img { display: block; width: 100%; height: 5rem; object-fit: cover; }
+.pubindex-compact li h3 { font-size: 1rem; }
+.pubindex-compact li p { margin-top: .4rem; font-size: .8rem; }
+.pubindex-list li { border-bottom: 1px solid var(--line); }
+.pubindex-list li a { padding-block: 1rem; }
+.pubindex-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.pubindex-filter label { width: 100%; }
+.pubindex-filter input { min-width: 0; flex: 1; padding: .6rem; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.pubindex-filter button { padding: .6rem; font: inherit; color: var(--accent-ink); background: transparent; border: 1px solid var(--line); border-radius: var(--radius); }
+.pubindex-pagination { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; margin-top: 2rem; }
+.pubindex [hidden] { display: none; }
+"""
+    head = f'<link rel="alternate" type="text/markdown" href="{escape(markdown_url, quote=True)}">'
+    return _page(projection["title"], css, body, head_prefix=head)
+
+
 def reader_menu_script_tag(
     share_id: str,
     *,
     readership_enabled: bool = False,
     signed_in: bool = False,
+    named: bool = False,
     view_as: bool = False,
     may_comment: bool = False,
+    selection_comment: bool = False,
     presentation: str = "available",
     status: str | None = None,
     expires_at: str | None = None,
@@ -755,8 +1047,16 @@ def reader_menu_script_tag(
     version: int | None = None,
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
+    edit_url: str | None = None,
+    edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
+    space_parent: dict | None = None,
+    space_home: bool = False,
+    copy_path: str | None = None,
+    page_id: str | None = None,
+    pages_url: str | None = None,
+    open_comments: int | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -765,10 +1065,6 @@ def reader_menu_script_tag(
     through the script (the content CSP allows ``style-src 'unsafe-inline'``
     but not a stylesheet ``<link>``, which is why ``reader-menu.js`` injects a
     ``<style>`` rather than linking ``/_static/menu.css``).
-
-    ``data-readership`` (wave 2 Task 5) tells the script whether to disclose
-    "Reads are recorded" in the About row — the page never silently records
-    a read without saying so somewhere a reader can find it.
 
     ``data-signed-in`` / ``data-view-as`` let the menu say whose reader
     session this is. ``data-signed-in`` no longer gates a sign-out row (that
@@ -839,10 +1135,13 @@ def reader_menu_script_tag(
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-readership="{"1" if readership_enabled else "0"}"'
         f' data-signed-in="{"1" if signed_in else "0"}"'
+        f' data-named="{"1" if named else "0"}"'
         f' data-view-as="{"1" if view_as else "0"}"'
         f' data-may-comment="{"1" if may_comment else "0"}"'
         f' data-presentation="{html.escape(presentation, quote=True)}"'
     )
+    if may_comment and selection_comment:
+        attrs += ' data-selection-comment="1"'
     if status:
         attrs += f' data-status="{html.escape(status, quote=True)}"'
     if expires_at:
@@ -859,14 +1158,33 @@ def reader_menu_script_tag(
         attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
     if manage_url:
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if edit_url:
+        attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
+        if edit_label:
+            attrs += f' data-edit-label="{html.escape(edit_label, quote=True)}"'
     if brand:
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:
         attrs += ' data-numbers="1"'
+    if space_parent is not None:
+        return_path = space_return_path(space_parent)
+        attrs += f' data-space-title="{html.escape(space_parent["title"], quote=True)}"'
+        attrs += f' data-space-return="{html.escape(return_path, quote=True)}"'
+    if space_home:
+        attrs += ' data-space-home="1"'
+    if page_id:
+        attrs += f' data-page="{html.escape(page_id, quote=True)}"'
+    if pages_url:
+        attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
+    if copy_path:
+        attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
+    if open_comments is not None:
+        count = str(int(open_comments))
+        attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
     return attrs + "></script>"
 
 
-def ask_page_path(ref: str, version: int | None = None) -> str:
+def ask_page_path(ref: str, version: int | None = None, page: dict | None = None) -> str:
     """The main-origin path of the "Ask Agnes" companion page for the
     artifact addressed as ``ref`` — ``/artifacts/<ref>/ask``.
 
@@ -879,7 +1197,12 @@ def ask_page_path(ref: str, version: int | None = None) -> str:
     can add a path segment.
     """
     path = f"/artifacts/{quote(str(ref), safe='')}/ask"
-    return path if version is None else f"{path}?v={int(version)}"
+    params: list[tuple[str, str]] = []
+    if version is not None:
+        params.append(("v", str(int(version))))
+    if page is not None:
+        params += [("page", str(page["id"])), ("page_title", str(page.get("title") or ""))]
+    return f"{path}?{urlencode(params)}" if params else path
 
 
 def _html_attr(name: str, value: str) -> str:
@@ -901,6 +1224,7 @@ def status_bar_script_tag(
     support_url: str | None,
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
+    connect_base: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -940,6 +1264,8 @@ def status_bar_script_tag(
         attrs.append(("data-hold-message", hold_message))
     if support_url:
         attrs.append(("data-support-url", support_url))
+    if connect_base:
+        attrs.append(("data-connect-base", connect_base))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
@@ -979,15 +1305,136 @@ def ask_helper_script_tag(origin: str) -> str:
     return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
 
 
-def read_notice_script_tag() -> str:
-    """The readership disclosure alone, for a document with the menu off.
+PREVIEW_SCHEMES = ("light", "dark")
 
-    Reads are recorded whether or not the reader menu is shown, so when an
-    owner hides the menu this static tag -- served from the reader host's own
-    allowlisted assets, appended after the author's bytes like the menu --
-    still says "Reads are recorded". It takes no parameters on purpose.
+
+def preview_scheme_script_tag(scheme: str) -> str:
+    return f'<script src="/_static/preview-scheme.js"{_html_attr("data-scheme", scheme)}></script>'
+
+
+def embeds_script_tag(*, mode: str, google: bool, google_off: str, parent_origin: str, player: str) -> str:
+    return (
+        '<script src="/_static/embeds.js"'
+        f"{_html_attr('data-mode', mode)}"
+        f"{_html_attr('data-google', 'on' if google else 'off')}"
+        f"{_html_attr('data-google-off', '' if google else google_off)}"
+        f"{_html_attr('data-parent-origin', parent_origin)}"
+        f"{_html_attr('data-player', player)}"
+        "></script>"
+    )
+
+
+_PLAYER_CSS = """
+:root { color-scheme: light dark; --bar: #f6f8fb; --ink: #0d1622; --muted: #38455a; --line: #d5dbe4; --accent: #1f6feb; }
+@media (prefers-color-scheme: dark) {
+  :root { --bar: #151b24; --ink: #e8edf4; --muted: #a6b2c3; --line: #2b3441; --accent: #6ea8fe; }
+}
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bar); color: var(--ink);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px;
+  border-bottom: 1px solid var(--line); flex: none; }
+header strong { font-weight: 600; }
+header small { color: var(--muted); margin-left: 8px; }
+header a { color: var(--accent); text-decoration: none; white-space: nowrap; }
+header a:hover, header a:focus-visible { text-decoration: underline; }
+iframe { flex: 1 1 auto; width: 100%; border: 0; background: #000; }
+"""
+
+
+def embed_player_page(ref: EmbedRef) -> str:
+    provider = embeds.PROVIDERS[ref.provider]
+    src = html.escape(embeds.player_url(ref), quote=True)
+    public = html.escape(embeds.public_url(ref), quote=True)
+    name = html.escape(provider.name)
+    allow = html.escape(provider.allow, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="robots" content="noindex, nofollow">\n'
+        f"<title>{name} player</title>\n"
+        f"<style>{_PLAYER_CSS}</style>\n"
+        "</head>\n<body>\n"
+        f"<header><span><strong>{name}</strong><small>Opened from an Agnes page</small></span>"
+        f'<a href="{public}" target="_blank" rel="noopener noreferrer">Open on {name} \u2197</a></header>\n'
+        f'<iframe src="{src}" title="{name} player" allow="{allow}" allowfullscreen '
+        'referrerpolicy="strict-origin-when-cross-origin"></iframe>\n'
+        "</body>\n</html>\n"
+    )
+
+
+def read_notice_script_tag(*, named: bool = False) -> str:
+    attr = ' data-named="1"' if named else ""
+    return f'<script src="/_static/read-notice.js"{attr}></script>'
+
+
+def engagement_script_tag(
+    share_id: str, *, token: str, report_seconds: int, idle_seconds: int, utm: dict[str, str]
+) -> str:
+    """The engagement tag, appended like the menu above.
+
+    The UTM labels are reader input, so they ride as JSON in an escaped
+    ``data-*`` attribute; ``engagement.js`` reads them back with ``JSON.parse``
+    and only ever puts them into a URL through ``URLSearchParams``.
     """
-    return '<script src="/_static/read-notice.js"></script>'
+    labels = json.dumps(utm, ensure_ascii=True, separators=(",", ":"))
+    return (
+        '<script src="/_static/engagement.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
+        f"{_html_attr('data-report-seconds', str(int(report_seconds)))}"
+        f"{_html_attr('data-idle-seconds', str(int(idle_seconds)))}"
+        f"{_html_attr('data-utm', labels)}"
+        "></script>"
+    )
+
+
+def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: bool = False) -> str:
+    state = {
+        "visible": "Others reading the same page see your cursor and name.",
+        "hidden": "Others reading the same page do not see your cursor.",
+    }.get(current, "You have not chosen yet, so nobody sees your cursor.")
+    if done:
+        title = "Your cursor is shown" if current == "visible" else "Your cursor is hidden"
+        body = "<p>You can close this tab.</p>"
+    else:
+        title = "Show your cursor to others?"
+        action = html.escape("/p/" + quote(share_id, safe="") + "/presence/choice", quote=True)
+        field = f'<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">'
+        body = f"""<p>This applies to every artifact you open.</p>
+<p>{html.escape(state)}</p>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="visible">
+<button type="submit" class="btn btn-primary btn-wide">Show my cursor</button>
+</form>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="hidden">
+<button type="submit" class="btn btn-wide">Hide my cursor</button>
+</form>"""
+    return _page(
+        title,
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
+def presence_script_tag(share_id: str, *, token: str) -> str:
+    return (
+        '<script src="/_static/presence.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
+        "></script>"
+    )
 
 
 def live_data_script_tag(
@@ -1019,7 +1466,7 @@ def live_data_script_tag(
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
-        f' data-token="{html.escape(token, quote=True)}"'
+        + (f' data-token="{html.escape(token, quote=True)}"' if token else "")
         + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + (' data-form-responses="1"' if form_responses else "")
@@ -1034,7 +1481,13 @@ def live_data_script_tag(
 
 
 def unlock_page(
-    share_id: str, error: str | None, *, csrf_token: str, base_url: str = "", instructions: str = ""
+    share_id: str,
+    error: str | None,
+    *,
+    csrf_token: str,
+    base_url: str = "",
+    instructions: str = "",
+    next_path: str = "",
 ) -> str:
     """The password form for a locked artifact (spec §8.3).
 
@@ -1042,7 +1495,13 @@ def unlock_page(
     ``base_url`` it carries the same hidden :func:`agent_note` as the
     artifact page — including the header the password goes in.
     """
-    safe_id = html.escape(share_id, quote=True)
+    action = f"/p/{share_id}/unlock"
+    next_field = ""
+    if len(next_path) > 512:
+        next_field = f'<input type="hidden" name="next" value="{html.escape(next_path, quote=True)}">'
+    elif next_path:
+        action += "?" + urlencode({"next": next_path})
+    safe_action = html.escape(action, quote=True)
     error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
     note = agent_note(base_url, share_id) if base_url else ""
     return _page(
@@ -1053,8 +1512,9 @@ def unlock_page(
 <div class="card">
 <h1>Password required</h1>
 <p>This artifact is protected. Enter its password to continue.</p>
-<form method="post" action="/p/{safe_id}/unlock">
+<form method="post" action="{safe_action}">
 <input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
+{next_field}
 <label for="password">Password</label>
 <input type="password" id="password" name="password"
   autocomplete="current-password" autofocus required>
@@ -1115,7 +1575,7 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
 
     badges = _badge(state, "live")
     if is_head:
-        badges += _badge("head", "head")
+        badges += _badge("current version", "head")
     if version.get("queries_changed"):
         badges += _badge("queries changed", "attention")
 
@@ -1123,8 +1583,15 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
     author = version.get("author")
     if author:
         bits.append(html.escape(str(author)))
+    imported_name = str(version.get("imported_author_name") or "").strip()
+    imported_at = version.get("imported_created_at")
+    if imported_name or imported_at:
+        origin = "Originally" + (f" {html.escape(imported_name)}" if imported_name else "")
+        if imported_at:
+            origin += ("," if imported_name else "") + f" {_when(imported_at)}"
+        bits.append(origin)
     if created:
-        bits.append(html.escape(created))
+        bits.append(_when(created))
     if isinstance(size, int):
         bits.append(f"{size:,} bytes".replace(",", " "))
     if version.get("source_type"):
@@ -1175,22 +1642,22 @@ def versions_page(
 
     facts = [
         _badge(f"{len(versions)} versions"),
-        _badge(f"head v{head_version}" if head_version else "no live head", "head"),
+        _badge(f"current version v{head_version}" if head_version else "no current version", "head"),
     ]
     if protected:
         facts.append(_badge("password protected"))
 
     note = agent_note(base_url, share_id) if base_url else ""
     return _page(
-        f"Versions — {title}",
+        f"Version history — {title}",
         _VERSIONS_CSS + _AGENT_NOTE_CSS,
         f"""<main>
 <h1>Version history</h1>
 <p class="lead">{html.escape(title)} &middot; <code>{safe_id}</code></p>
 <div class="hero-meta">{"".join(facts)}</div>
 <div class="hero-links">
-<a class="primary" href="/p/{safe_id}">open head version</a>
-<a href="/p/{safe_id}/review">review &amp; comment</a>
+<a class="primary" href="/p/{safe_id}">open current version</a>
+<a href="/p/{safe_id}/review">comment</a>
 <a href="/p/{safe_id}/versions">JSON</a>
 <a href="/p/{safe_id}/meta">metadata</a>
 </div>
@@ -1199,6 +1666,7 @@ def versions_page(
 <footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>
 <a href="/llms.txt">for agents</a></footer>
 </main>
+<script src="/_static/when.js"></script>
 {note}""",
     )
 
@@ -1304,7 +1772,7 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
             ),
             ("Certified by", html.escape(str(verification.get("certified_by_email") or "unknown"))),
             ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
-            ("Last check", html.escape(str(verification.get("last_check_at") or "never"))),
+            ("Last check", _when(verification.get("last_check_at"), "never")),
         ]
     else:
         origin = [
@@ -1313,9 +1781,9 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
         ]
     facts = [
         *origin,
-        ("Data as of", html.escape(str(verification.get("data_as_of") or "unknown"))),
-        ("Valid until", html.escape(str(verification.get("expires_at") or "not applicable"))),
-        ("Checked at", html.escape(str(verification.get("checked_at") or ""))),
+        ("Data as of", _when(verification.get("data_as_of"), "unknown")),
+        ("Valid until", _when(verification.get("expires_at"), "not applicable")),
+        ("Checked at", _when(verification.get("checked_at"))),
         ("Result id", html.escape(str(verification.get("result_id") or "none"))),
     ]
     if item.get("filters"):
@@ -1344,7 +1812,7 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
     if item.get("pending"):
         values = '<p class="empty">Not computed yet. Open the document to run its queries, then check again.</p>'
     elif item.get("mode") == "viewer":
-        stamp = html.escape(str(item.get("refreshed_at") or "unknown"))
+        stamp = _when(item.get("refreshed_at"), "unknown")
         lead = "This result" if item.get("exact") else "Your latest result"
         origin_note = f'<p class="empty">{lead}, computed {stamp}.</p>'
     note_html = f'<p class="empty">{html.escape(note)}</p>' if note else ""
@@ -1394,7 +1862,8 @@ def numbers_page(
 {body}
 <div class="hero-links"><a class="primary" href="/p/{safe_id}">back to the document</a></div>
 <footer><span>{safe_brand} &middot; Artifacts</span></footer>
-</main>""",
+</main>
+<script src="/_static/when.js"></script>""",
     )
 
 
@@ -1422,6 +1891,11 @@ def review_page(
     signed_in: bool,
     base_url: str = "",
     closed_note: str = "Comments are closed for you on this artifact.",
+    comment_flow: bool = False,
+    embeds: bool = False,
+    page_id: str | None = None,
+    revision: int | None = None,
+    head_revision: int | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -1440,17 +1914,45 @@ def review_page(
     their place, so a reader who may not comment is never invited to.
     """
     safe_id = html.escape(share_id, quote=True)
-    frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    page_attrs = ""
+    doc_base = f"/p/{safe_id}"
+    versions_href = f"/p/{safe_id}/versions?format=html"
+    markdown_href = f"/p/{safe_id}/export/markdown"
+    if page_id is not None and revision is not None:
+        safe_page = html.escape(quote(page_id, safe=""), quote=True)
+        doc_base = f"/p/{safe_id}/pages/{safe_page}"
+        frame_src = f"{doc_base}/review/frame?v={int(revision)}"
+        versions_href = f"{doc_base}/versions?format=html"
+        markdown_href = f"{doc_base}/export/markdown?version={int(revision)}"
+        page_attrs = (
+            f' data-page="{html.escape(page_id, quote=True)}" data-revision="{int(revision)}"'
+            f' data-head="{int(head_revision if head_revision is not None else revision)}"'
+        )
+    else:
+        frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
+    copy_button = (
+        '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
+        'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
+        'height="14" aria-hidden="true" focusable="false"><path d="M5 2h8v9H5zM3 5v9h8"/></svg></button>'
+        if comment_flow
+        else ""
+    )
+
+    def key_hint(hint_id: str) -> str:
+        return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
+
+    flow_attr = ' data-comment-flow="1"' if comment_flow else ""
+    embeds_tag = '\n<script src="/_static/review-embed.js"></script>' if embeds else ""
 
     body = f"""<div class="rv" id="rv-root">
 <header class="rv-top">
 <span class="rv-brand">Agnes &middot; Review</span>
 <span class="badge" id="rv-head">loading&hellip;</span>
 <span class="spacer"></span>
-<a class="btn btn-sm" href="/p/{safe_id}">Open document</a>
-<a class="btn btn-sm" href="/p/{safe_id}/versions?format=html">Versions</a>
-<a class="btn btn-sm" href="/p/{safe_id}/export/markdown">Markdown</a>
+<a class="btn btn-sm" href="{doc_base}">Open document</a>
+<a class="btn btn-sm" href="{versions_href}">Versions</a>
+<a class="btn btn-sm" href="{markdown_href}">Markdown</a>
 <button type="button" class="btn btn-sm" id="rv-toggle">Comments</button>
 </header>
 <div class="rv-body">
@@ -1470,12 +1972,17 @@ def review_page(
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 </div>
 <div id="rv-composer" hidden>
-<div class="rv-quote" id="rv-quote"></div>
+<div class="rv-quoterow">
+<div class="rv-quote" id="rv-quote"></div>{copy_button}
+</div>
+<div class="rv-retarget" id="rv-retarget" hidden>
+<button type="button" class="btn btn-sm" id="rv-retarget-go">Comment on this passage instead</button>
+</div>
 <label for="rv-comment">Your comment</label>
 <textarea class="rv-field" id="rv-comment"
   placeholder="What about this passage?"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-post">Comment</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-post">Post</button>{key_hint("rv-post-hint")}
 <button type="button" class="btn btn-sm" id="rv-cancel">Cancel</button>
 </div>
 <p class="err" id="rv-composer-error" hidden></p>
@@ -1489,21 +1996,21 @@ older version may no longer match this text.</p>
 <textarea class="rv-field" id="rv-doc-comment"
   placeholder="Your overall notes, or a complete suggested text"></textarea>
 <div class="rv-actions">
-<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post document comment</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-doc-post">Post</button>{key_hint("rv-doc-post-hint")}
 </div>
 <p class="err" id="rv-doc-error" hidden></p>
 </div>
 <div class="rv-threadsec">
-<h2>threads</h2>
+<h2>Comments</h2>
 <div class="rv-filterbar">
 <span class="rv-when" id="rv-count"></span>
 <div class="rv-filters" id="rv-filters" hidden>
 <div class="rv-fmenu" id="rv-fmenu">
 <button type="button" class="btn btn-sm rv-iconbtn" id="rv-filter-btn" aria-haspopup="true"
-  aria-expanded="false" aria-controls="rv-filter-pop" aria-label="Filter and sort threads"
-  title="Filter and sort threads"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
+  aria-expanded="false" aria-controls="rv-filter-pop" aria-label="Filter and sort comments"
+  title="Filter and sort comments"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"
   focusable="false"><path d="M2 3h12l-4.6 5.4v4.1l-2.8 1.5V8.4z"/></svg></button>
-<div class="rv-filter-pop" id="rv-filter-pop" role="group" aria-label="Filter and sort threads" hidden>
+<div class="rv-filter-pop" id="rv-filter-pop" role="group" aria-label="Filter and sort comments" hidden>
 <label for="rv-status-filter">Status</label>
 <select class="rv-field rv-select" id="rv-status-filter">
 <option value="all">All statuses</option>
@@ -1532,7 +2039,7 @@ older version may no longer match this text.</p>
 <ul class="rv-chips" id="rv-chips" aria-label="Active filters"></ul>
 <p class="err" id="rv-error" hidden></p>
 <p class="empty" id="rv-empty" hidden>No comments yet.</p>
-<p class="empty" id="rv-nomatch" hidden>No threads match these filters.</p>
+<p class="empty" id="rv-nomatch" hidden>No comments match these filters.</p>
 <ul class="rv-threads" id="rv-threads"></ul>
 </div>
 </aside>
@@ -1541,9 +2048,10 @@ older version may no longer match this text.</p>
 <div class="rv-mbar" id="rv-mbar">
 <button type="button" class="btn btn-sm" id="rv-mcount">No comments yet</button>
 <span class="spacer"></span>
-<button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to thread</button>
-<button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Add comment</button>
+<button type="button" class="btn btn-sm" id="rv-mback" hidden>Back to comment</button>
+<button type="button" class="btn btn-primary btn-sm" id="rv-maction"{"" if comments_open else " hidden"}>Comment</button>
 </div>
+<p class="rv-live rv-note" id="rv-note" role="status" hidden></p>
 <div class="rv-live" id="rv-live" hidden>
 <span id="rv-live-text">A newer version of this artifact has been
 published.</span>
@@ -1554,8 +2062,9 @@ it</button>
 <link rel="stylesheet" href="/_static/review.css">
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
-<script src="/_static/review.js" data-share="{safe_id}"
-  data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
+<script src="/_static/when.js"></script>
+<script src="/_static/review.js" data-share="{safe_id}"{flow_attr}{page_attrs}
+  data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>{embeds_tag}
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)
 
@@ -1679,7 +2188,9 @@ def visual_diff_page(
 # ---------------------------------------------------------------------------
 
 
-def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
+def design_systems_page(
+    rows: list[dict], *, base_url: str = "", next_url: str | None = None, is_continuation: bool = False
+) -> str:
     """The host's public design-system gallery (``GET /ds``).
 
     ``rows`` is exactly what ``GET /ds?format=json`` answers with: swatches
@@ -1730,6 +2241,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         else '<p class="note">No design system is registered on this instance yet. '
         "An owner registers one with <code>POST /api/design-systems</code>.</p>"
     )
+    if not cards and is_continuation:
+        listing = '<p class="note">No more design systems. <a href="/ds">Back to the gallery</a>.</p>'
     why = "".join(
         [
             _card(
@@ -1765,7 +2278,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         f'<div class="grid">{why}</div>'
         '<h2 class="label">the gallery</h2>'
         f"{listing}"
-        '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
+        + (f'<p><a rel="next" href="{html.escape(next_url, quote=True)}">Next page</a></p>' if next_url else "")
+        + '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
         f'<a href="{html.escape(base_url.rstrip("/"), quote=True)}/llms.txt">for agents</a></footer>'
         "</main>",
     )

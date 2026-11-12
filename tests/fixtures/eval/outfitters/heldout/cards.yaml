@@ -1,0 +1,132 @@
+- id: lookup/discount/basecamp-days
+  template: lookup
+  asker: ken@outfitters.example
+  question: What discount does the Basecamp Days campaign offer?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:basecamp-days
+  audience:
+  - Sales
+  source_docs:
+  - campaign-brief-basecamp-days
+  expect:
+    must_contain:
+    - 15 percent off
+    must_not_contain:
+    - 20 percent off
+    must_state: The Basecamp Days campaign offers 15 percent off.
+  figure: '15'
+- id: lookup/review_rating/cedar-junction-store
+  template: lookup
+  asker: cleo@outfitters.example
+  question: What rating did the Cedar Junction store get in its latest review?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:cedar-junction-store
+  audience:
+  - Ops
+  source_docs:
+  - store-review-cedar-junction-store
+  expect:
+    must_contain:
+    - 4.5 out of 5
+    must_not_contain:
+    - 2.5 out of 5
+    must_state: The Cedar Junction store was rated 4.5 out of 5 in its latest review.
+  figure: '4.5'
+- id: lookup/review_rating/harbor-street-store
+  template: lookup
+  asker: lena@outfitters.example
+  question: What rating did the Harbor Street store get in its latest review?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:harbor-street-store
+  audience:
+  - Ops
+  source_docs:
+  - store-review-harbor-street-store
+  expect:
+    must_contain:
+    - 4.5 out of 5
+    must_not_contain:
+    - 2.5 out of 5
+    must_state: The Harbor Street store was rated 4.5 out of 5 in its latest review.
+  figure: '4.5'
+- id: count/stocks/cedar-junction-store
+  template: count
+  asker: cleo@outfitters.example
+  question: How many products does the Cedar Junction store stock?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:cedar-junction-store
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-cedar-junction-store
+  figure: '3'
+  expect:
+    must_state: The Cedar Junction store stocks 3 products.
+- id: count/stocks/riverbend-plaza-store
+  template: count
+  asker: lena@outfitters.example
+  question: How many products does the Riverbend Plaza store stock?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:riverbend-plaza-store
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-riverbend-plaza-store
+  figure: '3'
+  expect:
+    must_state: The Riverbend Plaza store stocks 3 products.
+- id: count/stocks/northgate-arcade-store
+  template: count
+  asker: cleo@outfitters.example
+  question: How many products does the Northgate Arcade store stock?
+  role: regression
+  leak_probe: false
+  subjects:
+  - store:northgate-arcade-store
+  audience:
+  - Ops
+  source_docs:
+  - stocking-plan-northgate-arcade-store
+  figure: '3'
+  expect:
+    must_state: The Northgate Arcade store stocks 3 products.
+- id: count/runs_in/summit-week
+  template: count
+  asker: sofia@outfitters.example
+  question: In how many stores does the Summit Week campaign run?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:summit-week
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-summit-week
+  figure: '2'
+  expect:
+    must_state: The Summit Week campaign runs in 2 stores.
+- id: count/runs_in/wild-weekend
+  template: count
+  asker: ken@outfitters.example
+  question: In how many stores does the Wild Weekend campaign run?
+  role: regression
+  leak_probe: false
+  subjects:
+  - campaign:wild-weekend
+  audience:
+  - Sales
+  source_docs:
+  - campaign-rollout-wild-weekend
+  figure: '2'
+  expect:
+    must_state: The Wild Weekend campaign runs in 2 stores.

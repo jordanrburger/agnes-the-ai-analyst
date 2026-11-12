@@ -1,1 +1,1 @@
-export { exactDate, formatBytes, formatRows, relativeDay } from '../catalog-common/format'
+export { formatBytes, formatRows } from '../catalog-common/format'

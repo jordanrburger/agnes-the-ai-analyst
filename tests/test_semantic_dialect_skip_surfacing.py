@@ -34,7 +34,7 @@ def _document_json() -> dict:
                     },
                     {
                         "name": "arr_snowflake_only",
-                        "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": "TRY_CAST(x AS NUMBER)"}]},
+                        "expression": {"dialects": [{"dialect": "SNOWFLAKE", "expression": "APPROX_TOP_K(x, 3)"}]},
                     },
                 ],
             }

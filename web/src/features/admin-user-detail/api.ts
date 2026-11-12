@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import type { AdminUser } from '../admin-users/types'
 import type {
   EffectiveAccess,
+  LibraryPreview,
   Membership,
   UserActivity,
   UserSessions,
@@ -21,21 +22,40 @@ export function adminUserDetailApi(api: ApiClient) {
       unwrap(api.PATCH('/api/users/{user_id}', { ...path(user_id), body: { name } })),
     memberships: (user_id: string): Promise<Membership[]> =>
       unwrap(api.GET('/api/admin/users/{user_id}/memberships', path(user_id))),
-    addMembership: (user_id: string, group_id: string): Promise<unknown> =>
+    addMembership: (user_id: string, group_id: string, confirmOwned = false): Promise<unknown> =>
       unwrap(
         api.POST('/api/admin/users/{user_id}/memberships', {
-          ...path(user_id),
+          params: { path: { user_id }, query: confirmOwned ? { confirm_owned: true } : undefined },
           body: { group_id },
         }),
       ),
-    removeMembership: (user_id: string, group_id: string): Promise<unknown> =>
+    removeMembership: (user_id: string, group_id: string, confirmOwned = false): Promise<unknown> =>
       unwrap(
         api.DELETE('/api/admin/users/{user_id}/memberships/{group_id}', {
-          params: { path: { user_id, group_id } },
+          params: {
+            path: { user_id, group_id },
+            query: confirmOwned ? { confirm_owned: true } : undefined,
+          },
         }),
       ),
     effectiveAccess: (user_id: string): Promise<EffectiveAccess> =>
       unwrap(api.GET('/api/admin/users/{user_id}/effective-access', path(user_id))),
+    libraryPreview: (user_id: string): Promise<LibraryPreview> =>
+      unwrap(api.GET('/api/admin/users/{user_id}/library-preview', path(user_id))),
+    allPackages: async (): Promise<{ id: string; name: string }[]> => {
+      const overview = await unwrap(api.GET('/api/admin/access-overview'))
+      const packages = overview.resources.find((r) => r.type_key === 'data_package')
+      return (packages?.blocks ?? []).flatMap((block) =>
+        (Array.isArray(block.items) ? (block.items as Record<string, unknown>[]) : []).map(
+          (item) => ({
+            id: String(item.resource_id ?? ''),
+            name: String(item.name ?? item.resource_id ?? ''),
+          }),
+        ),
+      )
+    },
+    viewAs: (user_id: string, return_to: string): Promise<{ redirect: string }> =>
+      unwrap(api.POST('/api/admin/view-as', { body: { user_id, next: '/library', return_to } })),
     shares: (user_id: string): Promise<UserShares> =>
       unwrap(api.GET('/api/admin/users/{user_id}/shares', path(user_id))),
     tokens: async (user_id: string): Promise<UserToken[]> => {

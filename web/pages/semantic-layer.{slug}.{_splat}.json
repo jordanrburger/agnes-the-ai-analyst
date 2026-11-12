@@ -1,11 +1,9 @@
 {
   "path": "/semantic-layer/{slug}/{_splat:path}",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "semantic-object"
   }
 }

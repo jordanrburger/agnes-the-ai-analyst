@@ -44,7 +44,7 @@ if ! command -v gcloud >/dev/null 2>&1; then
 fi
 
 if [ ! -x .venv/bin/uvicorn ]; then
-    echo "error: .venv/bin/uvicorn missing — run: uv sync" >&2
+    echo "error: .venv/bin/uvicorn missing — run: uv sync --frozen --extra dev --extra server" >&2
     exit 1
 fi
 

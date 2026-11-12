@@ -16,7 +16,9 @@ import pytest
 from app.auth.session_principal import AgentPrincipal
 from app.auth_context import CREDENTIAL_AGENT_PAT, build_auth_context
 from app.library_model import (
+    GRANTED_LABEL,
     LOCKED_LABEL,
+    REASON_ADMIN_ONLY,
     REASON_INTERACTIVE_SESSION_REQUIRED,
     REASON_REQUIRED_BY_ADMIN,
     REASON_UNSUPPORTED_KIND,
@@ -155,7 +157,7 @@ def test_model_returns_rows_for_the_seeded_user(ctx):
     model = _model()
     assert model["rows"], "expected at least one seeded row for the test user"
     kinds = {row.wire["kind"] for row in model["rows"]}
-    assert kinds == {"data_package", "files", "skill", "plugin", "agent_template", "data_app"}
+    assert kinds == {"data_package", "files", "skill", "plugin", "data_app"}
 
 
 def test_every_row_carries_the_structured_access_block(ctx):
@@ -250,14 +252,6 @@ def test_required_data_package_is_locked_not_removable(ctx):
 
 
 def test_available_tier_data_package_is_a_locked_member_too(ctx):
-    """Finding 18's second tier: granted but not droppable for a DIFFERENT
-    reason than the required package above. Under auto-membership the
-    grant already put the package in reach regardless of tier, so this row
-    is `member=True` like the required one — but its own `requirement`
-    reads `available`, not `required`, and the remove control is still
-    locked with the identical `required_by_admin`/`LOCKED_LABEL` pair: the
-    caller cannot drop either tier, only an admin can, and the tooltip
-    (not this structured block) is where the two tiers say why differently."""
     model = _model()
     rows = _by_wire_kind(model)["data_package"]
     row = next(r for r in rows if r.wire["name"] == "Model Test Available Package")
@@ -266,8 +260,8 @@ def test_available_tier_data_package_is_a_locked_member_too(ctx):
     assert access["requirement"] == "available"
     assert access["actions"]["add"] == {"available": False, "reason": "already_member", "label": None}
     assert access["actions"]["remove"]["available"] is False
-    assert access["actions"]["remove"]["reason"] == REASON_REQUIRED_BY_ADMIN
-    assert access["actions"]["remove"]["label"] == LOCKED_LABEL
+    assert access["actions"]["remove"]["reason"] == REASON_ADMIN_ONLY
+    assert access["actions"]["remove"]["label"] == GRANTED_LABEL
 
 
 def test_data_app_row_is_unsupported_kind_with_no_requirement(ctx):
@@ -280,17 +274,12 @@ def test_data_app_row_is_unsupported_kind_with_no_requirement(ctx):
     assert access["actions"]["remove"] == {"available": False, "reason": REASON_UNSUPPORTED_KIND, "label": None}
 
 
-def test_agent_template_wire_kind_is_not_ambiguous_with_a_running_agent(ctx):
-    """Spec 5.1: `kind` distinguishes `agent_template` from a runnable agent
-    (which never appears in Library) — `type_key`'s own spelling ("agent")
-    is exactly the ambiguity the spec rules out."""
+def test_agent_templates_are_not_listed(ctx):
     model = _model()
     kinds = _by_wire_kind(model)
-    assert "agent_template" in kinds
+    assert "agent_template" not in kinds
     assert "agent" not in kinds
-    row = next(r for r in kinds["agent_template"] if r.wire["name"] == "Model Test Agent")
-    assert row.wire["key"] == f"agent_template:{row.wire['id']}"
-    assert row.wire["backing"]["type"] == "agent_template"
+    assert all(r.wire["name"] != "Model Test Agent" for r in model["rows"])
 
 
 def test_wire_never_carries_page_only_fields(ctx):
@@ -342,7 +331,7 @@ def test_tab_filter_restricts_both_tabs_and_rows(ctx):
     model = _model(LibraryQuery(tab="capabilities"))
     assert [t["key"] for t in model["tabs"]] == ["capabilities"]
     for row in model["rows"]:
-        assert row.wire["kind"] in {"skill", "plugin", "agent_template"}
+        assert row.wire["kind"] in {"skill", "plugin"}
 
 
 def test_section_filter_restricts_to_one_section(ctx):

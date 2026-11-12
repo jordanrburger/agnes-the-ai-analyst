@@ -9,8 +9,8 @@ Follows the pattern established in test_audit_contract.py.
 
 from __future__ import annotations
 
-import duckdb
 import pytest
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -19,15 +19,13 @@ import pytest
 
 
 def _make_duckdb_repos(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.user_groups import UserGroupsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.memory_domains import MemoryDomainsRepository
     from src.repositories.users import UserRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "groups": UserGroupsRepository(conn),
         "members": UserGroupMembersRepository(conn),
@@ -128,6 +126,27 @@ def test_ensure_group_stamps_created_by_and_noops_on_existing(rbac_repos):
     # Default preserved for the historical caller (Google claim sync).
     google = groups.ensure("acme-group@example.com")
     assert google["created_by"] == "system:google-sync"
+
+
+def test_create_if_absent_inserts_once_on_postgres_and_refuses_on_duckdb(rbac_repos):
+    repos, _, backend = rbac_repos
+    groups = repos["groups"]
+    if backend == "duckdb":
+        from src.repository_errors import RequiresPostgresBackend
+
+        with pytest.raises(RequiresPostgresBackend):
+            groups.create_if_absent("once", "d", "system:seed", True, conn=None)
+        return
+
+    import src.db_pg as db_pg
+
+    with db_pg.get_engine().begin() as conn:
+        first = groups.create_if_absent("once", "d", "system:seed", True, conn=conn)
+        second = groups.create_if_absent("once", "other", "someone", False, conn=conn)
+        assert groups.get_by_name("once", conn=conn)["id"] == first
+    assert first is not None
+    assert second is None
+    assert groups.get_by_name("once")["created_by"] == "system:seed"
 
 
 def test_add_member_then_list_members_returns_user(rbac_repos):
@@ -282,6 +301,10 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
             grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=object())
         with pytest.raises(RequiresPostgresBackend):
             grants.delete(row["id"], conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.create(grp["id"], "artifact", "a-3", "u", conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.lock_for_resource("artifact", "a-1", conn=object())
         assert grants.delete(row["id"], conn=None) is True
         return
 
@@ -295,14 +318,17 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
     with pytest.raises(_Rollback):
         with engine.begin() as conn:
             grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
+            grants.create(grp["id"], "artifact", "a-3", "u", conn=conn)
             assert grants.delete(row["id"], conn=conn) is True
             raise _Rollback
     ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
     assert ids == {"a-1"}  # the insert and the delete both rolled back
 
     with engine.begin() as conn:
+        assert grants.lock_for_resource("artifact", "a-1", conn=conn) == 1
         grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
         assert grants.delete(row["id"], conn=conn) is True
+        assert grants.lock_for_resource("artifact", "a-1", conn=conn) == 0
     ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
     assert ids == {"a-2"}
 
@@ -667,6 +693,18 @@ def test_list_resource_ids_for_user_returns_distinct_grants(rbac_repos):
     assert set(ids) == {finance_id, legal_id}
 
 
+def test_missing_resource_ids_names_only_the_absent_ids(rbac_repos):
+    repos, _, _ = rbac_repos
+    domain_id = repos["domains"].create(
+        name="Present", slug="present", description=None, icon=None, color=None, created_by="admin@x.com"
+    )
+
+    grants = repos["grants"]
+    assert grants.missing_resource_ids("memory_domain", [domain_id, "absent-1", "absent-2"]) == {"absent-1", "absent-2"}
+    assert grants.missing_resource_ids("memory_domain", []) == set()
+    assert grants.missing_resource_ids("collection", ["anything"]) == set()
+
+
 def test_list_resource_ids_for_user_empty_when_no_membership(rbac_repos):
     repos, _, _ = rbac_repos
     grants = repos["grants"]
@@ -860,3 +898,34 @@ def test_move_all_members_preserves_source_and_add_all_users_backfills(rbac_repo
     assert added == len(users.list_all())
     # Idempotent — a second pass adds nobody.
     assert members.add_all_users(src["id"], source="system_seed", added_by="test") == 0
+
+
+def test_collection_grant_access_level_is_read_by_default_and_edit_only_on_pg(rbac_repos):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repos, _, backend = rbac_repos
+    grp = repos["groups"].create(name="collection-editors", created_by="admin@x.com")
+    grants = repos["grants"]
+    grant_id = grants.create(group_id=grp["id"], resource_type="collection", resource_id="col_levels")
+
+    assert grants.has_grant([grp["id"]], "collection", "col_levels", access_level="read") is True
+    assert grants.has_grant([grp["id"]], "collection", "col_levels", access_level="edit") is False
+    assert grants.update_access_level(grant_id, "read") == "read"
+    assert grants.update_access_level("missing-grant", "read") is None
+    with pytest.raises(ValueError):
+        grants.update_access_level(grant_id, "admin")
+
+    if backend == "duckdb":
+        with pytest.raises(RequiresPostgresBackend):
+            grants.update_access_level(grant_id, "edit")
+        with pytest.raises(RequiresPostgresBackend):
+            grants.create(group_id=grp["id"], resource_type="collection", resource_id="col_other", access_level="edit")
+        return
+
+    assert grants.update_access_level(grant_id, "edit") == "read"
+    assert grants.get(grant_id)["access_level"] == "edit"
+    assert grants.has_grant([grp["id"]], "collection", "col_levels", access_level="edit") is True
+    with pytest.raises(ValueError):
+        grants.create(
+            group_id=grp["id"], resource_type="marketplace_plugin", resource_id="m/p", access_level="edit"
+        )

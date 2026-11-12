@@ -1,6 +1,6 @@
-import { Badge, Button, Command, Popover } from '@keboola/design'
-import { Check, Plus, X } from '@keboola/design/icons'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Command, Popover } from '@keboola/design'
+import { Check, Plus } from '@keboola/design/icons'
+import { useMemo, useState, type ReactNode } from 'react'
 import { T } from './styles'
 
 export interface TagCount {
@@ -57,10 +57,10 @@ export function TagPicker({
   const shown = typed ? matches.filter((t) => !selected.includes(t)) : matches
   const alreadyOn = typed ? matches.filter((t) => selected.includes(t)) : []
   const emptyText = !typed
-    ? 'No tags yet. Type to create one.'
+    ? 'No labels yet. Type to create one.'
     : matches.length > 0
-      ? 'Every matching tag is already on it.'
-      : 'Tags are at most 40 characters.'
+      ? 'Every matching label is already on it.'
+      : 'Labels are at most 40 characters.'
   const pick = (tag: string, on: boolean) => {
     onToggle(tag, on)
     setQuery('')
@@ -76,11 +76,11 @@ export function TagPicker({
     >
       <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Content align="start" collisionPadding={16} className="tw:w-72 tw:p-0">
-        <Command variant="default" loop shouldFilter={false}>
+        <Command loop shouldFilter={false}>
           <Command.Content>
             <Command.Input
-              aria-label="Find or create a tag"
-              placeholder="Find or create a tag"
+              aria-label="Find or create a label"
+              placeholder="Find or create a label"
               autoFocus
               value={query}
               onValueChange={setQuery}
@@ -129,7 +129,7 @@ export function TagPicker({
                   icon={<Plus aria-hidden size={16} />}
                   onSelect={() => pick(typed, true)}
                 >
-                  Create tag “{typed}”
+                  Create label “{typed}”
                 </Command.Item>
               )}
             </Command.List>
@@ -137,74 +137,5 @@ export function TagPicker({
         </Command>
       </Popover.Content>
     </Popover>
-  )
-}
-
-export function TagsField({
-  value,
-  tagCounts,
-  onChange,
-}: {
-  value: readonly string[]
-  tagCounts: readonly TagCount[]
-  onChange: (change: { add: string[]; remove: string[] }) => Promise<unknown>
-}) {
-  const [current, setCurrent] = useState<string[]>([...value])
-  const [saving, setSaving] = useState(0)
-  const listRef = useRef<HTMLUListElement | null>(null)
-  const key = value.join('\u0000')
-  useEffect(() => {
-    if (saving === 0) setCurrent(key ? key.split('\u0000') : [])
-  }, [key, saving])
-  const toggle = (tag: string, on: boolean) => {
-    if (on === current.includes(tag)) return
-    const next = on ? [...current, tag] : current.filter((t) => t !== tag)
-    setCurrent(next)
-    setSaving((n) => n + 1)
-    onChange(on ? { add: [tag], remove: [] } : { add: [], remove: [tag] })
-      .catch(() => undefined)
-      .finally(() => setSaving((n) => n - 1))
-  }
-  const remove = (tag: string) => {
-    toggle(tag, false)
-    listRef.current?.querySelector<HTMLElement>('[data-tags-trigger]')?.focus()
-  }
-  return (
-    <ul
-      ref={listRef}
-      aria-label="Your tags"
-      className="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5"
-      style={{ margin: 0, padding: 0, listStyle: 'none' }}
-    >
-      {current.map((tag) => (
-        <li key={tag}>
-          <Badge
-            variant="pill"
-            color="gray-inverse"
-            suffixVariant="inline"
-            suffix={
-              <Badge.Button aria-label={`Remove tag ${tag}`} onClick={() => remove(tag)}>
-                <X aria-hidden size={12} />
-              </Badge.Button>
-            }
-          >
-            {tag}
-          </Badge>
-        </li>
-      ))}
-      <li>
-        <TagPicker
-          tagCounts={tagCounts}
-          selected={current}
-          onToggle={toggle}
-          trigger={
-            <Button type="button" variant="invisible" size="small" data-tags-trigger>
-              <Plus aria-hidden size={14} />
-              Add tag
-            </Button>
-          }
-        />
-      </li>
-    </ul>
   )
 }

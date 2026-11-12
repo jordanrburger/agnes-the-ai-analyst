@@ -52,7 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.llm_pricing import ModelPrice, resolve_price, resolve_price_key
 
-TIERS = {"haiku-class": "claude-haiku-4-5", "sonnet-class": "claude-sonnet-5"}
+TIERS = {"haiku-class": "claude-haiku-5-5", "sonnet-class": "claude-sonnet-5"}
 
 SIZE_BUCKETS = (
     ("<1 MB", 1_000_000),

@@ -14,16 +14,16 @@ class ActionSession:
     first_message: str
 
 
-def outcome_of(error: dict | None, cancelled: bool, completion: Any) -> tuple[str, str | None]:
-    from src.agent_runs import VERIFIED_COMPLETIONS
-
+def outcome_of(error: dict | None, cancelled: bool, write: str | None) -> tuple[str, str | None]:
+    if write == "confirmed":
+        return "succeeded", None
+    if write == "uncertain":
+        return "unknown", "write_result_uncertain"
     if error is not None:
         return "failed", str(error.get("kind") or "runner_error")
     if cancelled:
         return "cancelled", None
-    if completion in VERIFIED_COMPLETIONS:
-        return "succeeded", None
-    return "unknown", "completion_unverified"
+    return "failed", "no_approved_write"
 
 
 class _SilentSink:
@@ -42,17 +42,22 @@ class _SilentSink:
         elif kind == "cancelled":
             self._cancelled = True
         elif kind == "done" and self._detaching is None:
-            status, code = outcome_of(self._error, self._cancelled, frame.get("completion"))
-            self._detaching = asyncio.create_task(self._finish(status, code))
+            self._detaching = asyncio.create_task(self._finish())
 
     async def settled(self) -> None:
         if self._detaching is not None:
             await self._detaching
 
-    async def _finish(self, status: str, code: str | None) -> None:
+    async def _finish(self) -> None:
+        from src.artifacts import action_dispatch
         from src.artifacts.action_runs import record_outcome
 
-        await asyncio.to_thread(record_outcome, self._run_id, status, error_code=code)
+        def settle() -> None:
+            status, code = outcome_of(self._error, self._cancelled, action_dispatch.write_state(self._run_id))
+            action_dispatch.retire_run(self._run_id, "run_finished")
+            record_outcome(self._run_id, status, error_code=code)
+
+        await asyncio.to_thread(settle)
         await self._manager.detach_sink(self._session_id, self)
 
     async def close(self) -> None:

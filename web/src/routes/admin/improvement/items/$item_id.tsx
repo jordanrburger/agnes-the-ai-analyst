@@ -4,8 +4,15 @@ import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
 import { ConfirmAction, DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
-import { itemAside, itemHeader, itemSections } from '../../../../features/improvement/item-sections'
+import {
+  itemAside,
+  itemHeader,
+  itemNotes,
+  itemSections,
+} from '../../../../features/improvement/item-sections'
 import { NoteField } from '../../../../features/improvement/NoteField'
+import { RetireOpenProposals } from '../../../../features/improvement/RetireOpenProposals'
+import { humanError } from '../../../../api/errorMessages'
 
 export const Route = createFileRoute('/admin/improvement/items/$item_id')({
   component: ItemRoute,
@@ -13,7 +20,7 @@ export const Route = createFileRoute('/admin/improvement/items/$item_id')({
 
 function ItemRoute() {
   const { item_id } = Route.useParams()
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
   const [retiring, setRetiring] = useState(false)
@@ -37,14 +44,15 @@ function ItemRoute() {
       toast('Retired. It is no longer delivered.', 'success')
       return queryClient.invalidateQueries({ queryKey: ['improvement'] })
     },
-    onError: (e: Error) => toast('Could not retire it: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not retire it: ' + humanError(e), 'error'),
   })
 
   return (
     <DetailPage
       query={item}
       header={(i) => itemHeader(i, () => setRetiring(true))}
-      sections={(i) => itemSections(i, { client, usage })}
+      notes={itemNotes}
+      sections={(i) => itemSections(i, { client, usage, isAdmin: bootstrap.user.is_admin })}
       aside={(i) => itemAside(i, domains.data ?? [])}
       loading="Loading memory item"
       failed={<StateView state="failed" message="Failed to load this memory item." />}
@@ -61,6 +69,7 @@ function ItemRoute() {
         onCancel={() => setRetiring(false)}
         onConfirm={() => retire.mutate()}
       >
+        <RetireOpenProposals proposals={item.data?.open_proposals ?? []} />
         <NoteField id="imp-retire-note" label="Note (optional)" value={note} onChange={setNote} />
       </ConfirmAction>
     </DetailPage>

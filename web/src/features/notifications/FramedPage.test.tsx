@@ -34,6 +34,19 @@ describe('FramedPage', () => {
     expect(seen).toEqual(['pointerdown', 'mousedown', 'click'])
   })
 
+  it('leaves a dialog open over the page alone when the page takes focus back', () => {
+    const frame = renderFrame()
+    const behindDialog = frame.parentElement
+    if (!behindDialog) throw new Error('no wrapper')
+    behindDialog.setAttribute('aria-hidden', 'true')
+    const seen = vi.fn()
+    document.addEventListener('pointerdown', seen)
+    frame.focus()
+    window.dispatchEvent(new Event('blur'))
+    document.removeEventListener('pointerdown', seen)
+    expect(seen).not.toHaveBeenCalled()
+  })
+
   it('stays quiet when the window loses focus to something else', () => {
     renderFrame()
     const seen = vi.fn()
@@ -95,6 +108,28 @@ describe('FramedPage', () => {
       }),
     )
     expect(onChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a page that finds its record missing or refused as unavailable', () => {
+    const onUnavailable = vi.fn()
+    const view = render(
+      <FramedPage
+        src="about:blank"
+        title="Item"
+        onLocation={vi.fn()}
+        onEscape={vi.fn()}
+        onUnavailable={onUnavailable}
+      />,
+    )
+    const frame = view.container.querySelector('iframe')
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'agnes:embedded-unavailable' },
+        origin: window.location.origin,
+        source: frame?.contentWindow ?? null,
+      }),
+    )
+    expect(onUnavailable).toHaveBeenCalledWith(true)
   })
 
   it('treats an error page in the frame as unavailable', () => {

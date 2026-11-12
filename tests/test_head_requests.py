@@ -223,11 +223,12 @@ def test_server_sees_head_when_the_route_does_not_serve_get():
 
 def test_outer_middleware_and_server_see_head_while_a_stream_pauses_after_its_headers():
     app = FastAPI()
+    observed = asyncio.Event()
 
     @app.get("/slow")
     def slow():
         async def events():
-            await asyncio.sleep(0.05)
+            await observed.wait()
             yield b"late\n"
 
         return StreamingResponse(events(), media_type="text/plain")
@@ -239,6 +240,7 @@ def test_outer_middleware_and_server_see_head_while_a_stream_pauses_after_its_he
             response = await call_next(request)
             route = request.scope.get("route")
             seen.update(method=request.method, route=route.path if route is not None else None)
+            observed.set()
             return response
 
     methods = []

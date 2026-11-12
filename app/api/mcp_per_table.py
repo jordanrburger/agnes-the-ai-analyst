@@ -25,6 +25,7 @@ named tools. For now the REST endpoint is the source of truth.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import duckdb
@@ -45,6 +46,7 @@ from src.access_policy import (
     row_scope_payload,
 )
 from src.repositories import table_registry_repo
+from src.result_rows import fetch_records
 from src.source_access.refusals import refuse_materialized_bigquery, refuse_unsupported_bigquery_path
 from src.sql_ident import quote_ident
 
@@ -154,7 +156,6 @@ def query_table(
     if body.limit <= 0:
         raise HTTPException(status_code=400, detail="limit must be > 0")
     limit = min(body.limit, MAX_LIMIT)
-    truncated = body.limit > MAX_LIMIT
 
     # Registry lookup + RBAC. Internal tables (agnes_sessions /
     # agnes_telemetry / agnes_audit) hold no special status here any more:
@@ -165,7 +166,11 @@ def query_table(
     if table is None:
         raise HTTPException(status_code=404, detail="table_not_found")
     if not can_access_table(user, table_id, conn):
-        raise HTTPException(status_code=403, detail=f"no grant on table {table_id!r}")
+        from src.table_retirement import retired_refusal
+
+        raise HTTPException(
+            status_code=403, detail=retired_refusal(table_id, user, conn) or f"no grant on table {table_id!r}"
+        )
     refuse_unsupported_bigquery_path(user, hint=QUERY_TABLE_PASSTHROUGH_HINT, row=table)
     refuse_materialized_bigquery(user, table)
 
@@ -182,8 +187,8 @@ def query_table(
     # the pre-existing code.
     try:
         relation = policied_relation(table_id, user)
-    except PolicyIdentityUnresolvable:
-        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyIdentityUnresolvable as identity_exc:
+        raise HTTPException(status_code=403, detail=identity_exc.detail())
     except PolicyError as exc:
         raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
 
@@ -213,9 +218,6 @@ def query_table(
         if relation.policied:
             from_sql = policied_from_sql(relation, table_name=table["name"], source_sql=quote_ident(view_name))
             columns = _describe_columns(analytics_conn, from_sql, relation.params)
-            # Read-path guard: duplicate output names (a masking policy that
-            # re-derives a column `*` still emits) leak the plaintext copy
-            # through the pandas `.to_dict` rename below. Fail closed.
             try:
                 assert_unique_output_columns(columns, relation.table_id)
             except PolicyError as exc:
@@ -242,11 +244,10 @@ def query_table(
             )
 
         base_params = relation.params if relation.policied else None
-        sql, params = _build_select(from_sql, body.filter, limit, base_params)
-        rows = analytics_conn.execute(sql, params).fetchdf()
-        # Coerce dataframe scalars to native Python types — fastapi's JSON
-        # encoder doesn't know about numpy / pandas scalars.
-        result_records = _coerce_records(rows.to_dict(orient="records"))
+        sql, params = _build_select(from_sql, body.filter, limit + 1, base_params)
+        fetched = fetch_records(analytics_conn.execute(sql, params))
+        truncated = len(fetched) > limit
+        result_records = _coerce_records(fetched[:limit])
 
         # F2c (audit-full-coverage plan, Task 5): filter COLUMN NAMES only,
         # never the filter values — those may be PII/business-sensitive.
@@ -320,26 +321,16 @@ def _build_select(
 
 
 def _coerce_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Convert pandas / numpy scalar types to JSON-friendly Python natives.
-
-    DuckDB returns timestamps as pd.Timestamp and ints as np.int64;
-    pydantic + json both handle native datetime / int just fine but
-    not the pandas wrappers. ISO-format timestamps, int() the numerics,
-    leave everything else alone.
-    """
     out: List[Dict[str, Any]] = []
     for rec in records:
         row: Dict[str, Any] = {}
         for k, v in rec.items():
             if v is None:
                 row[k] = None
-            elif hasattr(v, "isoformat"):  # datetime / pd.Timestamp
+            elif hasattr(v, "isoformat"):
                 row[k] = v.isoformat()
-            elif hasattr(v, "item"):  # numpy scalar
-                try:
-                    row[k] = v.item()
-                except Exception:
-                    row[k] = str(v)
+            elif isinstance(v, Decimal):
+                row[k] = float(v)
             else:
                 row[k] = v
         out.append(row)

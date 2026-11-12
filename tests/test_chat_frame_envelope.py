@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tests.chat_fakes import FakeHandle, FakeWS
+from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 from app.chat.config import ChatConfig
 from app.chat.frame_seq import _SEQ_TTL_SEC, FrameSequencer
@@ -65,8 +65,17 @@ def _make_manager(tmp_path: Path) -> ChatManager:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
+
+
+def _seated(manager: ChatManager, chat_id: str, ws: FakeWS) -> bool:
+    live = manager._live.get(chat_id)
+    return live is not None and live.handle is not None and any(e.sink is ws for e in live.sinks)
+
+
+def _tokens(ws: FakeWS) -> list[str]:
+    return [m.get("text") for m in ws.sent if m.get("type") == "token"]
 
 
 # ---------------------------------------------------------------------------
@@ -109,9 +118,9 @@ def test_emit_path_frame_carries_seq_and_id(tmp_path: Path):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _seated(manager, s.id, ws))
         handle.emit({"type": "token", "text": "Hi"})
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _tokens(ws) == ["Hi"])
 
         tokens = [m for m in ws.sent if m.get("type") == "token"]
         assert tokens, "expected at least one token frame on the sink"
@@ -138,11 +147,10 @@ def test_emit_path_seq_increases_across_frames(tmp_path: Path):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _seated(manager, s.id, ws))
         handle.emit({"type": "token", "text": "a"})
-        await asyncio.sleep(0.02)
         handle.emit({"type": "token", "text": "b"})
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _tokens(ws) == ["a", "b"])
 
         seqs = [m["seq"] for m in ws.sent if isinstance(m.get("seq"), int)]
         assert len(seqs) >= 2
@@ -168,18 +176,18 @@ def test_emit_path_seq_independent_across_sessions(tmp_path: Path):
         s_a = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws_a = FakeWS()
         attach_a = asyncio.create_task(manager.attach(s_a.id, ws_a))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _seated(manager, s_a.id, ws_a))
         handle_a.emit({"type": "token", "text": "a1"})
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _tokens(ws_a) == ["a1"])
 
         handle_b = FakeHandle()
         manager._provider.spawn = AsyncMock(return_value=handle_b)
         s_b = await manager.create_session(user_email="v@y", surface=Surface.WEB)
         ws_b = FakeWS()
         attach_b = asyncio.create_task(manager.attach(s_b.id, ws_b))
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _seated(manager, s_b.id, ws_b))
         handle_b.emit({"type": "token", "text": "b1"})
-        await asyncio.sleep(0.05)
+        assert await _wait_until(lambda: _tokens(ws_b) == ["b1"])
 
         ids_a = {m["id"] for m in ws_a.sent if "id" in m}
         ids_b = {m["id"] for m in ws_b.sent if "id" in m}

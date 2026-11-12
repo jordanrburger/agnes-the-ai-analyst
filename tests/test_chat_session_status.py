@@ -436,8 +436,6 @@ def test_assistant_message_then_done_publishes_exactly_one_idle(manager):
             [{"type": "assistant_message", "content": "Hi"}, {"type": "done"}],
             until=lambda: not live.turn_in_flight,
         )
-        # Give the trailing `done` a chance to produce a (suppressed) publish.
-        await asyncio.sleep(0.05)
 
         assert _pairs(seen) == [("idle", "completed")]
 

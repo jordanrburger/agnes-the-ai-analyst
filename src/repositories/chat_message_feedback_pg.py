@@ -43,6 +43,7 @@ class ChatMessageFeedbackPgRepository:
         user_id: str,
         verdict: str,
         comment: str | None = None,
+        reasons: list[str] | None = None,
         message_id: str | None = None,
         source: str = "user",
         external_ref: str | None = None,
@@ -70,14 +71,15 @@ class ChatMessageFeedbackPgRepository:
                 sa.text(
                     """
                     INSERT INTO chat_message_feedback
-                      (id, session_id, turn_id, message_id, user_id, verdict, comment,
+                      (id, session_id, turn_id, message_id, user_id, verdict, comment, reasons,
                        source, external_ref, created_at, updated_at)
                     VALUES
-                      (:id, :session_id, :turn_id, :message_id, :user_id, :verdict, :comment,
+                      (:id, :session_id, :turn_id, :message_id, :user_id, :verdict, :comment, :reasons,
                        :source, :external_ref, current_timestamp, current_timestamp)
                     ON CONFLICT (turn_id, user_id) DO UPDATE
                       SET verdict = EXCLUDED.verdict,
                           comment = EXCLUDED.comment,
+                          reasons = EXCLUDED.reasons,
                           message_id = EXCLUDED.message_id,
                           source = EXCLUDED.source,
                           external_ref = EXCLUDED.external_ref,
@@ -92,6 +94,7 @@ class ChatMessageFeedbackPgRepository:
                     "user_id": user_id,
                     "verdict": verdict,
                     "comment": comment,
+                    "reasons": reasons or None,
                     "source": source,
                     "external_ref": external_ref,
                 },
@@ -254,6 +257,7 @@ class ChatMessageFeedbackPgRepository:
         clauses = [
             "f.updated_at >= :since",
             "f.updated_at < :until",
+            "cs.channel_thread_id IS NULL",
             "lower(cs.user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = cs.user_email AND u.kind = :system_kind)",
         ]

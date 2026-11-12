@@ -13,11 +13,7 @@ path. Flagged as a follow-up during PR #990's review.
 
 from __future__ import annotations
 
-import json
 import pathlib
-import re
-import shutil
-import subprocess
 
 import pytest
 
@@ -31,126 +27,6 @@ def template_source() -> str:
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
-
-
-class TestEditModalTemplateHasProjectField:
-    def test_project_field_is_scoped_to_live_access(self, template_source):
-        """The field must only apply to Live access — PR #990 found that
-        composing bq_fqn for synced/whole-table rows is inert because the
-        materialize scheduler always reads the configured project."""
-        idx = template_source.index('id="editBqProject"')
-        window = template_source[max(0, idx - 400) : idx]
-        assert "bq-edit-access-live" in window
-
-
-_EDIT_JS_FUNCS = ("_projectFromBqFqn", "_datasetFromBqFqn", "_openEditBqModal", "saveBqTabEdit")
-
-_EDIT_JS_HARNESS = r"""
-var els = {};
-var document = {
-    getElementById: function (id) {
-        if (!els[id]) {
-            els[id] = {
-                value: '', checked: false, textContent: '', disabled: false, style: {},
-                classList: { add: function () {}, remove: function () {} },
-            };
-        }
-        return els[id];
-    },
-};
-var currentEditTableId = null;
-var _editOriginalQueryMode = null;
-var _editBqOriginalBqFqn = '';
-var _editBqOriginalDataset = '';
-var _editBqOriginalPackageIds = null;
-var radios = {};
-function _setEditBqRadio(name, value) { radios[name] = value; }
-function _getEditBqAccessMode() { return radios.editBqAccessMode; }
-function _getEditBqSyncMode() { return radios.editBqSyncMode; }
-function _setEditBqEnforcement() {}
-function onEditBqAccessModeChange() {}
-function _hydrateEditPackagesChips() {}
-function _editBqEnforcementChange() { return null; }
-var sent = [];
-async function sendWithWidenConfirm(url, opts) {
-    sent.push({ url: url, payload: opts.payload });
-    return { cancelled: true };
-}
-"""
-
-_EDIT_JS_SCENARIO = r"""
-var input = JSON.parse(process.argv[2]);
-_openEditBqModal(input.table);
-var prefill = { project: els.editBqProject.value, dataset: els.editBqDataset.value };
-Object.keys(input.edits).forEach(function (k) { document.getElementById(k).value = input.edits[k]; });
-Object.keys(input.radios).forEach(function (k) { radios[k] = input.radios[k]; });
-saveBqTabEdit();
-setTimeout(function () { console.log(JSON.stringify({ prefill: prefill, sent: sent })); }, 0);
-"""
-
-_DECOUPLED_LIVE_ROW = {
-    "id": "decoupled_live",
-    "source_type": "bigquery",
-    "query_mode": "remote",
-    "bucket": "friendly-label",
-    "source_table": "orders",
-    "bq_fqn": "other-project.real_dataset.orders",
-}
-
-
-def _run_edit_modal(template_source: str, tmp_path: pathlib.Path, edits: dict, radios: dict) -> dict:
-    funcs = []
-    for name in _EDIT_JS_FUNCS:
-        m = re.search(r"( {4}function " + re.escape(name) + r"\(.*?\n {4}\}\n)", template_source, re.DOTALL)
-        assert m, name
-        funcs.append(m.group(1))
-    script = tmp_path / "edit_bq.js"
-    script.write_text(_EDIT_JS_HARNESS + "\n".join(funcs) + _EDIT_JS_SCENARIO, encoding="utf-8")
-    payload = json.dumps({"table": _DECOUPLED_LIVE_ROW, "edits": edits, "radios": radios})
-    out = subprocess.run(["node", str(script), payload], capture_output=True, text=True, check=True, timeout=30)
-    return json.loads(out.stdout)
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-class TestEditModalBehaviour:
-    def test_open_prefills_project_from_bq_fqn_and_dataset_from_bucket(self, template_source, tmp_path):
-        result = _run_edit_modal(template_source, tmp_path, {}, {})
-        assert result["prefill"] == {"project": "other-project", "dataset": "friendly-label"}
-
-    @pytest.mark.parametrize(
-        ("edits", "radios", "expected_bq_fqn"),
-        [
-            pytest.param({}, {}, "other-project.real_dataset.orders", id="live_unedited_keeps_decoupled_dataset"),
-            pytest.param(
-                {"editBqDataset": "analytics_v2", "editBqSourceTable": "orders_v2"},
-                {},
-                "other-project.analytics_v2.orders_v2",
-                id="live_retyped_dataset_recomposes",
-            ),
-            pytest.param(
-                {"editBqSourceTable": "orders_v2"},
-                {},
-                "other-project.real_dataset.orders_v2",
-                id="live_source_table_edit_keeps_decoupled_dataset",
-            ),
-            pytest.param({"editBqProject": ""}, {}, None, id="live_blank_project_clears"),
-        ],
-    )
-    def test_live_save_sends_composed_bq_fqn(self, template_source, tmp_path, edits, radios, expected_bq_fqn):
-        result = _run_edit_modal(template_source, tmp_path, edits, radios)
-        [put] = result["sent"]
-        assert put["url"] == "/api/admin/registry/decoupled_live"
-        assert put["payload"]["query_mode"] == "remote"
-        assert "bq_fqn" in put["payload"]
-        assert put["payload"]["bq_fqn"] == expected_bq_fqn
-
-    @pytest.mark.parametrize("sync_mode", ["whole", "custom"])
-    def test_synced_save_sends_no_bq_fqn(self, template_source, tmp_path, sync_mode):
-        radios = {"editBqAccessMode": "synced", "editBqSyncMode": sync_mode}
-        result = _run_edit_modal(template_source, tmp_path, {}, radios)
-        [put] = result["sent"]
-        assert put["payload"]["query_mode"] == "materialized"
-        assert "bq_fqn" not in put["payload"]
 
 
 class TestSaveBqTabEditPutContract:

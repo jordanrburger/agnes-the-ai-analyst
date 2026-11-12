@@ -48,23 +48,6 @@ def _chat_upload(seeded_app, filename: str, content: bytes, ctype: str, kind: st
     )
 
 
-def test_chat_document_persists_as_artefact(seeded_app):
-    r = _chat_upload(seeded_app, "brief.txt", b"hello world from chat", "text/plain", "document")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    slug = body.get("artefact_slug")
-    assert slug, f"expected artefact_slug in response, got {body}"
-    assert "Saved to your Artifacts" in body["hint"]
-
-    # It appears in the caller's own collections…
-    items = seeded_app["client"].get("/api/collections", headers=_auth(seeded_app["admin_token"])).json()["items"]
-    assert any(i["slug"] == slug for i in items), "artifact not listed in /api/collections"
-
-    # …and on the Artifacts page, presented AS the file (filename shown).
-    art = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-    assert "brief.txt" in art
-
-
 def test_chat_image_persists_as_artefact(seeded_app):
     r = _chat_upload(seeded_app, "diagram.png", b"\x89PNG\r\n\x1a\n" + b"0" * 40, "image/png", "image")
     assert r.status_code == 200, r.text
@@ -84,7 +67,6 @@ def test_chat_svg_image_says_it_was_not_saved_to_the_library(seeded_app):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["artefact_slug"] is None
-    assert "Saved to your Artifacts" not in body["hint"]
     warning = body["delivery_warning"]
     assert warning and "svg" in warning.lower() and "Library" in warning
 

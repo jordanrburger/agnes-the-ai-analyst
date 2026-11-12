@@ -31,8 +31,10 @@ _LEGACY = {
     Surface.WEB: "session",
     Surface.SLACK_DM: "slack_dm",
     Surface.SLACK_THREAD: so.UNKNOWN_SLACK_THREAD,
-    Surface.TEAMS_DM: so.UNKNOWN_ORIGIN,
+    Surface.TEAMS_DM: "teams_dm",
+    Surface.TEAMS_THREAD: "teams_thread",
     Surface.API: so.UNKNOWN_ORIGIN,
+    Surface.CHANNEL: "channel",
 }
 
 
@@ -55,9 +57,14 @@ def test_only_web_and_slack_dm_legacy_sessions_read_as_the_person(sessions, surf
         assert _refused(sessions, _session(None, surface=surface.value)).reason == "principal_unresolvable"
 
 
-def test_the_allowlist_is_exactly_the_person_driven_origins():
-    assert so.ALLOWED_ORIGINS == {"session", "user_pat", "schedule", "slack_dm"}
-    assert so.ALLOWED_ORIGINS <= so.ORIGINS
+@pytest.mark.parametrize("origin", sorted(so.ORIGINS))
+def test_only_the_person_driven_origins_read_as_the_person(sessions, origin):
+    if origin in {"session", "user_pat", "schedule", "slack_dm", "teams_dm", "agent_exchange"}:
+        sessions["s"] = _session(origin)
+        assert so.assert_session_id_reads_as_person("s", {"id": "u1"}) is None
+    else:
+        refusal = _refused(sessions, _session(origin))
+        assert (refusal.reason, refusal.extra["session_origin"]) == ("principal_unresolvable", origin)
 
 
 @pytest.mark.parametrize("origin", ["anything", "teams", "SESSION", "slack_dm "])
@@ -86,7 +93,7 @@ def test_the_legacy_slack_value_maps_by_surface(surface, expected):
         (Surface.SLACK_THREAD, "agent_1", "slack_routed"),
         (Surface.WEB, None, None),
         (Surface.API, None, None),
-        (Surface.TEAMS_DM, None, None),
+        (Surface.TEAMS_DM, None, "teams_dm"),
     ],
 )
 def test_default_origin_for_surface(surface, agent_id, expected):

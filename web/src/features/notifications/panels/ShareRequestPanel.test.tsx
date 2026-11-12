@@ -72,6 +72,7 @@ function mountPanel(rows: unknown[], extra: Record<string, () => Response> = {})
     'GET /api/admin/agents': () => json({ rows, pending_total: rows.length }),
     'GET /api/admin/agents/a1/sharing-history': () => json({ events: [] }),
     'GET /api/admin/agents/a1/share-preview': () => json({ detail: 'x' }, 500),
+    'GET /api/admin/share-requests': () => json({ data: [], total: 0, limit: 100, skip: 0 }),
     ...extra,
   })
   const onLeave = vi.fn()

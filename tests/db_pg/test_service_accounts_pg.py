@@ -10,7 +10,6 @@ column must never crash a login for anyone, service account or not.
 
 from __future__ import annotations
 
-
 import pytest
 
 _SECRET = "test-secret-key-minimum-32-characters!!"
@@ -52,9 +51,8 @@ def _client():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_session_mint_refused_for_a_service_account_on_pg(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from app.auth.jwt import create_access_token
     from src.repositories import users_repo
     from src.service_accounts import ServiceAccountInteractiveLoginError
@@ -65,13 +63,12 @@ def test_session_mint_refused_for_a_service_account_on_pg(_env):
         create_access_token("svc-1", "svc@service.local")
 
 
+@pytest.mark.pg_only
 def test_pat_mint_still_works_for_a_service_account_on_pg(_env):
     """The whole point of the feature: an admin must still be able to mint a
     durable PAT FOR the service account. typ="pat" is explicit at every real
     call site (app/api/admin_service_accounts.py), so it must sail through
     the exact same function that just refused typ="session" above."""
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from app.auth.jwt import create_access_token
     from src.repositories import users_repo
 
@@ -113,9 +110,8 @@ def test_session_mint_never_crashes_on_an_unknown_or_fabricated_user_id(_env):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_password_reset_request_does_not_mint_a_token_for_a_service_account(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.repositories import users_repo
 
     client = _client()
@@ -129,9 +125,8 @@ def test_password_reset_request_does_not_mint_a_token_for_a_service_account(_env
     assert row["reset_token"] is None, "no reset token may be minted for a service account"
 
 
+@pytest.mark.pg_only
 def test_password_setup_request_does_not_mint_a_token_for_a_service_account(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.repositories import users_repo
 
     client = _client()
@@ -151,9 +146,8 @@ def test_password_setup_request_does_not_mint_a_token_for_a_service_account(_env
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_add_member_to_admin_group_refused_for_a_service_account_on_pg(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
     from src.service_accounts import ServiceAccountAdminGroupForbidden
@@ -169,12 +163,11 @@ def test_add_member_to_admin_group_refused_for_a_service_account_on_pg(_env):
     assert user_group_members_repo().has_membership("svc-admin", admin_group["id"]) is False
 
 
+@pytest.mark.pg_only
 def test_add_member_to_a_non_admin_group_still_works_for_a_service_account_on_pg(_env):
     """The guard is scoped to Admin specifically — a service account MUST be
     addable to any ordinary group, since scoped group grants are the entire
     point of the feature."""
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
     users_repo().create_service_account(id="svc-scoped", email="svc-scoped@service.local", name="Svc")
@@ -219,9 +212,8 @@ def test_add_member_to_admin_group_is_unaffected_for_a_human_row(_env):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_search_recent_includes_service_accounts_deliberately(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     from src.repositories import users_repo
 
     users_repo().create(id="human-1", email="human@example.com", name="Human")
@@ -239,9 +231,8 @@ def test_search_recent_includes_service_accounts_deliberately(_env):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_service_account_pat_authenticates_scoped_by_its_own_group_grant(_env):
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     import hashlib
     import uuid
 
@@ -266,11 +257,10 @@ def test_service_account_pat_authenticates_scoped_by_its_own_group_grant(_env):
     assert user["id"] == "svc-pat"
 
 
+@pytest.mark.pg_only
 def test_deactivating_a_human_leaves_a_service_account_pat_working(_env):
     """The killer criterion: deactivating an unrelated human account must
     have zero effect on a service account's own PATs."""
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     import hashlib
     import uuid
 
@@ -301,12 +291,11 @@ def test_deactivating_a_human_leaves_a_service_account_pat_working(_env):
     assert user["id"] == "svc-independent"
 
 
+@pytest.mark.pg_only
 def test_deactivating_the_service_account_itself_kills_its_pat(_env):
     """The symmetric case: `users.active` is the SAME flip for a service
     account as for a human — pat_resolver's existing active check does the
     rest with zero new code."""
-    if _env != "pg":
-        pytest.skip("service accounts are PG-only (A3 ratchet)")
     import hashlib
     import uuid
 
@@ -449,23 +438,24 @@ def test_pat_authenticated_admin_cannot_mint_a_service_account_token(tmp_path, m
     assert r.status_code == 403, r.text
 
 
-def test_admin_group_add_refused_over_rest(tmp_path, monkeypatch, pg_engine):
-    from src.db import SYSTEM_ADMIN_GROUP
-    from src.repositories import user_groups_repo
+def test_admin_and_everyone_group_add_refused_over_rest(tmp_path, monkeypatch, pg_engine):
+    from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
 
     client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
 
     sa = client.post(
         "/api/admin/service-accounts", json={"name": "Wannabe Admin", "slug": "wannabe-admin"}, headers=admin_headers
     ).json()
-    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
-    assert admin_group is not None
-
-    r = client.post(
-        f"/api/admin/groups/{admin_group['id']}/members", json={"email": sa["email"]}, headers=admin_headers
-    )
-    assert r.status_code == 409, r.text
-    assert r.json().get("error") == "service_account_admin_forbidden"
+    for name, error in (
+        (SYSTEM_ADMIN_GROUP, "service_account_admin_forbidden"),
+        (SYSTEM_EVERYONE_GROUP, "service_account_everyone_forbidden"),
+    ):
+        group = user_groups_repo().get_by_name(name)
+        assert group is not None
+        r = client.post(f"/api/admin/groups/{group['id']}/members", json={"email": sa["email"]}, headers=admin_headers)
+        assert (r.status_code, r.json().get("error")) == (409, error), r.text
+        assert user_group_members_repo().has_membership(sa["id"], group["id"]) is False
 
 
 def test_deactivating_the_service_account_stops_its_pat_over_rest(tmp_path, monkeypatch, pg_engine):
@@ -585,13 +575,52 @@ def test_general_mint_still_expires_and_is_audited_as_general(tmp_path, monkeypa
     assert params["scope"] == "general"
 
 
-def test_telemetry_scope_mint_refuses_ttl_seconds(tmp_path, monkeypatch, pg_engine):
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "telemetry", "scope": "telemetry", "expires_in_days": None, "ttl_seconds": 3600},
+        {"name": "p", "scope": "data-app-preview:some-app", "expires_in_days": 365},
+        {"name": "g", "scope": "data-app-git:some-app", "expires_in_days": 365},
+        {"name": "c", "scope": "chat", "expires_in_days": 365},
+    ],
+)
+def test_service_account_mint_refuses_telemetry_ttl_and_reserved_scopes(tmp_path, monkeypatch, pg_engine, body):
     client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
     sa = _create_service_account(client, admin_headers, "ttl-bot")
 
-    r = client.post(
-        f"/api/admin/service-accounts/{sa['id']}/tokens",
-        json={"name": "telemetry", "scope": "telemetry", "expires_in_days": None, "ttl_seconds": 3600},
-        headers=admin_headers,
-    )
+    r = client.post(f"/api/admin/service-accounts/{sa['id']}/tokens", json=body, headers=admin_headers)
     assert r.status_code == 400, r.text
+
+
+def test_admin_can_manage_service_account_with_legacy_managed_by(tmp_path, monkeypatch, pg_engine):
+    from sqlalchemy import text
+
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    client, admin_headers = _pg_admin_client(tmp_path, monkeypatch, pg_engine)
+    account = _create_service_account(client, admin_headers, "ops-bot")
+    group = user_groups_repo().create(name="ops-bot-group")
+    members = user_group_members_repo()
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    members.add_member("analyst1", group["id"], source="admin", added_by="admin1")
+    with pg_engine.begin() as conn:
+        conn.execute(text("UPDATE users SET managed_by = 'legacy' WHERE id = :id"), {"id": account["id"]})
+
+    response = client.delete(f"/api/admin/groups/{group['id']}/members/{account['id']}", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert members.count_members(group["id"]) == 1
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    members.remove_user_from_all_groups(account["id"])
+    assert members.count_members(group["id"]) == 1
+    members.add_member(account["id"], group["id"], source="admin", added_by="admin1")
+    response = client.delete(f"/api/admin/groups/{group['id']}", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert members.count_members(group["id"]) == 0
+    response = client.patch(
+        f"/api/admin/service-accounts/{account['id']}", json={"active": False}, headers=admin_headers
+    )
+    assert response.status_code == 200, response.text
+    assert users_repo().get_by_id(account["id"])["active"] is False
+    response = client.delete(f"/api/users/{account['id']}?hard=true", headers=admin_headers)
+    assert response.status_code == 204, response.text
+    assert users_repo().get_by_id(account["id"]) is None

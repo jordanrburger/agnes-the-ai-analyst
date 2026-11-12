@@ -98,6 +98,12 @@ Inside the workspace you can then ask Codex to run `agnes catalog`,
 `agnes query "SELECT …"` or `agnes pull` like any other command. The `agnes`
 tools work either way.
 
+On Windows the exception covers only the folders, not the network: Codex
+there refused every command with the network exception on an account without
+administrator rights. An `agnes` command that calls your {{ brand }} server
+asks for your approval each time, and `agnes doctor` shows this as `degraded`.
+The `agnes` tools are not affected.
+
 To run `agnes` commands from Codex in any folder, not only the workspace:
 
 ```bash
@@ -117,6 +123,14 @@ by hand:
 ```bash
 agnes push --client codex --workspace .
 ```
+
+When your administrator has turned on *Apply the workspace export policy to
+telemetry*, a Codex session started in a workspace whose
+`"session_content_export"` is `false`, or in a subfolder of it, is marked private
+as it starts. This needs the session start hook: until you have trusted it,
+nothing is marked and those sessions keep their content. Sessions in other folders
+are unaffected. See
+[Privacy and your data](/documentation/privacy-and-your-data).
 
 Run it from the workspace whose sessions you want to upload: `--workspace .`
 picks the workspace you are in. Without it, `agnes push` uses the workspace you

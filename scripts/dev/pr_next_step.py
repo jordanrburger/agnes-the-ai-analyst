@@ -21,10 +21,12 @@ DEVIN_VERDICT_RE = re.compile(
     r"Devin Review: No Issues Found|found [0-9]+ (new )?potential issue|Devin Review: [0-9]+ security issue"
 )
 DEVIN_OUT_OF_DATE = "This report is out of date"
+DEVIN_ANALYSED_RE = re.compile(r"^Completed analysis")
 DEVIN_RETRY_COMMAND = "/devin review"
 BRIDGE_WORKFLOW = "devin-clean-approves.yml"
 BRIDGE_APPROVES = frozenset({"MEMBER", "OWNER"})
 RELEASE_CUT_LABEL = "release-cut"
+MIGRATION_HEAD_FILE = "migrations/HEAD"
 REQUIRED_CHECKS = ("test", "docker-build")
 FAILED_OUTCOMES = frozenset({"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
 DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
@@ -88,6 +90,7 @@ class State(StrEnum):
     CLOSED = "closed"
     DRAFT_TO_SHIP = "draft-to-ship"
     DRAFT = "draft"
+    MIGRATION_PARENT_TAKEN = "migration-parent-taken"
     CONFLICTS = "conflicts"
     CI_FAILED = "ci-failed"
     QUEUE_EJECTED_CHECKS = "queue-ejected-checks"
@@ -98,6 +101,7 @@ class State(StrEnum):
     DEVIN_NOT_STARTED = "devin-not-started"
     DEVIN_ANALYSING = "devin-analysing"
     DEVIN_ERRORED = "devin-errored"
+    DEVIN_SKIPPED = "devin-skipped"
     DEVIN_SETTLING = "devin-settling"
     DEVIN_FINDINGS_OPEN = "devin-findings-open"
     DEVIN_REPLY_UNRESOLVED = "devin-reply-unresolved"
@@ -192,6 +196,7 @@ class Signals:
     queue_position: int | None = None
     queue_length: int | None = None
     queue_entry_state: str | None = None
+    adds_migration: bool = False
 
     @property
     def bridge_skips_author(self) -> bool:
@@ -353,6 +358,28 @@ RULES: tuple[Rule, ...] = (
         author_can_clear=False,
     ),
     Rule(
+        State.MIGRATION_PARENT_TAKEN,
+        Verdict.ACT,
+        lambda s, now: (
+            s.adds_migration
+            and not s.is_draft
+            and s.parent_pr is None
+            and s.base_ref == s.default_branch
+            and (s.mergeable == "CONFLICTING" or s.ejection == "merge_conflict")
+        ),
+        "This PR adds an Alembic revision and conflicts with main: another PR's migration landed on the same "
+        "parent. When migrations/HEAD is the only conflict, the migration-renumber workflow renumbers and "
+        "pushes it within minutes of the landing and comments the result; wait for that comment and pull. "
+        "Otherwise: git fetch origin && git merge origin/main, then before resolving anything list the conflicts: "
+        "git diff --name-only --diff-filter=U. If one is under migrations/versions/, both PRs added a revision "
+        "with the same id: stop, git merge --abort, and tell the human you work for, since a database this "
+        "branch's image migrated may already carry that id and needs the manual repair in docs/migrations.md. "
+        "Otherwise resolve any conflict outside migrations/ by hand and run "
+        "python3 scripts/dev/renumber_migration.py, which re-parents and renumbers this branch's own "
+        "revisions, rewrites migrations/HEAD and stages the result. Review the staged diff, commit (including any "
+        "migrations/renumbered/*.json it wrote), push, and arm it again: gh pr merge {n} --merge --auto",
+    ),
+    Rule(
         State.CONFLICTS,
         Verdict.ACT,
         lambda s, now: s.mergeable == "CONFLICTING",
@@ -362,7 +389,7 @@ RULES: tuple[Rule, ...] = (
         State.RELEASE_CUT_ARMED,
         Verdict.ACT,
         lambda s, now: s.release_cut and s.auto_merge_since is not None and s.queued_since is None,
-        "A release cut with auto-merge armed. A cut is queued by a person, never by armed auto-merge, which a "
+        "A release cut with auto-merge armed. A cut is queued with gh pr merge, never by armed auto-merge, which a "
         "force-push would inherit. Disarm it: gh pr merge {n} --disable-auto",
         author_can_clear=False,
     ),
@@ -398,10 +425,15 @@ RULES: tuple[Rule, ...] = (
         Verdict.ESCALATE,
         lambda s, now: s.release_cut and s.ejection is not None,
         "The merge queue took release cut #{n} out ({ejection}). Read the merge-group run: gh run list --workflow "
-        "ci.yml --event merge_group --limit 5. A cut goes back in by a person's hand, never by armed auto-merge. "
+        "ci.yml --event merge_group --limit 5. A cut goes back in by gh pr merge, never by armed auto-merge: the release orchestrator "
+        "(agnes-release) requeues a back-merge from release-branch-cut.yml itself, except after a manual or unknown "
+        "removal, which is a person's decision like any other cut. "
         + TELL
-        + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, queue it again "
-        "with gh pr merge {n} --merge.'",
+        + "'Release cut PR #{n} left the merge queue ({ejection}); once the cause is understood, its required checks are "
+        "green and, after a failed-checks ejection, an ejection-retest started after it passed (queueing without one "
+        "makes the re-entry guard take it out and re-run its CI; the queue-retry label applies when another queued PR "
+        "caused it), queue it with gh pr merge {n} --merge --match-head-commit <approved sha> (with checks "
+        "pending, gh pr merge arms auto-merge instead).'",
         author_can_clear=False,
     ),
     Rule(
@@ -409,9 +441,11 @@ RULES: tuple[Rule, ...] = (
         Verdict.ACT,
         lambda s, now: s.ejection == "failed_checks",
         "The merge queue ejected it on failed checks. Read the merge-group run: "
-        "gh run list --workflow ci.yml --event merge_group --limit 5. The ejection turned auto-merge off. Your "
-        "change: fix and push, and this command leads you back to arming it. Not your change: name the failing "
-        "test in the PR body and arm it again: gh pr merge {n} --merge --auto",
+        "gh run list --workflow ci.yml --event merge_group --limit 5. The ejection turned auto-merge off, and the "
+        "queue re-entry guard lets the PR back in only once the ejection-retest check is green on its head (its CI "
+        "re-runs the tests the queue left failed or unfinished). Your change: fix and push, and this command leads "
+        "you back to arming it. Not your change: name the failing test in the PR body, add the queue-retry label "
+        "and arm it again: gh pr edit {n} --add-label queue-retry && gh pr merge {n} --merge --auto",
     ),
     Rule(
         State.QUEUE_EJECTED_CONFLICT,
@@ -490,6 +524,19 @@ RULES: tuple[Rule, ...] = (
         author_can_clear=False,
     ),
     Rule(
+        State.DEVIN_SKIPPED,
+        Verdict.ESCALATE,
+        lambda s, now: (
+            s.review_decision != "APPROVED"
+            and s.devin_on_head is not None
+            and not DEVIN_ANALYSED_RE.search(s.devin_on_head.description)
+        ),
+        "Devin did not analyse {head} ({devin_description}), so the approval bridge will not approve it. "
+        + TELL
+        + "'Devin skipped the review of PR #{n}; it needs a person to review and approve it.'",
+        author_can_clear=False,
+    ),
+    Rule(
         State.DEVIN_SETTLING,
         Verdict.WAIT,
         lambda s, now: now < s.devin_done_at + DEVIN_SETTLE,
@@ -551,6 +598,13 @@ RULES: tuple[Rule, ...] = (
         + "'PR #{n} targets {base}; should it land there or be retargeted to {default}?'",
     ),
     Rule(
+        State.AUTO_MERGE_OFF,
+        Verdict.ACT,
+        lambda s, now: not s.release_cut and s.auto_merge_since is None and s.queued_since is None,
+        "Devin is done on {head} and its threads are settled. Arm auto-merge now: gh pr merge {n} --merge --auto. "
+        "The queue takes it only once the required checks are green and it is approved.",
+    ),
+    Rule(
         State.CI_PENDING,
         Verdict.WAIT,
         lambda s, now: bool(s.required_pending),
@@ -583,7 +637,8 @@ RULES: tuple[Rule, ...] = (
         State.AWAITING_APPROVAL,
         Verdict.WAIT,
         lambda s, now: s.review_decision != "APPROVED",
-        "Devin is done and its threads are settled. The bridge polls every 10 minutes; wait for its approval.",
+        "Devin is done and its threads are settled. devin-status-approves.yml starts the bridge two minutes after "
+        "Devin's status, and the bridge also polls every 10 minutes; wait for its approval.",
         deadline=lambda s: s.devin_done_at + APPROVAL_TIMEOUT,
         escalation="No approval 30 minutes after Devin finished. Read the bridge's reason: gh run list --workflow "
         + BRIDGE_WORKFLOW
@@ -595,16 +650,12 @@ RULES: tuple[Rule, ...] = (
         State.RELEASE_CUT_TO_QUEUE,
         Verdict.ESCALATE,
         lambda s, now: s.release_cut and s.auto_merge_since is None and s.queued_since is None,
-        "A release cut, approved and green. A person queues it, never armed auto-merge: "
+        "A release cut, approved and green. Queue it with gh pr merge {n} --merge --match-head-commit <approved sha> "
+        "once the approval names the current head, never armed auto-merge. The release orchestrator (agnes-release) queues a back-merge from "
+        "release-branch-cut.yml itself; a person queues any other cut: "
         + TELL
-        + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge.'",
+        + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge --match-head-commit <approved sha>.'",
         author_can_clear=False,
-    ),
-    Rule(
-        State.AUTO_MERGE_OFF,
-        Verdict.ACT,
-        lambda s, now: s.auto_merge_since is None and s.queued_since is None,
-        "Approved, Devin done, required checks green. Arm auto-merge: gh pr merge {n} --merge --auto",
     ),
     Rule(
         State.IN_QUEUE,
@@ -622,7 +673,10 @@ RULES: tuple[Rule, ...] = (
         Verdict.WAIT,
         lambda s, now: s.auto_merge_since is not None,
         "Auto-merge is armed; the queue picks it up shortly. BEHIND is normal: do not merge main.",
-        deadline=lambda s: max(s.auto_merge_since or s.pushed_at, s.ci_finished_at) + QUEUE_PICKUP_TIMEOUT,
+        deadline=lambda s: (
+            max(s.auto_merge_since or s.pushed_at, s.ci_finished_at, s.approved_at or s.pushed_at)
+            + QUEUE_PICKUP_TIMEOUT
+        ),
         escalation="Armed, approved and green, but not in the queue after 15 minutes. "
         + TELL
         + "'PR #{n} does not enter the merge queue.'",
@@ -662,6 +716,7 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
 
 REPAIR_STATES = frozenset(
     {
+        State.MIGRATION_PARENT_TAKEN,
         State.CONFLICTS,
         State.CI_FAILED,
         State.CHANGES_REQUESTED,
@@ -964,13 +1019,21 @@ def collect(repo: str, number: int) -> Signals:
             _gh("pr", "list", "-R", repo, "--head", pr["baseRefName"], "--state", "open", "--json", "number")
         )
         parent_pr = parents[0]["number"] if parents else None
-    return parse_signals(
+    signals = parse_signals(
         pr,
         pushed_at=pushed_at,
         bridge_last_success_at=bridge_last_success_at,
         default_branch=default_branch,
         parent_pr=parent_pr,
     )
+    if signals.mergeable == "CONFLICTING" or signals.ejection == "merge_conflict":
+        signals = dataclasses.replace(signals, adds_migration=changes_file(repo, number, MIGRATION_HEAD_FILE))
+    return signals
+
+
+def changes_file(repo: str, number: int, path: str) -> bool:
+    names = _gh("api", "--paginate", f"repos/{repo}/pulls/{number}/files?per_page=100", "--jq", ".[].filename")
+    return path in names.splitlines()
 
 
 def unpushed_commits(head_ref: str, head_sha: str) -> int:

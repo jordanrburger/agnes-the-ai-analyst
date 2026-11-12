@@ -73,6 +73,7 @@ class TestAdminBypass:
 
         resp = c.get("/api/sync/manifest", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
+        assert "orders" in resp.json()["tables"]
 
     def test_admin_can_download_any_table(self, seeded_app):
         env = seeded_app["env"]

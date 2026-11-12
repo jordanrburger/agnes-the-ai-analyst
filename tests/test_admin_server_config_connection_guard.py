@@ -194,6 +194,7 @@ class TestConfigureWizardIsGuardedToo:
 
     @pytest.fixture
     def bigquery_overlay(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("google.auth.compute_engine._metadata.is_on_gce", lambda request: False)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
@@ -299,40 +300,6 @@ class TestEveryConnectionSaveSurfaceIsWired:
     connection, and a confirm flow taught to only one of them turns the other
     three into dead ends — an operator rotating a credential from the Add-data
     wizard would be stopped by a refusal that page cannot answer."""
-
-    SURFACES = [
-        "app/web/templates/admin_server_config.html",  # instance settings
-        "app/web/templates/admin_data_sources.html",  # Snowflake + Databricks wizards
-        "app/web/templates/setup.html",  # first-boot / re-run setup
-    ]
-
-    @staticmethod
-    def _surface_text(template: str) -> str:
-        """The surface's own source — except `admin_data_sources.html`, most
-        of whose inline JS (including the Snowflake/Databricks wizard code
-        this guard checks) moved into extracted static files (perf
-        follow-up, 2026-09-03; see tests/_admin_data_sources_source.py)."""
-        from pathlib import Path
-
-        if template.endswith("admin_data_sources.html"):
-            from tests._admin_data_sources_source import read_admin_data_sources_source
-
-            return read_admin_data_sources_source()
-        return Path(template).read_text()
-
-    def test_the_helper_is_loaded_on_every_page(self):
-        from pathlib import Path
-
-        assert "js/connection_repoint.js" in Path("app/web/templates/_app_scripts.html").read_text()
-
-    def test_the_page_actually_serves_the_helper(self, seeded_app):
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        try:
-            body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
-        finally:
-            c.cookies.clear()
-        assert "connection_repoint.js" in body
 
 
 class TestIdentityMapCoverage:

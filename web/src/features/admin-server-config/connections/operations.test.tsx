@@ -112,7 +112,7 @@ describe('operations connections', () => {
     const api = { GET: vi.fn().mockReturnValue(ok(RESTARTS)), POST }
     renderIn(<AreaConnections api={api as never} data={DATA} area="server" client={client} />)
     expect(await screen.findByText('Ready')).toBeInTheDocument()
-    expect(screen.getByText(/Last restarted just now/)).toBeInTheDocument()
+    expect(screen.getByText(/Last restarted now/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Manage' }))
     await userEvent.click(screen.getByRole('button', { name: 'Restart scheduler' }))
     expect(screen.getByText(/no scheduled job starts/)).toBeInTheDocument()
@@ -227,7 +227,8 @@ describe('unsupervised server', () => {
     renderIn(<AreaConnections api={api as never} data={DATA} area="server" client={client} />)
     expect(await screen.findByText("Can't restart from here")).toBeInTheDocument()
     expect(screen.getByText(/Restarting isn't possible from here/)).toBeInTheDocument()
-    for (const b of screen.getAllByRole('button', { name: /^Restart / })) expect(b).toBeDisabled()
+    for (const b of screen.getAllByRole('button', { name: /^Restart / }))
+      expect(b).toHaveAttribute('aria-disabled', 'true')
     expect(screen.queryByText(/banner at the top of Overview/)).toBeNull()
   })
 })

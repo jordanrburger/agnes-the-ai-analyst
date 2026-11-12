@@ -517,7 +517,11 @@ def test_agent_principal_rides_owner_mutating_grant(seeded_app):
     conn = get_system_db()
     tool = ToolRegistryRepository(conn).get("up.mut_agent")
     conn.close()
-    enforce_passthrough_access(tool, _agent_principal_for("analyst1"))
+    reached_rate_limit = []
+    enforce_passthrough_access(
+        tool, _agent_principal_for("analyst1"), before_rate_limit=lambda: reached_rate_limit.append(True)
+    )
+    assert reached_rate_limit == [True]
 
 
 def test_agent_principal_blocked_without_owner_mutating_grant(seeded_app):

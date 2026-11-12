@@ -4,6 +4,7 @@ import type {
   CreateToolRequest,
   MCPMaterializeResult,
   MCPSourceDetail,
+  MCPSourceInstructions,
   MCPSourceTestResult,
   MCPToolProposal,
   MySecretStatus,
@@ -61,6 +62,18 @@ export function mcpSourceDetailApi(api: ApiClient) {
       unwrap(api.PUT('/api/admin/mcp-tools/{tool_id}', { ...tool(tool_id), body })),
     deleteTool: (tool_id: string) =>
       unwrap(api.DELETE('/api/admin/mcp-tools/{tool_id}', tool(tool_id))),
+    approveInstructions: (
+      source_id: string,
+      received_sha: string,
+    ): Promise<MCPSourceInstructions> =>
+      unwrap(
+        api.PUT('/api/admin/mcp-sources/{source_id}/instructions', {
+          ...source(source_id),
+          body: { received_sha },
+        }),
+      ),
+    revokeInstructions: (source_id: string) =>
+      unwrap(api.DELETE('/api/admin/mcp-sources/{source_id}/instructions', source(source_id))),
     materialize: (source_id: string, tool_id: string): Promise<MCPMaterializeResult> =>
       unwrap(
         api.POST('/api/admin/mcp-sources/{source_id}/materialize', {

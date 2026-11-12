@@ -223,7 +223,7 @@ def _remember_events(key: str, message: str) -> list[dict]:
     result = {
         "ok": True,
         "id": note_id,
-        "status": "pending",
+        "status": _remember_token(message, "status", "pending"),
         "replaces": replaces or None,
         "agent_id": agent_id,
     }
@@ -291,12 +291,20 @@ SCENARIOS: dict[str, list[dict]] = {
     # never-a-link rule still has a subject to be tested against.
     "wall": [
         _tool_call("call_w1", "graph_search", {"q": "AI roadmap building products", "limit": 20}),
-        _tool_error("call_w1", "Error executing tool graph_search: 404: facts_disabled"),
+        _tool_error(
+            "call_w1",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
+        ),
         _tool_call("call_w2", "graph_search", {"q": "rapid AI roadmap private equity", "limit": 20}),
-        _tool_error("call_w2", "Error executing tool graph_search: 404: facts_disabled"),
+        _tool_error(
+            "call_w2",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
+        ),
         _tool_call("call_w3", "knowledge_search", {"query": "AI roadmap building products", "k": 10}),
         _tool_output("call_w3", _mcp_envelope({"hits": 3})),
-        _tool_call("call_w4", "knowledge_search", {"query": "AI Value Backlog manufacturing", "k": 10}),
+        _tool_call("call_w4", "knowledge_search", {"query": "Ops Value Review manufacturing", "k": 10}),
         _tool_output("call_w4", _mcp_envelope({"hits": 5})),
         _tool_call("call_w5", "Bash", {"command": 'agnes query "SELECT COUNT(*) FROM engagements"'}),
         _tool_error(
@@ -349,17 +357,24 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\n400 rows, capped in the preview."),
         {"type": "finish"},
     ],
+    "onenumber": [
+        _text("Counting the sessions.\n\n"),
+        _tool_call("call_n", "Bash", {"command": 'agnes query "SELECT count(*) AS sessions FROM chat_sessions"'}),
+        _tool_output("call_n", {"columns": ["sessions"], "rows": [[42]]}),
+        _text("\n\nThere are 42 sessions."),
+        {"type": "finish"},
+    ],
     "notconnected": [
         _text("Let me look in Linear.\n\n"),
         _tool_call("call_nc", "linear_search_issues", {"query": "hackathon"}),
         _tool_error(
             "call_nc",
-            "You are not connected to 'Linear'. Open http://localhost:9031/me/connections?source=linear "
+            "You are not connected to 'Linear'. Open http://localhost:9031/settings/connections?source=linear "
             "and add your token, then try again.",
         ),
         _text(
             "\n\nI can't search Linear for you yet: this agent uses **your own Linear account**, and it isn't "
-            "connected. [Connect Linear](http://localhost:9031/me/connections?source=linear), then ask me again."
+            "connected. [Connect Linear](http://localhost:9031/settings/connections?source=linear), then ask me again."
         ),
         {"type": "finish"},
     ],
@@ -507,7 +522,11 @@ SCENARIOS: dict[str, list[dict]] = {
         # A RUN of four: consecutive, so they collapse behind one header, with
         # a failure so the header reports it.
         _tool_call("call_e2", "graph_search", {"query": "infra cost owners", "k": 10}),
-        _tool_error("call_e2", "Error executing tool graph_search: 404: facts_disabled"),
+        _tool_error(
+            "call_e2",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
+        ),
         _tool_call("call_e3", "Read", {"file_path": "/workspace/notes/cost-review.md"}),
         _tool_output("call_e3", "Reviewed 2026-08-30. Owner: platform team. No open actions."),
         # A JSON *string* in a tabular shape — what `agnes query --json` over
@@ -714,6 +733,35 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
         {"type": "finish"},
     ],
+    "inlinesvg": [
+        _text("Revenue per open day held up until August:\n\n"),
+        _text('<?xml version="1.0" encoding="utf-8" standalone="no"?>\n'),
+        _text('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'),
+        _text("<!-- Created with matplotlib (https://matplotlib.org/) -->\n"),
+        _text(
+            '<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg" version="1.1">\n'
+        ),
+        _text('<text x="20" y="24" font-family="sans-serif" font-size="17" font-weight="bold">'),
+        _text("Revenue per open day (thousand CZK)</text>\n"),
+        _text('<line x1="60" y1="240" x2="920" y2="240" stroke="#999"/>\n'),
+        _text('<polyline points="70,179 172,106 275,104 377,113 480,120 582,166 685,72 787,200 890,150" '),
+        _text('fill="none" stroke="#8a5a2b" stroke-width="3"/>\n'),
+        _text('<g font-family="sans-serif" font-size="12" fill="#555" text-anchor="middle">'),
+        _text('<text x="70" y="260">Jan</text><text x="685" y="260">Jul</text>'),
+        _text('<text x="787" y="260">Aug</text><text x="890" y="260">Sep*</text></g>\n'),
+        _text("</svg>\n\n"),
+        _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
+        {"type": "finish"},
+    ],
+    "flintchart": [
+        _text("Revenue per month held up until August:\n\n```flint\n"),
+        _text('{"data": {"values": [{"month": "Jul", "revenue": 120}, {"month": "Aug", "revenue": 90}, '),
+        _text('{"month": "Sep", "revenue": 150}]}, "semantic_types": {"month": "Category", "revenue": "Amount"}, '),
+        _text('"chart_spec": {"chartType": "Bar Chart", "title": "Revenue per month", '),
+        _text('"encodings": {"x": {"field": "month"}, "y": {"field": "revenue"}}}}\n```\n\n'),
+        _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
+        {"type": "finish"},
+    ],
     # An AskUserQuestion round-trip. The engine parks the question on the
     # approval channel (`tool-approval-request` on a call named
     # AskUserQuestion) and the provider turns it into Agnes's own question
@@ -744,6 +792,63 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_output("call_q", {"answers": {"Who will use this agent?": "Finance team"}}),
         _text("\n\nThanks — set for the finance team, in a formal tone.\n\n"),
         _text('```builder_patch\n{"tone": "formal"}\n```\n'),
+        {"type": "finish"},
+    ],
+    "twoquestions": [
+        _text("Two quick choices so the number is right.\n\n"),
+        _tool_call(
+            "call_q2",
+            "AskUserQuestion",
+            {
+                "questions": [
+                    {
+                        "question": "Which sales number do you mean?",
+                        "header": "Metric",
+                        "options": [
+                            {
+                                "label": "Net revenue (recommended)",
+                                "description": "Invoiced revenue minus credit notes",
+                            },
+                            {"label": "Booked orders", "description": "Signed contracts, before invoicing"},
+                            {"label": "Deals won", "description": "Count of closed opportunities in the CRM"},
+                        ],
+                        "multiSelect": False,
+                    },
+                    {
+                        "question": "For which period?",
+                        "header": "Period",
+                        "options": [
+                            {"label": "Last quarter", "description": "Jul–Sep 2026"},
+                            {"label": "This year so far", "description": "1 Jan – today"},
+                            {"label": "Last 12 months", "description": "Oct 2025 – Sep 2026"},
+                        ],
+                        "multiSelect": False,
+                    },
+                ]
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_q2"},
+        _tool_output("call_q2", {"answers": {}}),
+        _text("\n\nThanks, calculating now."),
+        {"type": "finish"},
+    ],
+    "planexit": [
+        _text("Here is my plan.\n\n"),
+        _tool_call(
+            "call_plan",
+            "ExitPlanMode",
+            {
+                "plan": (
+                    "1. Calculate Q3 revenue, margin and cash\n"
+                    "2. Compare with Q2 and with the plan\n"
+                    "3. Explain the 3 biggest changes\n"
+                    "4. Write the summary and charts"
+                )
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_plan"},
+        _tool_output("call_plan", "plan approved"),
+        _text("\n\nWorking on step 1 of 4."),
         {"type": "finish"},
     ],
     # The agent builder's turn shape: prose, then the `builder_patch` trailer,
@@ -801,14 +906,100 @@ SCENARIOS: dict[str, list[dict]] = {
     "remember-replace": _remember_events("remember-replace", ""),
     "remember-observed": _remember_events("remember-observed", ""),
     "remember": _remember_events("remember", ""),
+    "artifactcard": [
+        _text("Publishing it.\n\n"),
+        _tool_call("call_ac", "mcp__agnes__artifact_create", {"title": "Stub artifact"}),
+        _tool_output(
+            "call_ac",
+            _mcp_envelope(
+                {
+                    "id": "stubartifact1",
+                    "head_version": 1,
+                    "title": "Stub artifact",
+                    "url": "http://artifacts.localhost:9100/p/stubshare1",
+                    "visibility": "instance",
+                    "instance_audience": "owner",
+                }
+            ),
+        ),
+        _text("\n\nPublished."),
+        {"type": "finish"},
+    ],
+    "pong": [
+        _text("PONG\n\n```run_report\n"),
+        _text('{"kind": "none", "headline": "Replied PONG as requested."}\n```'),
+        {"type": "finish"},
+    ],
+    "describedbash": [
+        _text("Cleaning up old exports.\n\n"),
+        _tool_call(
+            "call_find",
+            "Bash",
+            {
+                "command": "find /data/exports -name '*.csv' -mtime +30 -delete",
+                "description": "Delete exported CSV files older than 30 days from /data/exports",
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_find"},
+        _tool_output("call_find", "ok"),
+        _text("\n\nDone."),
+        {"type": "finish"},
+    ],
+    "agnesdelete": [
+        _text("Removing the agent.\n\n"),
+        _tool_call("call_del", "mcp__agnes-foundation__agent_delete", {"name": "Pipeline Watch", "agent_id": "ag_42"}),
+        {"type": "tool-approval-request", "toolCallId": "call_del"},
+        _tool_output("call_del", _mcp_envelope({"ok": True})),
+        _text("\n\nDeleted."),
+        {"type": "finish"},
+    ],
+    "connectedjob": [
+        _text("Starting the load.\n\n"),
+        _tool_call(
+            "call_job",
+            "mcp__agnes__keboola.run_job",
+            {"config_id": "123", "name": "Nightly load", "component": "keboola.ex-db-snowflake"},
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_job"},
+        _tool_output("call_job", _mcp_envelope({"ok": True})),
+        _text("\n\nStarted."),
+        {"type": "finish"},
+    ],
+    "slackcard": [
+        _text("I'll post the summary to the channel.\n\n"),
+        _tool_call(
+            "call_slack",
+            "mcp__host__slack_send_message",
+            {
+                "channel": "#sales-pipeline-weekly-review-and-forecasting",
+                "text": "Q3 numbers are in: revenue grew 14% quarter over quarter, driven by the enterprise segment. "
+                * 6
+                + "https://example.com/reports/q3/"
+                + "a" * 180,
+                "thread_ts": "1793911539.588739",
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_slack"},
+        _tool_output("call_slack", _mcp_envelope({"ok": True})),
+        _text("\n\nPosted."),
+        {"type": "finish"},
+    ],
+    "criticalcard": [
+        _text("Deleting the agent needs your OK.\n\n"),
+        _tool_call("call_del", "Bash", {"command": "agnes agent delete pipeline-watch"}),
+        {"type": "tool-approval-request", "toolCallId": "call_del"},
+        _tool_output("call_del", "deleted"),
+        _text("\n\nDeleted."),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
-            "`tabular`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace` or `remember-observed`."
+            "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
+            "`remember`, `remember-replace`, `remember-observed`, `criticalcard`, `slackcard`, `describedbash`, `agnesdelete`, `connectedjob` or `pong`."
         ),
         {"type": "finish"},
     ],
@@ -956,13 +1147,22 @@ async def chat(request: Request, authorization: str | None = Header(default=None
             }
         )
 
+    stop = asyncio.Event()
+    _stops[chat_id] = stop
+
     async def _stream() -> AsyncIterator[bytes]:
-        await asyncio.sleep(_STEP_DELAY_SECONDS)
+        if await _stopped_within(stop, _STEP_DELAY_SECONDS):
+            yield _record(_INTERRUPTED)
+            yield _record({"type": "finish", "finishReason": "stop"})
+            return
         yield _record({"type": "start"})
         announced: set[str] = set()
         for event in events:
             if event.get("type") == "stub-pause":
-                await asyncio.sleep(_STEP_DELAY_SECONDS * int(event.get("steps", 1)))
+                if await _stopped_within(stop, _STEP_DELAY_SECONDS * int(event.get("steps", 1))):
+                    yield _record(_INTERRUPTED)
+                    yield _record({"type": "finish", "finishReason": "stop"})
+                    return
                 continue
             if event.get("type") == "tool-input-start":
                 announced.add(event["toolCallId"])
@@ -980,15 +1180,29 @@ async def chat(request: Request, authorization: str | None = Header(default=None
                 # blocks its own turn on the decision.
                 decision = await _await_approval(chat_id, event["toolCallId"])
                 if decision != "allow":
-                    yield _record(_tool_error(event["toolCallId"], "denied by the operator"))
+                    reason = _reasons.get(chat_id, {}).pop(event["toolCallId"], "")
+                    yield _record(_tool_error(event["toolCallId"], reason or "denied by the operator"))
+                    if reason:
+                        yield _record(_text(f"\n\nThe engine heard: {reason}"))
                     yield _record({"type": "finish"})
                     return
                 continue
             yield b": ping\n\n"
             yield _record(event)
-            await asyncio.sleep(_STEP_DELAY_SECONDS)
+            if await _stopped_within(stop, _STEP_DELAY_SECONDS):
+                yield _record(_INTERRUPTED)
+                yield _record({"type": "finish", "finishReason": "stop"})
+                return
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
+
+
+async def _stopped_within(stop: asyncio.Event, seconds: float) -> bool:
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+    except TimeoutError:
+        return False
+    return True
 
 
 # ------------------------------------------------------------- approvals
@@ -998,6 +1212,9 @@ _pending: dict[str, dict[str, asyncio.Future]] = {}
 #: A decision that arrives BEFORE its request is awaited (fast client, or a
 #: replayed card) must not be lost — park it here and let the wait drain it.
 _decided: dict[str, dict[str, str]] = {}
+_stops: dict[str, asyncio.Event] = {}
+_INTERRUPTED = {"type": "error", "errorText": "The turn was stopped."}
+_reasons: dict[str, dict[str, str]] = {}
 _APPROVAL_TIMEOUT_SECONDS = float(os.environ.get("KAI_STUB_APPROVAL_TIMEOUT", "300"))
 
 
@@ -1022,6 +1239,8 @@ async def approval(chat_id: str, request: Request, authorization: str | None = H
     tool_call_id = str(body.get("toolUseId") or body.get("toolCallId") or "")
     approved = bool(body.get("approved", body.get("decision") in ("allow", "allow_session")))
     decision = "allow" if approved else "deny"
+    if not approved and isinstance(body.get("reason"), str):
+        _reasons.setdefault(chat_id, {})[tool_call_id] = body["reason"]
     future = _pending.get(chat_id, {}).get(tool_call_id)
     if future is not None and not future.done():
         future.set_result(decision)
@@ -1038,6 +1257,9 @@ async def stop(chat_id: str, authorization: str | None = Header(default=None)):
     for future in list(_pending.get(chat_id, {}).values()):
         if not future.done():
             future.set_result("deny")
+    running = _stops.get(chat_id)
+    if running is not None:
+        running.set()
     return {"stopped": True}
 
 

@@ -14,6 +14,20 @@ import pytest
 from fastapi import HTTPException
 
 from src.query_deadline import arm_query_deadline
+from tests._wait import wait_until
+
+
+class _AcquireRecordingLock:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.acquirers: list[threading.Thread] = []
+
+    def __enter__(self) -> None:
+        self.acquirers.append(threading.current_thread())
+        self._lock.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.release()
 
 
 class _Target:
@@ -34,10 +48,7 @@ def test_an_expired_deadline_interrupts_its_target():
     target = _Target()
     deadline = arm_query_deadline(target, 0.01)
     assert deadline is not None
-    for _ in range(200):
-        if target.calls:
-            break
-        time.sleep(0.01)
+    wait_until(lambda: target.calls, timeout=5)
     assert len(target.calls) == 1
     deadline.cancel()
 
@@ -47,7 +58,8 @@ def test_a_cancelled_deadline_never_fires():
     deadline = arm_query_deadline(target, 0.05)
     assert deadline is not None
     deadline.cancel()
-    time.sleep(0.15)
+    deadline._timer.join(5)
+    assert not deadline._timer.is_alive()
     assert target.calls == []
 
 
@@ -63,6 +75,8 @@ def test_cancel_racing_a_started_callback_never_interrupts_after_it_returns():
     target = _Target()
     deadline = arm_query_deadline(target, 1000)
     assert deadline is not None
+    lock = _AcquireRecordingLock()
+    deadline._lock = lock
 
     # Drive the callback by hand, paused between "timer thread started" and
     # "interrupt reached", which is exactly the window Timer.cancel() misses.
@@ -86,12 +100,13 @@ def test_cancel_racing_a_started_callback_never_interrupts_after_it_returns():
 
     canceller = threading.Thread(target=_cancel)
     canceller.start()
-    time.sleep(0.05)
+    wait_until(lambda: canceller in lock.acquirers, timeout=5)
     release.set()
     fire.join(2)
     canceller.join(2)
 
     assert cancelled_at, "cancel() must return"
+    assert len(target.calls) == 1
     assert all(call <= cancelled_at[0] for call in target.calls)
 
 

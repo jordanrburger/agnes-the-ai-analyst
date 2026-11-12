@@ -252,4 +252,4 @@ class TestHideRestrictedPrincipal:
         assert exc.value.status_code == 404
 
     def test_a_regular_user_passes(self):
-        chat_api._hide_restricted_principal(TEST_USER)
+        assert chat_api._hide_restricted_principal(TEST_USER) is None

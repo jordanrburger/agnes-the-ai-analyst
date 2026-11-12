@@ -90,6 +90,11 @@ def build_bq_job_labels(
         uid = _user_id_label(user)
         if uid:
             labels["user_id"] = uid
+        from src.audit_helpers import data_app_slug_of
+
+        app = _sanitize_label_value(data_app_slug_of(user) or "")
+        if app:
+            labels["data_app"] = app
         return labels
     except Exception:  # totality: labeling must never break a query
         logger.warning("build_bq_job_labels failed; proceeding unlabeled", exc_info=True)

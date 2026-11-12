@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -70,6 +71,13 @@ def _find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def _listening_socket() -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    return sock
 
 
 def _seed_db(data_dir: Path) -> dict:
@@ -211,10 +219,15 @@ def _seed_db(data_dir: Path) -> dict:
     }
 
 
-def _wait_for_server(url: str, timeout_s: float = 30.0) -> None:
-    """Poll /api/health until the server answers 200 or timeout."""
+def _wait_for_server(
+    url: str,
+    timeout_s: float = 120.0,
+    proc: subprocess.Popen | None = None,
+) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"Server at {url} exited with code {proc.returncode} before it was ready")
         try:
             resp = httpx.get(f"{url}/api/health", timeout=1.0)
             if resp.status_code == 200:
@@ -233,10 +246,12 @@ def _login_session(server_url: str, email: str, password: str) -> httpx.Client:
     means we capture the cookie without chasing the redirect chain.
     """
     client = httpx.Client(base_url=server_url, follow_redirects=False, timeout=10.0)
+    csrf = secrets.token_urlsafe(32)
+    client.cookies.set("web_csrf", csrf)
     try:
         resp = client.post(
             "/auth/password/login/web",
-            data={"email": email, "password": password},
+            data={"email": email, "password": password, "csrf_token": csrf},
         )
     except httpx.TimeoutException:
         pytest.fail(
@@ -244,7 +259,8 @@ def _login_session(server_url: str, email: str, password: str) -> httpx.Client:
             f"server log tail:\n{_log_tail(_SERVER_LOGS.get(server_url), 4000)}"
         )
     assert resp.status_code == 302, (
-        f"login expected 302 redirect, got {resp.status_code}: {resp.text[:300]}"
+        f"login expected 302 redirect, got {resp.status_code}: {resp.text[:300]}\n"
+        f"server log tail:\n{_log_tail(_SERVER_LOGS.get(server_url), 4000)}"
     )
     # Sanity: the redirect Location must NOT carry ?error=invalid (form-login
     # bounces back to /login/password on bad creds with status 302 too).
@@ -348,10 +364,25 @@ def _grant_table_access(web_session: httpx.Client, group_id: str, table_id: str)
 def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
     data_dir = base_dir / "agnes-data"
     data_dir.mkdir(parents=True, exist_ok=True)
-    seeded = _seed_db(data_dir)
+    data_dir_before = os.environ.get("DATA_DIR")
+    try:
+        seeded = _seed_db(data_dir)
+    finally:
+        if data_dir_before is None:
+            os.environ.pop("DATA_DIR", None)
+        else:
+            os.environ["DATA_DIR"] = data_dir_before
+        from src.db import close_system_db
 
-    port = _find_free_port()
-    url = f"http://127.0.0.1:{port}"
+        close_system_db()
+    with _started_server(base_dir, data_dir, seeded) as handle:
+        yield handle
+
+
+@contextlib.contextmanager
+def _started_server(base_dir: Path, data_dir: Path, seeded: dict) -> Iterator[_ServerHandle]:
+    listener = _listening_socket()
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}"
 
     env = os.environ.copy()
     env["DATA_DIR"] = str(data_dir)
@@ -364,23 +395,25 @@ def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
 
     log_path = base_dir / "server.log"
     log_file = log_path.open("wb")
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app",
-         "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
-        env=env,
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-    )
+    with listener:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app.main:app",
+             "--fd", str(listener.fileno()), "--log-level", "warning"],
+            env=env,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            pass_fds=(listener.fileno(),),
+        )
     log_file.close()
     _SERVER_LOGS[url] = log_path
 
     try:
-        _wait_for_server(url)
-    except RuntimeError:
+        _wait_for_server(url, proc=proc)
+    except RuntimeError as exc:
         proc.terminate()
         proc.wait(timeout=5)
         pytest.fail(
-            f"fastapi_test_server failed to start on {url}\nstdout:\n{_log_tail(log_path, 3000)}"
+            f"fastapi_test_server failed to start on {url}: {exc}\nstdout:\n{_log_tail(log_path, 3000)}"
         )
 
     handle = _ServerHandle(
@@ -510,12 +543,3 @@ def init_zero_grants_workspace(base_dir: Path, server: _ServerHandle, pat: str) 
         f"--- stderr ---\n{result.stderr}"
     )
     return workspace
-
-
-@pytest.fixture
-def zero_grants_workspace(
-    tmp_path: Path,
-    fastapi_test_server: _ServerHandle,
-    test_pat_no_grants: str,
-) -> Path:
-    return init_zero_grants_workspace(tmp_path, fastapi_test_server, test_pat_no_grants)

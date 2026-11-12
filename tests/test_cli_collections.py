@@ -270,16 +270,6 @@ def test_download_refuses_a_file_that_appeared_while_streaming(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_collections_registered_in_main():
-    """The `collections` sub-app is registered in cli/main.py."""
-    from cli.main import app
-
-    group_names = {g.name for g in app.registered_groups if g.name}
-    assert "collections" in group_names, (
-        "collections_app not registered in cli/main.py — add `app.add_typer(collections_app, name='collections')`"
-    )
-
-
 def _reindex_status(state: str, **extra) -> dict:
     return {
         "job_id": "job_1",
@@ -292,6 +282,20 @@ def _reindex_status(state: str, **extra) -> dict:
         "up_to_date_as_of": None,
         **extra,
     }
+
+
+def test_create_refusal_with_json_prints_error_and_message():
+    from cli.v2_client import V2ClientError
+
+    refusal = V2ClientError(
+        status_code=422, body={"detail": [{"loc": ["body", "name"], "msg": "String should have at most 255 characters"}]}
+    )
+    with patch("cli.commands.collections.api_post_json", side_effect=refusal):
+        r = runner.invoke(collections_app, ["create", "--name", "x" * 300, "--json"])
+
+    assert r.exit_code == 1
+    payload = json.loads(r.stdout)
+    assert payload["error"] and "name" in payload["message"]
 
 
 def test_reindex_folder_large_folder_answer_stays_json_with_json():

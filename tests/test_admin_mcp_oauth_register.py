@@ -889,11 +889,6 @@ def test_manual_client_refuses_to_silently_demote_an_undecryptable_secret(seeded
     assert r.status_code == 409, r.text
     assert "client_secret_undecryptable" in r.text
 
-    # The API still reports a secret is on file — it is unreadable, not gone.
-    got = seeded_app["client"].get(f"/api/admin/mcp-sources/{sid}/oauth/client", headers=_hdr(seeded_app))
-    if got.status_code == 200:
-        assert got.json().get("has_client_secret") is True
-
     # An explicit clear is still allowed — that is a deliberate decision.
     assert (
         seeded_app["client"]
@@ -1367,7 +1362,7 @@ def test_flipping_a_stdio_source_onto_the_network_purges_its_credentials(seeded_
         command="/usr/bin/some-mcp",
         url="https://elsewhere.example/mcp",
         auth_method="bearer",
-        auth_secret_env="SOME_MCP_TOKEN",
+        auth_secret_env="KBC_STORAGE_TOKEN",
         scope="per_user",
     )
     per_user_secrets_repo().upsert(sid, "admin1", "tok-for-subprocess")

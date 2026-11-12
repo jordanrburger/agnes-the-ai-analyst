@@ -31,14 +31,17 @@ class CandidateOverlay:
     remove: frozenset[str] = frozenset()
     support: Mapping[str, int] = field(default_factory=dict)
 
+    def row_ids(self) -> frozenset[str]:
+        return frozenset(self.replace) | {str(row["id"]) for row in self.add}
+
     def fingerprint(self) -> str:
         body = {
             "proposals": list(self.proposal_ids),
             "replace": {
-                k: [v["revision"], v["statement"], v["audience"], v["domain_ids"]]
+                k: [v["revision"], v["statement"], v["scope"], v["domain_ids"]]
                 for k, v in sorted(self.replace.items())
             },
-            "add": [[r["id"], r["statement"], r["audience"], r["domain_ids"]] for r in self.add],
+            "add": [[r["id"], r["statement"], r["scope"], r["domain_ids"]] for r in self.add],
             "remove": sorted(self.remove),
         }
         return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
@@ -50,6 +53,10 @@ class CheckDelivery:
     arm: str
     audience: DeliveryAudience
     overlay: CandidateOverlay | None
+    skill_fingerprint: str | None = None
+
+    def overlay_fingerprint(self) -> str | None:
+        return self.overlay.fingerprint() if self.overlay else self.skill_fingerprint
 
 
 def _row(item_id: str, revision: int, payload: dict, proposal: Mapping, updated_at: Any) -> dict:
@@ -60,7 +67,7 @@ def _row(item_id: str, revision: int, payload: dict, proposal: Mapping, updated_
         "title": payload["title"] or str(proposal.get("subject") or ""),
         "statement": payload["statement"],
         "entities": payload["entities"],
-        "audience": payload["audience"],
+        "scope": payload["scope"],
         "domain_ids": payload["domain_ids"],
         "updated_at": updated_at,
         "proposal_id": proposal["id"],

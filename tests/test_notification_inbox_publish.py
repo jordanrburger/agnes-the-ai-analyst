@@ -73,7 +73,7 @@ def test_an_unsafe_url_is_dropped_but_the_item_is_kept(wired):
 
 @pytest.fixture
 def origins(monkeypatch):
-    monkeypatch.setattr(notif, "_agnes_https_origins", lambda: {"https://agnes.example.com", "https://hub.example.com"})
+    monkeypatch.setattr(notif, "_agnes_origins", lambda: {"https://agnes.example.com", "https://hub.example.com", "http://hub.localhost:9100"})
 
 
 @pytest.mark.parametrize(
@@ -85,6 +85,7 @@ def origins(monkeypatch):
         "https://hub.example.com/p/s1/review#rv-thread-t1",
         "https://AGNES.example.com/x",
         "https://Hub.Example.Com/p/s1",
+        "http://hub.localhost:9100/p/s1",
     ],
 )
 def test_safe_urls_are_kept(origins, url):
@@ -116,6 +117,9 @@ def test_safe_urls_are_kept(origins, url):
         "//evil.com",
         "https://evil.com",
         "https://agnes.example.com:8443/x",
+        "http://hub.example.com/p/s1",
+        "https://hub.localhost:9100/p/s1",
+        "http://hub.localhost/p/s1",
     ],
 )
 def test_unsafe_urls_are_dropped(origins, url):

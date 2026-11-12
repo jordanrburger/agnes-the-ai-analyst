@@ -443,7 +443,9 @@ def test_v1_draft_rename_moves_slug_and_freezes_on_ready(env):
     assert renamed["slug"] == "draft-two"
 
     published = env["client"].put(
-        f"/api/v1/agents/{created['id']}", json={"status": "ready"}, headers=_auth(env["owner"]["token"])
+        f"/api/v1/agents/{created['id']}",
+        json={"status": "ready", "role": "Answers revenue questions"},
+        headers=_auth(env["owner"]["token"]),
     )
     assert published.status_code == 200
 

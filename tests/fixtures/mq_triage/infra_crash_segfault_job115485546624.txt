@@ -1,0 +1,71 @@
+2026-10-13T19:12:26.7556357Z tests/test_stack_membership_modes.py::TestClassicMode::test_browse_marks_in_stack_by_subscription
+2026-10-13T19:12:26.7601385Z [gw1] [ 97%] PASSED tests/test_stack_membership_modes.py::TestClassicMode::test_browse_marks_in_stack_by_subscription
+2026-10-13T19:12:26.8399487Z tests/test_stack_membership_modes.py::TestClassicMode::test_subscribing_joins_the_stack
+2026-10-13T19:12:26.8579777Z [gw1] [ 97%] PASSED tests/test_stack_membership_modes.py::TestClassicMode::test_subscribing_joins_the_stack
+2026-10-13T19:12:26.9798493Z tests/test_stack_membership_modes.py::TestClassicMode::test_browse_admin_uses_the_classic_formula
+2026-10-13T19:12:26.9945991Z [gw1] [ 97%] PASSED tests/test_stack_membership_modes.py::TestClassicMode::test_browse_admin_uses_the_classic_formula
+2026-10-13T19:12:27.1358787Z tests/test_stack_membership_modes.py::TestClassicMode::test_browse_admin_lists_a_package_with_no_grant_at_all
+2026-10-13T19:12:27.1589376Z [gw0] [ 97%] PASSED tests/test_web_csrf.py::test_logout_page_issues_cookie_and_embeds_matching_token
+2026-10-13T19:12:27.1728728Z [gw1] [ 97%] PASSED tests/test_stack_membership_modes.py::TestClassicMode::test_browse_admin_lists_a_package_with_no_grant_at_all
+2026-10-13T19:12:27.2048913Z tests/test_stack_membership_modes.py::TestAutoMembershipMode::test_stack_is_every_grant
+2026-10-13T19:12:27.2849576Z tests/test_web_csrf.py::test_logout_page_reuses_existing_cookie_token
+2026-10-13T19:12:27.3008543Z [gw1] [ 97%] PASSED tests/test_stack_membership_modes.py::TestAutoMembershipMode::test_stack_is_every_grant
+2026-10-13T19:12:27.4218604Z tests/test_stack_membership_modes.py::TestAutoMembershipMode::test_browse_marks_everything_in_stack
+2026-10-13T19:12:27.4351042Z [gw1] [ 98%] PASSED tests/test_stack_membership_modes.py::TestAutoMembershipMode::test_browse_marks_everything_in_stack
+2026-10-13T19:12:27.5338004Z Fatal Python error: Segmentation fault
+2026-10-13T19:12:27.5339311Z
+2026-10-13T19:12:27.5339623Z Thread 0x00007f98907276c0 (most recent call first):
+2026-10-13T19:12:27.5342287Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/src/repositories/data_packages.py", line 199 in list
+2026-10-13T19:12:27.5344040Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 633 in _area_access
+2026-10-13T19:12:27.5345338Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 650 in _safe
+2026-10-13T19:12:27.5346655Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 945 in resolve_journey
+2026-10-13T19:12:27.5348269Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 192 in resolve_setup_rail
+2026-10-13T19:12:27.5349783Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 237 in _refresh_setup_rail
+2026-10-13T19:12:27.5351076Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 995 in run
+2026-10-13T19:12:27.5354451Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+2026-10-13T19:12:27.5355727Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1015 in _bootstrap
+2026-10-13T19:12:27.5356392Z
+2026-10-13T19:12:27.5356687Z Thread 0x00007f98b39ff6c0 (most recent call first):
+2026-10-13T19:12:27.5357673Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 363 in wait
+2026-10-13T19:12:27.5358956Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 660 in wait
+2026-10-13T19:12:27.5360246Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/opentelemetry/sdk/_shared_internal/__init__.py", line 156 in worker
+2026-10-13T19:12:27.5361502Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 995 in run
+2026-10-13T19:12:27.5362546Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+2026-10-13T19:12:27.5363861Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1015 in _bootstrap
+2026-10-13T19:12:27.5364684Z
+2026-10-13T19:12:27.5366187Z Thread 0x00007f99269ff6c0 (most recent call first):
+2026-10-13T19:12:27.5367513Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 534 in read
+2026-10-13T19:12:27.5369175Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 567 in from_io
+2026-10-13T19:12:27.5371797Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 1160 in _thread_receiver
+2026-10-13T19:12:27.5373867Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 341 in run
+2026-10-13T19:12:27.5375174Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 411 in _perform_spawn
+2026-10-13T19:12:27.5375952Z
+2026-10-13T19:12:27.5376239Z Thread 0x00007f992829ab80 (most recent call first):
+2026-10-13T19:12:27.5377534Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/src/db.py", line 2679 in get_system_db
+2026-10-13T19:12:27.5380082Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/tests/conftest.py", line 1068 in _seed_users_and_mint_tokens
+2026-10-13T19:12:27.5381428Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/tests/conftest.py", line 1119 in seeded_app
+2026-10-13T19:12:27.5382922Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/fixtures.py", line 908 in call_fixture_func
+2026-10-13T19:12:27.5384423Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/fixtures.py", line 1202 in pytest_fixture_setup
+2026-10-13T19:12:27.5385615Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_callers.py", line 121 in _multicall
+2026-10-13T19:12:27.5457617Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 411 in _perform_spawn
+2026-10-13T19:12:27.5458811Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 389 in integrate_as_primary_thread
+2026-10-13T19:12:27.5459967Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 1273 in serve
+2026-10-13T19:12:27.5460993Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 1806 in serve
+2026-10-13T19:12:27.5461740Z   File "<string>", line 8 in <module>
+2026-10-13T19:12:27.5462203Z   File "<string>", line 1 in <module>
+2026-10-13T19:12:27.5462504Z
+2026-10-13T19:12:27.5474478Z Extension modules: psycopg_binary.pq, psycopg_binary._psycopg, psutil._psutil_linux, _cffi_backend, numpy._core._multiarray_umath, numpy.linalg._umath_linalg, pyarrow.lib, sqlalchemy.cyextension.collections, sqlalchemy.cyextension.immutabledict, sqlalchemy.cyextension.processors, sqlalchemy.cyextension.resultproxy, sqlalchemy.cyextension.util, greenlet._greenlet, marku
+2026-10-13T19:12:56.1164681Z [gw1] [ 98%] PASSED tests/test_web_library_files_folders.py::test_collection_rows_wear_a_folder_glyph_and_files_do_not
+2026-10-13T19:12:56.5422418Z tests/test_web_library_files_folders.py::test_every_row_is_the_link_and_carries_no_open_button
+2026-10-13T19:12:56.7102973Z [gw1] [ 98%] PASSED tests/test_web_library_files_folders.py::test_every_row_is_the_link_and_carries_no_open_button
+2026-10-13T19:12:56.9501466Z tests/test_web_library_files_folders.py::test_every_section_shares_one_fixed_column_grid
+2026-10-13T19:12:56.9529749Z [gw0] node down: Not properly terminated
+2026-10-13T19:12:57.0543638Z [gw0] [ 98%] FAILED tests/test_web_csrf.py::test_logout_page_reuses_existing_cookie_token
+2026-10-13T19:12:57.0550064Z
+2026-10-13T19:12:57.0550440Z replacing crashed worker gw0
+2026-10-13T19:13:19.7064249Z worker 'gw0' crashed while running 'tests/test_web_csrf.py::test_logout_page_reuses_existing_cookie_token'
+2026-10-13T19:13:19.7101726Z =========================== short test summary info ============================
+2026-10-13T19:13:19.7102748Z FAILED tests/test_web_csrf.py::test_logout_page_reuses_existing_cookie_token - worker 'gw0' crashed while running 'tests/test_web_csrf.py::test_logout_page_reuses_existing_cookie_token'
+2026-10-13T19:13:19.7103750Z !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+2026-10-13T19:13:19.7104286Z ===== 1 failed, 3699 passed, 14 skipped, 14 warnings in 381.96s (0:06:21) ======
+2026-10-13T19:13:19.9823370Z ##[error]Process completed with exit code 1.

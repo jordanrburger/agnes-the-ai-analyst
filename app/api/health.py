@@ -22,6 +22,7 @@ treats `info` as non-promoting.
 import asyncio
 import logging
 import os
+import re
 import time
 from datetime import UTC, datetime
 
@@ -29,9 +30,12 @@ import duckdb
 from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.super_admin import super_admin_status
 from app.instance_config import local_md_max_bytes
 from app.secrets_vault import vault_key_configured
-from src.db import SCHEMA_VERSION, get_system_db
+from src import disk_guard
+from src.db import SCHEMA_VERSION, _get_data_dir, get_system_db
+from src.health_literals import STATUS_NEUTRAL_CHECKS
 from src.repositories import (
     sync_state_repo,
     users_repo,
@@ -150,18 +154,22 @@ def _check_db_schema() -> dict:
 
 def _check_pg_db_schema() -> dict:
     """Postgres variant of :func:`_check_db_schema` — compares the DB's stamped
-    Alembic revision against the migration head shipped in this image. Doubles
+    Alembic revisions against the migration heads shipped in this image, by
+    revision closure. Doubles
     as a PG connectivity probe. Never opens the system DuckDB.
     """
     try:
         from src.db_pg import _pg_revisions
 
-        current, head, _db_ahead = _pg_revisions()
-        if current is None:
+        revisions = _pg_revisions()
+        if not revisions.current:
             return {"db_schema": "mismatch", "detail": "postgres alembic_version not stamped"}
-        if current == head:
-            return {"db_schema": "ok", "current": current, "expected": head}
-        return {"db_schema": "mismatch", "current": current, "expected": head}
+        result = {
+            "db_schema": "ok" if revisions.at_head else "mismatch",
+            "current": sorted(revisions.current),
+            "expected": sorted(revisions.heads),
+        }
+        return result
     except Exception as e:
         return {"db_schema": "unreachable", "detail": str(e)}
 
@@ -206,6 +214,47 @@ def _check_artifacts_store() -> dict | None:
     return {"status": "ok" if probe["ok"] else "warning", **probe}
 
 
+def _check_disk(all_states: list[dict] | None) -> dict:
+    waiting = disk_guard.waiting_count(all_states or [])
+    try:
+        reading = disk_guard.reading(_get_data_dir())
+    except Exception:
+        logger.exception("disk check could not read the data disk")
+        reading = None
+    if reading is None:
+        return {
+            "status": "unknown",
+            "free_bytes": None,
+            "total_bytes": None,
+            "floor_bytes": None,
+            "waiting_tables": waiting,
+            "detail": "disk usage could not be read",
+        }
+    status = reading.status
+    detail = (
+        f"{disk_guard.gib_str(reading.free_bytes)} free of {disk_guard.gib_str(reading.total_bytes)}, "
+        f"floor {disk_guard.gib_str(reading.floor_bytes)}"
+    )
+    if waiting:
+        detail += f"; {waiting} table(s) waiting for disk"
+        if status == "ok":
+            status = "warning"
+    return {
+        "status": status,
+        "free_bytes": reading.free_bytes,
+        "total_bytes": reading.total_bytes,
+        "floor_bytes": reading.floor_bytes,
+        "waiting_tables": waiting,
+        "detail": detail,
+    }
+
+
+def health_summary() -> dict:
+    schema_check = _cached_db_schema()
+    status = "ok" if schema_check["db_schema"] == "ok" else "unhealthy"
+    return {"status": status, "vault_key_configured": vault_key_configured(), **schema_check}
+
+
 @router.get("/api/health")
 async def health_check():
     """Minimal health check for load balancers / compose healthcheck. No auth required.
@@ -215,17 +264,10 @@ async def health_check():
     `_cached_db_schema` — so a probe never blocks the event loop on DB
     contention during an orchestrator rebuild.
     """
-    schema_check = await asyncio.to_thread(_cached_db_schema)
+    summary = await asyncio.to_thread(health_summary)
     upload_limit = await asyncio.to_thread(local_md_max_bytes)
-    status = "ok"
-    if schema_check["db_schema"] != "ok":
-        status = "unhealthy"
-    return {
-        "status": status,
-        "vault_key_configured": vault_key_configured(),
-        "upload_limits": {"local_md_max_bytes": upload_limit},
-        **schema_check,
-    }
+    super_admin = await asyncio.to_thread(super_admin_status)
+    return {**summary, "upload_limits": {"local_md_max_bytes": upload_limit}, "super_admin": super_admin}
 
 
 @router.get("/api/health/detailed")
@@ -285,6 +327,7 @@ async def health_check_detailed(
         checks["db_schema"] = dict(await asyncio.to_thread(_cached_db_schema))
 
     # Sync state summary
+    all_states = None
     try:
         repo = sync_state_repo()
         all_states = repo.get_all_states()
@@ -328,6 +371,9 @@ async def health_check_detailed(
     if artifacts_check is not None:
         checks["artifacts_store"] = artifacts_check
 
+    if disk_guard.enabled():
+        checks["disk"] = await asyncio.to_thread(_check_disk, all_states)
+
     # Per-check audience tagging (issue #345 B): which checks does an
     # analyst care about vs. which are operator-only? An analyst seeing
     # `Overall: degraded` because the scheduler is behind on session
@@ -340,6 +386,7 @@ async def health_check_detailed(
         "data": "operator",  # stale tables — admin scheduler
         "users": "operator",  # admin-side ops only
         "bq_config": "operator",  # cluster-level config
+        "disk": "operator",
     }
     for name, check in checks.items():
         check.setdefault("audience", _AUDIENCE.get(name, "operator"))
@@ -360,7 +407,7 @@ async def health_check_detailed(
             return "unhealthy"
         return status
 
-    overall = _apply_schema_escalation(_aggregate(checks.values()))
+    overall = _apply_schema_escalation(_aggregate(c for name, c in checks.items() if name not in STATUS_NEUTRAL_CHECKS))
     overall_analyst = _aggregate(c for c in checks.values() if c.get("audience") == "analyst")
     # db_schema is audience=operator, so it never escalates the analyst
     # headline — that's the intent.
@@ -456,9 +503,17 @@ def _delivery_channel() -> str:
     return os.environ.get("AGNES_DELIVERY_CHANNEL") or os.environ.get("AGNES_TAG", "unknown")
 
 
-@router.get("/api/version")
-async def version_info():
-    """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
+def _config_hash() -> str:
+    try:
+        from app.secrets import _state_dir
+
+        raw = (_state_dir() / "config-hash").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return "unknown"
+    return raw if re.fullmatch(r"[0-9a-f]{64}", raw) else "unknown"
+
+
+def version_payload() -> dict:
     return {
         "version": os.environ.get("AGNES_VERSION", "dev"),
         # Build channel baked at build time (stable/dev) — the same on every
@@ -469,5 +524,12 @@ async def version_info():
         "image_tag": os.environ.get("AGNES_TAG", "unknown"),
         "delivery_channel": _delivery_channel(),
         "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
+        "config_hash": _config_hash(),
         "deployed_at": _DEPLOYED_AT,
     }
+
+
+@router.get("/api/version")
+async def version_info():
+    """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
+    return version_payload()

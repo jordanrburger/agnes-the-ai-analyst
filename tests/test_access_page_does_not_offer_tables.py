@@ -53,8 +53,11 @@ def test_table_is_not_offered_in_the_access_picker():
     # `artifact` too (PR #2969): an artifact is shared through the sharing
     # API only, and `POST /api/admin/grants` refuses the type.
     assert ResourceType.ARTIFACT not in offered, "artifacts are shared via /api/sharing/artifact, not the picker"
-    assert len(offered) == len(enabled_resource_types()) - 3, (
-        "exactly three types (table, design_system, artifact) should be withheld from the picker"
+    assert ResourceType.TRANSCRIPT_ACCESS not in offered, "the internal-data rights are granted by a super admin only"
+    assert ResourceType.AUDIT_LOG_ACCESS not in offered, "the internal-data rights are granted by a super admin only"
+    assert len(offered) == len(enabled_resource_types()) - 5, (
+        "exactly five types (table, design_system, artifact, transcript_access, audit_log_access) "
+        "should be withheld from the picker"
     )
 
 
@@ -137,7 +140,6 @@ def test_the_overview_projection_omits_tables_but_keeps_table_grants(monkeypatch
     # about what any of them can read from an empty database. The spec is a
     # frozen dataclass, so swap in copies rather than assigning to a field.
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
     payload = access_mod.access_overview(
@@ -298,7 +300,6 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
     from app.resource_types import enabled_resource_types
 
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
     payload = access_mod.access_overview(
@@ -355,7 +356,6 @@ def _overview(monkeypatch, rows, groups, carrier_id=None):
     from app.resource_types import enabled_resource_types
 
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
     return access_mod.access_overview(

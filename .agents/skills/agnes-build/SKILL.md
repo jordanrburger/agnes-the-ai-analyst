@@ -7,6 +7,6 @@ Codex version of the `/agnes-build` command.
 
 1. Read `.claude/commands/agnes-build.md` at the repository root and follow it as your instructions.
 2. The user's message that invoked this skill is the command's arguments (`$ARGUMENTS`).
-3. For Claude tool names in it, use the Codex equivalents in `CLAUDE.md`, section "Codex and other agents".
+3. For Claude tool names in it, use the Codex equivalents in `docs/codex-development.md`, section "What you get".
 4. Where it calls for named agents, spawn the Codex subagents of those names. Invoking this skill is
    the explicit request to delegate.

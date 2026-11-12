@@ -10,11 +10,14 @@ This is the test that proves the dual-write window in the parent plan
 
 from __future__ import annotations
 
+import itertools
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -23,8 +26,6 @@ import sqlalchemy as sa
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.audit import AuditRepository
 
     # Route through _open_duckdb (not a bare duckdb.connect()) so this
@@ -34,8 +35,7 @@ def _make_duckdb_repo(tmp_path):
     # `current_timestamp` arithmetic rather than a Python-supplied
     # cutoff, so the boundary tests below need production's timezone
     # guarantee to be meaningful.
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return AuditRepository(conn), conn
 
 
@@ -49,6 +49,19 @@ def _make_pg_repo(pg_engine_at_head, monkeypatch):
     from src.repositories.audit_pg import AuditPgRepository
 
     return AuditPgRepository(db_pg.get_engine()), None
+
+
+def _stepping_clock(monkeypatch, repo) -> datetime:
+    start = datetime.now(timezone.utc) - timedelta(hours=1)
+    ticks = itertools.count(1)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start + timedelta(seconds=next(ticks))
+
+    monkeypatch.setattr(sys.modules[type(repo).__module__], "datetime", _Clock)
+    return start
 
 
 @pytest.fixture(params=["duckdb", "pg"])
@@ -155,6 +168,36 @@ def test_log_outside_view_as_is_untouched(audit_repo):
     assert _as_dict(rows[0]["params"]) in (None, {})
 
 
+def test_data_app_query_totals_counts_stamped_queries_per_person(audit_repo):
+    repo, _, _ = audit_repo
+
+    def log(user_id, action, slug="sales", result="success", billed=None):
+        params = {"data_app_slug": slug, "duration_ms": 250}
+        if billed is not None:
+            params.update({"bytes_scanned": billed, "bytes_billed": billed})
+        repo.log(user_id=user_id, action=action, params=params, result=result)
+
+    log("u1", "query.remote", billed=100)
+    log("u1", "query.local")
+    log("u1", "query.remote", result="error.400")
+    log("u2", "query.internal")
+    log("u2", "query.remote", slug="other", billed=999)
+    log("u2", "data_app.usage_read")
+
+    now = datetime.now(timezone.utc)
+    rows = repo.data_app_query_totals("sales", now - timedelta(days=2), now + timedelta(days=2))
+
+    by_user = {r["user_id"]: r for r in rows}
+    assert {
+        u: (r["calls"], r["failed"], r["bytes_scanned"], r["bytes_billed"], r["duration_ms"])
+        for u, r in by_user.items()
+    } == {
+        "u1": (2, 1, 100, 100, 750),
+        "u2": (1, 0, 0, 0, 250),
+    }
+    assert repo.data_app_query_totals("sales", now + timedelta(days=1), now + timedelta(days=2)) == []
+
+
 def test_query_time_range(audit_repo):
     repo, _, _ = audit_repo
     repo.log(action="a.1")
@@ -221,21 +264,15 @@ def test_query_full_text_q(audit_repo):
     assert len(rows) == 1
 
 
-def test_query_ordering_newest_first(audit_repo):
-    """Both impls must order by (timestamp DESC, id DESC)."""
+def test_query_ordering_newest_first(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
-    import time
+    _stepping_clock(monkeypatch, repo)
 
     repo.log(action="first")
-    time.sleep(0.01)
     repo.log(action="second")
-    time.sleep(0.01)
     repo.log(action="third")
     rows, _ = repo.query()
-    actions_seen = [r["action"] for r in rows]
-    # Most recent first
-    assert actions_seen[0] == "third"
-    assert actions_seen[-1] == "first"
+    assert [r["action"] for r in rows] == ["third", "second", "first"]
 
 
 def test_query_actions_helper(audit_repo):
@@ -255,15 +292,19 @@ def test_query_for_resources_helper(audit_repo):
     rows = repo.query_for_resources(["store_submission:abc"], limit=10)
     assert all(r["resource"] == "store_submission:abc" for r in rows)
     assert len(rows) == 2
+    filtered = repo.query_for_resources(["store_submission:abc", "store_submission:def"], limit=10, actions=["y", "z"])
+    assert {(r["action"], r["resource"]) for r in filtered} == {
+        ("y", "store_submission:abc"),
+        ("z", "store_submission:def"),
+    }
 
 
-def test_query_cursor_pagination(audit_repo):
+def test_query_cursor_pagination(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
-    import time
+    _stepping_clock(monkeypatch, repo)
 
     for i in range(5):
         repo.log(action=f"a.{i}")
-        time.sleep(0.005)
     page1, c1 = repo.query(limit=2)
     assert len(page1) == 2
     assert c1 is not None
@@ -312,13 +353,12 @@ def test_query_governance_action_filter(audit_repo):
     assert actions == {"corporate_memory.write", "km_write"}
 
 
-def test_query_governance_offset_paging(audit_repo):
+def test_query_governance_offset_paging(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
-    import time
+    _stepping_clock(monkeypatch, repo)
 
     for i in range(5):
         repo.log(action=f"corporate_memory.evt_{i}")
-        time.sleep(0.005)
     page1 = repo.query_governance(limit=2, offset=0)
     page2 = repo.query_governance(limit=2, offset=2)
     page3 = repo.query_governance(limit=2, offset=4)
@@ -503,6 +543,19 @@ def test_active_users_since_excludes_rows_before_window(audit_repo):
     repo.log(user_id="u1", action="a", result="success")
     future = datetime.now(timezone.utc) + timedelta(hours=1)
     assert repo.active_users_since(future) == 0
+
+
+def test_mcp_tool_call_groups_counts_per_day_user_ip_and_client(audit_repo):
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    for _ in range(2):
+        repo.log(user_id="u1", action="mcp.tool_call", params={"tool": "t", "client": "claude_ai"}, client_ip="8.8.8.8")
+    repo.log(user_id="u1", action="mcp.tool_call", params={"tool": "t", "surface": "channel"}, client_ip="8.8.8.8")
+    repo.log(user_id="u2", action="mcp.tool_call", params={"tool": "t"}, client_ip="10.0.0.1")
+    repo.log(user_id="u1", action="other", client_ip="8.8.8.8")
+    repo.log(user_id=None, action="mcp.tool_call", params={"tool": "t"}, client_ip="8.8.8.8")
+    groups = {(g["user_id"], g["client_ip"], g["client"]): g["calls"] for g in repo.mcp_tool_call_groups(since)}
+    assert groups == {("u1", "8.8.8.8", "claude_ai"): 2, ("u2", "10.0.0.1", None): 1}
 
 
 # ---------------------------------------------------------------------------
@@ -704,37 +757,15 @@ def test_prune_older_than_returns_zero_when_nothing_qualifies(audit_repo):
 
 
 def test_prune_older_than_boundary_is_strict_less_than_on_both_backends(audit_repo):
-    """Pins the DELETE's cutoff semantics at the boundary — both engines run
-    ``timestamp < (current_timestamp - INTERVAL 'N days')`` (see
-    ``AuditRepository.prune_older_than`` / ``AuditPgRepository.prune_older_than``),
-    where ``current_timestamp`` is evaluated by the DATABASE SERVER at
-    DELETE-execution time, not supplied by Python. That distinction is the
-    whole point of this test: a Python-computed "exact cutoff" isn't the same
-    instant the SQL sees, so the boundary case needs its own assertion rather
-    than trusting the 400-day-old / 0-day-old cases above to generalize.
-
-    Three rows around one nominal cutoff (``now - retention_days``, using a
-    single Python ``datetime.now(timezone.utc)`` reference captured before
-    any row is written):
-      - ``+1 minute`` (inside the retention window)  -> must survive
-      - ``-1 minute`` (outside the retention window)  -> must be pruned
-      - exactly the nominal cutoff                    -> must be pruned
-
-    The exact-cutoff row's fate is NOT a coin flip pinned arbitrarily: real
-    wall-clock time elapses between capturing the Python ``now`` reference
-    and the DELETE actually running (three ``log()`` INSERTs, three backdating
-    UPDATEs, then the DELETE itself), so the database's own
-    ``current_timestamp`` at DELETE time is always strictly LATER than the
-    Python reference — which pushes the DB-computed cutoff (``db_now - N
-    days``) strictly later than the row's timestamp (``python_now - N
-    days``), landing the row on the strict-``<`` (pruned) side every time.
-    Both backends must agree on this, since they share the identical
-    ``timestamp < cutoff`` shape.
-    """
     retention_days = 30
-    repo, _, _ = audit_repo
-    now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=retention_days)
+    repo, _, backend = audit_repo
+    if backend == "pg":
+        with repo._engine.connect() as conn:
+            cutoff = conn.execute(
+                sa.text("SELECT CURRENT_TIMESTAMP - (:days * interval '1 day')"), {"days": retention_days}
+            ).scalar_one()
+    else:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
 
     survivor_id = repo.log(action="survivor")
     exact_boundary_id = repo.log(action="exact-boundary")
@@ -751,9 +782,6 @@ def test_prune_older_than_boundary_is_strict_less_than_on_both_backends(audit_re
 
     assert survivor_id in remaining_ids
     assert pruned_id not in remaining_ids
-    # Boundary-semantics pin: strict `<` against the DB server's own clock
-    # (not the Python reference) puts the exact-cutoff row on the PRUNED
-    # side — identically on DuckDB and Postgres.
     assert exact_boundary_id not in remaining_ids
     assert pruned_count == 2
 
@@ -966,12 +994,22 @@ def test_query_unified_folds_in_all_trails(audit_repo):
 
 def test_query_unified_snapshot_without_a_readable_caller_has_no_user(audit_repo):
     repo, _, _ = audit_repo
-    for id_, scope in (("ss-legacy", '{"tables":"all"}'), ("ss-array", "[1]"), ("ss-bad", "not json"), ("ss-empty", "")):
+    for id_, scope in (
+        ("ss-legacy", '{"tables":"all"}'),
+        ("ss-array", "[1]"),
+        ("ss-bad", "not json"),
+        ("ss-empty", ""),
+    ):
         _insert_agent_scope_snapshot(audit_repo, id_=id_, session_id="s", agent_id="a1", effective_scope=scope)
 
     rows, _ = repo.query_unified(since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=50, trail="agent_scope")
 
-    assert {r["id"]: r["user_id"] for r in rows} == {"ss-legacy": None, "ss-array": None, "ss-bad": None, "ss-empty": None}
+    assert {r["id"]: r["user_id"] for r in rows} == {
+        "ss-legacy": None,
+        "ss-array": None,
+        "ss-bad": None,
+        "ss-empty": None,
+    }
 
 
 def test_query_unified_orders_across_trails_newest_first(audit_repo):
@@ -1023,19 +1061,30 @@ def test_query_unified_invalid_trail_raises(audit_repo):
         repo.query_unified(trail="not-a-real-trail")
 
 
-def test_query_unified_cursor_pagination_across_trails(audit_repo):
+def test_query_unified_cursor_pagination_across_trails(audit_repo, monkeypatch):
     repo, _, _ = audit_repo
-    import time
+    start = _stepping_clock(monkeypatch, repo)
 
     repo.log(action="a.1")
-    time.sleep(0.005)
     repo.log(action="a.2")
-    time.sleep(0.005)
-    _insert_sync_history(audit_repo, id_="sh1", table_id="t1", synced_at=datetime.now(timezone.utc), status="ok")
-    time.sleep(0.005)
-    _insert_llm_usage(audit_repo, id_="lu1", agent_id="a1", user_id="u1", session_id="s1", model="m")
-    time.sleep(0.005)
-    _insert_agent_scope_snapshot(audit_repo, id_="ss1", session_id="s1", agent_id="a1", effective_scope="{}")
+    _insert_sync_history(audit_repo, id_="sh1", table_id="t1", synced_at=start + timedelta(seconds=3), status="ok")
+    _insert_llm_usage(
+        audit_repo,
+        id_="lu1",
+        agent_id="a1",
+        user_id="u1",
+        session_id="s1",
+        model="m",
+        created_at=start + timedelta(seconds=4),
+    )
+    _insert_agent_scope_snapshot(
+        audit_repo,
+        id_="ss1",
+        session_id="s1",
+        agent_id="a1",
+        effective_scope="{}",
+        created_at=start + timedelta(seconds=5),
+    )
 
     page1, c1 = repo.query_unified(since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=2)
     assert len(page1) == 2
@@ -1164,3 +1213,29 @@ def test_facets_rejects_unknown_trail(audit_repo):
     repo, _, _ = audit_repo
     with pytest.raises(ValueError):
         repo.facets(since=datetime(2000, 1, 1, tzinfo=timezone.utc), trail="not-a-real-trail")
+
+
+def test_owner_only_actions_are_left_out_for_another_viewer(audit_repo):
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    repo.log(user_id="owner", action="memory.personal_capture", params={"note_id": "n1"})
+    repo.log(user_id="owner", action="standing_instruction.capture", params={"mode": "command"})
+    repo.log(user_id="owner", action="token.create")
+    repo.log(user_id="capturer", action="memory.personal_capture", params={"note_id": "n2"})
+
+    admin_rows, _ = repo.query(since=since, viewer_id="admin")
+    assert sorted((r["user_id"], r["action"]) for r in admin_rows) == [("owner", "token.create")]
+    own_rows, _ = repo.query(since=since, viewer_id="owner")
+    assert sorted(r["action"] for r in own_rows) == [
+        "memory.personal_capture",
+        "standing_instruction.capture",
+        "token.create",
+    ]
+    unified, _ = repo.query_unified(since=since, trail="audit", viewer_id="admin")
+    assert [r["action"] for r in unified] == ["token.create"]
+    assert repo.count_for_user("owner", viewer_id="admin") == 1
+    assert repo.count_for_user("owner", viewer_id="owner") == 3
+    assert repo.count_for_user("owner") == 3
+    assert repo.kpis(since=since, trail="audit", viewer_id="admin")["events_total"] == 1
+    assert [b["value"] for b in repo.facets(since=since, trail="audit", viewer_id="admin")["actions"]] == ["token.create"]
+    assert repo.active_users_since(since) == 1

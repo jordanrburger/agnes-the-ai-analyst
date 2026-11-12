@@ -93,8 +93,9 @@ default turn, which names the others.
 | `composing`        | a tool call announced (`tool-input-start`) well before its arguments arrive — the gap where the wait indicator names the tool beside the dots instead of leaving a caret on a finished sentence |
 | `wall`             | six CONSECUTIVE calls, three failing, before the first sentence — the #1974 shape: the tool-call group, the failure diagnosis on the header line, and an internal endpoint that must stay text |
 | `table`            | a 400-row result, to see the preview cap and the "show all rows" route |
+| `onenumber`        | a one-row, one-column query result, to see the answer's Pin to Home action |
 | `fail`             | a tool that fails with `tool-output-error` — red card, its error on the header line |
-| `notconnected`     | a tool that fails because the person has not connected their own account to a per-person connection — the failed step carries a **Connect …** link to `/me/connections` |
+| `notconnected`     | a tool that fails because the person has not connected their own account to a per-person connection — the failed step carries a **Connect …** link to `/settings/connections` |
 | `approval`         | a `tool-approval-request`; the turn blocks until you Allow or Deny |
 | `askuser`          | an `AskUserQuestion` round-trip — the engine parks it on the approval channel and the provider must draw a QUESTION card, not an approval card (#2151); the turn resumes on your answer and ends with a `builder_patch` trailer |
 | `builder`          | the agent builder's turn shape: prose, then the `builder_patch` trailer, then `next_actions`, split across deltas — type it on `/agents` to watch the configuration panel fill in from a streamed reply |
@@ -114,7 +115,7 @@ default turn, which names the others.
 | `remember-observed`| the same call with `origin: observed` and a reason line |
 | `remember-replace` | the same call carrying `replaces`, so the line offers to update an existing note |
 
-The three `remember` scenarios cannot write a note, so the ids in the tool result come from your message: add `note=<id>`, `agent=<id>` and (for `remember-replace`) `replaces=<id>` anywhere in it, for example `remember-replace note=n1 agent=a1 replaces=n0`; absent tokens fall back to `stub-note`, `stub-agent` and `stub-old-note`.
+The three `remember` scenarios cannot write a note, so the ids in the tool result come from your message: add `note=<id>`, `agent=<id>` and (for `remember-replace`) `replaces=<id>` anywhere in it, for example `remember-replace note=n1 agent=a1 replaces=n0`; absent tokens fall back to `stub-note`, `stub-agent` and `stub-old-note`. Add `status=active` to answer as an instance whose person saves automatically, so the line shows **Remembered** with **Undo** and **Edit** instead of the proposal.
 
 Knobs: `KAI_STUB_STEP_DELAY` (seconds between SSE records, default `0.35` so
 the interleaving is visible to a human), `KAI_STUB_APPROVAL_TIMEOUT`,

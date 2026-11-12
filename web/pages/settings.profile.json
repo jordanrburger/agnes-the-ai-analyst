@@ -1,0 +1,14 @@
+{
+  "path": "/settings/profile",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Profile",
+    "chrome": "app",
+    "full_width": true,
+    "admin": false
+  },
+  "gate": {}
+}

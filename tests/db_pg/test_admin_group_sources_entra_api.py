@@ -100,6 +100,40 @@ def test_generic_editor_cannot_change_the_entra_source(env):
         headers=_h(admin_token),
     )
     assert resp.status_code == 422
+    resp = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"group_sources": {"entra": {"admin_group": "99999999-8888-7777-6666-555555555555"}}}},
+        headers=_h(admin_token),
+    )
+    assert resp.status_code == 422 and "group-source entra" in resp.text
+
+
+def test_admin_group_is_validated_kept_cleared_and_reported(env):
+    client, admin_token, analyst_token, fake = env
+    group = "99999999-8888-7777-6666-555555555555"
+    fake.set_groups("oid-admin", [(group, "", "Agnes admins")])
+    _configure(client, admin_token, fake)
+    body = {"tenant_id": TENANT_ID, "client_id": CLIENT_ID}
+
+    bad = client.put(f"{BASE}/config", json={**body, "admin_group": "Agnes admins"}, headers=_h(admin_token))
+    assert bad.status_code == 422 and "admin_group" in bad.text
+    saved = client.put(f"{BASE}/config", json={**body, "admin_group": f" {group.upper()} "}, headers=_h(admin_token))
+    assert saved.status_code == 200 and saved.json()["admin_group"] == group
+    assert client.put(f"{BASE}/config", json=body, headers=_h(admin_token)).json()["admin_group"] == group
+
+    report = client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()["admin_group"]
+    assert (report["name"], report["readable"], report["login_is_member"]) == ("Agnes admins", True, True)
+
+    client.put(f"{BASE}/config", json={**body, "group_prefix": "zzz"}, headers=_h(admin_token))
+    skipped = client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()["admin_group"]
+    assert (skipped["readable"], skipped["error_code"]) == (False, "admin_group_skipped")
+    assert skipped["hint"]
+
+    cleared = client.put(f"{BASE}/config", json={**body, "admin_group": ""}, headers=_h(admin_token))
+    assert cleared.json()["admin_group"] == ""
+    assert client.post(f"{BASE}/test", json={}, headers=_h(admin_token)).json()["admin_group"] is None
+    forbidden = client.put(f"{BASE}/config", json={**body, "admin_group": group}, headers=_h(analyst_token))
+    assert forbidden.status_code == 403
 
 
 def test_duckdb_backend_answers_a_typed_501(tmp_path, monkeypatch):

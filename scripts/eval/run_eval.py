@@ -1,196 +1,255 @@
 #!/usr/bin/env python3
-"""Drive one eval round from a YAML run-config, or ingest an operator-pasted
-manual transcript (A1/A2, or A3 as a fallback). Node-graph build-order step
-5 -- design spec Sec 16, EQ0 (Sec 15.3).
-
-API-driven arms: A0 (bare Anthropic), A3 (Anthropic + the context pack as a
-prompt-cached system turn -- `system_file` / `system` in the run-config is
-REQUIRED, A3 without a pack is just A0) and A4 (Agnes). A1/A2 are manual
-transcript import only.
+"""Freeze an evaluation protocol, or score one change to the company brain on the
+synthetic Example Outfitters cases, baseline arm against candidate arm, on the
+local bench stack.
 
 Usage:
-    .venv/bin/python -m scripts.eval.run_eval run --config path/to/round.yaml
-    .venv/bin/python -m scripts.eval.run_eval run --config round.yaml --arm A0 --prompt X1
-    .venv/bin/python -m scripts.eval.run_eval run --config round.yaml --arm A3
-    .venv/bin/python -m scripts.eval.run_eval import-transcript \\
-        --round R0 --arm A1 --prompt X1 --run 1 --persona principal \\
-        --transcript-file transcript.txt --input-tokens 1200 --output-tokens 340
-
-Every (arm, prompt, run#) triple runs SEQUENTIALLY and exactly
-`runs_per_prompt` times (default 3) -- variance is a result, never
-deduped/cached (Framework!B30). Every run writes its own record before the
-next one starts, so a crash mid-round loses at most the in-flight run.
+    .venv/bin/python -m scripts.eval.run_eval lock --spec lock_draft.yaml --out protocol.lock
+    .venv/bin/python -m scripts.eval.run_eval check --tier proposal --kind prompt --candidate prompt.md \\
+        --targets tests/fixtures/eval/outfitters/mini/targets.yaml \\
+        --lock tests/fixtures/eval/outfitters/mini/protocol.lock --provider scripted --max-usd 0 --out <dir>
+    .venv/bin/python -m scripts.eval.run_eval build-company --lock <lock> --provider scripted --max-usd 0 --out <dir>
+    .venv/bin/python -m scripts.eval.run_eval pin-build --lock <lock> --build <dir> --version <new lock version>
+    .venv/bin/python -m scripts.eval.run_eval load-build --lock <lock>
+    .venv/bin/python -m scripts.eval.run_eval score-build --lock <lock> --out <dir>
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import shlex
+import signal
+import subprocess
 import sys
-from collections.abc import Sequence
-from datetime import UTC, datetime
 from pathlib import Path
+
+import httpx
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.eval.arms import (  # noqa: E402
-    AgentSurface,
-    AgnesArm,
-    AnthropicArm,
-    ArmExecutor,
-    ChatSurface,
-    SlackSurface,
-    manual_transcript_record,
-)
-from scripts.eval.config import RunConfig, load_run_config  # noqa: E402
-from scripts.eval.prompts import API_DRIVEN_ARMS, MANUAL_ARMS, TRANSCRIPT_IMPORT_ARMS, load_prompts  # noqa: E402
-from scripts.eval.records import RunRecord, TokenCounts, Turn, write_record  # noqa: E402
-from scripts.eval.tool_chain import FACT_CHAIN, ChainSpec, chain_completion_rate, grade_chain  # noqa: E402
+from scripts.bench_memory.budget import BudgetExceeded
+from scripts.eval.credentials import CredentialMissing
+from scripts.eval.lock import LockMismatch, write_lock
+from scripts.eval.preflight import PreflightError
 
-_SURFACES: dict[str, type[AgentSurface]] = {"chat": ChatSurface, "slack": SlackSurface}
+EXIT_BUDGET = 3
 
 
-def build_executor(arm: str, arm_config: dict) -> ArmExecutor:
-    has_pack = bool(arm_config.get("system") or arm_config.get("system_file"))
-    if arm == "A0":
-        if has_pack:
-            raise ValueError(
-                "arm 'A0' is the no-context hallucination floor -- move `system`/`system_file` "
-                "to the A3 stanza (A0 with a pack is just A3 mislabeled)"
-            )
-        return AnthropicArm(**arm_config)
-    if arm == "A3":
-        if not has_pack:
-            raise ValueError(
-                "arm 'A3' needs a context pack: set `system_file` (a path, resolved against the "
-                "current working directory) or `system` (inline text) under arm_config.A3 -- "
-                "A3 without a pack is just A0"
-            )
-        return AnthropicArm(arm="A3", **arm_config)
-    if arm == "A4":
-        cfg = dict(arm_config)
-        surface_name = cfg.pop("surface", "chat")
-        surface_cls = _SURFACES.get(surface_name)
-        if surface_cls is None:
-            raise ValueError(f"unknown A4 surface {surface_name!r} -- choose one of {sorted(_SURFACES)}")
-        base_url = cfg.pop("base_url")
-        agent_slug = cfg.pop("agent_slug")
-        persona_tokens = cfg.pop("persona_tokens", {})
-        cfg.pop("personas", None)  # consumed by run_round, not the executor
-        timeout_s = cfg.pop("timeout_s", 120.0)
-        surface = surface_cls(base_url, agent_slug)
-        return AgnesArm(surface, persona_tokens=persona_tokens, timeout_s=timeout_s)
-    raise ValueError(
-        f"arm {arm!r} has no API executor -- A1/A2 are manual-transcript "
-        f"import only, see `import-transcript` (arms.py module docstring)"
+def _repo_head() -> str | None:
+    try:
+        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.strip() or None
+
+
+def _resume_hint(args: argparse.Namespace) -> str:
+    return "python -m scripts.eval.run_eval " + shlex.join(list(args.argv))
+
+
+def _budget_stop(exc: BudgetExceeded, args: argparse.Namespace) -> int:
+    print(
+        f"[run_eval] {exc}\nspend so far counts toward --max-usd, so raise it, then resume with:\n{_resume_hint(args)}",
+        file=sys.stderr,
     )
+    return EXIT_BUDGET
 
 
-def chain_summary(records: Sequence[RunRecord], spec: ChainSpec = FACT_CHAIN) -> str:
-    """One line reporting how often the prescribed tool chain completed.
-
-    Capture without a verdict is a metric nobody reads. The records carried
-    `tool_calls` and every eval command still printed a file count and nothing
-    else, so `grade_chain` had no caller outside its own tests (#2531 review)
-    — the round could not tell an operator that the graph was entered and
-    abandoned, which is the entire reason the chain grader exists.
-
-    Runs whose transcript could not be read (`tool_calls is None`) are reported
-    as unobserved, never folded in as zero calls: `fetch_tool_calls` is careful
-    to distinguish those, and collapsing them here would re-introduce exactly
-    the fabricated regression it avoids.
-    """
-    observed = [r for r in records if r.tool_calls is not None]
-    unobserved = len(records) - len(observed)
-    rate = chain_completion_rate(grade_chain(r.tool_calls or [], spec) for r in observed)
-    if rate.entered == 0:
-        return f"[run_eval] {spec.name}: no run entered the chain ({len(observed)} observed, {unobserved} unobserved)"
-    return (
-        f"[run_eval] {spec.name}: {rate.completed}/{rate.entered} entered run(s) completed "
-        f"({rate.rate:.0%}), {unobserved} unobserved"
-    )
-
-
-def run_round(config: RunConfig, *, only_arm: str | None = None, only_prompt: str | None = None) -> list[Path]:
-    prompts = load_prompts()
-    if config.prompt_ids:
-        prompts = [p for p in prompts if p.id in config.prompt_ids]
-    if only_prompt:
-        prompts = [p for p in prompts if p.id == only_prompt]
-
-    written: list[Path] = []
-    records: list[RunRecord] = []
-    for arm in config.arms:
-        if only_arm and arm != only_arm:
-            continue
-        if arm in MANUAL_ARMS:
-            print(
-                f"[run_eval] skipping {arm}: manual-transcript import only -- use `import-transcript` for this arm",
-                file=sys.stderr,
-            )
-            continue
-        if arm not in API_DRIVEN_ARMS:
-            print(f"[run_eval] skipping unknown arm {arm!r}", file=sys.stderr)
-            continue
-        executor = build_executor(arm, config.arm_config.get(arm, {}))
-        personas = config.arm_config.get(arm, {}).get("personas") or [None]
-        for prompt in prompts:
-            for persona in personas:
-                for run_index in range(1, config.runs_per_prompt + 1):
-                    print(f"[run_eval] {config.round} {arm} {prompt.id} persona={persona} run#{run_index}")
-                    record = executor.run(prompt, persona=persona, run_index=run_index, round_id=config.round)
-                    path = write_record(config.output_dir, record)
-                    written.append(path)
-                    records.append(record)
-                    if record.errors:
-                        print(f"[run_eval]   errors: {record.errors}", file=sys.stderr)
-    if records:
-        print(chain_summary(records))
-    return written
-
-
-def _cmd_run(args: argparse.Namespace) -> int:
-    config = load_run_config(Path(args.config))
-    written = run_round(config, only_arm=args.arm, only_prompt=args.prompt)
-    print(f"[run_eval] wrote {len(written)} record(s) under {config.output_dir}")
+def _cmd_lock(args: argparse.Namespace) -> int:
+    spec = yaml.safe_load(args.spec.read_text()) or {}
+    if not spec.get("repo_commit"):
+        spec["repo_commit"] = _repo_head()
+    if args.out.exists() and not args.force:
+        print(
+            f"error: {args.out} exists; a changed protocol is a new version, pass --force to overwrite", file=sys.stderr
+        )
+        return 2
+    try:
+        lock = write_lock(spec, args.out)
+    except (LockMismatch, KeyError, TypeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"[run_eval] wrote {lock.path} sha256={lock.sha256} pinning {', '.join(sorted(lock.raw['files']))}")
     return 0
 
 
-def _cmd_import_transcript(args: argparse.Namespace) -> int:
-    prompts = {p.id: p for p in load_prompts()}
-    prompt = prompts.get(args.prompt)
-    if prompt is None:
-        print(f"error: unknown prompt id {args.prompt!r}, expected one of {sorted(prompts)}", file=sys.stderr)
-        return 2
-    if args.arm not in TRANSCRIPT_IMPORT_ARMS:
-        print(
-            f"error: import-transcript is for manual arms A1/A2 (or A3 as a fallback), got {args.arm!r}",
-            file=sys.stderr,
-        )
-        return 2
+def _cmd_check(args: argparse.Namespace) -> int:
+    from scripts.eval.checks import CheckRefused, CheckRequest, run_check
+    from scripts.eval.kinds import KindError
+    from scripts.eval.spend import RoundBusy
 
-    transcript_text = Path(args.transcript_file).read_text(encoding="utf-8")
-    transcript = [Turn(role="user", content=prompt.text), Turn(role="assistant", content=transcript_text)]
-    tokens = TokenCounts(
-        input_tokens=args.input_tokens,
-        output_tokens=args.output_tokens,
-        cache_read_tokens=args.cache_read_tokens,
-        cache_creation_tokens=args.cache_creation_tokens,
+    def stop(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    request = CheckRequest(
+        kind=args.kind,
+        candidate=args.candidate,
+        targets=args.targets,
+        lock=args.lock,
+        max_usd=args.max_usd,
+        provider=args.provider,
+        api_key_env=args.api_key_env,
+        tier=args.tier,
+        base_url=args.base_url,
+        instance_dir=args.instance_dir,
+        cache_dir=args.cache_dir,
+        out=args.out,
+        vertex_project=args.vertex_project,
+        vertex_region=args.vertex_region,
     )
-    record = manual_transcript_record(
-        round_id=args.round,
-        arm=args.arm,
-        prompt=prompt,
-        run_index=args.run,
-        persona=args.persona,
-        transcript=transcript,
-        tokens=tokens,
-        started_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        notes=args.notes,
+    try:
+        result = run_check(request)
+    except BudgetExceeded as exc:
+        return _budget_stop(exc, args)
+    except (
+        CheckRefused,
+        KindError,
+        RoundBusy,
+        LockMismatch,
+        CredentialMissing,
+        PreflightError,
+        httpx.HTTPError,
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result.to_json(), indent=2, sort_keys=True, default=str))
+    return 0 if result.status == "verified" else 1
+
+
+def _build_errors() -> tuple[type[BaseException], ...]:
+    from connectors.sharepoint.facts_extraction import (
+        FactsDocumentError,
+        FactsExtractionDisabled,
+        FactsExtractionUnavailable,
+        ProviderLimitHit,
     )
-    path = write_record(Path(args.output_dir), record)
-    print(f"[run_eval] wrote {path}")
+    from scripts.eval.company_build import BuildFailed, BuildRefused, ExtractionRefused
+
+    return (
+        BuildRefused,
+        BuildFailed,
+        ExtractionRefused,
+        FactsDocumentError,
+        FactsExtractionDisabled,
+        FactsExtractionUnavailable,
+        ProviderLimitHit,
+        LockMismatch,
+        CredentialMissing,
+        httpx.HTTPError,
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+    )
+
+
+def _cmd_build_company(args: argparse.Namespace) -> int:
+    from scripts.eval.company_build import BuildRequest, build_company
+
+    request = BuildRequest(
+        lock=args.lock,
+        max_usd=args.max_usd,
+        provider=args.provider,
+        out=args.out,
+        api_key_env=args.api_key_env,
+        base_url=args.base_url,
+        instance_dir=args.instance_dir,
+        cache_dir=args.cache_dir,
+        vertex_project=args.vertex_project,
+        vertex_region=args.vertex_region,
+        command=_resume_hint(args),
+        plan_only=args.plan_only,
+    )
+    try:
+        result = build_company(request)
+    except BudgetExceeded as exc:
+        return _budget_stop(exc, args)
+    except _build_errors() as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, sort_keys=True, default=str))
+    return 0
+
+
+def _cmd_sample_extraction(args: argparse.Namespace) -> int:
+    from scripts.eval.extraction_sample import SampleRequest, sample_extraction
+
+    request = SampleRequest(
+        lock=args.lock,
+        documents=args.documents,
+        max_usd=args.max_usd,
+        provider=args.provider,
+        out=args.out,
+        api_key_env=args.api_key_env,
+        base_url=args.base_url,
+        instance_dir=args.instance_dir,
+        vertex_project=args.vertex_project,
+        vertex_region=args.vertex_region,
+        command=_resume_hint(args),
+        plan_only=args.plan_only,
+        table_relationships=args.table_relationships,
+    )
+    try:
+        result = sample_extraction(request)
+    except BudgetExceeded as exc:
+        return _budget_stop(exc, args)
+    except _build_errors() as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, sort_keys=True, default=str))
+    return 0
+
+
+def _cmd_load_build(args: argparse.Namespace) -> int:
+    from scripts.eval.checks import CheckRefused, connect
+    from scripts.eval.company_build import load_build
+    from scripts.eval.lock import load_lock
+
+    try:
+        driver, _ = connect(args.base_url, args.instance_dir)
+        result = load_build(driver, load_lock(args.lock))
+    except (CheckRefused, *_build_errors()) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, sort_keys=True, default=str))
+    return 0
+
+
+def _cmd_pin_build(args: argparse.Namespace) -> int:
+    from scripts.eval.company_build import pin_build
+
+    try:
+        lock = pin_build(args.lock, args.build, version=args.version)
+    except _build_errors() as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"[run_eval] {lock.path} is now {args.version} sha256={lock.sha256}, pinning the build at {args.build}")
+    return 0
+
+
+def _cmd_score_build(args: argparse.Namespace) -> int:
+    from scripts.eval.company_build import score_build, write_score
+    from scripts.eval.lock import load_lock, verify_lock
+
+    try:
+        lock = load_lock(args.lock)
+        verify_lock(lock)
+        score = score_build(lock)
+        if args.out is not None:
+            write_score(args.out, score)
+    except _build_errors() as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(score, indent=2, sort_keys=True))
     return 0
 
 
@@ -198,29 +257,104 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    run_p = sub.add_parser("run", help="Execute an eval round from a YAML run-config")
-    run_p.add_argument("--config", required=True, help="Path to the run-config YAML")
-    run_p.add_argument("--arm", default=None, help="Restrict to one arm (default: all arms in the config)")
-    run_p.add_argument("--prompt", default=None, help="Restrict to one prompt id (default: all)")
-    run_p.set_defaults(func=_cmd_run)
+    lock_p = sub.add_parser("lock", help="Freeze a protocol: pin every file the spec names by sha256.")
+    lock_p.add_argument("--spec", required=True, type=Path, help="Draft lock YAML; file paths relative to --out")
+    lock_p.add_argument("--out", required=True, type=Path, help="Where to write protocol.lock")
+    lock_p.add_argument("--force", action="store_true", help="Overwrite an existing lock")
+    lock_p.set_defaults(func=_cmd_lock)
 
-    imp_p = sub.add_parser(
-        "import-transcript",
-        help="Ingest an operator-pasted manual transcript for A1/A2 (A3 too, as the fallback to `run --arm A3`)",
+    check_p = sub.add_parser(
+        "check", help="Score one change on held-out cases, baseline against candidate, on the local bench stack."
     )
-    imp_p.add_argument("--round", required=True)
-    imp_p.add_argument("--arm", required=True, choices=TRANSCRIPT_IMPORT_ARMS)
-    imp_p.add_argument("--prompt", required=True, help="Prompt id, e.g. X1")
-    imp_p.add_argument("--run", required=True, type=int, help="Run index (1..N)")
-    imp_p.add_argument("--persona", default=None)
-    imp_p.add_argument("--transcript-file", required=True, help="Path to the pasted transcript text")
-    imp_p.add_argument("--input-tokens", type=int, default=None)
-    imp_p.add_argument("--output-tokens", type=int, default=None)
-    imp_p.add_argument("--cache-read-tokens", type=int, default=None)
-    imp_p.add_argument("--cache-creation-tokens", type=int, default=None)
-    imp_p.add_argument("--output-dir", default="runs")
-    imp_p.add_argument("--notes", default=None)
-    imp_p.set_defaults(func=_cmd_import_transcript)
+    check_p.add_argument("--tier", choices=("proposal", "comparison"), default="proposal")
+    check_p.add_argument(
+        "--kind", required=True, help="memory_item, skill, prompt, workspace_prompt, graph or platform"
+    )
+    check_p.add_argument("--candidate", type=Path, default=None, help="The change: a prompt file, skill dir or item YAML")
+    check_p.add_argument(
+        "--targets",
+        type=Path,
+        default=None,
+        help="Target cases YAML (default: the lock's targets, else the kind's own set)",
+    )
+    check_p.add_argument("--lock", required=True, type=Path, help="protocol.lock; the check refuses on any mismatch")
+    check_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
+    check_p.add_argument(
+        "--provider",
+        required=True,
+        choices=("anthropic", "vertex", "scripted"),
+        help="Who serves the judge; scripted makes no model call",
+    )
+    check_p.add_argument("--api-key-env", default=None, help="Env var holding the Anthropic key (--provider anthropic)")
+    check_p.add_argument("--vertex-project", default=None)
+    check_p.add_argument("--vertex-region", default=None)
+    check_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
+    check_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    check_p.add_argument("--cache-dir", type=Path, default=Path(".eval-cache"), help="Baseline answer cache root")
+    check_p.add_argument("--out", type=Path, default=None, help="Keep checkpoint.jsonl here, then write result.json, summary.md and answers.jsonl; rerun to resume")
+    check_p.set_defaults(func=_cmd_check)
+
+    build_p = sub.add_parser(
+        "build-company", help="Upload the documents, author the ontology, extract the graph and save the build."
+    )
+    build_p.add_argument("--lock", required=True, type=Path, help="protocol.lock; the build refuses on any mismatch")
+    build_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
+    build_p.add_argument(
+        "--provider",
+        required=True,
+        choices=("anthropic", "vertex", "scripted"),
+        help="Who serves the ontology and extraction calls; scripted reads the fixture and calls no model",
+    )
+    build_p.add_argument("--api-key-env", default=None, help="Env var holding the Anthropic key (--provider anthropic)")
+    build_p.add_argument("--vertex-project", default=None)
+    build_p.add_argument("--vertex-region", default=None)
+    build_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
+    build_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    build_p.add_argument("--cache-dir", type=Path, default=Path(".eval-cache"), help="Per-document checkpoints")
+    build_p.add_argument("--out", type=Path, default=None, help="Where to save the build (default: saved_build/ by the lock)")
+    build_p.add_argument(
+        "--plan-only", action="store_true", help="Print the command, estimate and prompt size, then stop before any call"
+    )
+    build_p.set_defaults(func=_cmd_build_company)
+
+    load_p = sub.add_parser("load-build", help="Load the lock's saved build onto a stack, with no model call.")
+    load_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
+    load_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
+    load_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    load_p.set_defaults(func=_cmd_load_build)
+
+    pin_p = sub.add_parser("pin-build", help="Pin a saved build in the lock, as a new lock version.")
+    pin_p.add_argument("--lock", required=True, type=Path)
+    pin_p.add_argument("--build", required=True, type=Path, help="The saved build directory")
+    pin_p.add_argument("--version", required=True, help="The new lock version")
+    pin_p.set_defaults(func=_cmd_pin_build)
+
+    score_p = sub.add_parser("score-build", help="Score the saved build against facts.jsonl, with no model call.")
+    score_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
+    score_p.add_argument("--out", type=Path, default=None, help="Write extraction_score.json and .md here")
+    score_p.set_defaults(func=_cmd_score_build)
+
+    sample_p = sub.add_parser(
+        "sample-extraction",
+        help="Extract listed documents again with the pinned build's ontology, keeping every reply and failed quote.",
+    )
+    sample_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
+    sample_p.add_argument("--documents", required=True, type=Path, help="A file with one document id per line")
+    sample_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
+    sample_p.add_argument("--provider", required=True, choices=("anthropic", "vertex", "scripted"))
+    sample_p.add_argument("--api-key-env", default=None, help="Env var holding the Anthropic key (--provider anthropic)")
+    sample_p.add_argument("--vertex-project", default=None)
+    sample_p.add_argument("--vertex-region", default=None)
+    sample_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
+    sample_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    sample_p.add_argument("--out", required=True, type=Path, help="Keeps sample.jsonl and summary.json; resumes")
+    sample_p.add_argument("--plan-only", action="store_true", help="Print the command and estimate, then stop")
+    sample_p.add_argument(
+        "--table-relationships",
+        action="store_true",
+        help="Extract as with the extraction_facts_table_relationships switch on: a table row states relationships",
+    )
+    sample_p.set_defaults(func=_cmd_sample_extraction)
 
     return parser
 
@@ -228,6 +362,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    args.argv = list(sys.argv[1:] if argv is None else argv)
     return args.func(args)
 
 

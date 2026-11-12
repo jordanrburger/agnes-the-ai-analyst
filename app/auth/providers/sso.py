@@ -49,7 +49,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import sso_presets
-from app.auth._common import safe_next_path
+from app.auth._common import login_error_url, safe_next_path
 from app.auth.dependencies import get_optional_user
 from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.microsoft_group_sync import GRAPH_GROUP_SCOPE, mirror_user_groups
@@ -227,9 +227,9 @@ def _oauth_client():
     oauth._clients.pop("sso", None)
     client_kwargs: dict[str, Any] = {"scope": sso_presets.SCOPES}
     if sso_presets.uses_issuer(cfg["preset"]):
-        from src.net.ssrf_safe_client import SSRFGuardAsyncTransport
+        from src.net.ssrf_safe_client import SSRFGuardHttpx2AsyncTransport
 
-        client_kwargs["transport"] = SSRFGuardAsyncTransport(
+        client_kwargs["transport"] = SSRFGuardHttpx2AsyncTransport(
             https_only=True, private_networks=sso_presets.private_networks_mode(cfg["issuer"])
         )
     oauth.register(
@@ -272,6 +272,44 @@ async def _metadata_problem(client: Any, cfg: dict) -> str | None:
     if problem:
         logger.error("SSO discovery document refused: %s", problem)
     return problem
+
+
+async def _claims_with_userinfo(client: Any, cfg: dict, token: dict) -> tuple[dict, bool]:
+    import httpx2
+
+    from src.net.ssrf_safe_client import SSRFRejected
+
+    claims = dict(token.get("userinfo") or {})
+    if not sso_presets.uses_issuer(sso_presets.preset_of(cfg)) or "email_verified" in claims:
+        return claims, False
+    metadata = await client.load_server_metadata()
+    if not metadata.get("userinfo_endpoint"):
+        return claims, False
+    problem = sso_presets.endpoint_error(metadata, cfg, "userinfo_endpoint")
+    if problem:
+        logger.error("SSO userinfo endpoint refused: %s", problem)
+        return claims, True
+    try:
+        fetched = dict(await client.userinfo(token=token))
+    except httpx2.HTTPStatusError as exc:
+        logger.error("SSO userinfo request failed: HTTP %s", exc.response.status_code)
+        return claims, True
+    except (httpx2.HTTPError, SSRFRejected, ValueError, TypeError) as exc:
+        logger.error("SSO userinfo request failed: %s", type(exc).__name__)
+        return claims, True
+    subject = str(claims.get("sub") or "")
+    same_subject = bool(subject) and str(fetched.get("sub") or "") == subject
+    same_email = str(fetched.get("email") or "").strip().lower() == str(claims.get("email") or "").strip().lower()
+    if same_subject and same_email and "email_verified" in fetched:
+        claims["email_verified"] = fetched["email_verified"]
+    else:
+        logger.warning(
+            "SSO userinfo ignored: subject match %s, email match %s, email_verified present %s",
+            same_subject,
+            same_email,
+            "email_verified" in fetched,
+        )
+    return claims, False
 
 
 # ---------------------------------------------------------------------------
@@ -586,7 +624,7 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
         if not _is_admin_session(user):
             raise HTTPException(status_code=403, detail="Admin access required")
         if not is_configured():
-            return RedirectResponse(url="/login?error=sso_not_configured")
+            return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
         request.session.pop("login_next", None)
     else:
         _normal_mode_gate()
@@ -599,9 +637,9 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
     client = _oauth_client()
     cfg, _secret = _config_state()
     if client is None or cfg is None:
-        return RedirectResponse(url="/login?error=sso_not_configured")
+        return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
     if await _metadata_problem(client, cfg):
-        return RedirectResponse(url="/login?error=sso_oauth_failed")
+        return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
     redirect_uri = str(request.url_for("sso_callback"))
     # prompt=select_account (deliberate difference from the `microsoft`
     # provider): customer users commonly hold several active Entra sessions,
@@ -618,7 +656,7 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
             # Without a state to bind to, the callback could not tell this
             # test flow from a real sign-in — refuse rather than risk one.
             logger.error("SSO test sign-in could not extract the OAuth state from the authorize redirect")
-            return RedirectResponse(url="/login?error=sso_oauth_failed")
+            return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
         request.session[_TEST_STATE_SESSION_KEY] = state
     return response
 
@@ -640,26 +678,28 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         if not _is_admin_session(user):
             raise HTTPException(status_code=403, detail="Admin access required")
         if not is_configured():
-            return RedirectResponse(url="/login?error=sso_not_configured")
+            return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
     else:
         _normal_mode_gate()
 
     cfg, _secret = _config_state()
     if cfg is None:
-        return RedirectResponse(url="/login?error=sso_not_configured")
+        return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
 
     try:
         client = _oauth_client()
         if client is None:
-            return RedirectResponse(url="/login?error=sso_not_configured")
+            return RedirectResponse(url=login_error_url("sso_not_configured", request.session.get("login_next")))
         if await _metadata_problem(client, cfg):
-            return RedirectResponse(url="/login?error=sso_oauth_failed")
+            return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
         try:
             token = await client.authorize_access_token(request)
         except Exception as exc:
             logger.error("SSO OAuth token exchange failed: %s", type(exc).__name__)
-            return RedirectResponse(url="/login?error=sso_oauth_failed")
-        user_info = token.get("userinfo", {}) or {}
+            return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
+        user_info, userinfo_failed = await _claims_with_userinfo(client, cfg, token)
+        if userinfo_failed:
+            return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
 
         error, email, subject, realm = evaluate_claims(user_info, cfg)
         provider_type = str(cfg["provider_type"])
@@ -672,10 +712,10 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
                 binding = await run_in_threadpool(
                     preview_binding, provider_type=provider_type, subject=subject, tenant_id=realm, email=email
                 )
-            return _render_test_result(request, cfg, error, email, subject, realm, binding)
+            return _render_test_result(request, user["id"], cfg, error, email, subject, realm, binding)
 
         if error:
-            return RedirectResponse(url=f"/login?error={error}")
+            return RedirectResponse(url=login_error_url(error, request.session.get("login_next")))
 
         # Synchronous Postgres reads/writes — off the event loop, like the
         # keboola provider's provisioning path.
@@ -688,7 +728,7 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
             name=str(user_info.get("name") or ""),
         )
         if bind_error:
-            return RedirectResponse(url=f"/login?error={bind_error}")
+            return RedirectResponse(url=login_error_url(bind_error, request.session.get("login_next")))
 
         if _entra_group_sync_on(cfg):
             await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))
@@ -703,10 +743,17 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
 
         target = await sign_in_landing(request, bound_user["id"], target, provider="sso")
 
+        from starlette.background import BackgroundTask
+
         from app.auth.public_url import cookie_secure
         from app.instance_config import session_cookie_domain
+        from src.sharepoint_access.sign_in import on_identity_bound
 
-        response = RedirectResponse(url=target, status_code=302)
+        response = RedirectResponse(
+            url=target,
+            status_code=302,
+            background=BackgroundTask(on_identity_bound, bound_user["id"], provider_type),
+        )
         response.set_cookie(
             key="access_token",
             value=jwt_token,
@@ -728,11 +775,15 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         raise
     except Exception:
         logger.exception("SSO OAuth callback failed")
-        return RedirectResponse(url="/login?error=sso_oauth_failed")
+        return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
+
+
+TEST_RESULT_SESSION_KEY = "sso_test_result"
 
 
 def _render_test_result(
     request: Request,
+    admin_id: str,
     cfg: dict,
     error: str | None,
     email: str,
@@ -740,31 +791,26 @@ def _render_test_result(
     realm: str,
     binding: dict | None,
 ):
-    """The admin test sign-in's result page: resolved claims, the
-    domain-allowlist verdict, and the :func:`preview_binding` prediction of
-    what a real sign-in would do — computed read-only (no ``ensure_user``,
-    no identity write, no cookie)."""
-    from app.web.router import _build_context, templates
-
     binding = binding or {}
     preset = sso_presets.PRESET_INFO[sso_presets.preset_of(cfg)]
     domain = email.split("@")[-1] if email and "@" in email else ""
-    ctx = _build_context(
-        request,
-        result_error=error,
-        resolved_email=email,
-        resolved_oid=subject,
-        resolved_tid=realm,
-        preset=preset.name,
-        preset_label=preset.label,
-        subject_claim=preset.subject_claim,
-        realm_claim=preset.realm_claim,
-        domain=domain,
-        domain_allowed=bool(domain and domain in cfg.get("allowed_email_domains", [])),
-        allowed_domains=cfg.get("allowed_email_domains", []),
-        display_name=cfg.get("display_name", ""),
-        binding_outcome=binding.get("outcome"),
-        binding_refusal=binding.get("refusal"),
-        binding_account_email=binding.get("account_email"),
-    )
-    return templates.TemplateResponse(request, "sso_test_result.html", ctx)
+    allowed_domains = list(cfg.get("allowed_email_domains", []))
+    request.session[TEST_RESULT_SESSION_KEY] = {
+        "admin_id": admin_id,
+        "error": error,
+        "email": email,
+        "subject": subject,
+        "realm": realm,
+        "preset": preset.name,
+        "preset_label": preset.label,
+        "subject_claim": preset.subject_claim,
+        "realm_claim": preset.realm_claim,
+        "domain": domain,
+        "domain_allowed": bool(domain and domain in allowed_domains),
+        "allowed_domains": allowed_domains,
+        "display_name": cfg.get("display_name", ""),
+        "binding_outcome": binding.get("outcome"),
+        "binding_refusal": binding.get("refusal"),
+        "binding_account_email": binding.get("account_email"),
+    }
+    return RedirectResponse(url="/admin/sso/test-result", status_code=303)

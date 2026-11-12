@@ -6,7 +6,7 @@
 
 **Applies to:** record collections (index tables and cards, sections of them, related-record tables) and option pickers (facet filters, multi-select and checkbox pickers in dialogs, selects with open-ended options). A server-paginated or partially loaded collection must search the whole collection on the server; filtering only the loaded rows is not compliant, because it reports "no match" while matches exist unloaded.
 
-**Not for:** navigation menus, row-action menus, editorial or prose lists, lists bounded at 6 or fewer by construction.
+**Not for:** navigation menus, row-action menus, editorial or prose lists, lists bounded at 6 or fewer by construction, and the Sources list under a chat answer (`ChatSourceList` in `ChatFootHover`): it holds one answer's sources, opens on hover, and is rarely long, so a field inside a hover list would cost more than it saves.
 
 **Why:** PR #3700 added a quick filter to one picker as a one-off while about 20 of 33 index pages had no search and the 12 that did each wrote their own matching. https://github.com/keboola/agnes-the-ai-analyst/pull/3700
 
@@ -17,8 +17,7 @@
 
 **Known gaps:**
 
-- `FormPage` select options (`web/src/patterns/FormPage.tsx`).
-- `EditableRows` choice columns (`web/src/patterns/EditableRows.tsx`).
+- `EditableRows` choice columns (`web/src/patterns/EditableRows.tsx`); a long option list belongs in a `select` column, which filters.
 - The direct `Combobox` in `web/src/features/artifacts-filters/ArtifactSharing.tsx`.
 - `CollapsibleList`: showing 5 items does not bound a collection.
 - Cursor-paginated `/notifications` needs a server-side search.

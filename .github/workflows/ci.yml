@@ -25,16 +25,27 @@ on:
     # PRs targeting `integration` must run the full suite too — without
     # this filter GitHub fires no workflow at all for them and the PR shows
     # a green rollup that asserted nothing.
-    branches: [main, integration]
-    types: [opened, synchronize, reopened, labeled]
+    branches: [main, integration, "release/**"]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
   # Inert until a merge queue is enabled on `main` (a ruleset rule). Once it
   # is, the queue builds the merged result once and needs this event to run
   # the required checks on it — the automated form of the hand-driven merge
   # train, and what makes `main`'s `strict` up-to-date rule redundant (#2295).
   merge_group:
   schedule:
-    - cron: "0 3 * * *"  # Nightly at 03:00 UTC — runs docker-e2e
+    - cron: "0 3 * * *"
   workflow_dispatch:
+    inputs:
+      suite_only:
+        description: "Run the full test suite only (the post-merge safety net sets this)"
+        type: boolean
+        default: false
+      dispatch_id:
+        description: "Correlation id the post-merge safety net puts in the run title"
+        type: string
+        default: ""
+
+run-name: ${{ inputs.dispatch_id && format('CI {0}', inputs.dispatch_id) || '' }}
 
 # One CI run per pull request at a time. Without this, a measured 16-hour
 # window held 100 runs across 47 branches of which 25 were STILL RUNNING after
@@ -58,80 +69,177 @@ on:
 permissions:
   contents: read
 
+env:
+  QUEUE_RECHECK_CAP: "10"
+
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || (inputs.suite_only && format('suite-{0}', github.run_id)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   decide:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
+      checks: read
+      pull-requests: read
     outputs:
+      ejected: ${{ steps.retest.outputs.ejected }}
+      retest_count: ${{ steps.retest.outputs.retest_count }}
       scope: ${{ steps.scope.outputs.scope }}
       tests: ${{ steps.scope.outputs.tests }}
       main_groups: ${{ steps.scope.outputs.main_groups }}
       pg_groups: ${{ steps.scope.outputs.pg_groups }}
       web: ${{ steps.scope.outputs.web }}
+      cq_plus: ${{ steps.scope.outputs.cq_plus }}
+      cq_plus_main_groups: ${{ steps.scope.outputs.cq_plus_main_groups }}
+      cq_plus_pg_groups: ${{ steps.scope.outputs.cq_plus_pg_groups }}
+      docker_build: ${{ steps.scope.outputs.docker_build }}
+      light: ${{ steps.scope.outputs.light }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
 
+      - name: Plan the re-run of what the merge queue left failed or unfinished
+        id: retest
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          python3 -c "import scripts.ci.ejection_retest"
+          if ! python3 -m scripts.ci.ejection_retest --repo "$GITHUB_REPOSITORY" --pr "$PR" --out "$RUNNER_TEMP/retest.txt" > "$RUNNER_TEMP/retest-plan.txt"; then
+            echo "::warning title=Ejection retest::could not plan the re-run; this PR runs the full suite"
+            : > "$RUNNER_TEMP/retest.txt"
+            printf 'ejected=true\nretest_full=true\nretest_count=0\n' > "$RUNNER_TEMP/retest-plan.txt"
+          fi
+          cat "$RUNNER_TEMP/retest-plan.txt" "$RUNNER_TEMP/retest.txt" 2>/dev/null || true
+          cat "$RUNNER_TEMP/retest-plan.txt" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the latest coverage map
+        id: coverage_map
+        if: (github.event_name == 'pull_request' && vars.PR_SELECTION == 'coverage') || (github.event_name == 'merge_group' && vars.MERGE_QUEUE_SCOPE == 'selected')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapdir="$RUNNER_TEMP/coverage-map"
+          mkdir -p "$mapdir"
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name coverage-map --dir "$mapdir" 2>/dev/null && [ -s "$mapdir/coverage-map.json.gz" ]; then
+              echo "coverage map from run $run_id"
+              echo "path=$mapdir/coverage-map.json.gz" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::warning title=Coverage map::no coverage-map artifact is available; the coverage selector runs its rule layer only"
+
+      - name: Fetch the latest measured markdown reads
+        id: markdown_reads
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          readsdir="$RUNNER_TEMP/markdown-reads"
+          mkdir -p "$readsdir"
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name markdown-reads --dir "$readsdir" 2>/dev/null && [ -s "$readsdir/markdown-reads.json" ]; then
+              echo "markdown reads from run $run_id"
+              echo "path=$readsdir/markdown-reads.json" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::warning title=Markdown reads::no markdown-reads artifact is available; a markdown-only diff runs the tests that name the changed paths"
+
       - name: Decide between the full suite, the impacted lane, the stratified sample and the markdown lane
         id: scope
         env:
+          PR_SELECTION: ${{ vars.PR_SELECTION }}
+          COVERAGE_MAP: ${{ steps.coverage_map.outputs.path }}
+          MARKDOWN_READS: ${{ steps.markdown_reads.outputs.path }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          RENUMBER_BOT_ID: ${{ vars.MIGRATION_RENUMBER_BOT_USER_ID }}
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
-          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-          MAIN_SHARDS: "12"
-          PG_SHARDS: "22"
+          DRAFT: ${{ github.event.pull_request.draft }}
+          FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || steps.retest.outputs.retest_full == 'true' }}
+          MQ_SCOPE: ${{ vars.MERGE_QUEUE_SCOPE }}
+          CQ_PLUS_PERCENT: ${{ vars.MERGE_QUEUE_CQ_PLUS_PERCENT || '10' }}
+          MAIN_SHARDS: "10"
+          PG_SHARDS: "10"
           GH_TOKEN: ${{ github.token }}
         run: |
           # A merge-queue push to `main` is the commit its `merge_group` run
           # already passed on; a bypass merge or a failed lookup falls through
           # to the full suite.
           if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
-             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
+             python3 -m scripts.ci.queue_job_passed --repo "$GITHUB_REPOSITORY" --workflow ci.yml --job test --sha "$GITHUB_SHA"; then
             echo "the merge queue's run already passed on $GITHUB_SHA"
-            printf 'scope=tested\ntests=\nmain_groups=[]\npg_groups=[]\nweb=false\n' >> "$GITHUB_OUTPUT"
+            printf 'scope=tested\ntests=\nmain_groups=[]\npg_groups=[]\nweb=false\ncq_plus=false\ncq_plus_main_groups=[]\ncq_plus_pg_groups=[]\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           scope=(python3 -m scripts.ci.ci_scope --main-shards "$MAIN_SHARDS" --pg-shards "$PG_SHARDS")
+          if [ -n "$MARKDOWN_READS" ]; then
+            scope+=(--markdown-reads "$MARKDOWN_READS")
+          fi
           case "$EVENT" in
             pull_request)
               if [ "$FULL_CI_LABEL" = true ]; then
                 echo "the full-ci label asks for the full suite"
               else
-                scope+=(--impacted "$PR_BASE" "$PR_HEAD")
+                if [ -n "$RENUMBER_BOT_ID" ] && parent=$(python3 -m scripts.ci.renumber_proven --repo "$GITHUB_REPOSITORY" --branch "$PR_HEAD_REF" --head "$PR_HEAD" --bot-id "$RENUMBER_BOT_ID" --passed-check test); then
+                  scope+=(--renumbered-from "$parent")
+                fi
+                scope+=(--impacted --selector "$PR_SELECTION" --sample-hot-scopes --also-file "$RUNNER_TEMP/retest.txt")
+                if [ -n "$COVERAGE_MAP" ]; then
+                  scope+=(--coverage-map "$COVERAGE_MAP")
+                fi
+                scope+=("$PR_BASE" "$PR_HEAD")
               fi
               ;;
-            merge_group) scope+=("$MQ_BASE" "$MQ_HEAD") ;;
+            merge_group)
+              scope+=(--queue-scope "$MQ_SCOPE" --cq-plus-percent "$CQ_PLUS_PERCENT")
+              if [ -n "$COVERAGE_MAP" ]; then
+                scope+=(--coverage-map "$COVERAGE_MAP")
+              fi
+              scope+=("$MQ_BASE" "$MQ_HEAD")
+              ;;
             *) echo "event '$EVENT' always runs the full suite" ;;
           esac
           "${scope[@]}" > "$RUNNER_TEMP/ci_scope.txt"
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$FULL_CI_LABEL" != true ]; then
+            python3 -m scripts.ci.draft_lane < "$RUNNER_TEMP/ci_scope.txt" > "$RUNNER_TEMP/ci_scope_light.txt"
+            mv "$RUNNER_TEMP/ci_scope_light.txt" "$RUNNER_TEMP/ci_scope.txt"
+          fi
           cat "$RUNNER_TEMP/ci_scope.txt"
           grep -v '^#' "$RUNNER_TEMP/ci_scope.txt" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Test selection"
+            sed -n 's/^# selector: \(.*\)$/- Selector: \1/p; s/^# selection: \(.*\)$/- Selection: \1/p; s/^# reason: \(.*\)$/- Reason: \1/p' "$RUNNER_TEMP/ci_scope.txt"
+            if [ -z "$COVERAGE_MAP" ] && { { [ "$EVENT" = pull_request ] && [ "$PR_SELECTION" = coverage ]; } || { [ "$EVENT" = merge_group ] && [ "$MQ_SCOPE" = selected ]; }; }; then
+              echo "- No coverage-map artifact was available: the coverage selector ran its rule layer only"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   docs-tests:
     needs: decide
     if: needs.decide.outputs.scope == 'docs'
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -157,7 +265,7 @@ jobs:
       (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
        needs.decide.outputs.scope == 'sample')
     timeout-minutes: 10
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -166,12 +274,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -198,7 +306,6 @@ jobs:
           pytest \
             tests/test_alembic_revision_ratchet.py \
             tests/test_semantic_effective_reads.py \
-            tests/test_frontend_mirrors.py \
             tests/test_audit_catalog.py \
             tests/test_audit_route_posture.py \
             tests/test_audit_read_posture.py \
@@ -218,6 +325,40 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
 
+  guards:
+    needs: decide
+    if: >
+      github.event_name == 'pull_request' &&
+      (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+       needs.decide.outputs.scope == 'sample')
+    timeout-minutes: 15
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Guards lane
+        env:
+          TESTING: "1"
+        run: pytest tests/ connectors/ --lane guards -v --tb=short -n logical
+
+      - name: Copilot foundation catalogue matches its generator
+        run: python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check
+
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
@@ -225,12 +366,12 @@ jobs:
     needs: decide
     if: needs.decide.outputs.main_groups != '[]'
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
     strategy:
-      fail-fast: ${{ github.event_name == 'merge_group' }}
+      fail-fast: ${{ github.event_name == 'merge_group' && needs.decide.outputs.scope == 'full' }}
       matrix:
         group: ${{ fromJSON(needs.decide.outputs.main_groups) }}
     steps:
@@ -238,12 +379,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -277,7 +418,7 @@ jobs:
         # Their measured `.test_durations` entries are committed alongside, so
         # they shard like any other test.
         run: |
-          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
+          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM, $(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null || echo unknown)"
           shard_list="$RUNNER_TEMP/shard-files.txt"
           only=()
           if [ "$SCOPE" != full ]; then
@@ -287,7 +428,7 @@ jobs:
           fi
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
-          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py$' "$shard_list"; then
+          if grep -qE '^tests/(test_narrow_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
             python -m playwright install --with-deps chromium
             export AGNES_REQUIRE_BROWSER=1
           fi
@@ -295,14 +436,17 @@ jobs:
           # themselves: pytest re-collects the package once per file argument.
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
-            maxfail=(--maxfail=1)
+            failure_limit=1
+            if [ "$SCOPE" != full ]; then failure_limit=$((QUEUE_RECHECK_CAP + 1)); fi
+            maxfail=(--maxfail="$failure_limit" --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt" -p scripts.ci.queue_test_record --record-dir "$RUNNER_TEMP/queue-tests")
+            export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
           trace=()
           if [ -n "$AGNES_FEATURE_TRACE" ]; then
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
           SCOPE: ${{ needs.decide.outputs.scope }}
@@ -310,15 +454,37 @@ jobs:
           EVENT: ${{ github.event_name }}
           AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
 
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-junit-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Upload the feature trace
         if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feature-trace-main-${{ matrix.group }}
           path: ${{ runner.temp }}/feature-trace.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-results-test-shard-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/reruns.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
@@ -326,8 +492,34 @@ jobs:
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
+      - name: Keep the failing tests' report for the base re-check
+        if: ${{ failure() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: queue-junit-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Keep what this shard collected and finished, for a PR the queue ejects
+        if: ${{ always() && github.event_name == 'merge_group' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queue-tests-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/queue-tests
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Report the tests that passed only on their rerun
+        if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+        run: python3 scripts/ci/annotate_test_failures.py --reruns "$RUNNER_TEMP/reruns.txt" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
       - name: Eject the merge-queue entry on the first failure
-        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        if: (failure() || cancelled()) && github.event_name == 'merge_group' && needs.decide.outputs.scope == 'full'
         run: gh run cancel "$RUN_ID" --repo "$REPO" || true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -341,14 +533,242 @@ jobs:
     needs: decide
     if: needs.decide.outputs.pg_groups != '[]'
     timeout-minutes: 45
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
     strategy:
-      fail-fast: ${{ github.event_name == 'merge_group' }}
+      fail-fast: ${{ github.event_name == 'merge_group' && needs.decide.outputs.scope == 'full' }}
       matrix:
         group: ${{ fromJSON(needs.decide.outputs.pg_groups) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        id: tests
+        timeout-minutes: 40
+        run: |
+          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM, $(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null || echo unknown)"
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          only=()
+          if [ "$SCOPE" != full ]; then
+            read -ra tests <<< "$TESTS"
+            printf '%s\n' "${tests[@]}" > "$RUNNER_TEMP/impacted-files.txt"
+            only=(--only "$RUNNER_TEMP/impacted-files.txt")
+          fi
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" tests/db_pg > "$shard_list"
+          echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
+          maxfail=()
+          if [ "$EVENT" = merge_group ]; then
+            failure_limit=1
+            if [ "$SCOPE" != full ]; then failure_limit=$((QUEUE_RECHECK_CAP + 1)); fi
+            maxfail=(--maxfail="$failure_limit" --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt" -p scripts.ci.queue_test_record --record-dir "$RUNNER_TEMP/queue-tests")
+            export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
+          fi
+          trace=()
+          if [ -n "$AGNES_FEATURE_TRACE" ]; then
+            trace=(-p scripts.dev.feature_trace)
+            export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
+          fi
+          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
+        env:
+          TESTING: "1"
+          SCOPE: ${{ needs.decide.outputs.scope }}
+          TESTS: ${{ needs.decide.outputs.tests }}
+          EVENT: ${{ github.event_name }}
+          AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
+
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-junit-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload the feature trace
+        if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feature-trace-pg-${{ matrix.group }}
+          path: ${{ runner.temp }}/feature-trace.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-results-test-pg-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/reruns.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Report the failing tests
+        if: failure() && steps.tests.outcome == 'failure'
+        run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
+      - name: Keep the failing tests' report for the base re-check
+        if: ${{ failure() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: queue-junit-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Keep what this shard collected and finished, for a PR the queue ejects
+        if: ${{ always() && github.event_name == 'merge_group' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: queue-tests-${{ github.job }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/queue-tests
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Report the tests that passed only on their rerun
+        if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+        run: python3 scripts/ci/annotate_test_failures.py --reruns "$RUNNER_TEMP/reruns.txt" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group' && needs.decide.outputs.scope == 'full'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
+  base-recheck:
+    needs: [decide, test-shard, test-pg]
+    if: >
+      always() && github.event_name == 'merge_group' && needs.decide.outputs.scope != 'full' &&
+      (needs.test-shard.result == 'failure' || needs.test-pg.result == 'failure')
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      preexisting: ${{ steps.verdict.outputs.preexisting }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Fetch the failing shards' reports
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: queue-junit-*
+          path: ${{ runner.temp }}/queue-junit
+
+      - name: Collect the failing tests
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 -m scripts.ci.base_recheck plan --repo "$REPO" --run-id "$RUN_ID" --junit-dir "$RUNNER_TEMP/queue-junit" --base-root base --out "$RUNNER_TEMP/failing-tests.txt" --cap "$QUEUE_RECHECK_CAP" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        if: steps.plan.outputs.blamed == 'false'
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install the base commit's dependencies
+        if: steps.plan.outputs.blamed == 'false'
+        working-directory: base
+        run: |
+          "$GITHUB_WORKSPACE/scripts/ci/install-from-lock.sh" dev server extraction
+
+      - name: Re-run the failing tests on the base commit
+        if: steps.plan.outputs.blamed == 'false'
+        timeout-minutes: 12
+        continue-on-error: true
+        working-directory: base
+        env:
+          TESTING: "1"
+        run: |
+          mapfile -t ids < "$RUNNER_TEMP/failing-tests.txt"
+          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py' "$RUNNER_TEMP/failing-tests.txt"; then
+            python -m playwright install --with-deps chromium
+            export AGNES_REQUIRE_BROWSER=1
+          fi
+          pytest "${ids[@]}" -v --tb=short -p no:cacheprovider --reruns 1 --junitxml="$RUNNER_TEMP/base-junit.xml"
+
+      - name: Compare with the base commit
+        id: verdict
+        if: steps.plan.outputs.blamed == 'false'
+        run: |
+          python3 -m scripts.ci.base_recheck verdict --ids "$RUNNER_TEMP/failing-tests.txt" --base-junit "$RUNNER_TEMP/base-junit.xml" --base-root base | tee -a "$GITHUB_OUTPUT"
+
+      - name: Say who the failure belongs to
+        env:
+          PREEXISTING: ${{ steps.verdict.outputs.preexisting }}
+          PLAN_WHY: ${{ steps.plan.outputs.why }}
+          VERDICT_WHY: ${{ steps.verdict.outputs.why }}
+        run: |
+          if [ "$PREEXISTING" = true ]; then
+            echo "::warning title=Failing on the base commit too::$VERDICT_WHY, so this entry is not blamed"
+            printf '%s\n' "$VERDICT_WHY" >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/failing-tests.txt" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error title=This entry breaks tests::${PLAN_WHY}${VERDICT_WHY}"
+          exit 1
+
+  cq-plus-shard:
+    needs: decide
+    if: needs.decide.outputs.cq_plus_main_groups != '[]'
+    continue-on-error: true
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.decide.outputs.cq_plus_main_groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -367,75 +787,104 @@ jobs:
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server extraction
 
-      - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
-        id: tests
+      - name: Run the full suite beside the queue (shard ${{ matrix.group }}/${{ strategy.job-total }})
         timeout-minutes: 40
-        run: |
-          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
-          shard_list="$RUNNER_TEMP/shard-files.txt"
-          only=()
-          if [ "$SCOPE" != full ]; then
-            read -ra tests <<< "$TESTS"
-            printf '%s\n' "${tests[@]}" > "$RUNNER_TEMP/impacted-files.txt"
-            only=(--only "$RUNNER_TEMP/impacted-files.txt")
-          fi
-          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" tests/db_pg > "$shard_list"
-          echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
-          maxfail=()
-          if [ "$EVENT" = merge_group ]; then
-            maxfail=(--maxfail=1)
-          fi
-          trace=()
-          if [ -n "$AGNES_FEATURE_TRACE" ]; then
-            trace=(-p scripts.dev.feature_trace)
-            export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
-          fi
-          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
-          SCOPE: ${{ needs.decide.outputs.scope }}
-          TESTS: ${{ needs.decide.outputs.tests }}
-          EVENT: ${{ github.event_name }}
-          AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
+        run: |
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --ignore tests/db_pg tests connectors > "$shard_list"
+          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py$' "$shard_list"; then
+            python -m playwright install --with-deps chromium
+            export AGNES_REQUIRE_BROWSER=1
+          fi
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal --reruns 1 --junitxml="$RUNNER_TEMP/junit.xml"
 
-      - name: Upload the feature trace
-        if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: feature-trace-pg-${{ matrix.group }}
-          path: ${{ runner.temp }}/feature-trace.json
-          if-no-files-found: warn
-          retention-days: 7
+          name: ci-results-cq-plus-shard-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Report the failing tests
-        if: failure() && steps.tests.outcome == 'failure'
+        if: failure()
         run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
-      - name: Eject the merge-queue entry on the first failure
-        if: (failure() || cancelled()) && github.event_name == 'merge_group'
-        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.run_id }}
-          REPO: ${{ github.repository }}
-
-  feature-coverage:
-    needs: [decide, test-shard, test-pg]
-    if: needs.decide.outputs.scope == 'full' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    timeout-minutes: 15
+  cq-plus-pg:
+    needs: decide
+    if: needs.decide.outputs.cq_plus_pg_groups != '[]'
+    continue-on-error: true
+    timeout-minutes: 45
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.decide.outputs.cq_plus_pg_groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Run the Postgres suite beside the queue (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        timeout-minutes: 40
+        env:
+          TESTING: "1"
+        run: |
+          shard_list="$RUNNER_TEMP/shard-files.txt"
+          python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} tests/db_pg > "$shard_list"
+          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical --dist worksteal --reruns 1 --junitxml="$RUNNER_TEMP/junit.xml"
+
+      - name: Keep this shard's test report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-results-cq-plus-pg-${{ matrix.group }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Report the failing tests
+        if: failure()
+        run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
+  feature-coverage:
+    needs: [decide, test-shard, test-pg]
+    if: needs.decide.outputs.scope == 'full' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    timeout-minutes: 15
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
       - name: Download the shard traces
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: feature-trace-*
           path: ${{ runner.temp }}/feature-traces
@@ -449,7 +898,7 @@ jobs:
           python3 scripts/dev/feature_coverage.py --from-traces "$RUNNER_TEMP/feature-traces" --expected-traces "$expected" --write-json feature-coverage.json --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload feature coverage
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feature-coverage
           path: feature-coverage.json
@@ -461,27 +910,52 @@ jobs:
     # re-locked would ship a dependency set nobody tested — and the lock had
     # quietly fallen six releases behind before this gate existed. Blocking:
     # the `test` rollup below needs it. Fix is `uv lock` + commit the result.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
+
+      - name: No two paths differ only in case
+        run: |
+          paths=$(git ls-files | awk -F/ '{p=$1; print p; for (i = 2; i <= NF; i++) { p = p "/" $i; print p }}' | sort -u | awk '{print tolower($0)}' | sort | uniq -d)
+          modules=$(git ls-files | grep -E '\.(m?[jt]sx?)$' | sed -E 's/\.(m?[jt]sx?)$//' | sort -u | awk '{k = tolower($0); if (k in seen && seen[k] != $0) print seen[k] " / " $0; else seen[k] = $0}')
+          clashes=$(printf '%s\n%s' "$paths" "$modules" | sed '/^$/d')
+          if [ -n "$clashes" ]; then
+            echo "::error::paths, or extensionless import paths, that differ only in case resolve to the wrong file on case-insensitive file systems (macOS, Windows); rename one of each:"
+            echo "$clashes"
+            exit 1
+          fi
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   web-static:
     name: Web static (types, lint, format, typecheck, build)
     needs: decide
     if: needs.decide.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 20
     defaults:
       run:
         working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - name: Enable pnpm
@@ -496,10 +970,18 @@ jobs:
             echo "::error::A generated file is stale. src/api/schema.d.ts comes from tests/snapshots/openapi.json, so an API change refreshing that snapshot must regenerate it too — 'make update-openapi-snapshot' does both. Run 'pnpm --dir web gen:api' and commit the result."
             exit 1
           fi
-      - name: Lint
+      - name: Regenerate chat frame types
+        run: pnpm gen:frames
+      - name: Generated chat frame types are committed and current
+        run: |
+          if ! git diff --exit-code -- src/api/chatFrames.d.ts; then
+            echo "::error::A generated file is stale. src/api/chatFrames.d.ts comes from tests/snapshots/chat_frames.json — 'make update-chat-frames' regenerates both. Run it and commit the result."
+            exit 1
+          fi
+      - name: Precheck (oxfmt + oxlint)
+        run: pnpm precheck:check
+      - name: Lint (Agnes ESLint rules)
         run: pnpm lint
-      - name: Format
-        run: pnpm format
       - name: Typecheck
         run: pnpm typecheck
       - name: Build
@@ -507,14 +989,25 @@ jobs:
       - name: Patterns Storybook builds
         run: pnpm build-storybook
 
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
   web-unit:
     name: Web unit tests (shard ${{ matrix.shard }}/3)
     needs: decide
     if: needs.decide.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 15
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         shard: [1, 2, 3]
     defaults:
@@ -522,7 +1015,7 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - name: Enable pnpm
@@ -531,8 +1024,28 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Generate the route tree
         run: pnpm gen:routes
+      - name: Install Chromium for browser-backed regressions
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Unit tests
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3 --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
+
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-junit-${{ github.job }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   agent-rules:
     needs: decide
@@ -540,7 +1053,7 @@ jobs:
       github.event_name == 'pull_request' &&
       (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
        needs.decide.outputs.scope == 'sample')
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     continue-on-error: true
     permissions:
       contents: read
@@ -550,19 +1063,66 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Agent rules on added lines (advisory)
+        run: python3 scripts/verify_syncmap.py --base "$(git rev-parse HEAD^1)" --agent-rules --annotations
+
+  suite-cost:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: The change stays within the suite CPU budget
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/verify_syncmap.py --base "$BASE" --agent-rules --annotations
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/suite_cpu_ratchet.py "$PR_BASE" "$PR_HEAD"
+
+  ruff:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Install the ruff version and hashes uv.lock pins
+        run: |
+          uv export --frozen --extra dev --no-emit-project --no-header --no-annotate \
+            | awk '/^ruff==/{p=1} p && !/^ruff==/ && !/^ +--hash/{p=0} p' > "$RUNNER_TEMP/ruff-requirements.txt"
+          grep -q '^ruff==' "$RUNNER_TEMP/ruff-requirements.txt" || { echo "::error::uv.lock pins no ruff version"; exit 1; }
+          pip install --require-hashes --no-deps -r "$RUNNER_TEMP/ruff-requirements.txt"
+
+      - name: ruff check
+        run: ruff check . --output-format=github
 
   test:
-    needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit]
+    needs: [decide, docs-tests, queue-guards, guards, test-shard, test-pg, base-recheck, lock-check, web-static, web-unit, suite-cost, ruff]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - name: Verify all test shards passed
         run: |
@@ -570,8 +1130,16 @@ jobs:
             echo "::error::decide result was '${{ needs.decide.result }}' — could not classify the diff"
             exit 1
           fi
+          if [ "${{ github.event_name }}" = pull_request ] && [ "${{ needs.suite-cost.result }}" != "success" ]; then
+            echo "::error::suite-cost result was '${{ needs.suite-cost.result }}' — the change adds more test CPU than the budget allows; see that job's log for the fix"
+            exit 1
+          fi
+          if { [ "${{ github.event_name }}" = pull_request ] || [ "${{ github.event_name }}" = merge_group ]; } && [ "${{ needs.ruff.result }}" != "success" ]; then
+            echo "::error::ruff result was '${{ needs.ruff.result }}' — ruff check found violations; run 'make lint' locally"
+            exit 1
+          fi
           if [ "${{ needs.lock-check.result }}" != "success" ]; then
-            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml; run 'uv lock' and commit it"
+            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml (run 'uv lock' and commit it), or two tracked paths differ only in case (rename one)"
             exit 1
           fi
           if [ "${{ needs.decide.outputs.scope }}" = "docs" ]; then
@@ -583,7 +1151,7 @@ jobs:
             exit 0
           fi
           if [ "${{ needs.decide.outputs.scope }}" = "tested" ]; then
-            echo "The merge queue's run already passed on this commit; the uv.lock check passed."
+            echo "The merge queue's gate already passed on this commit; the uv.lock check passed."
             exit 0
           fi
           scope="${{ needs.decide.outputs.scope }}"
@@ -596,15 +1164,25 @@ jobs:
           pg_want=$(expected "${{ needs.decide.outputs.pg_groups != '[]' }}")
           web_want=$(expected "${{ needs.decide.outputs.web }}")
           guards_want=$(expected "${{ github.event_name == 'merge_group' }}")
+          lane_want=$(expected "${{ github.event_name == 'pull_request' }}")
+          if [ "${{ needs.guards.result }}" != "$lane_want" ]; then
+            echo "::error::guards result was '${{ needs.guards.result }}', expected '$lane_want' — a guard or registry sweep failed; reproduce with 'pytest tests/ connectors/ --lane guards -n 4 -q'"
+            exit 1
+          fi
+          cleared=false
+          if [ "${{ needs.base-recheck.result }}" = success ] && [ "${{ needs.base-recheck.outputs.preexisting }}" = true ]; then
+            cleared=true
+          fi
+          failed_but_cleared() { [ "$cleared" = true ] && [ "$1" = failure ]; }
           if [ "${{ needs.queue-guards.result }}" != "$guards_want" ]; then
             echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map, alembic heads, or a repo-wide guard test); see that job's log"
             exit 1
           fi
-          if [ "${{ needs.test-shard.result }}" != "$shard_want" ]; then
+          if [ "${{ needs.test-shard.result }}" != "$shard_want" ] && ! failed_but_cleared "${{ needs.test-shard.result }}"; then
             echo "::error::test-shard result was '${{ needs.test-shard.result }}', expected '$shard_want' — one or more shards failed"
             exit 1
           fi
-          if [ "${{ needs.test-pg.result }}" != "$pg_want" ]; then
+          if [ "${{ needs.test-pg.result }}" != "$pg_want" ] && ! failed_but_cleared "${{ needs.test-pg.result }}"; then
             echo "::error::test-pg result was '${{ needs.test-pg.result }}', expected '$pg_want' — Postgres contract tests failed"
             exit 1
           fi
@@ -618,13 +1196,29 @@ jobs:
               exit 1
             fi
           done
-          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want; the uv.lock check passed."
+          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want, guards $lane_want, failures that also fail on the base commit: $cleared; the uv.lock check passed."
+
+  ejection-retest:
+    needs: [decide, test-shard, test-pg]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.decide.outputs.ejected == 'true' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    steps:
+      - name: The tests the merge queue left failed or unfinished passed on this head
+        env:
+          SHARDS: ${{ needs.test-shard.result }}
+          PG: ${{ needs.test-pg.result }}
+          COUNT: ${{ needs.decide.outputs.retest_count }}
+          SCOPE: ${{ needs.decide.outputs.scope }}
+        run: |
+          for result in "$SHARDS" "$PG"; do
+            if [ "$result" != success ] && [ "$result" != skipped ]; then
+              echo "::error::the re-run failed ($result); fix it before queueing this PR again"
+              exit 1
+            fi
+          done
+          echo "scope $SCOPE re-ran $COUNT test files the merge queue left failed or unfinished, and they passed"
 
   lint:
-    # Advisory only (continue-on-error) — ruff + mypy surface issues but
-    # never gate. Split out of release.yml's old test job; runs without the
-    # full dependency install since neither tool needs it.
-    #
     # The mypy step below is NOT a gate and cannot be made one without
     # clearing years of backlog first. Type checking that *does* block runs
     # over a curated typed core (scripts/typecheck-core.sh), driven from the
@@ -632,21 +1226,15 @@ jobs:
     # already-required `test` check. Tighten that list, not this step.
     needs: decide
     if: >
-      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
-      needs.decide.outputs.scope == 'sample'
-    runs-on: ubuntu-latest
+      !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+      needs.decide.outputs.scope == 'sample')
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-
-      - name: Lint with ruff
-        run: |
-          pip install ruff
-          ruff check . || true
-        continue-on-error: true
 
       - name: Type check with mypy
         run: |
@@ -667,9 +1255,9 @@ jobs:
     # cap), and the break only surfaces on the next analyst's first install.
     needs: decide
     if: >
-      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
-      needs.decide.outputs.scope == 'sample'
-    runs-on: ubuntu-latest
+      !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+       needs.decide.outputs.scope == 'sample') && needs.decide.outputs.light != 'true'
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     env:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
@@ -680,22 +1268,40 @@ jobs:
         run: |
           trap 'docker logout' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
-          docker pull python:3.13-slim
+          pull() {
+            for attempt in 1 2 3 4; do
+              docker pull "$1" && return 0
+              [ "$attempt" = 4 ] && { echo "::error::docker pull $1 failed after 4 attempts"; return 1; }
+              echo "docker pull $1 failed (attempt $attempt); retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+          }
+          pull python:3.13-slim
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
 
       - name: Build wheel
         run: uv build --wheel --out-dir dist
+
+      - name: Wheel paths fit a Windows install under MAX_PATH
+        run: |
+          python3 - <<'PY'
+          import glob, sys, zipfile
+          longest = max(zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist(), key=len)
+          if len(longest) > 100:
+              sys.exit(f"wheel path {longest} is {len(longest)} characters; a Windows uv-tool install under the Claude desktop app adds ~140-160 more and fails past 260")
+          print(f"longest wheel path: {len(longest)} characters")
+          PY
 
       - name: Write CLI install assertion script
         run: |
@@ -757,9 +1363,15 @@ jobs:
   docker-build:
     needs: decide
     if: >
-      needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
-      needs.decide.outputs.scope == 'sample'
-    runs-on: ubuntu-latest
+      !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+       needs.decide.outputs.scope == 'sample') && needs.decide.outputs.light != 'true' &&
+      (github.event_name != 'pull_request' || needs.decide.outputs.docker_build != 'false')
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
+      packages: read
     env:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
@@ -772,14 +1384,31 @@ jobs:
         run: |
           trap 'docker logout' EXIT
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          pull() {
+            for attempt in 1 2 3 4; do
+              docker pull "$1" && return 0
+              [ "$attempt" = 4 ] && { echo "::error::docker pull $1 failed after 4 attempts"; return 1; }
+              echo "docker pull $1 failed (attempt $attempt); retrying in $((attempt * 10))s"
+              sleep $((attempt * 10))
+            done
+          }
           compose_files=(-f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml)
           touch .env
           { awk 'toupper($1)=="FROM"{print $2}' Dockerfile; docker compose "${compose_files[@]}" config --images; } \
             | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
-            | xargs -n1 docker pull
+            | while read -r image; do pull "$image"; done
+
+      - name: Log in to GHCR for the layer cache
+        continue-on-error: true
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_ACTOR" --password-stdin
 
       - name: Build Docker image
-        run: docker build -t data-analyst:test .
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build --cache-from "ghcr.io/${GITHUB_REPOSITORY}:stable" --build-arg BUILD_CACHE_DATE="$(date -u +%Y-%m-%d)" -t data-analyst:test .
 
       # Boot the image the way a deployed VM runs it and render the pages.
       # Building alone proved nothing about runtime: an image whose every HTML
@@ -818,6 +1447,14 @@ jobs:
         run: |
           AGNES_IMAGE_REPO=agnes-ci-local AGNES_TAG=ci-pr POSTGRES_PASSWORD=x docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml logs 2>&1 | tail -400
 
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
   rich-extras:
     # The extras-present half of tests/test_ingest_optional_extras.py. Every
     # other job installs `.[dev,server]`, where the docling tests skip
@@ -828,19 +1465,19 @@ jobs:
     # Not part of the default matrix: both extras pull torch, so this install
     # is minutes and gigabytes. Scheduled + manual, like docker-e2e, plus any
     # PR that touches the ingest path or the image's extras.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     if: >
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.suite_only) ||
       contains(github.event.pull_request.labels.*.name, 'rich-extras')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
@@ -871,40 +1508,37 @@ jobs:
         run: |
           pytest tests/test_ingest_optional_extras.py tests/test_ingest_text_extract.py \
                  tests/test_ingest_runner.py tests/test_ingest_retrieval.py \
-                 --tb=short -q
+                 --tb=short -q --junitxml="$RUNNER_TEMP/junit.xml"
+
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-junit-${{ github.job }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
   docker-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: docker-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
           prune-cache: true
 
       - name: Install dependencies
         run: scripts/ci/install-from-lock.sh dev server
-
-      - name: Start services
-        run: |
-          # docker-compose.yml declares `env_file: .env` as required; CI
-          # ships no .env. Generate a random per-run JWT_SECRET_KEY so the
-          # app's v0.56.0 fail-closed guard (refuses to start in production
-          # without an explicit ≥32-char key; see app/auth/jwt.py and
-          # PR #483) is satisfied. Random rather than hard-coded so the
-          # value can't be mistaken for a real key in logs or screenshots.
-          # All other runtime values are still provided by the compose
-          # `environment:` block.
-          echo "JWT_SECRET_KEY=$(openssl rand -hex 32)" > .env
-          docker compose up -d --wait --wait-timeout 60
 
       - name: Pull the chat-sandbox stand-in image
         # tests/test_chat_docker_provider_daemon.py skips itself when this
@@ -914,10 +1548,75 @@ jobs:
         run: docker pull python:3.13-slim
 
       - name: Run Docker E2E tests
-        run: pytest tests/ -v --tb=short -m docker --timeout=120
+        run: pytest tests/ -v --tb=short -m docker --timeout=1500 --junitxml="$RUNNER_TEMP/junit.xml"
         env:
           TESTING: "1"
 
-      - name: Stop services
-        if: always()
-        run: docker compose down
+      - name: Keep the JUnit report of the nightly
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-junit-${{ github.job }}
+          path: ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+  nightly-report:
+    needs: [test, test-shard, test-pg, web-static, web-unit, rich-extras, docker-e2e, feature-coverage, cli-wheel-clean-install, docker-build, lint, lock-check]
+    if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.suite_only)) }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      NIGHTLY_SLACK_GREEN: "#2EB67D"
+      NIGHTLY_SLACK_RED: "#E01E5A"
+      NIGHTLY_SLACK_MAX_TESTS: "40"
+      NIGHTLY_SLACK_TIMEOUT_S: "30"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Fetch the JUnit reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nightly-junit-*
+          path: ${{ runner.temp }}/nightly-junit
+
+      - name: Build the Slack message
+        run: >-
+          python3 -m scripts.ci.nightly_report --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+          --own-job nightly-report --junit-dir "$RUNNER_TEMP/nightly-junit" --slack-out "$RUNNER_TEMP/nightly-slack.json"
+          --green "$NIGHTLY_SLACK_GREEN" --red "$NIGHTLY_SLACK_RED" --max-tests "$NIGHTLY_SLACK_MAX_TESTS"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Check the message for secrets
+        id: scan
+        continue-on-error: true
+        run: python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/nightly-slack.json"
+
+      - name: Rebuild the message without failure details
+        if: steps.scan.outcome == 'failure'
+        run: >-
+          python3 -m scripts.ci.nightly_report --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+          --own-job nightly-report --junit-dir "$RUNNER_TEMP/nightly-junit" --slack-out "$RUNNER_TEMP/nightly-slack.json"
+          --green "$NIGHTLY_SLACK_GREEN" --red "$NIGHTLY_SLACK_RED" --max-tests "$NIGHTLY_SLACK_MAX_TESTS" --withhold-details
+          && python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/nightly-slack.json"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Send the message to Slack
+        env:
+          CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
+        run: >-
+          python3 scripts/rc/slack_message.py --payload "$RUNNER_TEMP/nightly-slack.json"
+          --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$NIGHTLY_SLACK_TIMEOUT_S"

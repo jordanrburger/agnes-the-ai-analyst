@@ -77,9 +77,9 @@ TABLE_CASES: tuple[ChatCase, ...] = (
     ChatCase("data", "csv", "tabular/orders_2k.csv"),
     ChatCase("data", "parquet", "tabular/customers_800.parquet"),
     ChatCase("data", "xlsx", "tabular/budget_2026.xlsx"),
-    ChatCase("data", "xls", "documents/en/regional-targets-2026.xls"),
     ChatCase("data", "xlsx", "documents/en/kestrel-operations-workbook.xlsx"),
 )
+LEGACY_XLS_TABLE_CASE = ChatCase("data", "xls", "documents/en/regional-targets-2026.xls")
 
 
 def corpus_entry(rel: str) -> dict:

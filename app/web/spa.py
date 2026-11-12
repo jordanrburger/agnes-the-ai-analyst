@@ -8,8 +8,6 @@ Tested: tests/test_spa_shell.py
 
 Key responsibilities:
 - Load the route records of ``web/pages/*.json`` and validate every entry (``SpaRoute``).
-- Mount one GET handler per ``spa: true`` route that renders a Jinja *shell*
-  (existing chrome + ``<div id="agnes-spa">`` + bootstrap JSON + bundle tags).
 - Read Vite's ``.vite/manifest.json`` to emit hashed ``<script>``/``<link>`` tags,
   or the dev-server tags when ``AGNES_SPA_DEV_SERVER`` is set.
 
@@ -31,48 +29,91 @@ import os
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Final
-from urllib.parse import urlsplit
+from typing import Any, Final, Literal
+from urllib.parse import quote, urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
-from starlette.routing import compile_path
+from starlette.routing import BaseRoute, Match, compile_path
 
+from app.api_paths import API_PATH_PREFIXES
+from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
-from app.auth.dependencies import get_current_user, is_local_dev_mode
+from app.auth.dependencies import (
+    bearer_token,
+    get_optional_user,
+    is_local_dev_mode,
+    require_session_token,
+)
+from app.auth.provider_registry import provider_allowed
+from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
+    feature_enabled_with_legacy,
+    get_admin_apps_status_marks_enabled,
+    get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
+    get_agents_inbox_next_enabled,
+    get_agnes_features_enabled,
+    get_artifacts_apps_merged_enabled,
+    get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
+    get_data_app_discuss_chat_enabled,
+    get_data_app_trash_enabled,
+    get_inline_agent_output_enabled,
     get_instance_brand,
     get_instance_brand_short,
+    get_instance_logo_svg,
     get_instance_name,
     get_instance_support,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_knowledge_enabled,
+    get_learned_check_results_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_mutation_success_toast_enabled,
+    get_named_browse_destinations_enabled,
     get_news_enabled,
+    get_plugins_destination_enabled,
     get_privacy_policy_url,
+    get_simple_agents_list_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
+    get_unsaved_changes_guard_enabled,
+    get_watch_channel_edit_enabled,
 )
+from app.library_page import data_apps_nav_enabled
+from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
 from app.web.admin_nav import resolve_section_tabs
-from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
-from app.web.router import (
-    _artifacts_enabled,
-    _build_context,
-    _detail_back,
-    _get_or_mint_web_csrf,
-    _issue_reporting_available,
-    _set_web_csrf_cookie,
-    _static_url,
-    templates,
+from app.web.chrome_state import agent_panel_nav_enabled
+from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
+from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
+from app.web.look import look_next
+from app.web.nav_availability import (
+    artifacts_enabled,
+    artifacts_nav_enabled,
+    company_decisions_available,
+    issue_reporting_available,
+    notifications_nav_enabled,
+    personal_agent_conversation_agent_id,
+    workflow_authoring_available,
+    workflows_available,
 )
+from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
+from app.web.rail_model import rail_model
+from app.web.route_helpers import access_view_target, detail_back, instance_initialized
+from app.web.router import _build_context
+from app.web.shell_templates import templates
+from app.web.static_assets import static_url
+from src.corporate_memory.scope import MemoryReader
+from src.request_memo import ensure_request_memo, request_memo_scope
+from src.service_accounts import is_service_account, service_accounts_v2_enabled
 
 log = logging.getLogger(__name__)
 
@@ -112,16 +153,86 @@ def _corporate_memory_available() -> bool:
     return delivery_enabled()
 
 
+def _cant_answer_reports_available() -> bool:
+    from app.api.cant_answer import enabled
+    from src.repositories import use_pg
+
+    return bool(use_pg()) and enabled()
+
+
+def _topic_findings_available() -> bool:
+    from app.switches import switch_value
+
+    return _corporate_memory_available() and bool(switch_value("session_analysis"))
+
+
+def _review_counts_enabled() -> bool:
+    from app.services.improvement_waiting import one_count_on
+
+    try:
+        return _corporate_memory_available() and one_count_on()
+    except Exception:
+        return False
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
     return memory_reviewer_visible(user)
 
 
+def _reads_transcripts_as_admin(user: dict[str, Any]) -> bool:
+    from app.auth.access import is_admin_session
+    from app.auth.super_admin import can_read_transcripts
+
+    return bool(user.get("id")) and is_admin_session(user) and can_read_transcripts(user["id"])
+
+
+def _memory_question_reader_visible(user: dict[str, Any]) -> bool:
+    from src.corporate_memory.curation import curator_tools_on, explicit_curated_domain_ids
+
+    if _reads_transcripts_as_admin(user):
+        return True
+    return curator_tools_on() and bool(explicit_curated_domain_ids(user))
+
+
+def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
+    from src.corporate_memory.curation import metric_owner_scope
+
+    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user))
+
+
 def _artifacts_available() -> bool:
     from src.repositories import use_pg
 
-    return _artifacts_enabled() and use_pg()
+    return artifacts_enabled() and use_pg()
+
+
+def _sharepoint_available() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("sharepoint"))
+
+
+def _artifact_web_editor_available() -> bool:
+    from app.switches import switch_value
+
+    return _artifacts_available() and bool(switch_value("artifact_web_editor"))
+
+
+def _chat_channels_available() -> bool:
+    from src.chat_channels.config import channels_enabled
+    from src.repositories import use_pg
+
+    return channels_enabled() and use_pg()
+
+
+def _personal_agent_available(_request: Request, user: dict[str, Any] | None) -> bool:
+    from src.personal_agent.audience import personal_agent_eligible
+
+    if not isinstance(user, dict) or not _artifacts_available():
+        return False
+    return personal_agent_eligible(str(user["id"]))
 
 
 def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
@@ -134,59 +245,539 @@ def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
     return can_access(user["id"], ResourceType.CHAT.value, "chat")
 
 
+def _password_provider_allowed() -> bool:
+    from app.auth.provider_registry import provider_allowed
+
+    return provider_allowed("password")
+
+
+def _sso_forced(email: str) -> bool:
+    from app.auth.providers.sso import sso_forced_for_email
+
+    return sso_forced_for_email(email)
+
+
+def _debug_enabled() -> bool:
+    from app.web.shell_templates import _is_debug
+
+    return _is_debug()
+
+
+def _open_counts_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("open_counts")) and data_apps_nav_enabled()
+
+
+def _telemetry_health_enabled() -> bool:
+    from src.session_telemetry.health import enabled
+
+    return enabled()
+
+
+def _issue_triage_enabled() -> bool:
+    from src.issue_triage import triage_on
+
+    return triage_on()
+
+
+def _collaborative_sessions_available() -> bool:
+    from src.chat_channels.config import channels_enabled, collaborative_sessions_enabled
+
+    return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
+
+
+def _agent_handoff_chains_available() -> bool:
+    from src.agent_handoffs.settings import chains_enabled
+
+    return get_agent_profiles_enabled() and chains_enabled()
+
+
+def _teams_bot_enabled() -> bool:
+    from services.teams_bot.config import teams_enabled
+
+    return teams_enabled()
+
+
+def _data_app_jobs_enabled() -> bool:
+    from src.data_apps.jobs import jobs_enabled
+
+    return jobs_enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
+    "knowledge": lambda: get_knowledge_enabled(),
+    "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
-    "issue_reports": _issue_reporting_available,
+    "issue_reports": issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
+    "agent_panel": agent_panel_nav_enabled,
     "artifacts": _artifacts_available,
+    "artifact_web_editor": _artifact_web_editor_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
     "metric_governance": get_metric_governance_enabled,
+    "company_decisions": company_decisions_available,
     "news": get_news_enabled,
+    "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "cant_answer_reports": _cant_answer_reports_available,
+    "topic_findings": _topic_findings_available,
+    "password_login": lambda: provider_allowed("password"),
+    "email_login": lambda: provider_allowed("email"),
+    "password_provider": _password_provider_allowed,
+    "password_change": _password_provider_allowed,
+    "data_apps": data_apps_nav_enabled,
+    "sharepoint": _sharepoint_available,
+    "chat_channels": _chat_channels_available,
+    "collaborative_sessions": _collaborative_sessions_available,
+    "agent_handoff_chains": _agent_handoff_chains_available,
+    "agent_workflows_authoring": workflow_authoring_available,
+    "telemetry_health": _telemetry_health_enabled,
+    "service_accounts_v2": service_accounts_v2_enabled,
+    "data_app_jobs": _data_app_jobs_enabled,
+    "open_counts": _open_counts_enabled,
+    "issue_triage": _issue_triage_enabled,
+    "teams_bot": _teams_bot_enabled,
+    "debug": _debug_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
+    "personal_artifact_agent": _personal_agent_available,
+    "agent_workflows": lambda _request, user: workflows_available(user),
 }
-NOT_FOUND_GUARDS: Final = frozenset({"metric_governance"})
+NOT_FOUND_GUARDS: Final = frozenset(
+    {
+        "teams_bot",
+        "knowledge",
+        "knowledge_decisions",
+        "agnes_features",
+        "artifact_web_editor",
+        "metric_governance",
+        "company_decisions",
+        "password_login",
+        "email_login",
+        "data_apps",
+        "agent_workflows",
+        "agent_workflows_authoring",
+        "telemetry_health",
+        "open_counts",
+        "debug",
+        "password_provider",
+        "password_change",
+    }
+)
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
     "user_memory": _user_memory_page_visible,
     "memory_reviewer": _memory_reviewer_visible,
+    "memory_proposal_reviewer": _memory_proposal_reviewer_visible,
+    "memory_question_reader": _memory_question_reader_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
-def _data_apps_library_redirect(user: dict[str, Any] | None) -> str | None:
-    from app.instance_config import feature_enabled
-    from app.resource_types import ResourceType
-    from src.repositories import data_apps_repo, resource_grants_repo
+SpaRequires = Literal["admin", "transcript_access", "audit_log_access", "super_admin"]
+REQUIRES: Final[dict[str, Callable[..., Any]]] = {
+    "admin": require_admin,
+    "transcript_access": require_transcript_access,
+    "audit_log_access": require_audit_log_access,
+    "super_admin": require_super_admin,
+}
 
-    if user is None or not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+
+def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    query = request.query_params
+    if (query.get("open") and query.get("section")) or query.get("new") or query.get("template"):
+        return "/agents/build?" + urlencode(list(query.items()))
+    return None
+
+
+def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    return "/agents?view=templates" if request.query_params.get("type") == "agent" else None
+
+
+def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.web.page_flags import is_default_agent
+
+    open_id = request.query_params.get("open")
+    return "/chat" if open_id and is_default_agent(open_id) else None
+
+
+def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    if user is None:
         return None
+    from app.web.route_helpers import agent_conversation_redirect, upgrade_discuss_to_bound
+
+    return upgrade_discuss_to_bound(request, user) or agent_conversation_redirect(request, user)
+
+
+_CONNECT_RESULT_PARAMS: Final = ("connected", "connect_error", "retry")
+
+
+def _connections_when_named(request: Request) -> str | None:
+    query = request.query_params
+    if query.get("view") != "connections":
+        return None
+    params: dict[str, str] = {}
+    selected = query.get("sel") or ""
+    if selected.startswith("mcp_source:"):
+        params["source"] = selected.removeprefix("mcp_source:")
+    params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
+    return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
+
+
+_PLUGIN_TABS: Final = {"skill": "skills", "plugin": "plugins", "mcp_source": "connections"}
+_CARRIED_PARAMS: Final = ("sel", "new", "q", *_CONNECT_RESULT_PARAMS)
+
+
+def _store_entity_type(entity_id: str) -> str:
     try:
-        grants = set(resource_grants_repo().list_resource_ids_for_user(user["id"], ResourceType.DATA_APP.value))
-    except Exception as e:
-        log.warning("/apps: could not resolve data-app grants: %s", e)
-        grants = set()
-    visible = any(
-        r.get("state") != "linked_hidden" and (r["owner_user_id"] == user["id"] or r["slug"] in grants)
-        for r in data_apps_repo().list(include_drafts=False, limit=100000)
+        from src.repositories import store_entities_repo
+
+        entity = store_entities_repo().get(entity_id)
+    except Exception:
+        log.debug("could not resolve /library?new=%s to a store entity", entity_id, exc_info=True)
+        return ""
+    return str((entity or {}).get("type") or "")
+
+
+def _moved_out_of_library(request: Request) -> str | None:
+    query = request.query_params
+    view = query.get("view") or ""
+    section = query.get("section") or ""
+    selected_kind = (query.get("sel") or "").split(":", 1)[0]
+    if view == "apps" or section == "data_app" or selected_kind == "data_app":
+        return "/apps"
+    params: dict[str, str] = {}
+    if view in _PLUGIN_TABS.values():
+        params["view"] = view
+    elif section in _PLUGIN_TABS:
+        params["view"] = _PLUGIN_TABS[section]
+    elif selected_kind in _PLUGIN_TABS:
+        params["view"] = _PLUGIN_TABS[selected_kind]
+    elif query.get("scope") == "available":
+        params["view"], params["avail"] = "skills", "Not added"
+    elif query.get("scope") == "mine" or query.get("stack") == "in_stack" or view in ("agents", "capabilities"):
+        params["view"], params["avail"] = "skills", "Added,Always on"
+    elif query.get("new") and (kind := _store_entity_type(query["new"])) in ("skill", "plugin"):
+        params["view"] = _PLUGIN_TABS[kind]
+    else:
+        return None
+    params.update({key: query[key] for key in _CARRIED_PARAMS if query.get(key)})
+    return "/plugins?" + urlencode(params)
+
+
+def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+    from app.web.route_helpers import agent_template_redirect, library_redirect_when_named
+
+    template = agent_template_redirect(request)
+    if template is not None:
+        return template.headers["location"]
+    if get_knowledge_enabled() and request.query_params.get("section") == "memory_domain":
+        return knowledge_tab_target("memory", request.query_params)
+    if not get_named_browse_destinations_enabled():
+        return _moved_out_of_library(request) if get_plugins_destination_enabled() else None
+    connections = _connections_when_named(request)
+    if connections is not None:
+        return connections
+    redirect = library_redirect_when_named(request)
+    return redirect.headers["location"] if redirect is not None else None
+
+
+def _plugins_in_library(request: Request) -> str:
+    query = request.query_params
+    view = {"skills": "skills", "plugins": "skills", "connections": "connections"}.get(query.get("view") or "")
+    params = {"view": view} if view else {}
+    params.update({key: query[key] for key in ("sel", "q") if query.get(key)})
+    return "/library" + (f"?{urlencode(params)}" if params else "")
+
+
+def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    if not get_named_browse_destinations_enabled():
+        return None if get_plugins_destination_enabled() else _plugins_in_library(request)
+    query = request.query_params
+    selected = query.get("sel") or ""
+    if selected.startswith("mcp_source:") or query.get("view") == "connections":
+        params: dict[str, str] = {}
+        if selected.startswith("mcp_source:"):
+            params["source"] = selected.removeprefix("mcp_source:")
+        params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
+        return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
+    return "/marketplace" + (f"?{request.url.query}" if request.url.query else "")
+
+
+def _marketplace_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    query = request.query_params
+    mine = query.get("tab") == "my"
+    if get_named_browse_destinations_enabled():
+        if mine:
+            return "/marketplace?stack=in_stack"
+        view = _PLUGIN_TABS.get(query.get("section") or "")
+        if view is None:
+            return None
+        params = {"view": view, **{key: value for key, value in query.items() if key not in ("section", "view")}}
+        return "/marketplace?" + urlencode(params)
+    if get_plugins_destination_enabled():
+        return "/plugins?avail=Added%2CAlways+on" if mine else "/plugins"
+    return "/library?scope=mine" if mine else "/library?scope=available"
+
+
+def _named_destination_redirect(library_band: str) -> Callable[[Request, dict[str, Any] | None], str | None]:
+    def resolve(_request: Request, _user: dict[str, Any] | None) -> str | None:
+        from app.instance_config import get_named_browse_destinations_enabled
+
+        return None if get_named_browse_destinations_enabled() else library_band
+
+    return resolve
+
+
+_METRIC_CATALOG_CARRIED: Final = ("q", "model", "no_model", "domain", "source", "from_chat")
+
+
+def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if request.query_params.get("tab") != "all_metrics" or not get_metric_governance_enabled():
+        return None
+    carried: list[tuple[str, str]] = []
+    for key, value in request.query_params.multi_items():
+        if not value or key not in _METRIC_CATALOG_CARRIED:
+            continue
+        carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
+    return "/metric-catalog" + (f"?{urlencode(carried)}" if carried else "")
+
+
+_KNOWLEDGE_CARRIED: Final = ("q", "sel", "entity", "from_chat")
+
+
+KNOWLEDGE_SIDEBAR_PATHS = ("/semantic-layer/{slug}",)
+
+
+def full_width_under_knowledge(path: str) -> bool:
+    return get_knowledge_enabled() and path.startswith(KNOWLEDGE_SIDEBAR_PATHS)
+
+
+def knowledge_tab_target(tab: str, query_params: Mapping[str, str]) -> str:
+    params = {key: query_params[key] for key in _KNOWLEDGE_CARRIED if query_params.get(key)}
+    return f"/knowledge/{tab}" + (f"?{urlencode(params)}" if params else "")
+
+
+def _decisions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_knowledge_enabled() or not company_decisions_available():
+        return None
+    return knowledge_tab_target("decisions", request.query_params)
+
+
+def _memory_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if get_knowledge_enabled():
+        return knowledge_tab_target("memory", request.query_params)
+    return _named_destination_redirect("/library?section=memory_domain")(request, _user)
+
+
+def _improvement_into_knowledge_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.auth.access import is_admin_session
+    from app.web.router import _curator_work_in_knowledge
+
+    if not user or is_admin_session(user) or not _curator_work_in_knowledge(user):
+        return None
+    return knowledge_tab_target("memory", {})
+
+
+def _definitions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_knowledge_enabled():
+        return _semantic_layer_redirect(request, _user)
+    query = request.query_params
+    if query.get("tab") or query.get("legacy"):
+        return _semantic_layer_redirect(request, _user)
+    return knowledge_tab_target("definitions", request.query_params)
+
+
+def _local_dev_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not is_local_dev_mode():
+        return None
+    from app.auth._common import resolve_post_login_redirect, safe_next_path
+    from app.auth.dependencies import _get_local_dev_user
+
+    dev_user = _get_local_dev_user()
+    if not dev_user:
+        return None
+    landing = resolve_post_login_redirect(dev_user["id"])
+    return safe_next_path(request.query_params.get("next", ""), default=landing, user_id=dev_user["id"])
+
+
+def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
+    from app.auth.providers.email import is_available
+
+    if provider_allowed("email") and not is_available():
+        next_path = safe_next_path(request.query_params.get("next", ""), default="")
+        next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
+        return f"/login?error=email_not_configured{next_suffix}"
+    return None
+
+
+def _email_verify_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
+
+    if not provider_allowed("email"):
+        return None
+    email = request.query_params.get("email", "").strip()
+    next_path = safe_next_path(request.query_params.get("next", ""), default="")
+    next_suffix = f"?next={quote(next_path, safe='')}" if next_path else ""
+    if not email or not request.query_params.get("token", ""):
+        return f"/login/email{next_suffix}"
+    if _sso_forced(email):
+        return f"/auth/sso/login{next_suffix}"
+    return None
+
+
+def _password_reset_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    email = request.query_params.get("email", "")
+    if _password_provider_allowed() and email and _sso_forced(email):
+        return "/auth/sso/login"
+    return None
+
+
+def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not _password_provider_allowed():
+        return None
+    email = request.query_params.get("email", "")
+    if not email or not request.query_params.get("token", ""):
+        return "/login/password"
+    from app.auth.provider_registry import sign_in_door_for_email
+
+    door = sign_in_door_for_email(email)
+    return door.path if door else None
+
+
+def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.auth.access import has_explicit_grant
+    from app.instance_config import get_home_dashboard_enabled
+    from app.resource_types import ResourceType
+
+    if get_home_dashboard_enabled(request) or not isinstance(user, dict):
+        return None
+    chat_cfg = getattr(request.app.state, "chat_config", None)
+    can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
+    return "/chat" if can_chat else "/library"
+
+
+def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+    """`/login` once the instance is initialized — the setup wizard serves only an empty instance."""
+    try:
+        return "/login" if instance_initialized() else None
+    except Exception:
+        log.exception("first-time setup: user count failed, serving the wizard")
+        return None
+
+
+_APP_STATE_STATUS: Final = {
+    "running": "Running",
+    "sleeping": "Sleeping",
+    "deploying": "Publishing",
+    "stopped": "Stopped",
+    "error": "Failed",
+    "failed": "Failed",
+}
+_APP_SORT: Final = {"name": "title", "created": "created"}
+
+
+def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_artifacts_apps_merged_enabled() or not _artifacts_available() or not data_apps_nav_enabled():
+        return None
+    params = request.query_params
+    view = params.get("view")
+    states = [s.strip().lower() for s in (params.get("state") or "").split(",") if s.strip()]
+    hosting = {"hosted": "Hosted", "linked": "Linked"}.get(
+        view or params.get("kind") or ("linked" if states == ["linked"] else "")
     )
-    return "/library?section=data_app" if visible else None
+    status = [_APP_STATE_STATUS[s] for s in states if s in _APP_STATE_STATUS]
+    sort = _APP_SORT.get(params.get("sort") or "")
+    query = {
+        "kind": "App",
+        **({"view": view} if view in ("mine", "shared") else {}),
+        **({"hosting": hosting} if hosting else {}),
+        **({"state": ",".join(dict.fromkeys(status))} if status else {}),
+        **({"q": params["q"]} if params.get("q") else {}),
+        **({"sort": sort} if sort else {}),
+    }
+    target = "/artifacts?" + urlencode(query)
+    sel = params.get("sel")
+    if sel:
+        return f"/apps/detail/{quote(sel, safe='')}?" + urlencode({"return": target})
+    return target
 
 
-REDIRECTS: dict[str, Callable[[dict[str, Any] | None], str | None]] = {
-    "privacy_policy": lambda _user: get_privacy_policy_url(),
-    "data_apps_library": _data_apps_library_redirect,
+def _artifact_ask_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import artifacts_config
+
+    if user is None or not artifacts_config().get("enabled"):
+        return None
+    from app.web.artifact_page_state import artifact_ask_redirect, artifact_ask_target
+
+    artifact_id = request.path_params.get("artifact_id", "")
+    try:
+        pub, number = artifact_ask_target(artifact_id, user, request.query_params.get("v"))
+    except HTTPException:
+        return None
+    return artifact_ask_redirect(request, user, artifact_id, pub, number)
+
+
+def _artifact_ask_readable(artifact_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from app.web.artifact_page_state import artifact_ask_target
+
+    try:
+        artifact_ask_target(artifact_id, user, query.get("v"))
+    except HTTPException:
+        return False
+    return True
+
+
+REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
+    "apps_into_artifacts": _apps_into_artifacts_redirect,
+    "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
+    "access_view": access_view_target,
+    "login_page": _local_dev_login_redirect,
+    "email_login": _email_login_redirect,
+    "email_verify": _email_verify_redirect,
+    "signed_out_login": lambda _request, user: "/login" if user is None else None,
+    "password_reset": _password_reset_redirect,
+    "password_setup": _password_setup_redirect,
+    "instance_initialized": _instance_initialized_redirect,
+    "agents_builder": _agents_builder_redirect,
+    "skill_builder": _skill_builder_redirect,
+    "agent_builder": _agent_builder_redirect,
+    "chat_conversation": _chat_conversation_redirect,
+    "decisions_into_knowledge": _decisions_into_knowledge_redirect,
+    "memory_named": _memory_into_knowledge_redirect,
+    "improvement_into_knowledge": _improvement_into_knowledge_redirect,
+    "semantic_layer_tabs": _definitions_into_knowledge_redirect,
+    "library_named": _library_named_redirect,
+    "plugins_named": _plugins_named_redirect,
+    "marketplace_named": _marketplace_named_redirect,
+    "home_dashboard": _home_dashboard_redirect,
+    "data_packages_named": _named_destination_redirect("/library?section=data_package"),
+    "artifact_ask": _artifact_ask_redirect,
 }
-_SHELL_TEMPLATES: Final = {
-    "admin": "spa_shell_admin.html",
-    "app": "spa_shell.html",
-    "bare": "spa_shell_bare.html",
+PERMANENT_REDIRECTS: Final = frozenset({"access_view"})
+_DOCUMENT_TEMPLATES: Final = {
+    "admin": "spa_document.html",
+    "app": "spa_document.html",
+    "bare": "spa_document_bare.html",
 }
+_SHELL_EXCLUDED_PREFIXES: Final = (
+    *API_PATH_PREFIXES,
+    "/static/",
+    "/apps/",
+    "/data-apps.git/",
+    "/_pub/",
+)
 _SUPPORT_LINK_SCHEMES: Final = frozenset({"http", "https", "mailto"})
 _SUPPORT_BLOCK_TAGS: Final = frozenset({"br", "p", "div", "li", "ul", "ol", "tr", "td", "h1", "h2", "h3", "h4"})
 
@@ -216,16 +807,17 @@ class SpaRoute:
     guard: str | None = None
     access: str | None = None
     admin: bool = True
+    requires: SpaRequires = "admin"
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
     section_tabs: bool = False
     detail_back: str | None = None
-    legacy: bool = True
     sheet: bool = False
     full_width: bool = False
     app_screen: bool = False
     private: bool = False
     public: bool = False
+    session_only: bool = False
     redirect: str | None = None
 
 
@@ -238,16 +830,17 @@ _ROUTE_KEYS: Final = frozenset(
         "guard",
         "access",
         "admin",
+        "requires",
         "stylesheets",
         "entity",
         "section_tabs",
         "detail_back",
-        "legacy",
         "sheet",
         "full_width",
         "app_screen",
         "private",
         "public",
+        "session_only",
         "redirect",
     }
 )
@@ -266,6 +859,9 @@ def is_splat(path: str) -> bool:
 
 def server_path(path: str) -> str:
     return f"{path[: -len(_SPLAT)]}/{{{_SPLAT_PARAM}:path}}" if is_splat(path) else path
+
+
+_TOPIC_SLUG = re.compile(r"[\w]+(?:-[\w]+)*")
 
 
 @dataclass(frozen=True)
@@ -298,10 +894,100 @@ def _session_transcript_exists(params: Mapping[str, str], user: dict[str, Any]) 
     return True
 
 
+def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(params["artifact_id"])
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
+def _artifact_access_request_exists(request_id: str, user: dict[str, Any]) -> bool:
+    from src.artifacts import access_requests
+    from src.artifacts.errors import ArtifactError
+
+    try:
+        access_requests.get_for_decider(request_id, user)
+    except ArtifactError:
+        return False
+    return True
+
+
+def _artifact_exists(artifact_id: str, user: dict[str, Any]) -> bool:
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    return artifact is not None and effective_level(user, artifact) is not None
+
+
+def _working_copy_exists(working_copy_id: str, user: dict[str, Any]) -> bool:
+    from app.artifacts.access import human_id
+    from src.repositories import artifact_working_copies_repo
+
+    row = artifact_working_copies_repo().get(working_copy_id)
+    return row is not None and row["owner_user_id"] == human_id(user)
+
+
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_packages_repo
 
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
+
+
+def _collection_readable(slug: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.auth.read_scope import read_scope_for_request
+    from app.web.library_state import readable_collection_by_slug
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            readable_collection_by_slug(slug, user, conn, read_scope_for_request(user))
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
+def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.web.library_state import resolve_library_file
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            resolve_library_file(params["slug"], params["file_id"], user, conn)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
+def _memory_domain_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().get_by_slug(slug) is not None
+
+
+def _memory_domain_denied(slug: str, user: dict[str, Any]) -> str | None:
+    from contextlib import contextmanager
+
+    from app.auth.access import can_access
+    from app.auth.dependencies import _get_db
+    from app.resource_types import ResourceType
+    from src.repositories import memory_domains_repo
+
+    domain = memory_domains_repo().get_by_slug(slug)
+    if domain is None:
+        return None
+    with contextmanager(_get_db)() as conn:
+        allowed = can_access(user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"], conn)
+    return None if allowed else f"not_shared:memory domain:{slug}"
 
 
 def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
@@ -314,6 +1000,12 @@ def _admin_mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import mcp_sources_repo
 
     return mcp_sources_repo().get(source_id) is not None
+
+
+def _purchased_mcp_source(source_id: str, user: dict[str, Any]) -> str | None:
+    from src.wallet.access_classify import is_purchased_source
+
+    return "purchased_access_managed" if is_purchased_source(source_id) else None
 
 
 def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
@@ -340,7 +1032,50 @@ def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
         return None
     with contextmanager(_get_db)() as conn:
         _, allowed = table_parent_packages_and_access(table_id, user, conn)
-    return None if allowed else table_not_shared_detail(table, table_id)
+        return None if allowed else table_not_shared_detail(table_id, user, conn)
+
+
+def _store_entity_visible(entity_id: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.store import _enforce_visibility
+    from app.auth.dependencies import _get_db
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(entity_id)
+    if entity is None:
+        return False
+    with contextmanager(_get_db)() as conn:
+        _enforce_visibility(entity, user, conn)
+    return True
+
+
+def _store_entity_inner_visible(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    return _store_entity_visible(params["entity_id"], user)
+
+
+def _store_entity_editable(entity_id: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.store import admin_reads_entity
+    from app.auth.dependencies import _get_db
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(entity_id)
+    if entity is None:
+        return False
+    if entity["owner_user_id"] == user["id"]:
+        return True
+    with contextmanager(_get_db)() as conn:
+        return admin_reads_entity(entity, user, conn)
+
+
+def _curated_plugin_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from src.marketplace_filter import plugin_hidden_on_this_instance
+    from src.repositories import marketplace_plugins_repo
+
+    row = marketplace_plugins_repo().get(params["marketplace_id"], params["plugin_name"])
+    return row is not None and not plugin_hidden_on_this_instance(row)
 
 
 def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
@@ -349,10 +1084,22 @@ def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     return visible_recipe_by_slug(slug, user) is not None
 
 
+def _recipe_exists(recipe_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import recipes_repo
+
+    return recipes_repo().get(recipe_id) is not None
+
+
 def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
     from app import documentation
 
     return documentation.get_page(slug) is not None
+
+
+def _agnes_features_page_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.agnes_features import content
+
+    return content.get_page(slug) is not None
 
 
 def _data_package_slug_readable(slug: str, user: dict[str, Any]) -> bool:
@@ -382,21 +1129,115 @@ def _user_exists(user_id: str, user: dict[str, Any]) -> bool:
     return users_repo().get_by_id(user_id) is not None
 
 
+def _service_account_exists(service_account_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import users_repo
+
+    return is_service_account(users_repo().get_by_id(service_account_id))
+
+
 def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    return row is not None and row.get("state") != "linked_hidden"
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("state") == "linked_hidden":
+        return False
+    if row.get("trashed_at") is not None:
+        from app.api.data_apps import _trash_visible_to
+
+        return _trash_visible_to(user, row)
+    return True
 
 
 def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     from app.auth.data_app_viewer import can_view_data_app
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    if row is None or can_view_data_app(user["id"], row):
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("trashed_at") is not None or can_view_data_app(user["id"], row):
         return None
-    return f"not_shared:data app:{row.get('name') or slug}"
+    return f"not_shared:data app:{slug}"
+
+
+def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
+    from datetime import UTC, datetime
+
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+    from src.workflows import exposure
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or not exposure.can_see(user, workflows_repo().get(artifact_id)):
+        return False
+    if effective_level(user, artifact) is not None:
+        return True
+    if artifact.get("status") == "trashed":
+        return False
+    return workflow_authority_repo().is_active_deputy(artifact_id, str(user["id"]), datetime.now(UTC))
+
+
+def _workflow_form_submittable(artifact_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend
+    from src.workflows import form_runs
+    from src.workflows.engine.runs import RunRefused
+
+    try:
+        form_runs.show_form(caller_user_id=str(user["id"]), artifact_id=artifact_id)
+    except RunRefused:
+        return False
+    except RequiresPostgresBackend:
+        return False
+    return True
+
+
+def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, workflow_human_tasks_repo
+
+    try:
+        task = workflow_human_tasks_repo().get(task_id)
+    except RequiresPostgresBackend:
+        return False
+    return task is not None and task["assignee_user_id"] == str(user["id"])
+
+
+def _workflow_approval_visible(approval_id: str, user: dict[str, Any]) -> bool:
+    from datetime import UTC, datetime
+
+    from src.repositories import RequiresPostgresBackend, workflow_approvals_repo
+    from src.workflows.approvals import visible_to
+
+    try:
+        repo = workflow_approvals_repo()
+        row = repo.get(approval_id)
+        if row is None:
+            return False
+        context = repo.context_for([approval_id]).get(approval_id)
+    except RequiresPostgresBackend:
+        return False
+    return context is not None and visible_to(row, context, str(user["id"]), datetime.now(UTC))
+
+
+def _workflow_run_settleable(run_id: str, user: dict[str, Any]) -> bool:
+    from src.workflows.engine import runs as engine_runs
+
+    try:
+        run = engine_runs.run_for(run_id)
+    except engine_runs.RunRefused:
+        return False
+    person = str(user["id"])
+    try:
+        engine_runs.authorize_run(user, run, person)
+        return True
+    except engine_runs.RunRefused:
+        return engine_runs.can_settle_any(user, person, run)
+
+
+def _chat_channel_member(channel_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, chat_channel_repo
+
+    try:
+        return chat_channel_repo().get_member(channel_id, str(user["id"])) is not None
+    except RequiresPostgresBackend:
+        return False
 
 
 def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
@@ -406,6 +1247,12 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return wallet_repo().get_purchase(purchase_id) is not None
     except RequiresPostgresBackend:
         return False
+
+
+def _studio_domain_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.web.studio import get_domain
+
+    return get_domain(slug) is not None
 
 
 def _server_config_area_exists(area_id: str, user: dict[str, Any]) -> bool:
@@ -451,10 +1298,10 @@ def _semantic_model_readable(slug: str, user: dict[str, Any], query: Mapping[str
     from contextlib import contextmanager
 
     from app.auth.dependencies import _get_db
-    from app.web.router import _readable_model_for_link
+    from app.web.route_helpers import readable_model_for_link
 
     with contextmanager(_get_db)() as conn:
-        return _readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
+        return readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
 
 
 def _metric_readable(_: str, metric_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
@@ -465,6 +1312,21 @@ def _metric_readable(_: str, metric_id: str, user: dict[str, Any], query: Mappin
 
     with contextmanager(_get_db)() as conn:
         return readable_metric(metric_id, user, conn) is not None
+
+
+def _content_system_readable(_: str, ref: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from app.api.content_systems import resolve_page_ref
+    from src.content_systems.resolve import ContentSystemError
+
+    try:
+        resolve_page_ref(ref, user)
+    except ContentSystemError:
+        return False
+    return True
+
+
+def _content_system_exists(ref: str, user: dict[str, Any]) -> bool:
+    return False
 
 
 def _metric_exists(metric_id: str, user: dict[str, Any]) -> bool:
@@ -490,6 +1352,60 @@ def _certified_query_exists(ref: str, user: dict[str, Any]) -> bool:
     return False
 
 
+def _definition_readable(path: str, ref: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    kind, _, def_id = ref.partition("/")
+    if not def_id:
+        return False
+    if kind == "metric":
+        return _metric_readable(path, def_id, user, query)
+    if kind == "query":
+        return _certified_query_readable(path, def_id, user, query)
+    if kind == "term":
+        from app.api.glossary import glossary_term_filter
+        from src.repositories import glossary_repo
+
+        term = glossary_repo().get(def_id)
+        if term is None:
+            return False
+        visible = glossary_term_filter(user)
+        return visible is None or visible(term)
+    return False
+
+
+def _company_decision_readable(_: str, decision_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from src.company_decisions import service
+    from src.company_decisions.errors import DecisionError
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        service.get_decision(user, decision_id, person_credential=True)
+    except (DecisionError, RequiresPostgresBackend):
+        return False
+    return True
+
+
+def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
+    from src.company_decisions import requests
+    from src.company_decisions.errors import DecisionError
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        requests.get_request(requests.caller_for(user, person_credential=True, via="web"), request_id)
+    except (DecisionError, RequiresPostgresBackend):
+        return False
+    return True
+
+
+def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
+    from app.api.agent_schedule_proposals import owned_proposal
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return owned_proposal(proposal_id, str(user["id"])) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -507,42 +1423,72 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
 def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import improvement_proposals_repo
 
-    return improvement_proposals_repo().get(proposal_id) is not None
+    return improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation()) is not None
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
-    from src.corporate_memory.curation import curated_domain_ids, sees_proposal
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        metric_owner_domains,
+        metric_owner_scope,
+        sees_proposal,
+    )
     from src.repositories import improvement_proposals_repo
+    from src.semantic.metric_owner_routes import owner_may_see
 
-    row = improvement_proposals_repo().get(proposal_id)
-    return None if row is not None and sees_proposal(curated_domain_ids(user), row) else "not_a_curator"
+    row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
+    if row is None:
+        return "not_a_curator"
+    if sees_proposal(curated_domain_ids(user), row):
+        return None
+    owned = metric_owner_scope(user)
+    if owner_may_see(owned, row, readable_domains=metric_owner_domains(user, owned)):
+        return None
+    return "not_a_curator"
 
 
 def _memory_item_exists(item_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import memory_items_repo
 
-    return memory_items_repo().get(item_id) is not None
+    return memory_items_repo().get(item_id, reader=MemoryReader.organisation()) is not None
 
 
 def _memory_item_denied(item_id: str, user: dict[str, Any]) -> str | None:
     from src.corporate_memory.curation import curated_domain_ids, sees_domains
     from src.repositories import memory_items_repo
 
-    row = memory_items_repo().get(item_id)
+    row = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
     return None if row is not None and sees_domains(curated_domain_ids(user), row["domain_ids"]) else "not_a_curator"
 
 
 ENTITIES: dict[str, EntityLookup] = {
     "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
+    "studio_domain": EntityLookup(exists=_studio_domain_exists, not_found="unknown studio domain"),
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
+    "admin_mcp_source_editable": EntityLookup(
+        exists=_admin_mcp_source_exists, not_found="mcp_source_not_found", denied=_purchased_mcp_source
+    ),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found", denied=_table_denied),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
+    "store_entity": EntityLookup(exists=_store_entity_visible, not_found="entity_not_found"),
+    "store_entity_edit": EntityLookup(exists=_store_entity_editable, not_found="entity_not_found"),
+    "store_entity_inner": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="entity_not_found",
+        exists_params=_store_entity_inner_visible,
+    ),
+    "curated_plugin": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="plugin_not_found",
+        exists_params=_curated_plugin_exists,
+    ),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
     "user": EntityLookup(exists=_user_exists, not_found="User not found"),
+    "service_account": EntityLookup(exists=_service_account_exists, not_found="Service account not found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
     "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
     "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
@@ -552,19 +1498,70 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_semantic_object_exists,
         exists_for_query=_semantic_model_readable,
     ),
+    "content_system": EntityLookup(
+        exists=_content_system_exists, not_found="Content system not found", splat_exists=_content_system_readable
+    ),
     "metric": EntityLookup(exists=_metric_exists, not_found="metric_not_found", splat_exists=_metric_readable),
     "certified_query": EntityLookup(
         exists=_certified_query_exists,
         not_found="certified_query_not_found",
         splat_exists=_certified_query_readable,
     ),
+    "definition": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="definition_not_found",
+        splat_exists=_definition_readable,
+    ),
+    "topic": EntityLookup(
+        exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
+        not_found="topic_not_found",
+    ),
+    "subject": EntityLookup(
+        exists=lambda value, user: _TOPIC_SLUG.fullmatch(value) is not None,
+        not_found="subject_not_found",
+    ),
+    "company_decision": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="decision_not_found",
+        splat_exists=_company_decision_readable,
+    ),
+    "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
+    "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
+    "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
+    "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
+    "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
+    "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
+    "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
+    "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
+    "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
+    "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
+    "collection_by_slug": EntityLookup(exists=_collection_readable, not_found="collection_not_found"),
+    "collection_file": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="file_not_found",
+        exists_params=_collection_file_readable,
+    ),
+    "memory_domain_by_slug": EntityLookup(
+        exists=_memory_domain_slug_exists, not_found="memory_domain_not_found", denied=_memory_domain_denied
+    ),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
+    "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
+    "artifact": EntityLookup(exists=_artifact_exists, not_found="artifact_not_found"),
+    "artifact_access_request": EntityLookup(
+        exists=_artifact_access_request_exists, not_found="access_request_not_found"
+    ),
+    "artifact_ask": EntityLookup(
+        exists=lambda value, user: False, not_found="artifact_not_found", exists_for_query=_artifact_ask_readable
+    ),
+    "artifact_action": EntityLookup(
+        exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
+    ),
     "session_transcript": EntityLookup(
         exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
     ),
@@ -612,9 +1609,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: {where}: missing 'path'")
         unknown = sorted(set(raw) - _ROUTE_KEYS)
         if unknown:
-            raise ValueError(
-                f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
-            )
+            raise ValueError(f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}")
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"web/pages: {where}: guard must be str or null")
@@ -642,16 +1637,17 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             guard=guard,
             access=access,
             admin=_typed(raw, "admin", bool, True, where),
+            requires=_typed(raw, "requires", str, "admin", where),
             stylesheets=tuple(stylesheets),
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
-            legacy=_typed(raw, "legacy", bool, True, where),
             sheet=_typed(raw, "sheet", bool, chrome == "app", where),
             full_width=_typed(raw, "full_width", bool, False, where),
             app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
             public=_typed(raw, "public", bool, False, where),
+            session_only=_typed(raw, "session_only", bool, False, where),
             redirect=redirect,
         )
         if not route.path.startswith("/"):
@@ -664,10 +1660,22 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         if route.redirect is not None and route.redirect not in REDIRECTS:
             raise ValueError(f"web/pages: unknown redirect {route.redirect!r} for {route.path}")
+        if route.requires not in REQUIRES:
+            raise ValueError(f"web/pages: unknown requires {route.requires!r} for {route.path}")
+        if route.requires != "admin" and not route.admin:
+            raise ValueError(
+                f"web/pages: {where}: 'requires' narrows an admin route, so a route without 'admin' takes none: "
+                f"{route.path!r}"
+            )
         if route.public and (route.admin or route.access is not None or route.entity is not None):
             raise ValueError(
                 f"web/pages: {where}: a public route serves signed-out visitors, so it takes "
                 f"no 'admin', 'access' or 'entity': {route.path!r}"
+            )
+        if route.session_only and (route.public or route.admin):
+            raise ValueError(
+                f"web/pages: {where}: 'session_only' gates a signed-in, non-admin page, so it takes "
+                f"no 'public' or 'admin': {route.path!r}"
             )
         if route.public != (route.chrome == "bare"):
             raise ValueError(f"web/pages: {where}: 'public' and the 'bare' chrome go together: {route.path!r}")
@@ -686,10 +1694,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         elif route.entity is not None and not is_splat(route.path):
             raise ValueError(f"web/pages: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
         if is_splat(route.path) and (route.entity not in ENTITIES or ENTITIES[route.entity].splat_exists is None):
-            raise ValueError(
-                f"web/pages: {where}: a trailing '/$' needs an entity "
-                f"with a splat lookup: {route.path!r}"
-            )
+            raise ValueError(f"web/pages: {where}: a trailing '/$' needs an entity with a splat lookup: {route.path!r}")
         if route.path in seen:
             raise ValueError(f"web/pages: duplicate path {route.path!r}")
         seen.add(route.path)
@@ -879,8 +1884,13 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/deck-preview/main.tsx",
         "src/islands/share-request-review/main.tsx",
         "src/islands/share-dialog/main.tsx",
+        "src/islands/agent-avatar/main.ts",
+        "src/islands/thinking-orb/main.tsx",
+        "src/islands/ask-anywhere/main.ts",
         "src/islands/decision-panel/main.tsx",
         "src/islands/transcript-items/main.tsx",
+        "src/islands/run-cards/main.tsx",
+        "src/islands/space-map/main.tsx",
     }
 )
 
@@ -928,30 +1938,43 @@ def island_tags(entry: str) -> Markup:
 templates.env.globals["spa_island_tags"] = island_tags
 
 
-def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
+def literal_siblings(app_routes: Iterable[Any], template: str, listed: Iterable[str] = ()) -> list[str]:
     """Literal GET paths the server answers that `template` would also match.
 
-    The server serves them ahead of the template (`anchor_param_routes`, and the
-    guard in tests/test_spa_shell.py that no literal sibling comes after it), so
+    The server serves them ahead of the template, so
     `/admin/data-packages/new` is the builder, never package "new". The client
     router has no view of the server's other routes, so the bootstrap carries
     this list for it to honour the same precedence on a client-side transition.
     """
     regex = compile_path(server_path(template))[0]
-    return sorted(
-        {
-            path
-            for r in app_routes
-            if (path := getattr(r, "path", None))
-            and "{" not in path
-            and "GET" in (getattr(r, "methods", None) or ())
-            and regex.fullmatch(path)
-        }
-    )
+    served = {
+        path
+        for r in app_routes
+        if (path := getattr(r, "path", None)) and "{" not in path and "GET" in (getattr(r, "methods", None) or ())
+    }
+    return sorted(path for path in served.union(listed) if regex.fullmatch(path))
+
+
+def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
+    app_routes = app.router.routes
+    param_paths = tuple(r.path for r in routes if "{" in r.path)
+    key = (len(app_routes), param_paths)
+    cached = getattr(app.state, "spa_literal_siblings", None)
+    if cached is None or cached[0] != key:
+        listed = [r.path for r in routes if r.spa and "{" not in r.path and not is_splat(r.path)]
+        cached = (key, {path: literal_siblings(app_routes, path, listed) for path in param_paths})
+        app.state.spa_literal_siblings = cached
+    return cached[1]
 
 
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
-    entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa, "chrome": route.chrome}
+    if route.title:
+        entry["title"] = route.title
+    if route.sheet:
+        entry["sheet"] = True
+    if route.full_width:
+        entry["full_width"] = True
     if "{" in route.path:
         entry["literal_siblings"] = list(siblings.get(route.path, []))
     if route.section_tabs:
@@ -960,10 +1983,60 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         # lenses (a package's detail) leaves the strip out on purpose.
         entry["section_tabs"] = resolve_section_tabs(route.path)
     if route.detail_back:
-        entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
+        entry["detail_back"] = detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
-        entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
+        entry["stylesheets"] = [static_url(sheet) for sheet in route.stylesheets]
+    if route.app_screen:
+        entry["app_screen"] = True
+    for key in ("guard", "access", "entity", "redirect"):
+        if getattr(route, key):
+            entry[key] = getattr(route, key)
+    if route.admin:
+        entry["requires"] = route.requires
     return entry
+
+
+def _flag(name: str, check: Callable[[], bool]) -> bool:
+    try:
+        return bool(check())
+    except Exception:
+        log.exception("bootstrap flag %s failed", name)
+        return False
+
+
+def _passes(dependency: Callable[..., Any], user: dict[str, Any]) -> bool:
+    try:
+        dependency(user, None)
+    except HTTPException:
+        return False
+    except Exception:
+        log.exception("bootstrap requires check %s failed", getattr(dependency, "__name__", dependency))
+        return False
+    return True
+
+
+def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[str, Any]:
+    guards = {name: _flag(name, check) for name, check in GUARDS.items()}
+    guards.update(
+        {
+            name: request is not None and _flag(name, lambda check=check: check(request, user))
+            for name, check in REQUEST_GUARDS.items()
+        }
+    )
+    access = {
+        name: isinstance(user, dict) and _flag(name, lambda check=check: check(user)) for name, check in ACCESS.items()
+    }
+    requires = {name: isinstance(user, dict) and _passes(dependency, user) for name, dependency in REQUIRES.items()}
+    flags: dict[str, Any] = {
+        "guards": guards,
+        "not_found": sorted(NOT_FOUND_GUARDS),
+        "access": access,
+        "requires": requires,
+    }
+    if look_next(request):
+        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name))}
+        flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
+    return flags
 
 
 def _safe_support_link(href: str | None) -> str | None:
@@ -1024,6 +2097,28 @@ def support_parts() -> list[dict[str, str | None]]:
     return [part for part in parts if part["text"]]
 
 
+def _instance_logo() -> dict[str, Any]:
+    return {"has_logo": True} if get_instance_logo_svg() else {}
+
+
+def _listed_without_session(route: SpaRoute, request: Request | None) -> bool:
+    if route.admin:
+        return False
+    if route.guard in GUARDS:
+        return _flag(route.guard, GUARDS[route.guard])
+    if route.guard in REQUEST_GUARDS and request is not None:
+        return _flag(route.guard, lambda: REQUEST_GUARDS[route.guard](request, None))
+    return True
+
+
+def listed_routes(
+    routes: list[SpaRoute], current: SpaRoute, user: dict[str, Any] | None, request: Request | None = None
+) -> list[SpaRoute]:
+    if isinstance(user, dict):
+        return routes
+    return [r for r in routes if r.path == current.path or _listed_without_session(r, request)]
+
+
 def build_bootstrap(
     user: dict | None,
     csrf_token: str,
@@ -1031,8 +2126,12 @@ def build_bootstrap(
     routes: list[SpaRoute],
     siblings: Mapping[str, list[str]] | None = None,
     can_chat: bool = False,
-    chat_return: Mapping[str, str] | None = None,
+    request: Request | None = None,
+    nav: Mapping[str, Any] | None = None,
+    error_page: Mapping[str, Any] | None = None,
+    not_found: bool = False,
 ) -> dict[str, Any]:
+    raw_user = user
     user = user or {}
     uid = user.get("id")
     bootstrap: dict[str, Any] = {
@@ -1042,6 +2141,7 @@ def build_bootstrap(
             "name": user.get("name") or user.get("email"),
             "is_admin": bool(user.get("is_admin", False)),
             "can_chat": can_chat,
+            "can_read_transcripts": bool(user.get("is_admin")) and _reads_transcripts_as_admin(user),
         },
         "csrf_token": csrf_token,
         "instance": {
@@ -1049,25 +2149,228 @@ def build_bootstrap(
             "brand": get_instance_brand(),
             "brand_short": get_instance_brand_short(),
             "support": support_parts(),
+            **_instance_logo(),
         },
         "route": route.path,
-        "routes": [_route_entry(r, siblings or {}) for r in routes],
+        "routes": [_route_entry(r, siblings or {}) for r in listed_routes(routes, route, raw_user, request)],
+        "flags": client_flags(request, raw_user),
     }
-    if chat_return:
-        bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
-    if route.guard == "artifacts":
-        bootstrap["artifacts"] = _artifact_settings()
+    from app.chat.config import foundation_mcp_enabled
+    from app.chat.copilot_background_runs import enabled as background_runs_enabled
+    from app.chat.copilot_policy import copilot_enabled
+    from app.chat.early_admission import enabled as early_admission_enabled
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
+    copilot = copilot_enabled(chat_config)
+    switches = {
+        "plugins_destination": get_plugins_destination_enabled(),
+        "knowledge": get_knowledge_enabled(),
+        "metric_governance": get_metric_governance_enabled(),
+        "company_decisions": company_decisions_available(),
+        "agents_inbox_next": get_agents_inbox_next_enabled(),
+        "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
+        "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
+        "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
+        "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
+        "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
+        "learned_check_results": get_learned_check_results_enabled(),
+        "watch_channel_edit": get_watch_channel_edit_enabled(),
+        "inline_agent_output": get_inline_agent_output_enabled(),
+        "agent_first_prompts": get_agent_first_prompts_enabled(),
+        "simple_agents_list": get_simple_agents_list_enabled(),
+        "compact_agent_panel": get_compact_agent_panel_enabled(),
+        "mcp_display_names": bool(switch_value("mcp_display_names")),
+        "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
+        "quick_search": bool(switch_value("quick_search")),
+        "person_initials_avatars": bool(switch_value("person_initials_avatars")),
+        "artifact_embeds": bool(switch_value("artifact_embeds")),
+        "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
+        "data_app_service_identity": bool(switch_value("data_app_service_identity")),
+        "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
+        "owned_groups": bool(switch_value("owned_groups")),
+    }
+    if any(switches.values()):
+        bootstrap["switches"] = switches
+    if nav is not None:
+        bootstrap["nav"] = dict(nav)
+    if error_page:
+        bootstrap["error"] = dict(error_page)
+    if not_found:
+        bootstrap["not_found"] = True
+    if get_news_enabled():
+        bootstrap["news"] = True
+    if _graph_enabled():
+        bootstrap["graph"] = True
+    if _quiet_telemetry_enabled():
+        bootstrap["quiet_telemetry"] = True
+    if _review_counts_enabled():
+        bootstrap["review_counts"] = True
+    if _telemetry_health_enabled():
+        bootstrap["telemetry_health"] = True
+    if _issue_triage_enabled():
+        bootstrap["issue_triage"] = True
+    if request is not None and _framed(request):
+        bootstrap["framed"] = True
     return bootstrap
 
 
+def _framed(request: Request) -> bool:
+    from app.middleware.frame_embedding import embedded_page
+
+    return embedded_page(request.scope) is not None
+
+
+def _home_features() -> dict[str, bool]:
+    def safe(check: Callable[[], bool]) -> bool:
+        try:
+            return bool(check())
+        except Exception:
+            return False
+
+    return {
+        "artifacts": safe(_artifacts_available),
+        "agents": safe(get_agent_profiles_enabled),
+        "guided_add": safe(_home_guided_add_enabled),
+    }
+
+
+def _home_guided_add_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_numbers_guided_add"))
+
+
+def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
+    from app.switches import switch_value
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        curator_tools_on,
+        memory_reviewer_visible,
+        metric_owner_scope,
+    )
+
+    roles: dict[str, Any] = {
+        "curator": memory_reviewer_visible(user),
+        "metric_owner": bool(metric_owner_scope(user)),
+        "questions": _memory_question_reader_visible(user),
+    }
+    if switch_value("improvement_five_tabs"):
+        roles["five_tabs"] = True
+    if switch_value("review_status_column"):
+        roles["review_status"] = True
+    if switch_value("memory_team_hint_scope"):
+        roles["team_hint"] = True
+    if _cant_answer_reports_available():
+        roles["data_requests"] = True
+    if _corporate_memory_available() and switch_value("memory_curator_routing"):
+        roles["curator_routing"] = True
+    if curator_tools_on():
+        curated = curated_domain_ids(user)
+        roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
+    if not _topic_findings_available():
+        return roles
+    roles["topic_findings"] = True
+    if switch_value("session_analysis_skill_proposals"):
+        roles["skill_proposals"] = True
+        if switch_value("session_analysis_skill_apply"):
+            roles["skill_apply"] = True
+    return roles
+
+
+def _graph_enabled() -> bool:
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def _quiet_telemetry_enabled() -> bool:
+    from src.session_telemetry.quiet import enabled
+
+    return enabled()
+
+
+def _chat_user_memory(user: dict) -> dict[str, Any]:
+    from app.chat.user_memory import composer_state
+    from src.source_access.principal import is_view_as
+
+    return composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
+
+
+def _is_view_as(user: dict) -> bool:
+    from src.source_access.principal import is_view_as
+
+    return is_view_as(user)
+
+
+def _chat_media_upload() -> dict[str, str]:
+    from src.chat_upload_types import picker_accept, picker_hint
+
+    return {"accept": picker_accept("image", "document"), "hint": picker_hint("image", "document")}
+
+
+def _standing_instructions_enabled() -> bool:
+    from src.standing_instructions import settings
+
+    return settings.enabled()
+
+
+def _settings_flags(request: Request | None, user: dict[str, Any]) -> dict[str, Any]:
+    def safe(check: Callable[[], bool]) -> bool:
+        try:
+            return bool(check())
+        except Exception:
+            return False
+
+    return {
+        "memory": safe(lambda: _chat_user_memory_available() and _user_memory_page_visible(user)),
+        "watches": safe(artifacts_nav_enabled),
+        "personal_agent": safe(lambda: request is not None and _personal_agent_available(request, user)),
+        "personal_agent_href": _personal_agent_href(user),
+        "inbox": safe(lambda: notifications_nav_enabled(user)),
+    }
+
+
+def _personal_agent_href(user: dict[str, Any]) -> str:
+    try:
+        agent_id = personal_agent_conversation_agent_id(user)
+    except Exception:
+        agent_id = None
+    return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
+
+
+def _editor_assistant_settings() -> dict[str, bool]:
+    from app.switches import switch_value
+
+    if not bool(switch_value("artifact_web_editor")):
+        return {"enabled": False, "configured": False}
+    from connectors.llm.factory import llm_configured
+    from src.artifacts.editor_assistant_summary import MAX_DOCUMENT_CHARS
+
+    return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}
+
+
 def _artifact_settings() -> dict[str, Any]:
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
+    from app.switches import switch_value
+    from src.artifacts.spaces import reader_enabled
 
     cfg = artifacts_config() or {}
     return {
+        "space_reader_enabled": reader_enabled(),
+        "confluence_import_enabled": bool(switch_value("confluence_import")),
+        "web_editor": bool(switch_value("artifact_web_editor")),
+        "editor_assistant": _editor_assistant_settings(),
+        "edit_prompt": EDIT_PROMPT_TEMPLATE,
+        "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
+        "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
+        "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
+        "metric_governance": get_metric_governance_enabled(),
     }
 
 
@@ -1107,175 +2410,260 @@ def brand_tokens_css() -> str:
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
-def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: list[SpaRoute]) -> Response:
-    token = _get_or_mint_web_csrf(request)
-    ctx = _build_context(request, user=user)
-    # The dev server serves its own assets, so a built manifest is neither read
-    # nor needed there — a stale or missing one must not decide the tags. Only a
-    # value the shell can actually use replaces the manifest, though: a typo'd
-    # one is ignored downstream, and skipping the read for it would hide a built
-    # bundle behind the missing-build notice.
-    dev_server = dev_server_from_env()
-    siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
-    serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-    ctx.update(
-        spa_title=route.title or route.path,
-        spa_stylesheets=list(route.stylesheets),
-        spa_sheet=route.sheet,
-        spa_full_width=route.full_width,
-        spa_app_screen=route.app_screen,
-        spa_bootstrap_json=bootstrap_json(
-            build_bootstrap(
-                user,
-                token,
-                route,
-                routes,
-                siblings,
-                can_chat=bool(ctx.get("can_chat")),
-                chat_return=ctx.get("chat_return"),
-            )
-        ),
-        spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-        spa_skeleton=Markup("") if serving_from_dev else page_skeleton(route.path),
-        spa_tokens_css=Markup(brand_tokens_css()),
+def _url_carries_link_token(request: Request, route: SpaRoute) -> bool:
+    return route.private and bool(request.query_params.get("token"))
+
+
+def render_shell(
+    request: Request,
+    user: dict | None,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+    error_page: Mapping[str, Any] | None = None,
+    not_found: bool = False,
+) -> Response:
+    with ensure_request_memo():
+        token = get_or_mint_web_csrf(request)
+        ctx = _build_context(request, user=user)
+        dev_server = dev_server_from_env()
+        siblings = literal_siblings_map(request.app, routes)
+        serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
+        react_chrome = user is not None and route.chrome != "bare"
+        chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
+        nav = rail_model(ctx, admin_attention=True) if react_chrome else None
+        ctx.update(
+            spa_react_chrome=react_chrome,
+            spa_admin_styles=react_chrome,
+            spa_title=route.title or route.path,
+            spa_stylesheets=list(route.stylesheets),
+            spa_sheet=route.sheet,
+            spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),
+            spa_app_screen=route.app_screen,
+            spa_bootstrap_json=bootstrap_json(
+                build_bootstrap(
+                    user,
+                    token,
+                    route,
+                    routes,
+                    siblings,
+                    can_chat=bool(ctx.get("can_chat")),
+                    request=request,
+                    error_page=error_page,
+                    nav=nav,
+                    not_found=not_found,
+                )
+            ),
+            spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
+            spa_skeleton=Markup("") if serving_from_dev or not_found or error_page else page_skeleton(route.path),
+            spa_tokens_css=Markup(brand_tokens_css()),
+            spa_page_error=error_page["code"] if error_page else None,
+        )
+        if _url_carries_link_token(request, route):
+            ctx["custom_scripts"] = []
+        status_code = error_page["code"] if error_page else 404 if not_found else 200
+        response = templates.TemplateResponse(
+            request,
+            _DOCUMENT_TEMPLATES[chrome],
+            ctx,
+            status_code=status_code,
+        )
+        set_web_csrf_cookie(response, request, token)
+        if route.private:
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+def render_state_shell(
+    request: Request,
+    user: dict | None,
+    title: str,
+    chrome: str = "app",
+    error_page: Mapping[str, Any] | None = None,
+) -> Response:
+    route = SpaRoute(
+        path=request.url.path,
+        spa=True,
+        title=title,
+        chrome="bare" if user is None else chrome,
+        admin=False,
+        private=True,
     )
-    response = templates.TemplateResponse(request, _SHELL_TEMPLATES[route.chrome], ctx)
-    _set_web_csrf_cookie(response, request, token)
-    if route.private:
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Cache-Control"] = "no-store"
-    return response
+    return render_shell(request, user, route, SPA_ROUTES, error_page=error_page)
 
 
-def _no_user() -> None:
-    return None
-
-
-def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
-    dependency = require_admin if route.admin else _no_user if route.public else get_current_user
+def entity_refusal(
+    route: SpaRoute, path_params: Mapping[str, str], query: Mapping[str, str], user: dict[str, Any]
+) -> HTTPException | None:
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None
     splat = is_splat(route.path)
-
-    async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
-        if route.redirect is not None:
-            target = await run_in_threadpool(REDIRECTS[route.redirect], user)
-            if target:
-                return RedirectResponse(target, status_code=302)
-        if route.guard in REQUEST_GUARDS:
-            if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
-                return RedirectResponse("/")
-        elif route.guard and not GUARDS[route.guard]():
-            if route.guard in NOT_FOUND_GUARDS:
-                raise HTTPException(status_code=404, detail="Not found")
-            return RedirectResponse("/", status_code=302)
-        if route.access and not await run_in_threadpool(ACCESS[route.access], user):
-            raise HTTPException(status_code=403, detail="Access denied")
-        if param is not None or (splat and route.entity is not None):
-            # Looked up live, not captured at build time: a test monkeypatches
-            # ENTITIES after the router is already built, and a real entity's
-            # existence can only be answered per-request anyway.
-            value = request.path_params[param] if param is not None else ""
-            lookup = ENTITIES[route.entity]
-            if len(params) > 1 and lookup.exists_params is not None:
-                found = await run_in_threadpool(lookup.exists_params, request.path_params, user)
-            elif splat and lookup.splat_exists is not None:
-                found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
-            elif lookup.exists_for_query is not None:
-                found = lookup.exists_for_query(value, user, request.query_params)
-            else:
-                found = lookup.exists(value, user)
-            if not found:
-                raise HTTPException(status_code=404, detail=lookup.not_found)
-            if lookup.denied is not None:
-                refusal = await run_in_threadpool(lookup.denied, value, user)
-                if refusal is not None:
-                    raise HTTPException(status_code=403, detail=refusal)
-        return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
-
-    # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
-    # left in place for a parameterized path — a name FastAPI accepts on a route
-    # but Python rejects as a function identifier.
-    handler.__name__ = re.sub(r"\W", "_", "spa_" + route.path.strip("/"))
-    return handler
+    if route.entity is None or (param is None and not splat):
+        return None
+    value = path_params[param] if param is not None else ""
+    lookup = ENTITIES[route.entity]
+    if len(params) > 1 and lookup.exists_params is not None:
+        found = lookup.exists_params(path_params, user)
+    elif splat and lookup.splat_exists is not None:
+        found = lookup.splat_exists(value, path_params[_SPLAT_PARAM], user, query)
+    elif lookup.exists_for_query is not None:
+        found = lookup.exists_for_query(value, user, query)
+    else:
+        found = lookup.exists(value, user)
+    if not found:
+        return HTTPException(status_code=404, detail=lookup.not_found)
+    denied = lookup.denied(value, user) if lookup.denied is not None else None
+    return HTTPException(status_code=403, detail=denied) if denied is not None else None
 
 
-def anchor_param_routes(app: FastAPI) -> None:
-    """Move every parameterized SPA route to just before the first NON-SPA route
-    with the same path template.
+def _requires_refusal(route: SpaRoute, user: dict[str, Any]) -> HTTPException | None:
+    from contextlib import contextmanager
 
-    `spa_router` is included ahead of `web_router` so a flipped path beats its
-    Jinja handler; for `/x/{id}` that would also beat the literal `/x/new` that
-    `web_router` declares earlier. Anchoring next to the Jinja twin keeps
-    web_router's own literal-before-param order.
-    """
-    # A route with no `.path` (e.g. a `Mount`) or no `.name` (an anonymous
-    # route) still carries the attribute set to `None`, which `getattr`'s
-    # default does not catch — only a MISSING attribute would.
-    routes = app.router.routes
-    spa = [
-        r for r in routes if (getattr(r, "name", "") or "").startswith("spa:") and "{" in (getattr(r, "path", "") or "")
-    ]
-    for route in spa:
-        routes.remove(route)
-        twin = next(
-            (
-                i
-                for i, r in enumerate(routes)
-                if _path_shape(r) == _path_shape(route) and not (getattr(r, "name", "") or "").startswith("spa:")
-            ),
-            None,
-        )
-        catch_all = next(
-            (i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"),
-            len(routes),
-        )
-        routes.insert(catch_all if twin is None else min(twin, catch_all), route)
+    from app.auth.dependencies import _get_db
+
+    if not route.admin:
+        return None
+    try:
+        with contextmanager(_get_db)() as conn:
+            REQUIRES[route.requires](user, conn)
+    except HTTPException as exc:
+        return exc
+    return None
 
 
-def _path_shape(route: Any) -> str | None:
-    regex = getattr(route, "path_regex", None)
-    return re.sub(r"\?P<\w+>", "", regex.pattern) if regex is not None else None
+@cache
+def _compiled_path(path: str) -> tuple[re.Pattern[str], dict[str, Any]]:
+    regex, _, convertors = compile_path(server_path(path))
+    return regex, convertors
 
 
-def _is_spa_route(route: Any) -> bool:
-    return (getattr(route, "name", "") or "").startswith("spa:")
+def match_spa_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
+    candidates = sorted((r for r in SPA_ROUTES if r.spa), key=lambda r: "{" in r.path or is_splat(r.path))
+    for route in candidates:
+        regex, convertors = _compiled_path(route.path)
+        match = regex.match(path)
+        if match:
+            return route, {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+    return None
 
 
-def _serves_its_own_shell(route) -> bool:
+def _answered_before_refusal(route: SpaRoute, request: Request, user: dict[str, Any]) -> bool:
+    if route.session_only:
+        return True
+    if route.redirect is not None and REDIRECTS[route.redirect](request, user):
+        return True
+    if route.guard in REQUEST_GUARDS:
+        return not REQUEST_GUARDS[route.guard](request, user)
+    return route.guard is not None and not GUARDS[route.guard]()
+
+
+def path_refusal(request: Request, user: dict[str, Any]) -> HTTPException | None:
+    matched = match_spa_route(request.url.path)
+    if matched is None:
+        return None
+    route, path_params = matched
+    refusal = _requires_refusal(route, user)
+    if refusal is not None:
+        return refusal
+    if _answered_before_refusal(route, request, user):
+        return None
+    if route.access and not ACCESS[route.access](user):
+        return HTTPException(status_code=403, detail="Access denied")
+    try:
+        return entity_refusal(route, path_params, request.query_params, user)
+    except HTTPException as exc:
+        return exc
+
+
+def _login_redirect(request: Request) -> RedirectResponse:
+    target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+
+
+async def serve_page(
+    request: Request,
+    user: dict[str, Any] | None,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+) -> Response:
+    if route.session_only:
+        if user is None:
+            if bearer_token(request.headers.get("authorization", "")):
+                raise HTTPException(status_code=401, detail="Not authenticated")
+            return _login_redirect(request)
+        await run_in_threadpool(require_session_token, request, user)
+    if route.redirect is not None:
+        target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
+        if target:
+            status = 308 if route.redirect in PERMANENT_REDIRECTS else 302
+            return RedirectResponse(target, status_code=status)
+    return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
+
+
+async def spa_catch_all(
+    request: Request,
+    user: dict | None = Depends(get_optional_user),
+    _memo: None = Depends(request_memo_scope),
+) -> Response:
+    path = request.url.path
+    if request.scope.get("agnes_artifacts_host"):
+        raise HTTPException(status_code=404, detail="Page not found")
+    matched = match_spa_route(path)
+    if matched is not None:
+        route, path_params = matched
+        request.scope[PAGE_TEMPLATE_SCOPE_KEY] = route.path
+        request.scope["path_params"] = path_params
+        if user is None and not (route.public or route.session_only):
+            return _login_redirect(request)
+        if route.admin:
+            refusal = await run_in_threadpool(_requires_refusal, route, user)
+            if refusal is not None:
+                raise refusal
+        return await serve_page(request, user, route, SPA_ROUTES)
+    if path.startswith(_SHELL_EXCLUDED_PREFIXES) or "text/html" not in request.headers.get("accept", ""):
+        raise HTTPException(status_code=404, detail="Page not found")
+    if user is None:
+        return _login_redirect(request)
+    route = SpaRoute(path=path, spa=False, title="Error 404", chrome="app", sheet=True)
+    return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES, not_found=True))
+
+
+def _add_shell_route(app: FastAPI, path: str) -> BaseRoute:
+    app.add_api_route(
+        path,
+        spa_catch_all,
+        methods=["GET"],
+        response_class=HTMLResponse,
+        include_in_schema=False,
+        name="spa:*",
+    )
+    return app.router.routes.pop()
+
+
+def _serves_its_own_shell(route: Any) -> bool:
     responses = getattr(route, "responses", None) or {}
     ok = responses.get(200) or responses.get("200") or {}
     return "text/html" in (ok.get("content") or {})
 
 
-def anchor_literal_routes(app: FastAPI) -> None:
+def _claimed_by(routes: list[Any], path: str) -> Any | None:
+    scope = {"type": "http", "method": "GET", "path": re.sub(r"\{[^}]+\}", "x", path)}
+    first = next((r for r in routes if hasattr(r, "matches") and r.matches(scope)[0] == Match.FULL), None)
+    if first is None or getattr(first, "endpoint", None) is spa_catch_all or _serves_its_own_shell(first):
+        return None
+    return first
+
+
+def install_shell_catch_all(app: FastAPI) -> None:
     routes = app.router.routes
-    for route in [r for r in routes if _is_spa_route(r) and "{" not in (getattr(r, "path", "") or "")]:
-        at = routes.index(route)
-        twin = next(
-            (i for i, r in enumerate(routes[:at]) if getattr(r, "path", None) == route.path and not _is_spa_route(r)),
-            None,
-        )
-        if twin is not None and not _serves_its_own_shell(routes[twin]):
-            routes.remove(route)
-            routes.insert(twin, route)
-
-
-def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
-    router = APIRouter(tags=["web-spa"])
-    for route in routes:
-        if not route.spa:
-            continue
-        router.add_api_route(
-            server_path(route.path),
-            _make_handler(route, routes),
-            methods=["GET"],
-            response_class=HTMLResponse,
-            include_in_schema=False,
-            name=f"spa:{route.path}",
-        )
-    return router
+    catch_all = _add_shell_route(app, "/{full_path:path}")
+    at = next((i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"), len(routes))
+    routes.insert(at, catch_all)
+    for spa_route in SPA_ROUTES:
+        path = server_path(spa_route.path)
+        claimed = _claimed_by(routes, path) if spa_route.spa else None
+        if claimed is not None:
+            routes.insert(routes.index(claimed), _add_shell_route(app, path))
 
 
 SPA_ROUTES: Final = load_spa_routes()
-spa_router = build_spa_router(SPA_ROUTES)

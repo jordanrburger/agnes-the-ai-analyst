@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.chat.user_memory as um
+from app.api.agent_memory import ORGANIZATION_CORRECTION_HINT
 
 
 def test_a_switch_that_cannot_be_read_means_unavailable(monkeypatch):
@@ -47,6 +48,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(um, "_write", write)
     monkeypatch.setattr(um, "organization_capture_available", lambda: False)
     monkeypatch.setattr(um, "_audit_refusal", lambda code, claims: state.audited.append((code, claims)))
+    monkeypatch.setattr(um, "personal_mode", lambda user_id: state.agent["memory_write_mode"])
     return state
 
 
@@ -99,13 +101,13 @@ def _real_write(monkeypatch, *, capture_on=True, stored=None, audited=None):
     audited = audited if audited is not None else []
 
     class Notes:
-        def get(self, _id):
+        def get(self, _id, *, reader):
             return None
 
-        def count_recent(self, *_a):
+        def count_recent(self, *, reader, since):
             return 0
 
-        def count_pending(self, *_a):
+        def count_pending(self, *, reader):
             return 0
 
         def create(self, **kw):
@@ -113,7 +115,8 @@ def _real_write(monkeypatch, *, capture_on=True, stored=None, audited=None):
 
     monkeypatch.setattr(um, "_write", lambda **kw: am.write_memory(cfg=am.ChatConfig(), **kw))
     monkeypatch.setattr(am, "_audit", lambda **kw: audited.append(kw))
-    monkeypatch.setattr(am, "agent_memories_repo", lambda: Notes())
+    monkeypatch.setattr(am, "memory_notes_repo", lambda: Notes())
+    monkeypatch.setattr(am, "use_pg", lambda: True)
     monkeypatch.setattr(am, "read_turn", lambda session_id: None)
     monkeypatch.setattr(am, "organization_capture_available", lambda: capture_on)
     monkeypatch.setattr(am, "memory_signals_repo", lambda: stored.append(("signals", None)))
@@ -141,16 +144,26 @@ def test_a_personal_call_reports_whether_the_line_may_offer_suggest(chat, monkey
 def test_remember_for_the_organization_is_refused_while_corporate_memory_is_off(chat, monkeypatch):
     stored, audited = _real_write(monkeypatch, capture_on=False)
     out = um.remember_from_chat("Bearer t", content="Litres.", scope="organization")
-    assert out == {"ok": False, "code": "organization_scope_unavailable"}
+    assert (out["ok"], out["code"]) == (False, "organization_scope_unavailable")
     assert stored == []
     assert [row["result"] for row in audited] == ["denied:organization_scope_unavailable"]
 
 
-@pytest.mark.parametrize("extra", [{"origin": "observed", "reason": "asked twice"}, {"replaces": "m1"}])
-def test_an_organization_note_must_be_stated_and_new(chat, monkeypatch, extra):
+def test_an_organization_note_must_be_stated(chat, monkeypatch):
     stored, _ = _real_write(monkeypatch)
-    out = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization", **extra)
+    out = um.remember_from_chat(
+        "Bearer t", content="Our fiscal year starts in July.", scope="organization", origin="observed", reason="asked"
+    )
     assert out == {"ok": False, "code": "invalid_organization_note"}
+    assert stored == []
+
+
+def test_correcting_an_organization_item_is_told_to_suggest_the_fact_without_replaces(chat, monkeypatch):
+    stored, _ = _real_write(monkeypatch)
+    out = um.remember_from_chat(
+        "Bearer t", content="Our fiscal year starts in July.", scope="organization", replaces="mem_1"
+    )
+    assert out == {"ok": False, "code": "invalid_organization_note", "hint": ORGANIZATION_CORRECTION_HINT}
     assert stored == []
 
 
@@ -311,25 +324,25 @@ def active_notes(monkeypatch):
     state = SimpleNamespace(rows=[], asked=[])
 
     class Repo:
-        def list_active(self, agent_id):
-            state.asked.append(agent_id)
+        def list_active(self, *, reader):
+            state.asked.append(reader)
             return state.rows
 
-    monkeypatch.setattr(repos, "agent_memories_repo", lambda: Repo())
+    monkeypatch.setattr(repos, "memory_notes_repo", lambda: Repo())
     return state
 
 
 def test_the_note_count_is_what_fits_the_budget(active_notes):
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS
+    from src.corporate_memory.allocation import PERSONAL, RulesBudget, quota
 
-    size = _MEMORY_BUDGET_CHARS // 2 - 10
+    size = quota(RulesBudget.default(), PERSONAL) * 4 // 2 - 50
     active_notes.rows = [{"id": f"m{i}", "content": "x" * size} for i in range(3)]
-    assert um._notes_a_new_conversation_would_load("a1", "u1") == 2
+    assert len(um._notes_a_new_conversation_would_load("u1")) == 2
 
 
 def test_every_note_counts_when_all_fit(active_notes):
     active_notes.rows = [{"id": f"m{i}", "content": "short"} for i in range(3)]
-    assert um._notes_a_new_conversation_would_load("a1", "u1") == 3
+    assert len(um._notes_a_new_conversation_would_load("u1")) == 3
 
 
 def test_the_memories_page_is_visible_only_with_memory_on_and_chat_access(monkeypatch):

@@ -1,10 +1,15 @@
 {
   "path": "/admin/access",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "route": {
+    "spa": true,
+    "title": "Access",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true,
+    "redirect": "access_view"
+  },
+  "gate": {}
 }

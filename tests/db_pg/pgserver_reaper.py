@@ -33,11 +33,21 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
 MIN_AGE_SECONDS = 3600
 OWNER_SENTINEL = "agnes-owner.pid"
+PGDATA_ROOT_ENV = "AGNES_TEST_PGDATA_ROOT"
+
+
+def pgdata_root() -> Path:
+    return Path(os.environ.get(PGDATA_ROOT_ENV) or tempfile.gettempdir())
+
+
+def pgdata_roots() -> list[Path]:
+    return list(dict.fromkeys([Path(tempfile.gettempdir()), pgdata_root()]))
 
 
 def _pid_alive(pid: int) -> bool:
@@ -177,17 +187,17 @@ def reap_orphaned_pgserver_dirs(tmp_root: Path, *, min_age_seconds: int = MIN_AG
 
 if __name__ == "__main__":
     import argparse
-    import tempfile
 
     parser = argparse.ArgumentParser(
         description="Sweep orphaned agnes-pgserver-* data dirs (and their live orphaned postmasters) from the temp root."
     )
     parser.add_argument("--force", action="store_true", help="ignore the minimum-age guard")
     args = parser.parse_args()
-    reaped = reap_orphaned_pgserver_dirs(
-        Path(tempfile.gettempdir()),
-        min_age_seconds=0 if args.force else MIN_AGE_SECONDS,
-    )
+    reaped = [
+        path
+        for root in pgdata_roots()
+        for path in reap_orphaned_pgserver_dirs(root, min_age_seconds=0 if args.force else MIN_AGE_SECONDS)
+    ]
     for path in reaped:
         print(path)
     print(f"{len(reaped)} dir(s) removed")

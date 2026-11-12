@@ -61,9 +61,33 @@ describe('DeclinesPanel', () => {
         note: 'Not before the audit.',
       },
     ])
-    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Got it' }))
     expect(
       calls.find((c) => c.method === 'POST' && c.path.endsWith('/declines/seen'))?.body,
     ).toEqual({ group_id: 'g_sales' })
+  })
+
+  it('shows a handled decline as a record, without actions', async () => {
+    const calls = stubApi({})
+    render(
+      <Providers>
+        <DeclinesPanel
+          api={currentApi()}
+          item={{
+            ...ITEM,
+            resolved_at: '2026-10-09T11:00:00Z',
+            resolution: 'No declines left to act on',
+          }}
+          agentId="ag1"
+          now={NOW}
+          onOpenPage={vi.fn()}
+          onMarkRead={vi.fn()}
+        />
+      </Providers>,
+    )
+    expect(await screen.findByText('No declines left to act on')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Change sharing…')).not.toBeInTheDocument()
+    expect(calls).toHaveLength(0)
   })
 })

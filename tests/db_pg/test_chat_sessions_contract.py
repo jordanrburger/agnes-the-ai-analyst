@@ -36,17 +36,15 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
     from app.chat.persistence import ChatRepository
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return ChatRepository(conn)
 
 
@@ -116,6 +114,20 @@ def test_set_title_if_unset_never_invents_a_row(repo):
     assert repo.get_session("chat_does_not_exist") is None
 
 
+def test_get_teams_dm_session_is_the_latest_unarchived_of_the_user(repo):
+    older = repo.create_session(user_email="u@x.com", surface=Surface.TEAMS_DM)
+    newer = repo.create_session(user_email="u@x.com", surface=Surface.TEAMS_DM)
+    repo.create_session(user_email="other@x.com", surface=Surface.TEAMS_DM)
+    repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    found = repo.get_teams_dm_session("u@x.com")
+    assert found is not None and found.id == newer.id
+    repo.archive_session(newer.id)
+    again = repo.get_teams_dm_session("u@x.com")
+    assert again is not None and again.id == older.id
+    repo.archive_session(older.id)
+    assert repo.get_teams_dm_session("u@x.com") is None
+
+
 def test_a_slack_thread_holds_one_session_per_person(repo):
     first = repo.create_session(
         user_email="a@x.com", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="100.1"
@@ -127,6 +139,15 @@ def test_a_slack_thread_holds_one_session_per_person(repo):
     assert repo.get_slack_thread_session("C1", "100.1", "b@x.com").id == second.id
     assert repo.get_slack_thread_session("C1", "100.1", "c@x.com") is None
     assert repo.get_slack_thread_session("C1", "100.1").id == first.id
+
+
+def test_recently_active_session_ids_returns_only_the_users_recent_sessions(repo):
+    mine = repo.create_session(user_email="a@x.com", surface=Surface.WEB)
+    repo.create_session(user_email="b@x.com", surface=Surface.WEB)
+    hour_ago = datetime.now(UTC) - timedelta(hours=1)
+
+    assert [r[0] for r in repo.recently_active_session_ids("a@x.com", hour_ago)] == [mine.id]
+    assert repo.recently_active_session_ids("a@x.com", datetime.now(UTC) + timedelta(hours=1)) == []
 
 
 # ── archive / restore ─────────────────────────────────────────────────────
@@ -204,9 +225,7 @@ def test_empty_session_gc_spares_every_excluded_id(repo):
     open_elsewhere = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     abandoned = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
 
-    n = repo.archive_empty_user_sessions(
-        "u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id}
-    )
+    n = repo.archive_empty_user_sessions("u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id})
     assert n == 1
     assert repo.get_session(created.id).archived is False
     assert repo.get_session(open_elsewhere.id).archived is False
@@ -225,7 +244,7 @@ def test_empty_session_gc_with_no_exclusions_archives_every_empty(repo):
     assert repo.get_session(b.id).archived is True
 
 
-def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request):
+def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request, monkeypatch):
     """Devin #2529 round 11: the conditional delete must be all-or-nothing.
 
     The dangerous interleaving is a restore landing between the archived
@@ -241,7 +260,9 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
     deletes and its parent delete — precisely the gap the old code left open.
     """
     import threading
-    import time
+
+    from app.chat import persistence
+    from tests._wait import wait_until
 
     on_postgres = request.node.callspec.params["repo"] == "pg"
     s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
@@ -266,6 +287,22 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
         # `execute` is read-only.
         real_conn = repo._shared_conn  # noqa: SLF001 - test-only instrumentation
 
+        class _CountingLock:
+            def __init__(self):
+                self._inner = threading.RLock()
+                self.contenders: list[int] = []
+
+            def __enter__(self):
+                self.contenders.append(threading.get_ident())
+                self._inner.acquire()
+                return self
+
+            def __exit__(self, *exc):
+                self._inner.release()
+
+        lifecycle_lock = _CountingLock()
+        monkeypatch.setattr(persistence, "_SESSION_LIFECYCLE_LOCK", lifecycle_lock)
+
         class _PausingConn:
             def __init__(self, inner):
                 self._inner = inner
@@ -285,7 +322,7 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
                 # between the probe and the first child delete.)
                 if "SELECT 1 FROM chat_sessions" in str(sql):
                     t.start()
-                    time.sleep(0.3)
+                    wait_until(lambda: t.ident in lifecycle_lock.contenders or restored.is_set(), timeout=5)
                 return out
 
         repo._conn = _PausingConn(real_conn)  # noqa: SLF001
@@ -775,3 +812,283 @@ def test_openable_session_ids_is_owner_or_live_participant(repo):
     assert repo.openable_session_ids(ids, "me@x.com") == {mine.id, joined.id}
     assert repo.openable_session_ids(ids, "other@x.com") == {joined.id, left.id, foreign.id}
     assert repo.openable_session_ids([], "me@x.com") == set()
+
+
+def test_runtime_migration_inventory_includes_archived_and_ownerless_user_rows(repo):
+    first = repo.create_session(user_email="former-owner@example.test", surface=Surface.WEB)
+    second = repo.create_session(user_email="channel-seat@example.test", surface=Surface.WEB)
+    repo.archive_session(first.id)
+    rows = {row.id: row for row in repo.list_runtime_migration_sessions()}
+    assert rows[first.id].archived is True
+    assert rows[second.id].user_email == "channel-seat@example.test"
+
+
+def test_list_agent_sessions_is_scoped_and_newest_first(repo):
+    first = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a1")
+    second = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a1")
+    repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="a2")
+    repo.create_session(user_email="other@x.com", surface=Surface.WEB, agent_id="a1")
+    repo.archive_session(first.id)
+    ids = [s.id for s in repo.list_agent_sessions("u@x.com", "a1")]
+    assert ids == [second.id, first.id]
+    assert repo.list_agent_sessions("u@x.com", "missing") == []
+
+
+def test_runner_protocol_proof_matches_current_refs_and_survives_only_reuse(repo):
+    session = repo.create_session(user_email="protocol@x.com", surface=Surface.WEB)
+    repo.set_sandbox_ref(session.id, sandbox_id="same-name", runner_pid=1, fresh_runner=True)
+    assert repo.get_session(session.id).relay_protocol_version is None
+    assert repo.confirm_runner_protocol(session.id, sandbox_id="old-name", runner_pid=1, version=2) is False
+    assert repo.confirm_runner_protocol(session.id, sandbox_id="same-name", runner_pid=9, version=2) is False
+    assert repo.confirm_runner_protocol(session.id, sandbox_id="same-name", runner_pid=1, version=2) is True
+    assert repo.get_session(session.id).relay_protocol_version == 2
+    repo.set_sandbox_ref(session.id, sandbox_id="same-name", runner_pid=1)
+    assert repo.get_session(session.id).relay_protocol_version == 2
+    repo.set_sandbox_ref(session.id, sandbox_id="same-name", runner_pid=1, fresh_runner=True)
+    assert repo.get_session(session.id).relay_protocol_version is None
+    assert repo.confirm_runner_protocol(session.id, sandbox_id="same-name", runner_pid=1, version=1) is True
+    assert repo.get_session(session.id).relay_protocol_version == 1
+    repo.set_sandbox_ref(session.id, sandbox_id="replacement", runner_pid=1)
+    assert repo.get_session(session.id).relay_protocol_version is None
+
+    assert not repo.compare_and_set_runner_ref(
+        session.id, sandbox_id="candidate", runner_pid=1, expected_sandbox_id="wrong", expected_runner_pid=1
+    )
+    assert repo.compare_and_set_runner_ref(
+        session.id, sandbox_id="candidate", runner_pid=1, expected_sandbox_id="replacement", expected_runner_pid=1
+    )
+    repo.set_sandbox_ref(session.id, sandbox_id="newer", runner_pid=1, fresh_runner=True)
+    assert not repo.compare_and_set_runner_ref(
+        session.id, sandbox_id=None, runner_pid=None, expected_sandbox_id="candidate", expected_runner_pid=1
+    )
+    assert repo.get_session(session.id).sandbox_id == "newer"
+
+
+def test_gateway_publication_refuses_native_attestation_and_duckdb_mutation(repo, request):
+    session = repo.create_session(user_email="gateway@example.test", surface=Surface.WEB)
+    pg = request.node.callspec.params["repo"] == "pg"
+    ref = "copilot-gateway:" + "a" * 32
+    owner = {"owner_gateway": "gateway-owner", "owner_generation": 1}
+    if pg:
+        from src.repositories.chat_turns_pg import ChatTurnsPgRepository
+
+        assert ChatTurnsPgRepository(repo._engine).acquire_owner(session.id, "gateway-owner", 60) == 1
+    before = repo.get_session(session.id)
+    assert repo.reserve_gateway_ref(
+        session.id, executor_ref=ref, expected_ref=(None, None, None), capacity=1, **owner
+    ) == ("reserved" if pg else "fenced")
+    assert repo.bind_gateway_pid(session.id, executor_ref=ref, runner_pid=42, **owner) is pg
+    published = repo.get_session(session.id)
+    if pg:
+        assert (published.sandbox_id, published.runner_pid, published.relay_protocol_version) == (ref, 42, 5)
+    else:
+        assert published == before
+    repo.set_sandbox_ref(session.id, sandbox_id=ref, runner_pid=42, fresh_runner=True)
+    before = repo.get_session(session.id)
+    assert (
+        repo.confirm_runner_protocol(session.id, sandbox_id=ref, runner_pid=42, version=3, **(owner if pg else {}))
+        is False
+    )
+    assert repo.get_session(session.id) == before
+
+
+def test_fixed_protocol_cannot_be_downgraded_without_replacing_refs(repo, request):
+    session = repo.create_session(user_email="fixed@example.test", surface=Surface.WEB)
+    pg = request.node.callspec.params["repo"] == "pg"
+    owner = {}
+    if pg:
+        from src.repositories.chat_turns_pg import ChatTurnsPgRepository
+
+        turns = ChatTurnsPgRepository(repo._engine)
+        generation = turns.acquire_owner(session.id, "fixed-owner", 60)
+        owner = {"owner_gateway": "fixed-owner", "owner_generation": generation}
+    assert (
+        repo.compare_and_set_runner_ref(
+            session.id,
+            sandbox_id="fixed-box",
+            runner_pid=4,
+            expected_sandbox_id=None,
+            expected_runner_pid=None,
+            new_protocol_version=0,
+            **owner,
+        )
+        is pg
+    )
+    if not pg:
+        assert repo.get_session(session.id).relay_protocol_version is None
+        return
+    assert repo.get_session(session.id).relay_protocol_version == 0
+    assert not repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=2, **owner)
+    assert not repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=0, **owner)
+    assert repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=4, **owner)
+    for version in (2, 3):
+        assert not repo.confirm_runner_protocol(
+            session.id, sandbox_id="fixed-box", runner_pid=4, version=version, **owner
+        )
+    assert repo.get_session(session.id).relay_protocol_version == 4
+    assert not repo.confirm_runner_protocol(
+        session.id, sandbox_id="fixed-box", runner_pid=4, version=4, require_not_quiescing=True
+    )
+    assert (
+        repo.hold_runner_owner(session.id, lock_ref=("fixed-box", 4, 4), retirement=True, require_expired=True, **owner)
+        is None
+    )
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_owner SET lease_expires_at = now() - interval '1 second' WHERE chat_id = :id"),
+            {"id": session.id},
+        )
+    claim = repo.hold_runner_owner(
+        session.id, lock_ref=("fixed-box", 4, 4), retirement=True, require_expired=True, **owner
+    )
+    assert claim is not None
+    try:
+        assert not claim.retirement_intent_matches()
+        assert not claim.clear_retired_ref()
+        assert claim.commit_retirement_intent()
+    finally:
+        claim.release()
+    current_owner = turns.get_owner(session.id)
+    assert (current_owner["quiesce_generation"], current_owner["quiesce_sandbox_id"]) == (generation, "fixed-box")
+    claim = repo.hold_runner_owner(
+        session.id, lock_ref=("fixed-box", 4, 4), retirement=True, require_expired=True, **owner
+    )
+    assert claim is not None
+    try:
+        assert claim.retirement_intent_matches()
+        assert claim.clear_retired_ref()
+    finally:
+        claim.release()
+    assert repo.get_session(session.id).sandbox_id is None
+    current_owner = turns.get_owner(session.id)
+    assert (current_owner["quiesce_generation"], current_owner["quiesce_sandbox_id"]) == (None, None)
+
+
+def test_runner_protocol_proof_rejects_previous_gateway_with_identical_refs(pg_engine_at_head):
+    from src.repositories.chat_turns_pg import ChatTurnsPgRepository
+
+    repo = _make_pg_repo(pg_engine_at_head)
+    turns = ChatTurnsPgRepository(pg_engine_at_head)
+    session = repo.create_session(user_email="u@example.com", surface=Surface.WEB)
+    repo.set_sandbox_ref(session.id, sandbox_id="same-container", runner_pid=1, fresh_runner=True)
+    generation = turns.acquire_owner(session.id, "old", 60)
+    assert repo.confirm_runner_protocol(
+        session.id,
+        sandbox_id="same-container",
+        runner_pid=1,
+        version=2,
+        owner_gateway="old",
+        owner_generation=generation,
+    )
+    assert turns.release_owner(session.id, "old", generation)
+    assert repo.compare_and_set_runner_ref(
+        session.id,
+        sandbox_id="same-container",
+        runner_pid=1,
+        expected_sandbox_id="same-container",
+        expected_runner_pid=1,
+        expected_protocol_version=2,
+    )
+    assert repo.confirm_runner_protocol(session.id, sandbox_id="same-container", runner_pid=1, version=2)
+    assert not repo.confirm_runner_protocol(
+        session.id,
+        sandbox_id="same-container",
+        runner_pid=1,
+        version=2,
+        owner_gateway="old",
+        owner_generation=generation,
+    )
+    replacement = turns.acquire_owner(session.id, "new", 60)
+    assert replacement > generation
+    repo.set_sandbox_ref(session.id, sandbox_id="same-container", runner_pid=1, fresh_runner=True)
+    assert not repo.confirm_runner_protocol(
+        session.id,
+        sandbox_id="same-container",
+        runner_pid=1,
+        version=2,
+        owner_gateway="old",
+        owner_generation=generation,
+    )
+    assert repo.get_session(session.id).relay_protocol_version is None
+    assert not repo.confirm_runner_protocol(session.id, sandbox_id="same-container", runner_pid=1, version=2)
+    assert not repo.compare_and_set_runner_ref(
+        session.id,
+        sandbox_id="unowned-candidate",
+        runner_pid=1,
+        expected_sandbox_id="same-container",
+        expected_runner_pid=1,
+    )
+    assert repo.confirm_runner_protocol(
+        session.id,
+        sandbox_id="same-container",
+        runner_pid=1,
+        version=2,
+        owner_gateway="new",
+        owner_generation=replacement,
+    )
+
+    assert not repo.compare_and_set_runner_ref(
+        session.id,
+        sandbox_id="candidate",
+        runner_pid=1,
+        expected_sandbox_id="same-container",
+        expected_runner_pid=1,
+        owner_gateway="old",
+        owner_generation=generation,
+    )
+    assert repo.get_session(session.id).relay_protocol_version == 2
+
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tests._wait import wait_until
+
+    claim = repo.hold_runner_owner(session.id, owner_gateway="new", owner_generation=replacement)
+    assert claim is not None
+    attempting = threading.Event()
+    blocked_pid = []
+
+    def observe(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO chat_owner"):
+            blocked_pid.append(conn.connection.driver_connection.info.backend_pid)
+            attempting.set()
+
+    def blocked():
+        if not blocked_pid:
+            return False
+        with pg_engine_at_head.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": blocked_pid[0]}
+            ).scalar_one()
+
+    sa.event.listen(pg_engine_at_head, "before_cursor_execute", observe)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            successor = pool.submit(turns.acquire_owner, session.id, "new", 60)
+            try:
+                assert attempting.wait(2)
+                assert wait_until(blocked)
+            finally:
+                claim.release()
+            assert successor.result(timeout=3) > replacement
+    finally:
+        sa.event.remove(pg_engine_at_head, "before_cursor_execute", observe)
+
+
+def test_teams_threads_list_the_open_sessions_of_a_conversation(pg_engine_at_head):
+    from src.repositories.teams_threads_pg import TeamsThreadsPgRepository
+
+    sessions = _make_pg_repo(pg_engine_at_head)
+    threads = TeamsThreadsPgRepository(pg_engine_at_head)
+    first = sessions.create_session(user_email="a@x.com", surface=Surface.TEAMS_THREAD)
+    second = sessions.create_session(user_email="b@x.com", surface=Surface.TEAMS_THREAD)
+    thread = "19:c@thread.tacv2;messageid=1"
+    threads.record(chat_id=first.id, conversation_id=thread, user_email="a@x.com")
+    threads.record(chat_id=first.id, conversation_id=thread, user_email="a@x.com")
+    threads.record(chat_id=second.id, conversation_id=thread, user_email="b@x.com")
+    assert sorted((s.chat_id, s.user_email) for s in threads.open_sessions(thread)) == sorted(
+        [(first.id, "a@x.com"), (second.id, "b@x.com")]
+    )
+    assert threads.open_sessions("19:c@thread.tacv2;messageid=2") == []
+    sessions.archive_session(first.id)
+    assert [s.chat_id for s in threads.open_sessions(thread)] == [second.id]

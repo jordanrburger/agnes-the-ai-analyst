@@ -420,7 +420,7 @@ describe('DeckPreviewIsland', () => {
     control.remove()
   })
 
-  it('does not enlarge on a phone, where the sheet is already full screen', async () => {
+  it('does not enlarge on a small screen, where the sheet is already full screen', async () => {
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === SMALL_SCREEN_QUERY }))
     const user = userEvent.setup()
     renderIsland()

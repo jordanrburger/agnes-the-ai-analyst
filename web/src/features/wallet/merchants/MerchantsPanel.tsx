@@ -91,6 +91,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
   })
 
   const update = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: ({ merchant, body }: { merchant: Merchant; body: MerchantStatusBody }) =>
       client.setStatus(merchant.id, body),
     onSuccess: (result) => {
@@ -178,7 +179,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
             <MerchantMenu
               merchant={m}
               canControl={canControl}
-              disabled={update.isPending}
+              pending={update.isPending}
               onAction={(action) => start(m, action)}
             />
           ),

@@ -7,7 +7,7 @@ from scripts.bench_extraction.errors import BenchError
 from scripts.bench_extraction.ontology import load_model, render_for_gliner
 from scripts.bench_extraction.registry import ModelSpec, build_arm, load_registry
 
-_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/ontology.yaml"
+_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/bench_extraction/ontology.yaml"
 _MODELS_YAML = Path(__file__).resolve().parents[1] / "scripts/bench_extraction/models.yaml"
 
 

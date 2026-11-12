@@ -17,16 +17,22 @@ unreliable. We anchor on the workspace root recorded in the Agnes config
 (``workspace_root``) rather than reverse-engineering it from the current
 working directory, so the scan is stable regardless of where ``agnes push``
 is invoked from.
-
-Only the workspace-root folder is scanned. Sessions started in nested
-subfolders of the workspace are intentionally **not** uploaded.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import subprocess
 from pathlib import Path
+
+from cli.lib.workspace_manifest import read_manifest
+from cli.lib.workspace_resolve import is_workspace_shaped
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES
+
+_GIT_TIMEOUT_SECONDS = 5
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def projects_root() -> Path:
@@ -81,14 +87,102 @@ def session_dir(workspace_root: str | Path) -> Path:
     return projects_root() / encode_workspace(workspace_root)
 
 
-def list_session_files(workspace_root: str | Path) -> list[Path]:
-    """Return the ``*.jsonl`` transcripts in the workspace's session folder.
+def _worktree_list_output(workspace: Path) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "-C", str(workspace), "worktree", "list", "--porcelain"],
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_SECONDS,
+            creationflags=_NO_WINDOW,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.decode("utf-8", errors="replace")
 
-    Sorted by filename for deterministic upload order. Returns an empty list
-    when the folder doesn't exist. Each file's stem is the Claude Code
-    ``session_id`` (Claude Code names transcripts ``<session-id>.jsonl``).
-    """
-    d = session_dir(workspace_root)
-    if not d.is_dir():
+
+def _workspace_id(folder: Path) -> str | None:
+    try:
+        manifest = read_manifest(folder)
+    except ValueError:
+        return None
+    return manifest.workspace_id if manifest else None
+
+
+def _is_same_workspace(counterpart: Path, own_id: str | None) -> bool:
+    if not is_workspace_shaped(counterpart):
+        return True
+    return own_id is not None and _workspace_id(counterpart) == own_id
+
+
+def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
+    workspace = Path(workspace_root)
+    if not workspace.is_dir():
         return []
-    return sorted(d.glob("*.jsonl"), key=lambda p: p.name)
+    output = _worktree_list_output(workspace)
+    if output is None:
+        return []
+    worktrees: list[Path] = []
+    for block in output.split("\n\n"):
+        lines = block.splitlines()
+        path = next((line[len("worktree ") :] for line in lines if line.startswith("worktree ")), None)
+        if path is None or "bare" in lines or path.startswith('"'):
+            continue
+        worktrees.append(Path(path))
+    own_real_path = workspace.resolve()
+    containing = [w for w in worktrees if own_real_path.is_relative_to(w.resolve())]
+    if not containing:
+        return []
+    home = max(containing, key=lambda w: len(w.resolve().parts))
+    subfolder = own_real_path.relative_to(home.resolve())
+    own_folder = encode_workspace(workspace)
+    own_id = _workspace_id(workspace)
+    found: list[Path] = []
+    for worktree in worktrees:
+        if worktree == home:
+            continue
+        counterpart = worktree / subfolder
+        if encode_workspace(counterpart) == own_folder or counterpart.resolve() == own_real_path:
+            continue
+        if not _is_same_workspace(counterpart, own_id):
+            continue
+        found.append(counterpart)
+    return found
+
+
+def list_session_files(workspace_root: str | Path) -> list[Path]:
+    folders = [session_dir(workspace_root), *(session_dir(p) for p in git_worktree_paths(workspace_root))]
+    copies: dict[str, list[Path]] = {}
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.jsonl"), key=lambda p: p.name):
+            copies.setdefault(path.stem, []).append(path)
+    return [found[0] if len(found) == 1 else max(found, key=_preference) for found in copies.values()]
+
+
+def _preference(path: Path) -> tuple[bool, int]:
+    try:
+        modified = path.stat().st_mtime_ns
+    except OSError:
+        modified = -1
+    return has_conversation(path), modified
+
+
+def has_conversation(path: Path) -> bool:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if '"type"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("type") in CONVERSATION_TURN_TYPES:
+                    return True
+    except OSError:
+        return True
+    return False

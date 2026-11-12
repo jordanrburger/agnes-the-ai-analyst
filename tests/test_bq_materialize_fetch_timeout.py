@@ -39,9 +39,18 @@ def reset_locks(monkeypatch):
 # ---------------------------------------------------------------- helper
 
 
-def test_execute_interruptible_lets_fast_queries_through():
+@pytest.mark.parametrize(
+    "timeout_s",
+    [
+        pytest.param(5.0, id="fast-query-within-the-budget"),
+        pytest.param(0, id="zero-disables-the-watchdog"),
+        pytest.param(None, id="none-disables-the-watchdog"),
+    ],
+)
+def test_execute_interruptible_lets_fast_queries_through(timeout_s):
     con = duckdb.connect()
-    _execute_interruptible(con, "SELECT 1", timeout_s=5.0)  # must not raise
+    _execute_interruptible(con, "SELECT 42", timeout_s=timeout_s)
+    assert con.fetchall() == [(42,)]
 
 
 def test_execute_interruptible_interrupts_overlong_query():
@@ -56,12 +65,6 @@ def test_execute_interruptible_interrupts_overlong_query():
         )
     # The watchdog must fire near the deadline, not run the query to completion.
     assert time.monotonic() - start < 10
-
-
-def test_execute_interruptible_zero_or_none_disables_watchdog():
-    con = duckdb.connect()
-    _execute_interruptible(con, "SELECT 1", timeout_s=0)
-    _execute_interruptible(con, "SELECT 1", timeout_s=None)
 
 
 # ---------------------------------------------------------------- retry

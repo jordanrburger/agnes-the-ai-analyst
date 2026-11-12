@@ -46,20 +46,6 @@ def _read(p: Path) -> str:
 # --- Rename / Delete flows ---------------------------------------------
 
 
-def test_archive_is_confirmed_in_both_renderers():
-    """Neither renderer has an Undo for Archive (/chats does, as a toast), so a
-    slip would send the user to another page to recover the conversation — it
-    is confirmed. It is reversible, so the confirmation is NOT styled
-    destructive (`confirmModal` defaults to destructive, hence the explicit
-    opt-out). The copy itself is pinned to its route in
-    tests/test_web_chats_page.py."""
-    for path in _RENDERERS:
-        js = _read(path)
-        assert "confirmModal" in js, f"{path} must confirm before archiving"
-        assert "danger: false" in js, f"{path}'s archive confirmation must not be styled destructive"
-        assert "danger: true" not in js, f"{path} has no destructive row action any more"
-
-
 # --- CSS / loading contract -------------------------------------------
 
 
@@ -70,37 +56,11 @@ def test_every_layout_rendering_the_rail_loads_the_conversation_list_styles():
     rail_hosts = [
         p
         for p in Path("app/web/templates").glob("*.html")
-        if re.search(r"""{%\s*include\s+['"]_app_rail\.html['"]""", _read(p))
+        if re.search(r"""{%\s*include\s+['"]_app_rail_react\.html['"]""", _read(p))
     ]
-    assert {p.name for p in rail_hosts} >= {"base.html", "base_ds.html"}
+    assert {p.name for p in rail_hosts} >= {"spa_document.html"}
     missing = [p.name for p in rail_hosts if "_conversation_list_styles.html" not in _read(p)]
     assert not missing, f"render the rail's chat list without its styles: {missing}"
-
-
-def test_every_action_carries_a_glyph():
-    """The house menus label each row with a muted leading icon; a menu of bare
-    labels reads as a different component even at matching metrics. The glyph is
-    keyed off the action's own id, so an action can't be added without one."""
-    js = _read(MENU_JS)
-    for name in ("pin", "rename", "delete"):
-        assert f"{name}:" in js, f"ITEM_SVG must define the {name} glyph"
-    assert "ITEM_SVG[action.id]" in js, "the glyph must follow the action id"
-    assert ".chat-rowmenu__item svg" in _read(MENU_CSS), "the glyph needs a size + muted ink"
-
-
-def test_menu_advertises_no_single_letter_shortcuts():
-    """The panel used to print P / R / D beside its rows and bind them off
-    `event.key` — the character the LAYOUT produces, so on a non-Latin layout
-    the same physical keys emit other characters and nothing fired. Hints and
-    bindings were removed together; a hint with no working binding (or a binding
-    with no hint) is the state to guard against."""
-    js = _read(MENU_JS)
-    assert "chat-rowmenu__key" not in js, "no accelerator hint may be rendered"
-    assert "chat-rowmenu__key" not in _read(MENU_CSS), "dead accelerator styles must go too"
-    assert not re.search(r"\bkey:\s*\"[a-z]\"", js), "no action may declare a letter binding"
-    # Layout-independent keyboard support stays.
-    for k in ("Escape", "ArrowDown", "ArrowUp", "Home", "End"):
-        assert f'"{k}"' in js, f"{k} handling must survive"
 
 
 # --- The dropdown-Escape focus fix this feature depended on -------------

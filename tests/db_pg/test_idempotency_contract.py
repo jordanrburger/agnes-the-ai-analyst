@@ -7,21 +7,18 @@ Follows the pattern established in ``test_agents_contract.py`` /
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.idempotency import IdempotencyRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return IdempotencyRepository(conn), conn
 
 
@@ -100,17 +97,14 @@ def test_put_overwrites_existing_row_for_same_triple(repo):
 
 
 def test_get_expired_row_returns_none(repo):
-    repo.put("key-4", "owner-1", "agent-1", "hash", "body", 200, ttl_s=0)
-    # ttl_s=0 -> expires_at is "now" at insert time; a moment later it's past.
-    time.sleep(0.01)
+    repo.put("key-4", "owner-1", "agent-1", "hash", "body", 200, ttl_s=-1)
     assert repo.get("key-4", "owner-1", "agent-1") is None
 
 
 def test_purge_expired_removes_only_expired_rows(repo):
-    repo.put("expired-1", "owner-1", "agent-1", "hash", "body", 200, ttl_s=0)
-    repo.put("expired-2", "owner-1", "agent-1", "hash", "body", 200, ttl_s=0)
+    repo.put("expired-1", "owner-1", "agent-1", "hash", "body", 200, ttl_s=-1)
+    repo.put("expired-2", "owner-1", "agent-1", "hash", "body", 200, ttl_s=-1)
     repo.put("fresh-1", "owner-1", "agent-1", "hash", "body", 200, ttl_s=3600)
-    time.sleep(0.01)
 
     removed = repo.purge_expired()
     assert removed == 2
@@ -184,9 +178,8 @@ def test_stale_reservation_allows_overwrite(repo, monkeypatch):
     """An unfulfilled reservation past `RESERVATION_TTL_S` is stale — a
     fresh `reserve()` for the same triple must succeed (overwrite it)
     rather than conflict forever because the owning request crashed."""
-    _patch_reservation_ttl(monkeypatch, 0)
+    _patch_reservation_ttl(monkeypatch, -1)
     assert repo.reserve("res-5", "owner-1", "agent-1", "hash-a") is True
-    time.sleep(0.01)
 
     # get() independently treats the stale reservation as a miss too.
     assert repo.get("res-5", "owner-1", "agent-1") is None
@@ -206,8 +199,7 @@ def test_stale_fulfilled_row_also_allows_reserve_overwrite(repo):
     """The same staleness test applies to an expired FULFILLED (replay)
     row, not just an unfulfilled reservation — `reserve()` uses the exact
     same expiry check `get()` does."""
-    repo.put("res-6", "owner-1", "agent-1", "hash-old", "old body", 200, ttl_s=0)
-    time.sleep(0.01)
+    repo.put("res-6", "owner-1", "agent-1", "hash-old", "old body", 200, ttl_s=-1)
 
     assert repo.reserve("res-6", "owner-1", "agent-1", "hash-new") is True
     row = repo.get("res-6", "owner-1", "agent-1")
@@ -226,3 +218,32 @@ def test_fulfill_is_equivalent_to_put(repo):
     assert row["request_hash"] == "hash-2"
     assert row["response_body"] == "body-2"
     assert row["status_code"] == 201
+
+
+def test_reserve_operation_admits_one_writer_until_released_or_expired(repo):
+    args = ("op-1", "owner-1", "agent-1", "hash-1")
+    first = repo.reserve_operation(*args, '{"claim": "a"}', '{"claim": "recovered"}', 120)
+    assert first["claimed"] and first["response_body"] == '{"claim": "a"}'
+    overlapping = repo.reserve_operation(*args, '{"claim": "b"}', '{"claim": "recovered"}', 120)
+    assert not overlapping["claimed"] and overlapping["response_body"] == '{"claim": "a"}'
+    other_terms = repo.reserve_operation("op-1", "owner-1", "agent-1", "hash-2", "{}", "{}", 120)
+    assert not other_terms["claimed"] and other_terms["request_hash"] == "hash-1"
+    repo.release_operation("op-1", "owner-1", "agent-1", first["claim"])
+    resumed = repo.reserve_operation(*args, '{"claim": "c"}', '{"claim": "recovered"}', 120)
+    assert resumed["claimed"] and resumed["response_body"] == '{"claim": "a"}'
+    assert repo.renew_operation("op-1", "owner-1", "agent-1", first["claim"], 120) is None
+    renewed = repo.renew_operation("op-1", "owner-1", "agent-1", resumed["claim"], 120, '{"claim": "written"}')
+    assert renewed is not None
+    assert repo.reserve_operation(*args, "{}", "{}", 120)["response_body"] == '{"claim": "written"}'
+    resumed = {**resumed, "claim": renewed}
+    repo.release_operation("op-1", "owner-1", "agent-1", first["claim"])
+    assert not repo.reserve_operation(*args, "{}", "{}", 120)["claimed"]
+    stale = repo.reserve_operation("op-2", "owner-1", "agent-1", "hash-1", "{}", "{}", -1)
+    taken_over = repo.reserve_operation("op-2", "owner-1", "agent-1", "hash-1", "{}", "{}", 120)
+    assert taken_over["claimed"]
+    repo.release_operation("op-2", "owner-1", "agent-1", stale["claim"])
+    assert not repo.reserve_operation("op-2", "owner-1", "agent-1", "hash-1", "{}", "{}", 120)["claimed"]
+    repo.fulfill(*args, '{"done": true}', 201, 3600)
+    repo.release_operation("op-1", "owner-1", "agent-1", resumed["claim"])
+    done = repo.reserve_operation(*args, "{}", "{}", 120)
+    assert not done["claimed"] and done["status_code"] == 201 and done["response_body"] == '{"done": true}'

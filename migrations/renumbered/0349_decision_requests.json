@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0349_chat_channel_read_marks",
+    "0350_memory_scope"
+  ],
+  "stamp": "0351_decision_requests"
+}

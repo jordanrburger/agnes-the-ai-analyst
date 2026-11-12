@@ -126,8 +126,6 @@ def test_the_queue_index_widens_to_the_kinds_the_queue_selects(pg_engine):
     degrades to a scan with nothing failing."""
     from alembic import command
 
-    from src.models.issue_reports import OUTBOUND_AUTHOR_KINDS
-
     cfg = _alembic_config(str(pg_engine.url))
     command.upgrade(cfg, _PREV)
     with pg_engine.connect() as conn:
@@ -136,7 +134,7 @@ def test_the_queue_index_widens_to_the_kinds_the_queue_selects(pg_engine):
     command.upgrade(cfg, _THIS)
 
     with pg_engine.connect() as conn:
-        assert _index_kinds(conn) == set(OUTBOUND_AUTHOR_KINDS)
+        assert _index_kinds(conn) == {"reporter", "admin"}
         assert "support" not in _index_kinds(conn)
 
 

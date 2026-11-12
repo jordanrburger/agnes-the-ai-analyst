@@ -18,6 +18,10 @@ _HREFS = {
     "agent_share_requests": "/admin/store",
     "studio_suggestions": "/admin/studio/suggestions",
     "issue_reports": "/admin/issues",
+    "semantic_findings": "/admin/improvement/source-gaps",
+    "semantic_reports": "/admin/semantic-layer?tab=feedback",
+    "certification_requests": "/metric-catalog/requests",
+    "data_requests": "/admin/improvement/data-requests",
 }
 
 
@@ -179,6 +183,56 @@ class Env:
             self.age("issue_reports", row["id"])
         return row["id"], row["number"]
 
+    def finding(self, address="m1#metric:mrr/description"):
+        from src.repositories import improvement_proposals_repo
+
+        return improvement_proposals_repo().create(
+            action="update",
+            subject="Refunds are excluded",
+            payload={"address": address},
+            target_kind="semantic_model",
+            created_by="analyst1",
+        )["id"]
+
+    def gap(self):
+        from src.repositories import improvement_proposals_repo
+
+        self.counter += 1
+        return improvement_proposals_repo().create(
+            action="create",
+            subject=f"gap {self.counter}",
+            payload={},
+            target_kind="source_gap",
+            created_by="improvement-agent",
+        )["id"]
+
+    def wrong_answer(self, question="Why is revenue zero in March?"):
+        from src.repositories import semantic_feedback_repo
+
+        return semantic_feedback_repo().create(question=question, created_by="analyst@test.com")["id"]
+
+    def certification(self, question="Monthly churn"):
+        from src.repositories import certification_requests_repo
+
+        return certification_requests_repo().file(
+            requester_user_id="analyst1", question=question, proposed_metric_description=question
+        )["request"]["id"]
+
+    def memory_on(self):
+        self.monkeypatch.setattr(
+            "app.instance_config.get_value",
+            lambda *keys, default=None: True if keys == ("corporate_memory_v2", "enabled") else default,
+        )
+
+    def switches(self, **values):
+        from app import switches
+
+        original = switches.switch_value
+        self.monkeypatch.setattr("app.switches.switch_value", lambda name: values.get(name, original(name)))
+
+    def skip_linked(self):
+        self.switches(admin_queue_skips_linked_reports=True)
+
     def unresolved_admin_queue_rows(self, user_id):
         return [r for r in self.rows(user_id) if r["resolved_at"] is None]
 
@@ -246,8 +300,29 @@ def test_a_new_item_gives_every_admin_one_unread_row_that_opens_it(env):
             "issue_reports",
             lambda e: e.issue()[0],
             "Export fails",
-            "Bug #{n} · Analyst",
+            "Report #{n} · Analyst",
             lambda i: None,
+        ),
+        (
+            "semantic_findings",
+            lambda e: e.finding(),
+            "mrr",
+            "Proposed change · Analyst",
+            lambda i: f"/admin/improvement/proposals/{i}",
+        ),
+        (
+            "semantic_reports",
+            lambda e: e.wrong_answer(),
+            "Why is revenue zero in March?",
+            "Answer looked wrong · Analyst",
+            lambda i: "/admin/semantic-layer?tab=feedback",
+        ),
+        (
+            "certification_requests",
+            lambda e: e.certification(),
+            "Monthly churn",
+            "Wants a certified number · 1 vote",
+            lambda i: "/metric-catalog/requests",
         ),
     ],
 )
@@ -318,19 +393,46 @@ def test_outcomes_of_the_other_queues_name_who_decided(env):
     shr = env.share()
     sug = env.suggestion()
     iss, _ = env.issue()
+    by_tracker, _ = env.issue()
     env.run()
     env.sql("UPDATE store_entities SET verification_state = 'verified', verified_by = 'admin1' WHERE id = :id", id=ver)
     env.sql("UPDATE share_requests SET status = 'rejected', decided_by = 'admin1' WHERE id = :id", id=shr)
     env.sql(
+        "UPDATE issue_reports SET status = 'resolved', external_resolved_by = 'Automation' WHERE id = :id",
+        id=by_tracker,
+    )
+    env.sql(
         "UPDATE authoring_suggestions SET status = 'approved', resolved_by = 'admin@test.com' WHERE id = :id", id=sug
     )
     env.sql("UPDATE issue_reports SET status = 'resolved', resolved_by = 'admin@test.com' WHERE id = :id", id=iss)
+    fnd = env.finding()
+    moved = env.finding(address="m1#dataset:orders/field:status/ai_context")
+    rep = env.wrong_answer()
+    cer = env.certification()
+    env.run()
+    env.sql("UPDATE improvement_proposals SET status = 'applied', decided_by = 'admin1' WHERE id = :id", id=fnd)
+    env.sql(
+        "UPDATE improvement_proposals SET status = 'rejected', policy_decision = 'retargeted', decided_by = 'admin1' "
+        "WHERE id = :id",
+        id=moved,
+    )
+    env.sql("UPDATE semantic_feedback SET status = 'resolved', resolved_by = 'admin@test.com' WHERE id = :id", id=rep)
+    env.sql(
+        "UPDATE semantic_feedback SET status = 'resolved', resolution_kind = 'duplicate', resolved_by = 'admin1' "
+        "WHERE id = :id",
+        id=cer,
+    )
     env.run()
     admin = env.admins[0]
+    assert env.item_row(admin, "semantic_findings", fnd)["resolution"] == "Approved by Admin"
+    assert env.item_row(admin, "semantic_findings", moved)["resolution"] == "Moved to memory by Admin"
+    assert env.item_row(admin, "semantic_reports", rep)["resolution"] == "Resolved by Admin"
+    assert env.item_row(admin, "certification_requests", cer)["resolution"] == "Marked duplicate by Admin"
     assert env.item_row(admin, "store_verification", ver)["resolution"] == "Verified by Admin"
-    assert env.item_row(admin, "agent_share_requests", shr)["resolution"] == "Rejected by Admin"
+    assert env.item_row(admin, "agent_share_requests", shr)["resolution"] == "Declined by Admin"
     assert env.item_row(admin, "studio_suggestions", sug)["resolution"] == "Approved by Admin"
     assert env.item_row(admin, "issue_reports", iss)["resolution"] == "Resolved by Admin"
+    assert "Automation" in env.item_row(admin, "issue_reports", by_tracker)["resolution"]
 
 
 def test_a_decision_keeps_the_id_of_the_admin_who_made_it(env):
@@ -400,6 +502,106 @@ def test_a_waiting_item_follows_its_current_state_without_coming_back_as_new(env
         assert row["body"] == "Blocked by AI review · Analyst"
         assert row["read_at"] is not None and row["resolved_at"] is None
         assert env.inbox.unread_count(admin) == 0
+
+
+def test_a_report_mirrored_to_the_tracker_is_named_by_its_tracker_key(env):
+    iss, number = env.issue()
+    env.run()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=iss)
+    env.run()
+    for admin in env.admins:
+        body = env.item_row(admin, "issue_reports", iss)["body"]
+        assert "EXT-7" in body and f"#{number}" not in body
+
+
+def test_a_report_sent_to_the_support_tracker_leaves_needs_you(env):
+    env.skip_linked()
+    iss, _ = env.issue()
+    env.run()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=iss)
+    env.run()
+    for admin in env.admins:
+        row = env.item_row(admin, "issue_reports", iss)
+        assert row["resolution"] == "Sent to the support tracker" and row["resolved_by"] is None
+        assert env.inbox.counts(admin, ["admin_queue"])["needs_you"] == 0
+
+
+def test_a_report_already_in_the_support_tracker_gets_no_item(env):
+    env.skip_linked()
+    linked, _ = env.issue()
+    done, _ = env.issue()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-' || number WHERE id IN (:a, :b)", a=linked, b=done)
+    env.sql("UPDATE issue_reports SET status = 'resolved', resolved_by = 'admin@test.com' WHERE id = :id", id=done)
+    report = env.run()
+    assert report["queues"]["issue_reports"] == 0
+    assert env.items.waiting_ids("issue_reports") == set()
+    for admin in env.admins:
+        assert env.item_row(admin, "issue_reports", linked) is None
+    states = env.items.states("issue_reports", [linked, done])
+    assert (states[linked]["waiting"], states[linked]["state"]) == (False, "linked")
+    assert (states[done]["waiting"], states[done]["state"]) == (False, "resolved")
+    assert aqn.outcome_text("issue_reports", states[done]) == "Resolved by Admin"
+
+
+def test_a_report_whose_tracker_link_is_cleared_needs_you_again(env):
+    env.skip_linked()
+    iss, _ = env.issue()
+    env.run()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=iss)
+    env.run()
+    env.published.clear()
+    env.sql("UPDATE issue_reports SET external_key = NULL WHERE id = :id", id=iss)
+    env.run()
+    for admin in env.admins:
+        row = env.item_row(admin, "issue_reports", iss)
+        assert row["resolved_at"] is None and row["read_at"] is None
+    assert env.published == [(a, f"admin_queue:issue_reports:{iss}") for a in env.admins]
+
+
+def test_the_backlog_leaves_out_reports_in_the_support_tracker(env):
+    env.skip_linked()
+    _unrolled(env)
+    env.issue(title="Old one")
+    linked, _ = env.issue(title="Old linked")
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=linked)
+    env.run()
+    assert env.backlog_row(env.admins[0], "issue_reports")["title"] == "1 issue report from before the Inbox"
+
+
+@pytest.mark.parametrize(("skip_linked", "counts"), [(True, (1, None)), (False, (2, 2))])
+def test_the_admin_decision_counts_reports_in_the_support_tracker_only_while_the_switch_is_off(
+    env, skip_linked, counts
+):
+    from app.web.admin_signals import _resolve_issue_reports
+
+    env.switches(issue_reports=True, admin_queue_skips_linked_reports=skip_linked)
+    first, _ = env.issue()
+    second, _ = env.issue()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=first)
+    signal = _resolve_issue_reports()
+    assert signal.count == counts[0]
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-8' WHERE id = :id", id=second)
+    signal = _resolve_issue_reports()
+    assert (signal.count if signal else None) == counts[1]
+
+
+def test_an_item_that_appears_after_the_count_does_not_reset_its_queue(env):
+    iss, _ = env.issue()
+    env.run()
+    calls = []
+
+    def resolve():
+        calls.append(1)
+        return [] if len(calls) == 1 else env._resolve()
+
+    env.monkeypatch.setattr("app.services.admin_dashboard.resolve_waiting_decisions", resolve)
+    aqn.run_admin_queue_notifications()
+    assert len(calls) == 2
+    for admin in env.admins:
+        assert env.item_row(admin, "issue_reports", iss)["resolved_at"] is None
+    from src.repositories import admin_queue_notification_state_repo
+
+    assert "issue_reports" in admin_queue_notification_state_repo().cutoffs()
 
 
 def test_an_item_whose_text_did_not_change_is_not_rewritten(env):
@@ -678,7 +880,8 @@ def test_no_admin_recipients_leaves_every_row_alone(env, monkeypatch):
     sid = env.submission()
     env.run()
     monkeypatch.setattr("app.notifications.admin_recipients", lambda: [])
-    assert env.run() == {"status": "skipped", "reason": "no_admin_recipients"}
+    result = env.run()
+    assert (result["status"], result["reason"]) == ("skipped", "no_admin_recipients")
     assert env.item_row(env.admins[0], "store_submissions", sid)["resolved_at"] is None
 
 
@@ -769,3 +972,78 @@ def test_a_backlog_row_counts_as_its_items_in_the_needs_you_count(env):
     counts = env.inbox.counts(admin, ["admin_queue"])
     assert counts["needs_you"] == 4
     assert counts["needs_you_new"] == 4
+
+
+def test_a_rolled_up_queue_is_one_item_that_comes_back_only_when_it_grows(env):
+    from app.notifications import NEEDS_YOU_KINDS
+
+    env.memory_on()
+    queue = aqn.ROLLED_UP_QUEUES["source_gaps"]
+    first = env.gap()
+    env.gap()
+    env.run()
+    admin = env.admins[0]
+    row = env.backlog_row(admin, "source_gaps")
+    assert (row["title"], row["body"]) == queue.text(2)
+    assert (row["url"], row["target_type"]) == (queue.url, "source_gaps")
+    assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS), sorted(aqn.ROLLED_UP_QUEUE_KEYS))["needs_you"] == 2
+    env.inbox.mark_read(admin, row["id"])
+
+    env.sql("UPDATE improvement_proposals SET status = 'rejected' WHERE id = :id", id=first)
+    env.run()
+    row = env.backlog_row(admin, "source_gaps")
+    assert (row["title"], row["body"]) == queue.text(1)
+    assert row["read_at"] is not None
+
+    env.gap()
+    env.run()
+    row = env.backlog_row(admin, "source_gaps")
+    assert (row["title"], row["body"]) == queue.text(2)
+    assert row["read_at"] is None
+
+    env.sql("UPDATE improvement_proposals SET status = 'rejected' WHERE target_kind = 'source_gap'")
+    env.run()
+    assert env.backlog_row(admin, "source_gaps")["resolved_at"] is not None
+    assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS), sorted(aqn.ROLLED_UP_QUEUE_KEYS))["needs_you"] == 0
+
+
+def test_open_questions_count_every_undecided_or_reopened_question_past_the_listing_limit(env):
+    from src.corporate_memory.open_questions import count_open_questions, dismiss_open_question, list_open_questions
+    from src.repositories import memory_signals_repo
+    from src.repositories.memory_signals_pg import ORIGIN_OPEN_QUESTION
+
+    def ask(subject, thread):
+        memory_signals_repo().record_direct(
+            origin=ORIGIN_OPEN_QUESTION,
+            source="chat",
+            thread_id=thread,
+            user_id="analyst1",
+            subject=subject,
+            statement=subject,
+            pii_findings=[],
+            confirmed_by_user=None,
+            signal_kind="knowledge_missing",
+        )
+
+    for i, subject in enumerate(["Who owns churn?", "What is ARR?", "Where is the CRM?"]):
+        ask(subject, f"t{i}")
+    assert len(list_open_questions(include_decided=False, limit=1)) == 1
+    assert count_open_questions() == 3
+
+    for question in list_open_questions(include_decided=False, limit=2):
+        dismiss_open_question(question.question_id, actor_id="admin1", note=None)
+    assert count_open_questions() == 1
+
+    decided = list_open_questions(include_decided=True, limit=10)
+    ask(next(q.subject for q in decided if q.status != "open"), "t-new")
+    assert count_open_questions() == 2
+    assert count_open_questions() == len(list_open_questions(include_decided=False, limit=50))
+
+
+@pytest.mark.parametrize("skip_linked", [True, False])
+def test_a_tracker_link_asks_for_a_refresh_only_while_the_switch_is_on(env, skip_linked):
+    calls = []
+    env.switches(admin_queue_skips_linked_reports=skip_linked)
+    env.monkeypatch.setattr(aqn, "request_refresh", lambda: calls.append(1))
+    aqn.request_linked_report_refresh()
+    assert calls == ([1] if skip_linked else [])

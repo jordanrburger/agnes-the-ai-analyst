@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.process_env import restore_env_after_test
+
 # ---------------------------------------------------------------------------
 # Helpers: local bare repo as a fake "remote"
 # ---------------------------------------------------------------------------
@@ -330,7 +332,7 @@ def test_token_expiry_states():
 
     far = now + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS + 30)
     assert token_expiry({"token_expires_at": far}, now)["status"] == "ok"
-    assert token_warning({"token_expires_at": far.isoformat()}) is None
+    assert token_warning({"token_expires_at": far.isoformat()}, now) is None
 
     soon = now + timedelta(days=TOKEN_EXPIRY_WARNING_DAYS, hours=-1)
     state = token_expiry({"token_expires_at": soon.isoformat()}, now)
@@ -339,7 +341,7 @@ def test_token_expiry_states():
 
     gone = now - timedelta(hours=1)
     assert token_expiry({"token_expires_at": gone}, now)["status"] == "expired"
-    assert "expired on" in token_warning({"token_expires_at": gone})
+    assert "expired on" in token_warning({"token_expires_at": gone}, now)
 
     row = {"id": "m", "token_env": "AGNES_MARKETPLACE_M_TOKEN", "token_expires_at": gone}
     assert describe_token(row, {"set_by": "ops@example.com", "set_at": "2026-09-01T00:00:00+00:00"}) == (
@@ -928,7 +930,8 @@ def test_is_valid_slug():
 # ---------------------------------------------------------------------------
 
 
-def test_api_create_with_token_persists_to_overlay(seeded_app, fake_remote):
+def test_api_create_with_token_persists_to_overlay(seeded_app, fake_remote, monkeypatch):
+    restore_env_after_test(monkeypatch, "AGNES_MARKETPLACE_HELLO_TOKEN")
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     data_dir = Path(seeded_app["env"]["data_dir"])
@@ -1544,9 +1547,21 @@ def test_api_sync_endpoint(seeded_app, fake_remote):
     assert isinstance(body["plugin_count"], int)
 
 
-def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):
-    """A ValueError from sync_one is bad-input-shaped and should be a 400,
-    not the generic 500 RuntimeError gets."""
+@pytest.mark.parametrize(
+    ("error", "status", "shown", "hidden"),
+    [
+        (ValueError("bad config value"), 400, "bad config value", "/data/"),
+        (
+            RuntimeError("git clone failed: could not create work tree dir '/data/marketplaces/bad-input-row'"),
+            502,
+            "https://example.invalid/repo.git",
+            "/data/",
+        ),
+    ],
+)
+def test_api_sync_failure_status(seeded_app, monkeypatch, error, status, shown, hidden):
+    """A ValueError from sync_one is bad-input-shaped (400); a git failure is a
+    502 that names the repository and never echoes the server's own paths."""
     client = seeded_app["client"]
     token_headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
 
@@ -1563,14 +1578,16 @@ def test_api_sync_bad_input_returns_400(seeded_app, monkeypatch):
 
     import app.api.marketplaces as marketplaces_mod
 
-    def _raise_value_error(marketplace_id):
-        raise ValueError("bad config value")
+    def _raise(marketplace_id):
+        raise error
 
-    monkeypatch.setattr(marketplaces_mod, "sync_one", _raise_value_error)
+    monkeypatch.setattr(marketplaces_mod, "sync_one", _raise)
 
     r = client.post("/api/marketplaces/bad-input-row/sync", headers=token_headers)
-    assert r.status_code == 400, r.text
-    assert "bad config value" in r.json()["detail"]
+    assert r.status_code == status, r.text
+    detail = r.json()["detail"]
+    assert shown in detail
+    assert hidden not in detail
 
 
 def test_api_sync_nonexistent_returns_404(seeded_app):

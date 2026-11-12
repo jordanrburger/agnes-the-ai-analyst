@@ -36,6 +36,8 @@ import {
   type SaveOutcome,
 } from '../../features/mcp-source-detail/tools'
 import type { MCPToolProposal, MCPToolSummary } from '../../features/mcp-source-detail/types'
+import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
+import { sourceLabel } from '../../features/mcp-sources/displayName'
 
 type SourceSearch = { connected?: string; connect_error?: string }
 
@@ -107,7 +109,7 @@ function McpSourceDetailRoute() {
 
   useEffect(() => {
     if (query.data)
-      document.title = `${query.data.name || query.data.id} — MCP source — ${bootstrap.instance.name}`
+      document.title = `${sourceLabel(query.data)} — MCP source — ${bootstrap.instance.name}`
   }, [query.data, bootstrap.instance.name])
 
   const connectResult = query.data?.connect_result
@@ -207,6 +209,27 @@ function McpSourceDetailRoute() {
     onError: (e) => toast(`Delete failed: ${errorMessage(e, 'unknown error')}`, 'error'),
   })
 
+  const approveInstructions = useMutation({
+    mutationFn: (sha: string) => client.approveInstructions(source_id, sha),
+    onSuccess: () => {
+      toast('Instructions approved; the model receives them from the next connection', 'success')
+      return refresh()
+    },
+    onError: (e) => {
+      toast(`Approve failed: ${errorMessage(e, 'unknown error')}`, 'error')
+      return refresh()
+    },
+  })
+
+  const revokeInstructions = useMutation({
+    mutationFn: () => client.revokeInstructions(source_id),
+    onSuccess: () => {
+      toast('The model no longer receives these instructions', 'success')
+      return refresh()
+    },
+    onError: (e) => toast(`Failed: ${errorMessage(e, 'unknown error')}`, 'error'),
+  })
+
   const materialize = async (tool: MCPToolSummary) => {
     setBusyToolId(tool.tool_id)
     try {
@@ -288,10 +311,10 @@ function McpSourceDetailRoute() {
       query={query}
       header={(d) => ({
         eyebrow: 'MCP source',
-        title: d.name || d.id,
+        title: sourceLabel(d),
         subtitle: subtitleText(d),
         back: { href: '/admin/mcp-sources', label: 'All MCP sources' },
-        media: { name: d.name || d.id, seed: d.catalog_slug || d.id },
+        media: mcpHeaderMedia(d.catalog_slug, d.catalog_icon_name || sourceLabel(d)),
         status: headerStatus(d),
         facts: headerFacts(d),
         primaryAction: (
@@ -312,7 +335,7 @@ function McpSourceDetailRoute() {
             await refresh()
           },
           onSaveSettings: async (values) => {
-            await client.update(source_id, settingsRequest(values))
+            await client.update(source_id, settingsRequest(values, d.display_name ?? null))
             toast('Config saved', 'success')
             await refresh()
           },
@@ -364,6 +387,11 @@ function McpSourceDetailRoute() {
               setToolsDirty(dirty)
               form.onDirtyChange('discover-tools', dirty)
             },
+          },
+          instructions: {
+            busy: approveInstructions.isPending || revokeInstructions.isPending,
+            onApprove: (sha) => approveInstructions.mutate(sha),
+            onRevoke: () => revokeInstructions.mutate(),
           },
           tools: {
             onMaterialize: (tool) => void materialize(tool),

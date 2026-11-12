@@ -32,11 +32,13 @@ surface 404s when the ``facts`` feature flag is off, matching
 from __future__ import annotations
 
 import secrets
-from typing import Any, Dict, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.read_scope import get_read_scope
@@ -48,7 +50,7 @@ from src.sharepoint_access.scope import ReadScope
 router = APIRouter(
     prefix="/api/admin/ontology",
     tags=["ontology"],
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_graph_enabled)],
 )
 
 # Document text is capped before it reaches the dry-run prompt, same
@@ -86,32 +88,81 @@ class OntologyDryRunRequest(BaseModel):
     file_id: str
 
 
+class OntologyDraftOut(BaseModel):
+    id: str
+    name: str
+    node_types: Dict[str, Any] = Field(default_factory=dict)
+    edge_types: Dict[str, Any] = Field(default_factory=dict)
+    document_sample: List[Any] = Field(default_factory=list)
+    leftover_report: Optional[str] = None
+    dry_run_results: Optional[Any] = None
+    saved_model_slug: Optional[str] = None
+    created_by: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class OntologyImportOut(BaseModel):
+    draft: OntologyDraftOut
+    report: str
+
+
+class OntologySaveOut(BaseModel):
+    model: Dict[str, Any]
+    report: str
+    reread_notice: Optional[Dict[str, Any]] = None
+
+
+class OntologyDryRunFact(BaseModel):
+    type: str
+    attrs: Optional[Dict[str, Any]] = None
+    quote: Optional[str] = None
+
+
+class OntologyDryRunEdge(BaseModel):
+    type: str
+    src_type: Optional[str] = None
+    dst_type: Optional[str] = None
+    quote: Optional[str] = None
+
+
+class OntologyDryRunMiss(BaseModel):
+    sentence: str
+    reason: Optional[str] = None
+
+
+class OntologyDryRunOut(BaseModel):
+    facts: List[OntologyDryRunFact]
+    edges: List[OntologyDryRunEdge]
+    not_captured: List[OntologyDryRunMiss]
+
+
 # ---------------------------------------------------------------------------
 # Draft CRUD — pure draft mutation, never a semantic-model write
 # ---------------------------------------------------------------------------
 
 
-@router.post("/drafts", status_code=201)
-async def create_draft(body: OntologyDraftCreate, user: dict = Depends(require_admin)):
+@router.post("/drafts", status_code=201, response_model=OntologyDraftOut)
+def create_draft(body: OntologyDraftCreate, user: dict = Depends(require_admin)):
     created_by = user.get("id") if isinstance(user, dict) else None
     return ontology_drafts_repo().create(name=body.name, created_by=created_by)
 
 
-@router.get("/drafts")
-async def list_drafts(user: dict = Depends(require_admin)):
+@router.get("/drafts", response_model=List[OntologyDraftOut])
+def list_drafts(user: dict = Depends(require_admin)):
     return ontology_drafts_repo().list()
 
 
-@router.get("/drafts/{draft_id}")
-async def get_draft(draft_id: str, user: dict = Depends(require_admin)):
+@router.get("/drafts/{draft_id}", response_model=OntologyDraftOut)
+def get_draft(draft_id: str, user: dict = Depends(require_admin)):
     row = ontology_drafts_repo().get(draft_id)
     if row is None:
         raise HTTPException(status_code=404, detail="draft_not_found")
     return row
 
 
-@router.put("/drafts/{draft_id}")
-async def update_draft(draft_id: str, body: OntologyDraftUpdate, user: dict = Depends(require_admin)):
+@router.put("/drafts/{draft_id}", response_model=OntologyDraftOut)
+def update_draft(draft_id: str, body: OntologyDraftUpdate, user: dict = Depends(require_admin)):
     """Section edits land here. Whatever the client sends — a paste import,
     a conversation proposal, a manual attribute tweak — this is the ONLY
     thing that happens: the draft row changes. Nothing here ever reaches
@@ -134,8 +185,8 @@ async def delete_draft(draft_id: str, user: dict = Depends(require_admin)):
     return Response(status_code=204)
 
 
-@router.post("/drafts/{draft_id}/import")
-async def import_ontology_text(draft_id: str, body: OntologyImportRequest, user: dict = Depends(require_admin)):
+@router.post("/drafts/{draft_id}/import", response_model=OntologyImportOut)
+def import_ontology_text(draft_id: str, body: OntologyImportRequest, user: dict = Depends(require_admin)):
     """Paste-a-finished-ontology / file upload (spec §13.2 "source" section).
 
     Runs the SAME translator Save uses, but only to render the leftover
@@ -201,11 +252,19 @@ def _draft_to_ontology_dict(draft: dict) -> dict:
     }
 
 
-@router.post("/drafts/{draft_id}/save")
+def _load_draft(draft_id: str) -> Optional[Dict[str, Any]]:
+    return ontology_drafts_repo().get(draft_id)
+
+
+def _mark_saved(draft_id: str, slug: str) -> None:
+    ontology_drafts_repo().mark_saved(draft_id, saved_model_slug=slug)
+
+
+@router.post("/drafts/{draft_id}/save", response_model=OntologySaveOut)
 async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
     """The one write. Translate -> validate -> POST through the exact path
     ``import_ontology.py --server`` uses (in-process, not a self-HTTP-call)."""
-    row = ontology_drafts_repo().get(draft_id)
+    row = await run_in_threadpool(_load_draft, draft_id)
     if row is None:
         raise HTTPException(status_code=404, detail="draft_not_found")
     if not (row.get("node_types") or row.get("edge_types")):
@@ -230,8 +289,8 @@ async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
         SemanticModelCreate(document=document_text, description=f"Ontology builder draft {draft_id}"),
         user,
     )
-    ontology_drafts_repo().mark_saved(draft_id, saved_model_slug=model["slug"])
-    return {"model": model, "report": report.render()}
+    await run_in_threadpool(_mark_saved, draft_id, model["slug"])
+    return {"model": model, "report": report.render(), "reread_notice": model.get("reread_notice")}
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +308,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
     runs so a bad ``collection_id``/``file_id`` pair 404s rather than
     silently reading the wrong document.
     """
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
     if not file_corpora_repo().get(collection_id):
@@ -259,7 +318,7 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
         raise HTTPException(status_code=404, detail="file_not_found")
 
     user_id = user.get("id") if isinstance(user, dict) else None
-    if not user_id or not can_access_collection(user_id, collection_id):
+    if not user_id or not can_user_access_collection(user, collection_id):
         raise HTTPException(status_code=404, detail="file_not_found")
 
     if not scope.sp_allows_file(file_id):
@@ -371,17 +430,17 @@ def _make_extractor():
     config / env-var resolution, so an instance already set up for digests
     or corporate memory needs no separate configuration for this."""
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     ai_config = (instance_config or {}).get("ai")
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("semantic_layer", purpose="ontology_draft", ai_config=ai_config)
 
 
-@router.post("/dry-run")
+@router.post("/dry-run", response_model=OntologyDryRunOut)
 async def ontology_dry_run(
     body: OntologyDryRunRequest,
     user: dict = Depends(require_admin),

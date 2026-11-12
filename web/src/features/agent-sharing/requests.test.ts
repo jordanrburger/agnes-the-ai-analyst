@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
 import { withRequestCount } from './api'
 import {
-  ageText,
+  askedText,
   groupRequests,
   isStale,
   peopleCount,
+  requestId,
   sortRequests,
   summaryText,
   type ShareRequest,
@@ -43,14 +44,7 @@ const C = make('3', 'Alpha', 'Dana', 'Ops', 2, { severity: 'low', member_count: 
 const D = make('4', 'Gamma', 'Hugo', 'Sales', 200, { severity: null })
 const ALL = [A, B, C, D]
 
-describe('ageText', () => {
-  it('reads as hours under a day and days after', () => {
-    expect(ageText(10 * 60_000)).toBe('<1 h')
-    expect(ageText(5 * H)).toBe('5 h')
-    expect(ageText(24 * H)).toBe('1 day')
-    expect(ageText(75 * H)).toBe('3 days')
-  })
-
+describe('isStale', () => {
   it('flags two days and over', () => {
     expect(isStale(47 * H)).toBe(false)
     expect(isStale(48 * H)).toBe(true)
@@ -97,7 +91,7 @@ describe('sortRequests', () => {
 describe('groupRequests', () => {
   const sorted = sortRequests(ALL, 'oldest')
   const shape = (by: Parameters<typeof groupRequests>[1]) =>
-    groupRequests(sorted, by, NOW)?.map((g) => [g.label, g.rows.map((r) => r.request.request_id)])
+    groupRequests(sorted, by, NOW)?.map((g) => [g.label, g.rows.map(requestId)])
 
   it('groups by severity in a fixed order, unrated last, oldest first inside', () => {
     expect(shape('severity')).toEqual([
@@ -140,7 +134,9 @@ describe('groupRequests', () => {
 
 describe('summaryText', () => {
   it('says how many wait, the oldest, and how many are for everyone', () => {
-    expect(summaryText(ALL, NOW)).toBe('4 waiting · oldest 8 days · 1 for everyone')
+    expect(summaryText(ALL, NOW)).toBe(
+      `4 waiting · oldest ${askedText(D.request, NOW)} · 1 for everyone`,
+    )
     expect(summaryText([], NOW)).toBe('')
   })
 })

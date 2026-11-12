@@ -261,6 +261,11 @@ def test_prompts_for_admin_grant():
         # since the egress scan used to deny them outright.
         "agnes app link legacy-bi 'Legacy BI'",
         "agnes app set-description demo 'new text'",
+        "agnes app share demo --everyone",
+        "agnes app collaborators add demo someone@example.com",
+        "agnes collections upload col_1 ./notes.md",
+        "agnes collections rm-file col_1 cf_1 --yes",
+        "agnes collections reindex-folder col_1 Shared/",
     ],
 )
 def test_prompts_for_data_app_mutations(command):
@@ -270,6 +275,46 @@ def test_prompts_for_data_app_mutations(command):
     with the back door open."""
     rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
     assert out.get("permissionDecision") == "ask", command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "agnes artifact comment art_1 --body hello",
+        "agnes --profile default artifact comment art_1 --body hello",
+        "agnes artifact data art_1 --refresh",
+        "agnes artifact settings art_1 --comments-limited",
+        "agnes artifact space curate art_1 --file curation.json",
+        "agnes --profile default artifact space enable art_1",
+        "agnes artifact space disable art_1",
+        "agnes artifact space add art_1 art_2",
+        "agnes artifact space remove art_1 art_2",
+    ],
+)
+def test_prompts_for_artifact_writes(command):
+    rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
+    assert out.get("permissionDecision") == "ask", command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "agnes artifact comments art_1",
+        "agnes artifact summary art_1",
+        "agnes artifact data art_1 --json",
+        "agnes --profile default artifact settings art_1",
+        "agnes artifact space curation art_1 --json",
+        "agnes artifact space index art_1 --markdown",
+        "agnes artifact space members art_1",
+        "agnes artifact space parents art_1",
+        "agnes app share demo",
+        "agnes collections cat col_1 cf_1",
+    ],
+)
+def test_artifact_reads_stay_allowed(command):
+    rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
+    assert rc == 0
+    assert out.get("permissionDecision", "allow") == "allow", command
 
 
 @pytest.mark.parametrize(

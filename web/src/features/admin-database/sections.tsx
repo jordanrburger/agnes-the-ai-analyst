@@ -76,8 +76,7 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
             key={target}
             type="button"
             variant="primary"
-            disabled={isNotYetSupported(target)}
-            title={
+            disabledReason={
               isNotYetSupported(target)
                 ? 'Reserved in the state machine, not yet implemented by the migrator.'
                 : undefined

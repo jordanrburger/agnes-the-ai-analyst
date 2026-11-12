@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import asyncio
 import json
 import threading
@@ -70,7 +72,7 @@ def _evaluating_update(world):
         action="update",
         subject="bench",
         target_id=item_id,
-        payload={"title": "Bench", "statement": CANDIDATE, "domain_ids": ["md_company"], "audience": "all"},
+        payload={"title": "Bench", "statement": CANDIDATE, "domain_ids": ["md_company"], "scope": "all"},
     )
     proposals.claim_for_evaluation(limit=10)
     checks = memory_checks_repo()
@@ -199,7 +201,7 @@ def test_a_check_attempt_runs_through_the_real_chat_manager_and_closes(env, monk
     rules = env.provider.rules_at_spawn[0]
     assert rules is not None and "BENCH-NEW" in rules and "BENCH-OLD" not in rules
 
-    assert checks.attempt_for_session(chat_id)["overlay_fingerprint"]
+    assert checks.attempt_for_session(chat_id, reader=MemoryReader.organisation())["overlay_fingerprint"]
 
     assert killed == [chat_id]
     assert env.repo.get_session(chat_id).archived is True

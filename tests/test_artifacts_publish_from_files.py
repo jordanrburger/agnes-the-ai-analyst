@@ -17,8 +17,13 @@ import io
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from app.chat.workdir import _safe_email_dir
 from tests.test_chat_kai_engine_files import CHAT_ID, TEST_USER, _download_handler, _make_client
+from tests.test_chat_session_files import CHAT_ID as LOCAL_CHAT_ID
+from tests.test_chat_session_files import TEST_USER as LOCAL_USER
+from tests.test_chat_session_files import _make_app
 
 
 class _RecordingService:
@@ -143,6 +148,36 @@ def test_session_non_document_file_is_415_without_engine_call(tmp_path: Path, mo
     client = _make_client(tmp_path, monkeypatch, handler)
 
     r = client.post(f"/api/chat/sessions/{CHAT_ID}/files/publish", json={"path": "data.csv"})
+
+    assert r.status_code == 415, r.text
+    assert fake_service.calls == []
+
+def test_session_html_file_publishes_local_bytes(tmp_path: Path, monkeypatch, fake_service):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    session = tmp_path / "users" / _safe_email_dir(LOCAL_USER["email"]) / "sessions" / LOCAL_CHAT_ID
+    (session / "outputs").mkdir(parents=True)
+    (session / "outputs" / "report.html").write_bytes(b"<h1>R</h1>")
+    client = TestClient(_make_app(data_dir=tmp_path, sandbox_ids={LOCAL_CHAT_ID: f"agnes-chatsbx-{LOCAL_CHAT_ID}"}))
+
+    r = client.post(
+        f"/api/chat/sessions/{LOCAL_CHAT_ID}/files/publish", json={"path": "outputs/report.html", "title": "Report"}
+    )
+
+    assert r.status_code == 201, r.text
+    [call] = fake_service.calls
+    assert call["content"] == {"html": "<h1>R</h1>"}
+    assert call["title"] == "Report"
+    assert call["actor"] == {"id": LOCAL_USER["id"]}
+
+
+def test_session_non_document_file_is_415(tmp_path: Path, monkeypatch, fake_service):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    session = tmp_path / "users" / _safe_email_dir(LOCAL_USER["email"]) / "sessions" / LOCAL_CHAT_ID
+    session.mkdir(parents=True)
+    (session / "data.csv").write_bytes(b"a,b")
+    client = TestClient(_make_app(data_dir=tmp_path, sandbox_ids={LOCAL_CHAT_ID: f"agnes-chatsbx-{LOCAL_CHAT_ID}"}))
+
+    r = client.post(f"/api/chat/sessions/{LOCAL_CHAT_ID}/files/publish", json={"path": "data.csv"})
 
     assert r.status_code == 415, r.text
     assert fake_service.calls == []

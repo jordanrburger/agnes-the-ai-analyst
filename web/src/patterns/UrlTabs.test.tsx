@@ -16,7 +16,12 @@ const TABS = [
   { id: 'codex', title: 'Codex', content: <p>Codex guide</p> },
 ]
 
-function buildRouter(initialPath: string, source: UrlTabsSource, rememberKey?: string) {
+function buildRouter(
+  initialPath: string,
+  source: UrlTabsSource,
+  rememberKey?: string,
+  resetParams?: string[],
+) {
   const rootRoute = createRootRoute()
   const pageRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -28,6 +33,7 @@ function buildRouter(initialPath: string, source: UrlTabsSource, rememberKey?: s
         source={source}
         defaultTab="vscode"
         rememberKey={rememberKey}
+        resetParams={resetParams}
       />
     ),
   })
@@ -63,6 +69,16 @@ describe('UrlTabs — query param', () => {
       expect(router.state.location.search).toEqual({ view: 'full', tool: 'cursor' }),
     )
     expect(selected()).toBe('Cursor')
+  })
+
+  it('drops the params a tab change invalidates', async () => {
+    const user = userEvent.setup()
+    const router = buildRouter('/guide?view=full&page=4', { param: 'tool' }, undefined, ['page'])
+    render(<RouterProvider router={router} />)
+    await user.click(await screen.findByRole('tab', { name: 'Cursor' }))
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({ view: 'full', tool: 'cursor' }),
+    )
   })
 
   it('switches tabs on back and forward', async () => {

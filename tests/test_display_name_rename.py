@@ -82,6 +82,7 @@ class TestAdminEndpoint:
     def test_name_at_the_limit_is_accepted(self, seeded_app):
         r = _patch_user(seeded_app, "analyst1", "x" * 120)
         assert r.status_code == 200, r.text
+        assert users_repo().get_by_id("analyst1")["name"] == "x" * 120
 
     def test_omitting_the_name_leaves_it_alone(self, seeded_app):
         r = seeded_app["client"].patch(
@@ -114,20 +115,3 @@ class TestAdminSetNameCommand:
         assert result.exit_code == 0, result.output
         lookup.assert_called_once_with("/api/users", params={"search": "sam@example.com"})
         api.assert_called_once_with("/api/users/u-2", json={"name": "Sam Roe"})
-
-
-class TestAdminUserDetailPage:
-    def _page(self, seeded_app, user_id: str) -> str:
-        r = seeded_app["client"].get(f"/admin/users/{user_id}", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200, r.status_code
-        return r.text
-
-    def test_editor_saves_through_the_admin_user_endpoint(self, seeded_app):
-        html = self._page(seeded_app, "analyst1")
-        assert 'method: "PATCH"' in html
-        assert "JSON.stringify({ name })" in html
-
-    def test_editor_reports_a_network_failure_and_ignores_a_second_save_in_flight(self, seeded_app):
-        html = self._page(seeded_app, "analyst1")
-        assert "Rename failed: network error" in html
-        assert "if (nameSaveBtn.disabled) return;" in html

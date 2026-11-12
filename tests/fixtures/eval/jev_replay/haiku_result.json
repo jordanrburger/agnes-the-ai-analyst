@@ -90,7 +90,7 @@
    "evidence": [
     {
      "quote": "Osprey Fulfillment Group",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
@@ -103,33 +103,33 @@
    "evidence": [
     {
      "quote": "Meridian Peak Advisors",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
   {
-   "id": "engagement:ai-value-backlog",
+   "id": "engagement:ops-value-review",
    "type": "engagement",
    "attrs": {
-    "name": "AI Value Backlog"
+    "name": "Ops Value Review"
    },
    "evidence": [
     {
-     "quote": "AI Value Backlog engagement",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "quote": "Ops Value Review engagement",
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
   {
-   "id": "service_offering:ai-value-backlog",
+   "id": "service_offering:ops-value-review",
    "type": "service_offering",
    "attrs": {
-    "name": "AI Value Backlog"
+    "name": "Ops Value Review"
    },
    "evidence": [
     {
-     "quote": "AI Value Backlog",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "quote": "Ops Value Review",
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
@@ -456,20 +456,20 @@
    "evidence": [
     {
      "quote": "Vantable Systems",
-     "doc_id": "document:713cbd2d69eb4215"
+     "doc_id": "document:418f7853f9ba0871"
     }
    ]
   },
   {
-   "id": "engagement:vantable-systems-ai-value-backlog",
+   "id": "engagement:vantable-systems-ops-value-review",
    "type": "engagement",
    "attrs": {
-    "name": "AI Value Backlog"
+    "name": "Ops Value Review"
    },
    "evidence": [
     {
-     "quote": "Vantable Systems AI Value Backlog",
-     "doc_id": "document:713cbd2d69eb4215"
+     "quote": "Vantable Systems Ops Value Review",
+     "doc_id": "document:418f7853f9ba0871"
     }
    ]
   },
@@ -482,7 +482,7 @@
    "evidence": [
     {
      "quote": "Keboola",
-     "doc_id": "document:713cbd2d69eb4215"
+     "doc_id": "document:418f7853f9ba0871"
     }
    ]
   },
@@ -496,7 +496,7 @@
    "evidence": [
     {
      "quote": "NetSuite",
-     "doc_id": "document:713cbd2d69eb4215"
+     "doc_id": "document:418f7853f9ba0871"
     }
    ]
   },
@@ -511,26 +511,26 @@
    "evidence": [
     {
      "quote": "Vantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.",
-     "doc_id": "document:88b5d64187616227"
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
   {
-   "id": "engagement:vantable-systems-ai-value-backlog",
+   "id": "engagement:vantable-systems-ops-value-review",
    "type": "engagement",
    "attrs": {
-    "name": "AI Value Backlog",
+    "name": "Ops Value Review",
     "sow_date": "2025-11-03",
-    "summary": "AI Value Backlog identified $1.4M in annualized automation opportunity across three business units."
+    "summary": "Ops Value Review identified $1.4M in annualized automation opportunity across three business units."
    },
    "evidence": [
     {
      "quote": "signed SOW date of November 3, 2025",
-     "doc_id": "document:88b5d64187616227"
+     "doc_id": "document:9c2a530ddd827641"
     },
     {
-     "quote": "The AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.",
-     "doc_id": "document:88b5d64187616227"
+     "quote": "The Ops Value Review identified $1.4M in annualized automation opportunity across three business units.",
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -543,7 +543,7 @@
    "evidence": [
     {
      "quote": "Vantable Systems operates in the Manufacturing industry.",
-     "doc_id": "document:88b5d64187616227"
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -557,20 +557,20 @@
    "evidence": [
     {
      "quote": "Vantable Systems is a portfolio company of Anchorstone Capital.",
-     "doc_id": "document:88b5d64187616227"
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
   {
-   "id": "service_offering:ai-value-backlog",
+   "id": "service_offering:ops-value-review",
    "type": "service_offering",
    "attrs": {
-    "name": "AI Value Backlog"
+    "name": "Ops Value Review"
    },
    "evidence": [
     {
-     "quote": "AI Value Backlog under Meridian Peak Advisors' standard service catalog",
-     "doc_id": "document:88b5d64187616227"
+     "quote": "Ops Value Review under Meridian Peak Advisors' standard service catalog",
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -583,8 +583,8 @@
    },
    "evidence": [
     {
-     "quote": "Priya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.",
-     "doc_id": "document:88b5d64187616227"
+     "quote": "Priya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.",
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -597,7 +597,7 @@
    "evidence": [
     {
      "quote": "Priya Shenvi brings deep Data Architecture experience to the engagement.",
-     "doc_id": "document:88b5d64187616227"
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -650,22 +650,22 @@
    "evidence": [
     {
      "quote": "Osprey Fulfillment Group",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "id": "engagement:ai-value-backlog-osprey",
+   "id": "engagement:ops-value-review-osprey",
    "type": "engagement",
    "attrs": {
-    "name": "AI Value Backlog",
+    "name": "Ops Value Review",
     "start_date": "2026-02",
-    "summary": "AI Value Backlog engagement for Osprey Fulfillment Group"
+    "summary": "Ops Value Review engagement for Osprey Fulfillment Group"
    },
    "evidence": [
     {
-     "quote": "Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026",
-     "doc_id": "document:58910be38fe74735"
+     "quote": "Meridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group in February 2026",
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
@@ -678,7 +678,7 @@
    "evidence": [
     {
      "quote": "Meridian Peak Advisors",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
@@ -691,20 +691,20 @@
    "evidence": [
     {
      "quote": "Osprey Fulfillment Group operates in the Logistics industry",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "id": "service_offering:ai-value-backlog",
+   "id": "service_offering:ops-value-review",
    "type": "service_offering",
    "attrs": {
-    "name": "AI Value Backlog"
+    "name": "Ops Value Review"
    },
    "evidence": [
     {
-     "quote": "Meridian Peak Advisors' standard AI Value Backlog service offering",
-     "doc_id": "document:58910be38fe74735"
+     "quote": "Meridian Peak Advisors' standard Ops Value Review service offering",
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
@@ -718,7 +718,7 @@
    "evidence": [
     {
      "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
@@ -731,7 +731,7 @@
    "evidence": [
     {
      "quote": "Snowflake",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
@@ -744,20 +744,20 @@
    "evidence": [
     {
      "quote": "Keboola",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "id": "engagement:ai-value-backlog",
+   "id": "engagement:ops-value-review",
    "type": "engagement",
    "attrs": {
-    "name": "AI Value Backlog"
+    "name": "Ops Value Review"
    },
    "evidence": [
     {
-     "quote": "AI Value Backlog engagement's outcomes",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "quote": "Ops Value Review engagement's outcomes",
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
@@ -770,7 +770,7 @@
    "evidence": [
     {
      "quote": "Osprey Fulfillment Group",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
@@ -783,7 +783,7 @@
    "evidence": [
     {
      "quote": "Meridian Peak Advisors",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
@@ -947,16 +947,16 @@
    ]
   },
   {
-   "id": "engagement:vantable-systems-ai-value-backlog",
+   "id": "engagement:vantable-systems-ops-value-review",
    "type": "engagement",
    "attrs": {
-    "name": "Vantable Systems AI Value Backlog",
+    "name": "Vantable Systems Ops Value Review",
     "status": "wrapped ahead of schedule"
    },
    "evidence": [
     {
-     "quote": "The Vantable Systems AI Value Backlog engagement wrapped ahead of schedule.",
-     "doc_id": "document:0f11ca3ad678d626"
+     "quote": "The Vantable Systems Ops Value Review engagement wrapped ahead of schedule.",
+     "doc_id": "document:ca35896baa64c3d4"
     }
    ]
   },
@@ -968,22 +968,22 @@
    },
    "evidence": [
     {
-     "quote": "Vantable Systems AI Value Backlog",
-     "doc_id": "document:0f11ca3ad678d626"
+     "quote": "Vantable Systems Ops Value Review",
+     "doc_id": "document:ca35896baa64c3d4"
     }
    ]
   },
   {
-   "id": "engagement:osprey-fulfillment-group-ai-value-backlog",
+   "id": "engagement:osprey-fulfillment-group-ops-value-review",
    "type": "engagement",
    "attrs": {
-    "name": "Osprey Fulfillment Group AI Value Backlog",
+    "name": "Osprey Fulfillment Group Ops Value Review",
     "price_usd": 412000
    },
    "evidence": [
     {
-     "quote": "The Osprey Fulfillment Group AI Value Backlog engagement is priced at $412,000.",
-     "doc_id": "document:29e10f4722690706"
+     "quote": "The Osprey Fulfillment Group Ops Value Review engagement is priced at $412,000.",
+     "doc_id": "document:e496d2b1ea2df632"
     }
    ]
   },
@@ -996,7 +996,7 @@
    "evidence": [
     {
      "quote": "Osprey Fulfillment Group",
-     "doc_id": "document:29e10f4722690706"
+     "doc_id": "document:e496d2b1ea2df632"
     }
    ]
   },
@@ -1068,26 +1068,26 @@
    ]
   },
   {
-   "src": "engagement:ai-value-backlog",
+   "src": "engagement:ops-value-review",
    "type": "for_client",
    "dst": "client:osprey-fulfillment-group",
    "attrs": {},
    "evidence": [
     {
-     "quote": "Osprey Fulfillment Group held a retrospective covering the AI Value Backlog engagement's outcomes",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "quote": "Osprey Fulfillment Group held a retrospective covering the Ops Value Review engagement's outcomes",
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
   {
-   "src": "engagement:ai-value-backlog",
+   "src": "engagement:ops-value-review",
    "type": "of_type",
-   "dst": "service_offering:ai-value-backlog",
+   "dst": "service_offering:ops-value-review",
    "attrs": {},
    "evidence": [
     {
-     "quote": "AI Value Backlog engagement",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "quote": "Ops Value Review engagement",
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
@@ -1260,26 +1260,26 @@
    ]
   },
   {
-   "src": "engagement:vantable-systems-ai-value-backlog",
+   "src": "engagement:vantable-systems-ops-value-review",
    "type": "for_client",
    "dst": "client:vantable-systems",
    "attrs": {},
    "evidence": [
     {
-     "quote": "Vantable Systems AI Value Backlog",
-     "doc_id": "document:713cbd2d69eb4215"
+     "quote": "Vantable Systems Ops Value Review",
+     "doc_id": "document:418f7853f9ba0871"
     }
    ]
   },
   {
-   "src": "engagement:vantable-systems-ai-value-backlog",
+   "src": "engagement:vantable-systems-ops-value-review",
    "type": "used_tool",
    "dst": "tool:keboola",
    "attrs": {},
    "evidence": [
     {
      "quote": "The delivery team will use Keboola to build the data pipelines for this engagement.",
-     "doc_id": "document:713cbd2d69eb4215"
+     "doc_id": "document:418f7853f9ba0871"
     }
    ]
   },
@@ -1291,19 +1291,19 @@
    "evidence": [
     {
      "quote": "Vantable Systems already runs NetSuite as its core ERP platform.",
-     "doc_id": "document:713cbd2d69eb4215"
+     "doc_id": "document:418f7853f9ba0871"
     }
    ]
   },
   {
-   "src": "engagement:vantable-systems-ai-value-backlog",
+   "src": "engagement:vantable-systems-ops-value-review",
    "type": "for_client",
    "dst": "client:vantable-systems",
    "attrs": {},
    "evidence": [
     {
-     "quote": "Meridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems",
-     "doc_id": "document:88b5d64187616227"
+     "quote": "Meridian Peak Advisors will deliver the Ops Value Review engagement for Vantable Systems",
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -1315,7 +1315,7 @@
    "evidence": [
     {
      "quote": "Vantable Systems operates in the Manufacturing industry.",
-     "doc_id": "document:88b5d64187616227"
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -1327,31 +1327,31 @@
    "evidence": [
     {
      "quote": "Vantable Systems is a portfolio company of Anchorstone Capital.",
-     "doc_id": "document:88b5d64187616227"
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
   {
-   "src": "engagement:vantable-systems-ai-value-backlog",
+   "src": "engagement:vantable-systems-ops-value-review",
    "type": "of_type",
-   "dst": "service_offering:ai-value-backlog",
+   "dst": "service_offering:ops-value-review",
    "attrs": {},
    "evidence": [
     {
-     "quote": "engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog",
-     "doc_id": "document:88b5d64187616227"
+     "quote": "engagement is scoped as an Ops Value Review under Meridian Peak Advisors' standard service catalog",
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
   {
    "src": "person:priya-shenvi",
    "type": "worked_on",
-   "dst": "engagement:vantable-systems-ai-value-backlog",
+   "dst": "engagement:vantable-systems-ops-value-review",
    "attrs": {},
    "evidence": [
     {
-     "quote": "Priya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.",
-     "doc_id": "document:88b5d64187616227"
+     "quote": "Priya Shenvi is the Engagement Lead on the Vantable Systems Ops Value Review engagement.",
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -1363,7 +1363,7 @@
    "evidence": [
     {
      "quote": "Priya Shenvi brings deep Data Architecture experience to the engagement.",
-     "doc_id": "document:88b5d64187616227"
+     "doc_id": "document:9c2a530ddd827641"
     }
    ]
   },
@@ -1392,14 +1392,14 @@
    ]
   },
   {
-   "src": "engagement:ai-value-backlog-osprey",
+   "src": "engagement:ops-value-review-osprey",
    "type": "for_client",
    "dst": "client:osprey-fulfillment-group",
    "attrs": {},
    "evidence": [
     {
-     "quote": "Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group",
-     "doc_id": "document:58910be38fe74735"
+     "quote": "Meridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group",
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
@@ -1410,8 +1410,8 @@
    "attrs": {},
    "evidence": [
     {
-     "quote": "Meridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group",
-     "doc_id": "document:58910be38fe74735"
+     "quote": "Meridian Peak Advisors kicked off the Ops Value Review engagement for Osprey Fulfillment Group",
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
@@ -1423,79 +1423,79 @@
    "evidence": [
     {
      "quote": "Osprey Fulfillment Group operates in the Logistics industry",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "src": "engagement:ai-value-backlog-osprey",
+   "src": "engagement:ops-value-review-osprey",
    "type": "of_type",
-   "dst": "service_offering:ai-value-backlog",
+   "dst": "service_offering:ops-value-review",
    "attrs": {},
    "evidence": [
     {
-     "quote": "Meridian Peak Advisors' standard AI Value Backlog service offering",
-     "doc_id": "document:58910be38fe74735"
+     "quote": "Meridian Peak Advisors' standard Ops Value Review service offering",
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "src": "engagement:ai-value-backlog-osprey",
+   "src": "engagement:ops-value-review-osprey",
    "type": "has_finding",
    "dst": "finding:consolidate-fulfillment-reporting-snowflake",
    "attrs": {},
    "evidence": [
     {
      "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "src": "engagement:ai-value-backlog-osprey",
+   "src": "engagement:ops-value-review-osprey",
    "type": "used_tool",
    "dst": "tool:snowflake",
    "attrs": {},
    "evidence": [
     {
      "quote": "Consolidating fulfillment reporting onto Snowflake cut month-end close by four days",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "src": "engagement:ai-value-backlog-osprey",
+   "src": "engagement:ops-value-review-osprey",
    "type": "used_tool",
    "dst": "tool:keboola",
    "attrs": {},
    "evidence": [
     {
      "quote": "The delivery team used Keboola for the underlying data integration work",
-     "doc_id": "document:58910be38fe74735"
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "src": "engagement:ai-value-backlog-osprey",
+   "src": "engagement:ops-value-review-osprey",
    "type": "part_of",
-   "dst": "document:58910be38fe74735",
+   "dst": "document:64c7364333f14677",
    "attrs": {},
    "evidence": [
     {
-     "quote": "AI Value Backlog",
-     "doc_id": "document:58910be38fe74735"
+     "quote": "Ops Value Review",
+     "doc_id": "document:64c7364333f14677"
     }
    ]
   },
   {
-   "src": "engagement:ai-value-backlog",
+   "src": "engagement:ops-value-review",
    "type": "for_client",
    "dst": "client:osprey-fulfillment-group",
    "attrs": {},
    "evidence": [
     {
-     "quote": "Osprey Fulfillment Group held a retrospective covering the AI Value Backlog engagement's outcomes",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "quote": "Osprey Fulfillment Group held a retrospective covering the Ops Value Review engagement's outcomes",
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
@@ -1507,7 +1507,7 @@
    "evidence": [
     {
      "quote": "Meridian Peak Advisors and Osprey Fulfillment Group held a retrospective",
-     "doc_id": "document:16bf90bc7fe22c45"
+     "doc_id": "document:9cd89fefeeeb48ad"
     }
    ]
   },
@@ -1572,26 +1572,26 @@
    ]
   },
   {
-   "src": "engagement:vantable-systems-ai-value-backlog",
+   "src": "engagement:vantable-systems-ops-value-review",
    "type": "for_client",
    "dst": "client:vantable-systems",
    "attrs": {},
    "evidence": [
     {
-     "quote": "Vantable Systems AI Value Backlog engagement",
-     "doc_id": "document:0f11ca3ad678d626"
+     "quote": "Vantable Systems Ops Value Review engagement",
+     "doc_id": "document:ca35896baa64c3d4"
     }
    ]
   },
   {
-   "src": "engagement:osprey-fulfillment-group-ai-value-backlog",
+   "src": "engagement:osprey-fulfillment-group-ops-value-review",
    "type": "for_client",
    "dst": "client:osprey-fulfillment-group",
    "attrs": {},
    "evidence": [
     {
-     "quote": "The Osprey Fulfillment Group AI Value Backlog engagement is priced at $412,000.",
-     "doc_id": "document:29e10f4722690706"
+     "quote": "The Osprey Fulfillment Group Ops Value Review engagement is priced at $412,000.",
+     "doc_id": "document:e496d2b1ea2df632"
     }
    ]
   },

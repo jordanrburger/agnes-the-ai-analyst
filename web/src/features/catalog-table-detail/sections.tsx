@@ -11,12 +11,15 @@ import {
   type Column,
   type DetailSection,
   type PageHeaderFact,
+  formatExact,
+  formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { StateView } from '../../patterns/StateView'
 import { shapeFacts } from '../catalog-common/shape'
-import { exactDate, formatBytes, formatRows, relativeDay } from './format'
+import { formatBytes, formatRows } from './format'
 import type { CatalogTableDetail, TableColumn } from './types'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const COLUMN_COLUMNS: Column<TableColumn>[] = [
   {
@@ -80,7 +83,7 @@ export function mainSections(
     sections.push({
       id: 'td-columns',
       title: 'Columns',
-      meta: `${table.columns.length.toLocaleString('en-US')} columns`,
+      meta: `${formatNumber(table.columns.length)} columns`,
       actions:
         table.columns.length > 10 ? (
           <ListSearch
@@ -166,8 +169,8 @@ export function headerFacts(table: CatalogTableDetail): PageHeaderFact[] {
       ? [
           {
             label: 'Updated',
-            value: relativeDay(table.last_sync) ?? '',
-            hint: exactDate(table.last_sync) ?? undefined,
+            value: formatTimestamp(table.last_sync),
+            hint: formatExact(table.last_sync),
           },
         ]
       : []),

@@ -1,0 +1,35 @@
+{
+  "source": "server",
+  "data": [
+    {
+      "session_id": "<uuid>",
+      "kind": "main",
+      "title": null,
+      "agent_id": "<agent_id>",
+      "message_count": 0,
+      "last_message_at": null,
+      "agent_post_seq": 0,
+      "read_seq": 0,
+      "unread": false,
+      "closed_at": null,
+      "created_by": null,
+      "agent_slug": "support-bot"
+    },
+    {
+      "session_id": "<topic_id>",
+      "kind": "topic",
+      "title": "Pricing review",
+      "agent_id": "<agent_id>",
+      "message_count": 0,
+      "last_message_at": null,
+      "agent_post_seq": 0,
+      "read_seq": 0,
+      "unread": false,
+      "closed_at": null,
+      "created_by": "person",
+      "agent_slug": "support-bot"
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null
+}

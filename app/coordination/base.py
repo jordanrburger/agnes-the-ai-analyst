@@ -80,6 +80,26 @@ class CoordinationBackend(ABC):
         TTL if it didn't already exist) without a real event occurring.
         """
 
+    @abstractmethod
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
+        """Increment ``key`` by ``amount`` only while it exists; return the
+        new value, or ``None`` without creating the key when it is absent or
+        expired. The key keeps its TTL. Atomic: the key cannot expire
+        between the existence check and the increment, so a cache seeded
+        from a source of truth is never re-created holding only a delta.
+        """
+
+    @abstractmethod
+    def permit_add(self, key: str, *, ttl_s: int) -> int:
+        """Add one permit under ``key``, (re)setting its expiry to ``ttl_s``
+        seconds from now, and return how many the key holds."""
+
+    @abstractmethod
+    def permit_take(self, key: str) -> bool:
+        """Atomically use one permit under ``key``: decrement a positive count
+        (deleting the key at zero) and return ``True``, or return ``False``
+        without writing anything when the key is absent, expired or empty."""
+
     # -- Leases (leader election, singleton sweeps) --------------------------
 
     @abstractmethod
@@ -143,13 +163,6 @@ class CoordinationBackend(ABC):
 
     # -- Streams (bounded, replayable append log) ----------------------------
     #
-    # Wave-2F task 3: outbound chat-frame replay on WS reconnect. A stream is
-    # a bounded, ordered log under one key — append trims it to the most
-    # recent ``maxlen`` entries, read returns whatever is currently
-    # retained. Unlike ``kv_*``/``incr``, entries have no individual TTL:
-    # retention is purely maxlen-based (the caller picks a maxlen sized to
-    # the replay window it actually needs).
-    #
     # ``after_seq`` filters by an ``int`` field named ``"seq"`` *inside*
     # each entry dict — NOT by the opaque id ``stream_append`` returns.
     # Callers own the seq numbering (see ``app.chat.frame_seq``); this
@@ -160,7 +173,7 @@ class CoordinationBackend(ABC):
     # feature, not crash the coordination backend.
 
     @abstractmethod
-    def stream_append(self, key: str, entry: dict, *, maxlen: int) -> str:
+    def stream_append(self, key: str, entry: dict, *, maxlen: int, ttl_s: int) -> str:
         """Append ``entry`` to the bounded stream ``key``, trimming to at
         most the ``maxlen`` most-recently-appended entries.
 

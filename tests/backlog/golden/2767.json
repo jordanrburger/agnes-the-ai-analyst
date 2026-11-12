@@ -1,6 +1,5 @@
 {
   "issue": 2767,
-  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "kai engine: honour per-chat sandbox_profile claim and git egress scope",
   "body": "Spec §F: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md`. The code lives in `keboola/ui` `apps/kai-agent`; this issue tracks it from Agnes.\n\n## Scope (engine)\nAll changes are optional and backwards compatible. With no claim, the engine behaves as it does today.\n1. The jwt host `claimsSchema` accepts `sandbox_profile` and threads it to `handlePostChat` / `handlePrepareChat`.\n2. The per-chat template comes from `profile.template` (checked against `SANDBOX_TEMPLATE_ALLOWLIST`, then persisted on the chat row) and falls back to `backend.template`.\n3. `buildSandboxNetwork(profile)` builds a per-chat `allowOut`, merged with the broker host. This applies on the e2b backend only.\n4. `SDK_MAX_TURNS`, the tool timeout env vars and the per-turn spend fuse are taken from the profile.\n5. Egress scope `git`:\n   - add it to `EGRESS_SCOPES`, `ticketResponseSchema.git` and `HOST_BROKER_GIT_URL`;\n   - give the sandbox `GIT_BROKER_BASE` and an `insteadOf` rewrite.\n\n## Acceptance\n- Engine unit tests cover every item above.\n- Old tokens without the claim behave exactly as today.",
   "kind": "sub-issue",

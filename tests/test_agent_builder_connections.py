@@ -162,3 +162,61 @@ def test_a_builder_agent_without_connections_reaches_none(env):
     created = _create(env)
     authority = agent_call_authority({"id": "owner1", "email": "owner@test.com"}, created["id"])
     assert connection_scope_ids(authority) == frozenset()
+
+
+def _lose_access(source_id: str) -> None:
+    from src.db import get_system_db
+    from src.repositories.tool_registry import ToolRegistryRepository
+
+    conn = get_system_db()
+    tools = ToolRegistryRepository(conn)
+    for group_id in tools.grants_for_tool(f"{source_id}.lookup"):
+        tools.remove_grant(f"{source_id}.lookup", group_id)
+    conn.close()
+
+
+def test_saving_an_unchanged_connection_after_losing_access_is_not_blocked(env):
+    created = _create(env, connections=["asana"])
+    _lose_access("asana")
+    r = env["client"].put(
+        f"/api/v1/agents/{created['id']}",
+        json={"name": "Renamed", "connections": ["asana"], "knowledge": [], "plugins": []},
+        headers=_auth(env["token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["name"] == "Renamed"
+    assert _scope_connections(created["id"]) == {"asana"}
+
+
+def test_adding_a_new_connection_without_access_is_still_refused_by_name(env):
+    created = _create(env, connections=["asana"])
+    _lose_access("asana")
+    r = env["client"].put(
+        f"/api/v1/agents/{created['id']}",
+        json={"connections": ["asana", "secret"]},
+        headers=_auth(env["token"]),
+    )
+    assert r.status_code == 403, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "scope_item_not_accessible"
+    assert detail["item_id"] == "secret"
+    assert detail["item_type"] == "connection"
+    assert "'secret'" not in detail["message"]
+    assert _scope_connections(created["id"]) == {"asana"}
+
+
+def test_scope_put_keeps_an_already_attached_connection_after_losing_access(env):
+    created = _create(env, connections=["asana"])
+    _lose_access("asana")
+    r = env["client"].put(
+        f"/api/v1/agents/{created['id']}/scope",
+        json={"items": [{"item_type": "connection", "item_id": "asana"}]},
+        headers=_auth(env["token"]),
+    )
+    assert r.status_code == 200, r.text
+    r = env["client"].put(
+        f"/api/v1/agents/{created['id']}/scope",
+        json={"items": [{"item_type": "connection", "item_id": "secret"}]},
+        headers=_auth(env["token"]),
+    )
+    assert r.status_code == 403, r.text

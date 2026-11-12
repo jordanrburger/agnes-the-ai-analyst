@@ -136,7 +136,9 @@ def test_no_agent_or_sandbox_refusal_tells_the_caller_to_get_a_stronger_token(en
 
 
 def test_mcp_connector_token_gets_the_sandbox_code(env):
-    token = create_access_token(user_id="owner1", email="owner@test.com", extra_claims={"scope": "mcp-oauth"})
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    token = mint_mcp_oauth_token("owner1", "owner@test.com")
     r = env["client"].get("/probe", headers=_headers(token))
     assert r.status_code == 403
     detail = r.json()["detail"]

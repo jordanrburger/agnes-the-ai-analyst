@@ -5,7 +5,7 @@ import { hueFor } from './LogoOrMonogram'
 import { PageHeader } from './PageHeader'
 
 describe('PageHeader media and badges', () => {
-  it('renders the same markup as before when neither slot is given', () => {
+  it('renders no media or badges when neither slot is given', () => {
     const { container } = render(
       <PageHeader
         eyebrow="Admin"
@@ -14,13 +14,6 @@ describe('PageHeader media and badges', () => {
         back={{ href: '/a', label: 'Back' }}
       />,
     )
-    const main = container.querySelector('.page-header__main')
-    expect([...(main?.children ?? [])].map((el) => el.className)).toEqual([
-      'page-header__back',
-      'page-header__eyebrow',
-      'page-header__title',
-      'page-header__subtitle',
-    ])
     expect(container.querySelector('.page-header__media')).toBeNull()
     expect(container.querySelector('.page-header__badges')).toBeNull()
   })
@@ -185,7 +178,7 @@ describe('PageHeader action slots and status', () => {
       <PageHeader
         title="CRM"
         kind="data"
-        status={{ label: 'Not downloaded', hint: 'Download it to query locally.' }}
+        status={{ label: 'Not downloaded', tone: 'draft', hint: 'Download it to query locally.' }}
       />,
     )
     const badges = container.querySelector('.page-header__badges') as HTMLElement

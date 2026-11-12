@@ -115,12 +115,9 @@ def _mint_mcp_oauth_shaped_token(user: dict) -> str:
     """Same shape as an MCP-OAuth connector access token
     (app/auth/mcp_oauth.py): `typ="session"`, `scope="mcp-oauth"` — also
     stashed `credential_surface="stack"` by the resolver."""
-    return create_access_token(
-        user_id=user["id"],
-        email=user["email"],
-        typ="session",
-        extra_claims={"scope": "mcp-oauth"},
-    )
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    return mint_mcp_oauth_token(user["id"], user["email"])
 
 
 def _auth(token: str) -> dict:
@@ -162,11 +159,11 @@ def test_list_schedules_returns_200(env, mint):
     assert r.json() == {"data": [], "has_more": False, "next_cursor": None, "runs_available": False}
 
 
-def test_list_memories_with_user_pat_returns_200(env):
+def test_list_memories_with_user_pat_reaches_the_notebook(env):
     token = _mint_user_pat(env["user"])
     r = env["client"].get(f"/api/v1/agents/{env['agent_id']}/memories", headers=_auth(token))
-    assert r.status_code == 200
-    assert r.json() == {"data": [], "has_more": False, "next_cursor": None}
+    assert r.status_code == 501
+    assert r.json()["error"] == "requires_postgres_backend"
 
 
 @pytest.mark.parametrize("mint", [_SANDBOX_SHAPED, _MCP_OAUTH_SHAPED, _STACK_PAT])

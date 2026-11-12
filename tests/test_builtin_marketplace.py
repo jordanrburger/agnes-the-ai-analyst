@@ -55,6 +55,7 @@ def test_builtin_plugin_skills_are_discoverable():
         # loop; artifact-live-data and artifact-publisher predate it.
         "agent-wallet": ["agent-wallet"],
         "data-app-builder": ["agnes-data-apps-extras", "dataapp-development"],
+        "workflow-designer": ["workflow-designer"],
         "artifact-publisher": [
             "artifact-collaboration",
             "artifact-content-systems",
@@ -153,6 +154,7 @@ def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
         f"{slug}/artifact-publisher": "Everyone",
         f"{slug}/agent-wallet": "Everyone",
         f"{slug}/data-app-builder": "Everyone",
+        f"{slug}/workflow-designer": "Everyone",
     }
     for resource_id, group_name in expected.items():
         row = conn.execute(
@@ -535,4 +537,14 @@ def test_data_app_builder_is_served_only_while_data_apps_are_on(tmp_path, monkey
     assert "data-app-builder" in _served_plugin_names(conn, user)
     _data_apps_switch(monkeypatch, False)
     assert "data-app-builder" not in _served_plugin_names(conn, user)
+    conn.close()
+
+
+def test_workflow_designer_is_served_only_while_agent_workflows_are_on(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    user = {"id": "u-plain"}
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "agent_workflows")
+    assert "workflow-designer" in _served_plugin_names(conn, user)
+    monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+    assert "workflow-designer" not in _served_plugin_names(conn, user)
     conn.close()

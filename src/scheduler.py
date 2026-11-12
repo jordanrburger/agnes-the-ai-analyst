@@ -27,12 +27,14 @@ Schedule formats:
 import logging
 import os
 import re
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from itertools import pairwise
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 logger = logging.getLogger(__name__)
 
 # Pattern: "every 15m", "every 2h"
-INTERVAL_PATTERN = re.compile(r"^every (\d+)([mh])$")
+INTERVAL_PATTERN = re.compile(r"^every (\d{1,9})([mh])$")
 
 # Pattern: "daily 05:00", "daily 17:30", "daily 07:00,13:00,18:00"
 DAILY_PATTERN = re.compile(r"^daily ([\d:,]+)$")
@@ -222,10 +224,103 @@ def refresh_mode_for_row(row: dict) -> str:
     return classify_schedule(effective_sync_schedule(row))
 
 
+def resolve_zone(tz: str | None) -> ZoneInfo | None:
+    if tz is None or not str(tz).strip():
+        return None
+    try:
+        return ZoneInfo(str(tz).strip())
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError(f"unknown time zone: {tz!r}") from None
+
+
+def is_valid_timezone(tz: str | None) -> bool:
+    try:
+        return resolve_zone(tz) is not None
+    except ValueError:
+        return False
+
+
+def _local_to_utc(day: date, hour: int, minute: int, zone: tzinfo) -> datetime:
+    naive = datetime.combine(day, time(hour, minute))
+    for step in range(24 * 60):
+        probe = naive + timedelta(minutes=step)
+        instant = probe.replace(tzinfo=zone, fold=0).astimezone(UTC)
+        if instant.astimezone(zone).replace(tzinfo=None) == probe:
+            return instant
+    return naive.replace(tzinfo=zone, fold=0).astimezone(UTC)
+
+
+def _zoned_slots(day: date, times: list[tuple[int, int]], zone: tzinfo) -> list[datetime]:
+    return sorted({_local_to_utc(day, hour, minute, zone) for hour, minute in times})
+
+
+def _is_daily_due_zoned(
+    last_sync: datetime,
+    now: datetime,
+    target_times: list[tuple[int, int]],
+    zone: tzinfo,
+) -> bool:
+    today = now.astimezone(zone).date()
+    for slot in _zoned_slots(today, target_times, zone):
+        if now >= slot and last_sync < slot:
+            return True
+    return False
+
+
+def _cron_day_times(fields: list[set[int]]) -> list[tuple[int, int]]:
+    return [(hour, minute) for hour in sorted(fields[1]) for minute in sorted(fields[0])]
+
+
+def _is_cron_due_zoned(
+    last_sync: datetime,
+    now: datetime,
+    fields: list[set[int]],
+    zone: tzinfo,
+) -> bool:
+    if now <= last_sync:
+        return False
+    cap = now.replace(second=0, microsecond=0)
+    times = _cron_day_times(fields)
+    last_day = last_sync.astimezone(zone).date()
+    day = cap.astimezone(zone).date()
+    for _ in range(8 * 366):
+        if _cron_date_matches(day, fields):
+            reached = [slot for slot in _zoned_slots(day, times, zone) if slot <= cap]
+            if reached:
+                return max(reached) > last_sync
+        if day <= last_day:
+            return False
+        day -= timedelta(days=1)
+    return False
+
+
+def _next_daily_occurrence_zoned(after: datetime, times: list[tuple[int, int]], zone: tzinfo) -> datetime | None:
+    day = after.astimezone(zone).date()
+    for offset in range(3):
+        later = [slot for slot in _zoned_slots(day + timedelta(days=offset), times, zone) if slot > after]
+        if later:
+            return min(later)
+    return None
+
+
+def _next_cron_occurrence_zoned(now: datetime, fields: list[set[int]], zone: tzinfo) -> datetime | None:
+    floor = now.replace(second=0, microsecond=0)
+    times = _cron_day_times(fields)
+    day = floor.astimezone(zone).date()
+    for _ in range(8 * 366):
+        if _cron_date_matches(day, fields):
+            later = [slot for slot in _zoned_slots(day, times, zone) if slot > floor]
+            if later:
+                return min(later)
+        day += timedelta(days=1)
+    return None
+
+
 def is_table_due(
     schedule: str,
     last_sync_iso: str | None,
     now: datetime | None = None,
+    tz: str | None = None,
 ) -> bool:
     """Determine whether a table is due for sync based on its schedule.
 
@@ -239,6 +334,11 @@ def is_table_due(
     """
     if now is None:
         now = datetime.now(UTC)
+    try:
+        zone = resolve_zone(tz)
+    except ValueError:
+        logger.warning("Unknown time zone %r, schedule not due", tz)
+        return False
 
     schedule_norm = (schedule or "").strip().lower()
     if schedule_norm == "manual":
@@ -283,6 +383,8 @@ def is_table_due(
         if not target_times:
             logger.warning(f"Invalid daily schedule times: {schedule}")
             return False
+        if zone is not None:
+            return _is_daily_due_zoned(last_sync, now, target_times, zone)
         return _is_daily_due(last_sync, now, target_times)
 
     # Check cron schedule: "cron <minute hour dom month dow>"
@@ -292,6 +394,8 @@ def is_table_due(
         if fields is None:
             logger.warning(f"Invalid cron schedule: {schedule}")
             return False
+        if zone is not None:
+            return _is_cron_due_zoned(last_sync, now, fields, zone)
         return _is_cron_due(last_sync, now, fields)
 
     logger.warning(f"Unknown schedule format: {schedule}")
@@ -594,12 +698,50 @@ def is_valid_schedule(schedule: str | None) -> bool:
     return False
 
 
+def shortest_gap_minutes(schedule: str | None) -> int | None:
+    if schedule is None or not is_valid_schedule(schedule):
+        return None
+    interval = parse_interval_minutes(schedule)
+    if interval is not None:
+        return interval
+    daily = DAILY_PATTERN.match(schedule)
+    if daily:
+        times = _parse_daily_times(daily.group(1))
+    else:
+        cron = CRON_PATTERN.match(schedule)
+        fields = _parse_cron_fields(cron.group(1)) if cron else None
+        if fields is None:
+            return None
+        times = _cron_day_times(fields)
+    minutes = sorted({hour * 60 + minute for hour, minute in times})
+    if not minutes:
+        return None
+    gaps = [later - earlier for earlier, later in pairwise(minutes)]
+    if daily or _cron_runs_on_consecutive_days(fields):
+        gaps.append(minutes[0] + 24 * 60 - minutes[-1])
+    return min(gaps) if gaps else None
+
+
+def _cron_runs_on_consecutive_days(fields: list[set[int]]) -> bool:
+    for year in range(2000, 2400):
+        for month in sorted(fields[3]):
+            for day_of_month in sorted(fields[2]):
+                try:
+                    day = date(year, month, day_of_month)
+                except ValueError:
+                    continue
+                if _cron_date_matches(day, fields) and _cron_date_matches(day + timedelta(days=1), fields):
+                    return True
+    return False
+
+
 def next_due_at(
     schedule: str | None,
     last_sync_iso: str | None,
     now: datetime | None = None,
     *,
     report_missed: bool = False,
+    tz: str | None = None,
 ) -> datetime | None:
     """Best-effort "when will this next fire" — DISPLAY ONLY (TCRD-226's
     source-card "last/next scheduled run" line). Never the source of truth
@@ -631,6 +773,10 @@ def next_due_at(
     if not is_valid_schedule(schedule):
         return None
     assert schedule is not None  # is_valid_schedule(None) is False, so unreachable below
+    try:
+        zone = resolve_zone(tz)
+    except ValueError:
+        return None
 
     interval_minutes = parse_interval_minutes(schedule)
     if interval_minutes is not None:
@@ -648,7 +794,7 @@ def next_due_at(
     # NOW. Estimating the next FUTURE slot instead told a reader "in 20h"
     # about a run that fires within the minute.
     def _pending() -> bool:
-        return not last_sync_iso or is_table_due(schedule, last_sync_iso, now=now)
+        return not last_sync_iso or is_table_due(schedule, last_sync_iso, now=now, tz=tz)
 
     def _last_run() -> datetime | None:
         if not (report_missed and last_sync_iso):
@@ -662,12 +808,17 @@ def next_due_at(
     if match:
         target_times = _parse_daily_times(match.group(1))
         last_run = _last_run()
-        missed = _next_daily_occurrence(last_run, target_times) if last_run else None
+        next_daily = (
+            _next_daily_occurrence
+            if zone is None
+            else (lambda after, times: _next_daily_occurrence_zoned(after, times, zone))
+        )
+        missed = next_daily(last_run, target_times) if last_run else None
         if missed is not None and missed <= now:
             return missed
         if _pending():
             return now
-        return _next_daily_occurrence(now, target_times)
+        return next_daily(now, target_times)
 
     cron_match = CRON_PATTERN.match(schedule)
     if cron_match:
@@ -675,12 +826,17 @@ def next_due_at(
         if fields is None:
             return None
         last_run = _last_run()
-        missed = _next_cron_occurrence(last_run, fields) if last_run else None
+        next_cron = (
+            _next_cron_occurrence
+            if zone is None
+            else (lambda after, parsed: _next_cron_occurrence_zoned(after, parsed, zone))
+        )
+        missed = next_cron(last_run, fields) if last_run else None
         if missed is not None and missed <= now:
             return missed
         if _pending():
             return now
-        return _next_cron_occurrence(now, fields)
+        return next_cron(now, fields)
 
     return None
 
@@ -710,10 +866,12 @@ def filter_due_tables(
     check is unavailable. Either way a ``datetime`` may be naive and is then
     treated as UTC.
     """
+    from src import disk_guard
     from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
     if now is None:
         now = datetime.now(UTC)
+    wait_gate = disk_guard.enabled() and getattr(sync_state_repo, "get_table_state", None) is not None
     out: list[dict] = []
     for tc in table_configs:
         # B1: sync_state.table_id is the registry `id` when a matching
@@ -731,6 +889,15 @@ def filter_due_tables(
         # filter to "always sync" and defeating the schedule.
         name = tc.get("name") or tc.get("id")
         table_id = tc.get("id") or name
+        fetched_state = (
+            fetch_sync_state_row_for_registry_row(tc, sync_state_repo.get_table_state) if wait_gate else None
+        )
+        if wait_gate and disk_guard.wait_pending(fetched_state, now):
+            logger.info("Table %s skipped: waiting for disk, retry not due yet", table_id)
+            continue
+        if wait_gate and disk_guard.is_waiting(fetched_state):
+            out.append(tc)
+            continue
         schedule = tc.get("sync_schedule")
         if not schedule:
             out.append(tc)
@@ -755,7 +922,7 @@ def filter_due_tables(
         # and refuses only a hit the row's own provenance contradicts.
         _get_state = getattr(sync_state_repo, "get_table_state", None)
         if _get_state is not None:
-            state = fetch_sync_state_row_for_registry_row(tc, _get_state)
+            state = fetched_state if wait_gate else fetch_sync_state_row_for_registry_row(tc, _get_state)
             last_sync = (state or {}).get("last_sync")
         else:
             # Older duck-typed stand-in: timestamps only, no provenance.
@@ -778,6 +945,7 @@ def filter_due_tables(
                 last_sync_iso,
             )
     return out
+
 
 _DAY_NAMES = (
     "Sunday",
@@ -806,7 +974,7 @@ def _ordinal(n: int) -> str:
     return f"{n}" + {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
 
 
-def describe_schedule(schedule: str | None) -> str:
+def describe_schedule(schedule: str | None, tz: str | None = None) -> str:
     """A cadence the way a person would say it — "Every hour", "Weekdays at
     06:00 UTC", "Mondays at 09:00 UTC" — for DISPLAY beside (never instead of)
     the stored expression, which stays the tooltip and the thing you edit.
@@ -814,12 +982,12 @@ def describe_schedule(schedule: str | None) -> str:
     Covers the shapes a schedule is almost always written in; anything else,
     and anything that does not parse, comes back as the raw expression rather
     than a guess — a wrong plain-English sentence is worse than an honest
-    cron line. Times are UTC because `is_table_due` evaluates UTC; the UI adds
-    the reader's own local time next to them.
+    cron line.
     """
     raw = (schedule or "").strip()
     if not raw or not is_valid_schedule(raw):
         return raw
+    zone_label = (tz or "").strip() or "UTC"
     minutes = parse_interval_minutes(raw)
     if minutes is not None:
         if minutes <= 0:
@@ -831,7 +999,7 @@ def describe_schedule(schedule: str | None) -> str:
     daily = DAILY_PATTERN.match(raw)
     if daily:
         times = sorted({t.strip() for t in daily.group(1).split(",") if t.strip()})
-        return f"Every day at {_and_join(times)} UTC"
+        return f"Every day at {_and_join(times)} {zone_label}"
     cron = CRON_PATTERN.match(raw)
     if not cron:
         return raw
@@ -851,23 +1019,20 @@ def describe_schedule(schedule: str | None) -> str:
         # Only a step that divides the year: `*/5` fires in Jan, Jun and Nov,
         # then Jan again two months later, so "every 5 months" would be false.
         if step and dom.isdigit() and dow == "*" and int(step.group(1)) > 1 and 12 % int(step.group(1)) == 0:
-            return f"Every {int(step.group(1))} months on the {_ordinal(int(dom))} at {at} UTC"
+            return f"Every {int(step.group(1))} months on the {_ordinal(int(dom))} at {at} {zone_label}"
         return raw
     if dom == "*":
         if dow == "*":
-            return f"Every day at {at} UTC"
+            return f"Every day at {at} {zone_label}"
         if dow == "1-5":
-            return f"Weekdays at {at} UTC"
+            return f"Weekdays at {at} {zone_label}"
         if dow in ("0,6", "6,0"):
-            return f"Weekends at {at} UTC"
+            return f"Weekends at {at} {zone_label}"
         days = dow.split(",")
         if all(d.isdigit() and 0 <= int(d) <= 6 for d in days):
-            names = [
-                _DAY_NAMES[int(d)] + "s"
-                for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)
-            ]
-            return f"{_and_join(names)} at {at} UTC"
+            names = [_DAY_NAMES[int(d)] + "s" for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)]
+            return f"{_and_join(names)} at {at} {zone_label}"
         return raw
     if dom.isdigit() and dow == "*":
-        return f"Monthly on the {_ordinal(int(dom))} at {at} UTC"
+        return f"Monthly on the {_ordinal(int(dom))} at {at} {zone_label}"
     return raw

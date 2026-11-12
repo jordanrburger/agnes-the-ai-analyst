@@ -24,6 +24,7 @@ def _is_superseded_default(text: str | None) -> bool:
 
 def ensure_memory_improvement_agent_profile() -> dict[str, Any]:
     from app.auth.system_users import ensure_memory_curator_user
+    from src.agent_instruction_history import RevisionMeta
     from src.repositories import agents_repo
 
     owner = ensure_memory_curator_user()
@@ -45,6 +46,7 @@ def ensure_memory_improvement_agent_profile() -> dict[str, Any]:
         memory_mode="selected",
         memory_write_mode="off",
         status="ready",
+        revision=RevisionMeta(source="import", by=owner["id"]),
     )
     logger.info("Seeded memory-improvement agent profile: %s", agent_id)
     return repo.get_by_id(agent_id)

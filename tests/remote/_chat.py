@@ -249,6 +249,10 @@ class WsChat:
             time.sleep(WS_POLL_S)
         return None
 
+    @property
+    def connected(self) -> bool:
+        return self._reader.is_alive()
+
     def count(self, frame_type: str) -> int:
         return sum(1 for f in list(self.frames) if f.get("type") == frame_type)
 

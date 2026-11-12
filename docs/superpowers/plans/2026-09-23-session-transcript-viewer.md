@@ -1875,7 +1875,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 Run: `python3 scripts/verify_syncmap.py && pytest tests/test_changelog_integrity.py -q`
 Expected: PASS
 
-- [ ] **Step 3: Verify in the Browser pane.** Load the `local-chat-ui` skill to
+- [ ] **Step 3: Verify in the Browser pane.** Load the `verify-agnes-app` skill to
 start the server locally. Write a fixture session into the session data
 directory: set `SESSION_DATA_DIR` to a scratch dir and create
 `<dir>/<user-id>/demo.jsonl`. It should have:

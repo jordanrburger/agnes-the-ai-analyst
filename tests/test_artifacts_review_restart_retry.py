@@ -81,7 +81,7 @@ global.fetch = (url, init) => {
 const flush = () => new Promise((res) => setImmediate(res));
 async function settle() { for (let i = 0; i < 20; i++) await flush(); }
 async function fireTimers() { const due = timers.splice(0); due.forEach((t) => t.f()); await settle(); }
-const replyButton = (tid) => nodes['rv-thread-' + tid].find((n) => n.tagName === 'BUTTON' && n.textContent === 'Reply');
+const replyButton = (tid) => nodes['rv-thread-' + tid].find((n) => n.tagName === 'BUTTON' && (n.textContent === 'Reply' || n.textContent === 'Post'));
 const replyBox = (tid) => nodes['rv-thread-' + tid].find((n) => n.tagName === 'TEXTAREA');
 """
 

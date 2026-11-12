@@ -1,3 +1,4 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button, ClipboardButton, TooltipProvider } from '@keboola/design'
 import { SparklesIcon } from '@keboola/design/icons'
 import { chatHref, type PageHeaderProps } from '../../patterns'
@@ -7,6 +8,7 @@ export interface HeaderActionsProps {
   brand: string
   sql?: string | null
   canChat: boolean
+  editHref?: string
 }
 
 export function headerActions({
@@ -14,16 +16,17 @@ export function headerActions({
   brand,
   sql,
   canChat,
-}: HeaderActionsProps): Pick<PageHeaderProps, 'primaryAction' | 'secondaryAction'> {
+  editHref,
+}: HeaderActionsProps): Pick<PageHeaderProps, 'primaryAction' | 'secondaryAction' | 'menu'> {
   const ask = `Walk me through the ${recipeTitle} recipe and adapt it to my data.`
   return {
     secondaryAction:
       canChat && sql ? (
         <Button asChild variant="secondary">
-          <a className="page-header__action-button" href={chatHref(ask)}>
+          <AppLink className="page-header__action-button" href={chatHref(ask)}>
             <SparklesIcon className="tw:size-4" aria-hidden="true" />
             Adapt with {brand}
-          </a>
+          </AppLink>
         </Button>
       ) : undefined,
     primaryAction: sql ? (
@@ -33,5 +36,6 @@ export function headerActions({
         </ClipboardButton>
       </TooltipProvider>
     ) : undefined,
+    menu: editHref ? [{ label: 'Edit or delete recipe', href: editHref }] : undefined,
   }
 }

@@ -10,12 +10,12 @@ Tests:
 from __future__ import annotations
 
 import asyncio
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, LiveSession, SinkEntry
@@ -23,6 +23,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from tests._system_db import migrated_system_db
+from tests._wait import wait_until
 
 
 class FakeSink:
@@ -66,7 +67,7 @@ def _make_manager(tmp_path: Path) -> tuple[ChatManager, ChatRepository]:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=5),
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
     )
     return mgr, repo
 
@@ -281,10 +282,10 @@ def test_join_ticket_stranger_rejected(co_ws_app):
 def test_ws_join_route_rejects_invalid_ticket(co_ws_app):
     """WS /join with a bogus ticket → close 4401."""
     client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
-    with pytest.raises(Exception):
-        # starlette test client raises on WS close codes
+    with pytest.raises(WebSocketDisconnect) as closed:
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket=bogus") as ws:
             ws.receive_json()
+    assert closed.value.code == 4401
 
 
 def test_ws_join_route_rejects_non_participant_ticket(co_ws_app):
@@ -299,9 +300,11 @@ def test_ws_join_route_rejects_non_participant_ticket(co_ws_app):
     from app.api.chat import _issue_ticket
 
     bad_ticket = _issue_ticket(co_id, "wstranger@x.com")
-    with pytest.raises(Exception):
+    with pytest.MonkeyPatch.context() as mp, pytest.raises(WebSocketDisconnect) as closed:
+        mp.setattr(client.app.state, "chat_manager", MagicMock(), raising=False)
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket={bad_ticket}") as ws:
             ws.receive_json()
+    assert closed.value.code == 4403
 
 
 def test_owner_ticket_endpoint_serves_participant_a_join_url(co_ws_app):
@@ -378,7 +381,7 @@ def test_ws_join_route_closes_4503_on_coordination_unavailable(co_ws_app, monkey
     def _raise(_ticket: str):
         raise CoordinationUnavailable("redis blip")
 
-    monkeypatch.setattr(chat_mod, "_consume_ticket", _raise)
+    monkeypatch.setattr(chat_mod, "_consume_session_ticket", _raise)
 
     with pytest.raises(WebSocketDisconnect) as excinfo:
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket=anything") as ws:
@@ -410,6 +413,7 @@ def fake_manager_on_state(co_ws_app):
 
     def _install(send_user_message):
         fake = SimpleNamespace(
+            early_admission_available=lambda: False,
             add_sink=AsyncMock(),
             detach_sink=AsyncMock(),
             turn_buffer_min_seq=lambda _chat_id: None,
@@ -552,10 +556,7 @@ def test_a_co_drivers_turn_marks_the_session_driven_by_someone_else(co_ws_app, f
     fake_manager_on_state(_ok)
     with client.websocket_connect(_joiner_ws(client, co_id, collab_tk)) as ws:
         ws.send_json({"type": "user_msg", "text": "hi from the co-driver", "client_msg_id": "co-9"})
-        for _ in range(50):
-            if marked:
-                break
-            time.sleep(0.05)
+        wait_until(lambda: marked)
     assert marked == [co_id]
 
 

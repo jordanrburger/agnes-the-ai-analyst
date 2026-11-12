@@ -23,6 +23,8 @@ inbox for 90 days (Postgres-backed servers only):
 ```bash
 agnes notifications list --unread        # newest first; --limit N, --before CURSOR, --json
 agnes notifications read <id>            # or: agnes notifications read --all
+agnes notifications count                # needs you (new), unread updates, unread total; --json
+agnes notifications seen                 # resets only the "new" count; nothing is read or handled
 ```
 Each item has a `reason` (why you got it), a `url` (where to act) and
 `target_type`/`target_id` (the record it is about). Sync completions and
@@ -37,9 +39,7 @@ the notification, `image_path` (optional) is attached as a photo:
 import duckdb, json
 
 conn = duckdb.connect("/data/analytics/server.duckdb", read_only=True)
-revenue = conn.execute(
-    "SELECT sum(amount) FROM orders WHERE order_date = current_date"
-).fetchone()[0]
+revenue = conn.execute("SELECT sum(amount) FROM orders WHERE order_date = current_date").fetchone()[0]
 print(json.dumps({"notify": True, "title": "Sales alert", "message": f"Today's revenue: ${revenue:,.2f}"}))
 ```
 Scripts live in the owning user's `~/user/notifications/` directory on the
@@ -49,7 +49,7 @@ the user's scripts with their run buttons.
 
 ## Linking channels
 - **Telegram**: send `/start` to the bot to get a one-time code, then enter it on
-  your profile page (`/me/profile`), which calls `POST /api/telegram/verify`.
+  your profile page (`/settings/notifications`), which calls `POST /api/telegram/verify`.
   `POST /api/telegram/unlink` removes the link; `GET /api/telegram/status` shows it.
 - **Browser / desktop**: automatic while a web session or the desktop app holds
   the `/api/notifications/ws` connection (gateway role; see `docs/architecture.md`).

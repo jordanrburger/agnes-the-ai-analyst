@@ -12,7 +12,6 @@ All fixtures are fully self-contained; no shared state between tests.
 from __future__ import annotations
 
 import pytest
-import duckdb
 
 from src.db import get_system_db, SYSTEM_ADMIN_GROUP
 
@@ -20,19 +19,6 @@ from src.db import get_system_db, SYSTEM_ADMIN_GROUP
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
-
-def _make_app_with_conn(conn):
-    """Build a TestClient wired to the same DuckDB connection that
-    was seeded by the test fixture."""
-    from app.main import create_app
-    from fastapi.testclient import TestClient
-    app = create_app()
-    # Inject the seeded DB connection into app state so the auth layer
-    # and chat repo see the same data.
-    from app.chat.persistence import ChatRepository
-    app.state.chat_repo = ChatRepository(conn)
-    return TestClient(app)
-
 
 def _setup_users_and_chat_grant(conn):
     """Seed owner (a@example.com) and invitee (b@example.com).
@@ -366,8 +352,8 @@ def co_api_revocable(e2e_env, shared_app, monkeypatch):
     tickets = []
     real_issue = chat_api._issue_ticket
 
-    def _spy_issue(session_id, email):
-        ticket = real_issue(session_id, email)
+    def _spy_issue(session_id, email, *, by_person=False):
+        ticket = real_issue(session_id, email, by_person=by_person)
         tickets.append((session_id, email))
         return ticket
 

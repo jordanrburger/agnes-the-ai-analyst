@@ -5,7 +5,6 @@ import dataclasses
 import json
 import logging
 import threading
-import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -17,6 +16,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.wallet.refusals import Refusal, WalletRefused
+from tests._wait import wait_until
 from tests.db_pg.test_wallet_access_purchase_pg import (
     TOKEN,
     USD,
@@ -134,6 +134,15 @@ def _expire_lease(access_repo, credential_id):
             sa.text("UPDATE access_credentials SET operation_expires_at = :t WHERE id = :id"),
             {"t": datetime.now(UTC) - timedelta(seconds=1), "id": credential_id},
         )
+
+
+def _lock_waiters(engine) -> int:
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+            )
+        ).scalar_one()
 
 
 def _sql(engine, statement, **params):
@@ -518,7 +527,7 @@ def test_revoke_racing_delayed_projection_stays_disabled(repo, access_repo, worl
     assert entered.wait(10)
     revoker = threading.Thread(target=run, args=(lambda: finance_revoke(access_id, "fin", "test"),))
     revoker.start()
-    time.sleep(0.5)
+    wait_until(lambda: _lock_waiters(access_repo._engine) >= 1, timeout=10)
     assert access_repo.get_access(access_id)["status"] == "active"
     release.set()
     syncer.join(10)
@@ -867,7 +876,7 @@ def test_sync_marks_only_the_credential_seen_under_the_lock(repo, access_repo, w
         if not activator:
             activator.append(threading.Thread(target=activate))
             activator[0].start()
-            time.sleep(0.3)
+            wait_until(lambda: _lock_waiters(access_repo._engine) >= 1, timeout=10)
 
     def joined_active_credential(self, access_id):
         for thread in activator:

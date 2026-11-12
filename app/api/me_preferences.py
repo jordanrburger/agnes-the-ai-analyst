@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+import duckdb
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app.auth.dependencies import require_session_or_user_pat
+from app import switches
+from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
+from app.auth.human_witnessed import deny_non_human
 from src.audit_helpers import log_safe
 from src.repositories import user_preferences_repo
 
@@ -37,3 +40,188 @@ def set_preferred_language(body: PreferredLanguage, user: dict = Depends(current
         params={"language": language},
     )
     return PreferredLanguage(language=language)
+
+
+class ArtifactCommentEmails(BaseModel):
+    """Which artifact comments email the caller: `all` (mentions and replies in threads they started or replied in), `mentions` or `none`."""
+
+    artifact_comment_emails: Literal["all", "mentions", "none"]
+
+
+def _require_artifact_comment_emails() -> None:
+    if not switches.switch_value("artifact_comment_emails"):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "artifact_comment_emails_disabled",
+                "message": "artifact comment emails are switched off on this instance",
+            },
+        )
+
+
+@router.get("/artifact-comment-emails", response_model=ArtifactCommentEmails)
+def get_artifact_comment_emails(user: dict = Depends(current_user)) -> ArtifactCommentEmails:
+    """Which artifact comments email the caller. `all` until they choose otherwise."""
+    _require_artifact_comment_emails()
+    return ArtifactCommentEmails(
+        artifact_comment_emails=user_preferences_repo().get_artifact_comment_emails(str(user["id"]))
+    )
+
+
+@router.put("/artifact-comment-emails", response_model=ArtifactCommentEmails)
+def set_artifact_comment_emails(
+    body: ArtifactCommentEmails, user: dict = Depends(current_user)
+) -> ArtifactCommentEmails:
+    """Choose which artifact comments email the caller: `all`, `mentions` or `none`. `none` also stops mention emails; Agnes notifications are unchanged."""
+    _require_artifact_comment_emails()
+    value = user_preferences_repo().set_artifact_comment_emails(str(user["id"]), body.artifact_comment_emails)
+    log_safe(
+        user_id=user["id"],
+        action="user.artifact_comment_emails.update",
+        resource=f"user:{user['id']}",
+        params={"artifact_comment_emails": value},
+    )
+    return ArtifactCommentEmails(artifact_comment_emails=value)
+
+
+class GoogleChatNotifications(BaseModel):
+    """Whether Agnes may send the caller direct messages in Google Chat. `true` until they turn it off."""
+
+    google_chat_notifications: bool
+
+
+def _require_google_chat() -> None:
+    if not switches.switch_value("google_chat_notifications"):
+        raise HTTPException(status_code=404, detail={"kind": "google_chat_disabled"})
+
+
+@router.get("/google-chat-notifications", response_model=GoogleChatNotifications)
+def get_google_chat_notifications(user: dict = Depends(current_user)) -> GoogleChatNotifications:
+    """Whether Agnes may send the caller direct messages in Google Chat. On until they turn it off."""
+    _require_google_chat()
+    return GoogleChatNotifications(
+        google_chat_notifications=user_preferences_repo().get_google_chat_notifications(str(user["id"]))
+    )
+
+
+@router.put("/google-chat-notifications", response_model=GoogleChatNotifications)
+def set_google_chat_notifications(
+    body: GoogleChatNotifications, user: dict = Depends(current_user)
+) -> GoogleChatNotifications:
+    """Turn Google Chat direct messages from Agnes on or off for the caller. Agnes notifications, email, Slack and Telegram are unchanged."""
+    _require_google_chat()
+    value = user_preferences_repo().set_google_chat_notifications(str(user["id"]), body.google_chat_notifications)
+    log_safe(
+        user_id=user["id"],
+        action="user.google_chat_notifications.update",
+        resource=f"user:{user['id']}",
+        params={"google_chat_notifications": value},
+    )
+    return GoogleChatNotifications(google_chat_notifications=value)
+
+
+ApprovalLevelValue = Literal["ask", "except_critical", "everything"]
+
+
+class ApprovalLevel(BaseModel):
+    """How much your agents may do without asking: `ask` (every action asks), `except_critical` (everything you ask for in a chat runs at once; critical actions still ask) or `everything` (also what agents do on their own and in unattended runs). Deleting an agent, sharing with everyone and plans always ask; spending over a wallet budget is refused by the wallet."""
+
+    level: ApprovalLevelValue
+
+
+class AgentApprovalLevel(BaseModel):
+    """Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies."""
+
+    agent_id: str
+    level: ApprovalLevelValue | None = None
+    effective: ApprovalLevelValue
+
+
+class AgentApprovalLevelUpdate(BaseModel):
+    """Set or clear your approval level for one agent; null goes back to your default."""
+
+    level: ApprovalLevelValue | None = None
+
+
+def _require_approval_levels() -> None:
+    if not switches.switch_value("approval_levels"):
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "approval_levels_disabled",
+                "message": "approval levels are switched off on this instance",
+            },
+        )
+
+
+def _usable_agent(agent_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict:
+    from app.api.agents_admin import _load_agent
+
+    return _load_agent(agent_id, user, conn, require_owner=False)
+
+
+def _agent_level(user_id: str, agent_id: str) -> AgentApprovalLevel:
+    repo = user_preferences_repo()
+    return AgentApprovalLevel(
+        agent_id=agent_id,
+        level=repo.get_agent_approval_level(user_id, agent_id),
+        effective=repo.effective_approval_level(user_id, agent_id),
+    )
+
+
+@router.get("/approval-level", response_model=ApprovalLevel)
+def get_approval_level(user: dict = Depends(current_user)) -> ApprovalLevel:
+    """Your default approval level for every agent you use. `ask` until you choose otherwise."""
+    _require_approval_levels()
+    return ApprovalLevel(level=user_preferences_repo().get_approval_level(str(user["id"])))
+
+
+@router.put("/approval-level", response_model=ApprovalLevel)
+def set_approval_level(
+    body: ApprovalLevel, request: Request, user: dict = Depends(require_session_token)
+) -> ApprovalLevel:
+    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token."""
+    _require_approval_levels()
+    deny_non_human(user, request, what="Your approval level")
+    level = user_preferences_repo().set_approval_level(str(user["id"]), body.level)
+    log_safe(
+        user_id=user["id"],
+        action="user.approval_level.update",
+        resource=f"user:{user['id']}",
+        params={"level": level},
+    )
+    return ApprovalLevel(level=level)
+
+
+@router.get("/approval-level/agents/{agent_id}", response_model=AgentApprovalLevel)
+def get_agent_approval_level(
+    agent_id: str,
+    user: dict = Depends(current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentApprovalLevel:
+    """Your approval level for one agent you own or that is shared with you."""
+    _require_approval_levels()
+    _usable_agent(agent_id, user, conn)
+    return _agent_level(str(user["id"]), agent_id)
+
+
+@router.put("/approval-level/agents/{agent_id}", response_model=AgentApprovalLevel)
+def set_agent_approval_level(
+    agent_id: str,
+    body: AgentApprovalLevelUpdate,
+    request: Request,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentApprovalLevel:
+    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you."""
+    _require_approval_levels()
+    deny_non_human(user, request, what="Your approval level")
+    _usable_agent(agent_id, user, conn)
+    level = user_preferences_repo().set_agent_approval_level(str(user["id"]), agent_id, body.level)
+    log_safe(
+        user_id=user["id"],
+        action="user.approval_level.agent_update",
+        resource=f"agent:{agent_id}",
+        params={"agent_id": agent_id, "level": level},
+    )
+    return _agent_level(str(user["id"]), agent_id)

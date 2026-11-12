@@ -1040,3 +1040,21 @@ class StoreEntitiesRepository:
             " WHERE visibility_status IN ('approved', 'hidden', 'archived') ORDER BY id"
         ).fetchall()
         return [(r[0], r[1], r[2]) for r in rows]
+
+    def list_contribution_facts(self, since: datetime, synthetic_names: List[str]) -> list[dict[str, Any]]:
+        names = list(synthetic_names)
+        cur = self.conn.execute(
+            "SELECT e.id, e.type, e.name, e.synthetic_name, e.visibility_status, e.owner_user_id,"
+            " e.owner_username, e.created_at, e.version_no, e.version_history,"
+            " COALESCE((SELECT list(s.id ORDER BY s.id) FROM store_submissions s WHERE s.entity_id = e.id"
+            " AND s.status IN ('approved', 'overridden')), []) AS published_submission_ids"
+            " FROM store_entities e"
+            " WHERE e.visibility_status IN ('approved', 'hidden', 'archived')"
+            " AND (e.created_at >= ? OR e.updated_at >= ? OR list_contains(?, e.synthetic_name)"
+            " OR (e.visibility_status = 'archived'"
+            " AND list_contains(?, regexp_replace(e.name, '__archived__[0-9]+$', '') || '-by-' || e.owner_username)))"
+            " ORDER BY e.id",
+            [since, since, names, names],
+        )
+        columns = [d[0] for d in cur.description]
+        return [self._row_to_dict(columns, r) for r in cur.fetchall()]

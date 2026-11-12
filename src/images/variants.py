@@ -35,6 +35,8 @@ import hashlib
 import logging
 import os
 import threading
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from typing import Final
 
@@ -49,6 +51,42 @@ WEBP_QUALITY: Final = 80
 WEBP_METHOD: Final = 4
 MAX_SOURCE_BYTES: Final = 5 * 1024 * 1024
 CACHE_SUBDIR: Final = "cache/img"
+_BYTE_VARIANT_SLOTS = threading.BoundedSemaphore(2)
+
+
+def variant_bytes(source: bytes, width: int) -> bytes | None:
+    if width not in ALLOWED_WIDTHS or len(source) > MAX_SOURCE_BYTES:
+        return None
+    with _BYTE_VARIANT_SLOTS:
+        return _cached_variant_bytes(source, width)
+
+
+@lru_cache(maxsize=16)
+def _cached_variant_bytes(source: bytes, width: int) -> bytes | None:
+    try:
+        with Image.open(BytesIO(source)) as image:
+            if Image.MAX_IMAGE_PIXELS is not None and image.width * image.height > Image.MAX_IMAGE_PIXELS:
+                return None
+            if getattr(image, "is_animated", False):
+                return None
+            image = ImageOps.exif_transpose(image) or image
+            if image.width <= width:
+                return None
+            image = image.convert(_target_mode(image))
+            height = max(1, round(image.height * width / image.width))
+            image = image.resize((width, height), Image.Resampling.LANCZOS, reducing_gap=3.0)
+            result = BytesIO()
+            image.save(result, "WEBP", quality=WEBP_QUALITY, method=WEBP_METHOD)
+            return result.getvalue()
+    except (
+        OSError,
+        ValueError,
+        SyntaxError,
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ):
+        return None
 
 
 def coerce_width(raw: str | None) -> int | None:

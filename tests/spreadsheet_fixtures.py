@@ -30,11 +30,32 @@ def write_plain_workbook(path: Path) -> Path:
 
 
 def write_late_text_workbook(path: Path) -> Path:
-    return write_xlsx(
-        path,
-        f"SELECT range AS id, CASE WHEN range < {LATE_TEXT_FIRST_FILLED} THEN NULL "
-        f"ELSE 'note ' || range END AS note FROM range({LATE_TEXT_ROWS})",
-    )
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.append(["id", "note"])
+    for row in range(LATE_TEXT_ROWS):
+        sheet.append([row, row * 1.5 if row < LATE_TEXT_FIRST_FILLED else f"note {row}"])
+    workbook.save(path)
+    return path
+
+
+def write_blank_row_workbook(path: Path) -> Path:
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.append(["id", "name"])
+    sheet.append([1, "a"])
+    sheet.append([2, None])
+    sheet.append([None, None])
+    sheet.append([None, "d"])
+    sheet.append([5, "e"])
+    for row in range(7, 2000):
+        sheet.cell(row=row, column=1).number_format = "0.00"
+    workbook.save(path)
+    return path
 
 
 def write_legacy_xls(path: Path) -> Path:

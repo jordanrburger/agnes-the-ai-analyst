@@ -6,6 +6,9 @@ export interface CollapsibleListItem {
   id: string
   summary: ReactNode
   detail?: ReactNode
+  defaultOpen?: boolean
+  group?: ReactNode
+  groupKey?: string
 }
 
 export interface CollapsibleListProps {
@@ -17,6 +20,23 @@ export interface CollapsibleListProps {
 
 function hasDetail(item: CollapsibleListItem) {
   return item.detail != null && item.detail !== false && item.detail !== true && item.detail !== ''
+}
+
+function groupOf(item: CollapsibleListItem): unknown {
+  if (item.group == null || item.group === false || item.group === true || item.group === '') {
+    return null
+  }
+  if (item.groupKey != null) return item.groupKey
+  return item.group
+}
+
+function startsGroup(items: CollapsibleListItem[], index: number) {
+  const item = items[index]
+  if (!item) return false
+  const group = groupOf(item)
+  if (group === null) return false
+  const previous = items[index - 1]
+  return !previous || groupOf(previous) !== group
 }
 
 export function CollapsibleList({
@@ -65,8 +85,11 @@ export function CollapsibleList({
               itemRefs.current[index] = node
             }}
           >
+            {startsGroup(visible, index) && (
+              <h3 className="collapsible-list__group">{item.group}</h3>
+            )}
             {hasDetail(item) ? (
-              <Collapsible>
+              <Collapsible defaultOpen={item.defaultOpen}>
                 <Collapsible.Trigger className="collapsible-list__summary collapsible-list__toggle">
                   <ChevronRight className="collapsible-list__chevron" aria-hidden />
                   <span className="collapsible-list__summary-text">{item.summary}</span>

@@ -9,11 +9,13 @@ the same return shapes must come back. Follows the pattern established in
 
 from __future__ import annotations
 
-import time
-from datetime import datetime, timedelta, timezone
+import sys
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,12 +35,9 @@ def _upgrade_pg_to_head(pg_engine_at_head, monkeypatch):
 
 
 def _make_duckdb_oauth_clients(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.mcp_source_oauth_clients import MCPSourceOAuthClientRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MCPSourceOAuthClientRepository(conn), conn
 
 
@@ -50,12 +49,9 @@ def _make_pg_oauth_clients(pg_engine_at_head, monkeypatch):
 
 
 def _make_duckdb_user_tokens(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.mcp_user_oauth_tokens import MCPUserOAuthTokenRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MCPUserOAuthTokenRepository(conn), conn
 
 
@@ -67,12 +63,9 @@ def _make_pg_user_tokens(pg_engine_at_head, monkeypatch):
 
 
 def _make_duckdb_flows(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.mcp_oauth_flows import MCPOAuthFlowRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MCPOAuthFlowRepository(conn), conn
 
 
@@ -205,8 +198,17 @@ def test_oauth_client_delete_removes_row(oauth_clients_repo, monkeypatch):
     assert oauth_clients_repo.get("src-1") is None
 
 
-def test_oauth_client_delete_missing_id_is_idempotent(oauth_clients_repo):
-    oauth_clients_repo.delete("never-existed")
+def test_oauth_client_delete_missing_id_is_idempotent(oauth_clients_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    oauth_clients_repo.upsert(
+        "src-1",
+        issuer="https://as.example.com",
+        client_id="client-abc",
+        authorization_endpoint="https://as.example.com/authorize",
+        token_endpoint="https://as.example.com/token",
+    )
+    assert oauth_clients_repo.delete("never-existed") is None
+    assert oauth_clients_repo.get("src-1")["client_id"] == "client-abc"
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +257,17 @@ def test_user_token_upsert_replaces_existing_row(user_tokens_repo, monkeypatch):
     assert row["refresh_token"] == "refresh-2"
 
 
+def test_user_token_created_at_moves_only_on_a_reconnect(user_tokens_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    user_tokens_repo.upsert("src-1", "user-1", "access-tok-1")
+    first = user_tokens_repo.get("src-1", "user-1")["created_at"]
+    user_tokens_repo.upsert("src-1", "user-1", "access-tok-2", refresh_token="refresh-2")
+    assert user_tokens_repo.get("src-1", "user-1")["created_at"] == first
+    user_tokens_repo.upsert("src-1", "user-1", "access-tok-3", reconnected=True)
+    row = user_tokens_repo.get("src-1", "user-1")
+    assert row["access_token"] == "access-tok-3" and row["created_at"] > first
+
+
 def test_user_token_scoped_per_source_and_user(user_tokens_repo, monkeypatch):
     """Rotated refresh tokens / access tokens are scoped to the exact
     (source_id, user_id) pair — no cross-user or cross-source leakage."""
@@ -278,6 +291,27 @@ def test_user_token_has_reflects_presence(user_tokens_repo, monkeypatch):
     assert user_tokens_repo.has("src-1", "user-1") is True
 
 
+def test_user_tokens_list_for_source_returns_users_without_secrets(user_tokens_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    expired = datetime.now(UTC) - timedelta(hours=1)
+    user_tokens_repo.upsert("s1", "u1", "tok-a", refresh_token="refresh-a")
+    user_tokens_repo.upsert("s1", "u2", "tok-b", expires_at=expired)
+    user_tokens_repo.upsert("s2", "u1", "tok-c")
+    rows = user_tokens_repo.list_for_source("s1")
+    assert {r["user_id"]: r["has_refresh_token"] for r in rows} == {"u1": True, "u2": False}
+    assert all(r["expires_at"] is not None for r in rows if r["user_id"] == "u2")
+    for r in rows:
+        assert [k for k in r if "token" in k] == ["has_refresh_token"]
+        assert "tok-a" not in r.values() and "refresh-a" not in r.values()
+    assert user_tokens_repo.list_for_source("s3") == []
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", "kQ9WkkFvvQ0dQXKtGZLUpb0N7cHRTiDSCNSHKmZfXBg=")
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+    _reset_ephemeral_key_for_tests()
+    assert user_tokens_repo.list_for_source("s1") == []
+
+
 def test_user_token_delete_removes_row(user_tokens_repo, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
     user_tokens_repo.upsert("src-1", "user-1", "tok")
@@ -287,8 +321,11 @@ def test_user_token_delete_removes_row(user_tokens_repo, monkeypatch):
     assert user_tokens_repo.get("src-1", "user-1") is None
 
 
-def test_user_token_delete_missing_pair_is_idempotent(user_tokens_repo):
-    user_tokens_repo.delete("never", "existed")
+def test_user_token_delete_missing_pair_is_idempotent(user_tokens_repo, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    user_tokens_repo.upsert("src-1", "user-1", "tok-a")
+    assert user_tokens_repo.delete("never", "existed") is None
+    assert user_tokens_repo.get("src-1", "user-1")["access_token"] == "tok-a"
 
 
 def test_user_token_delete_for_source_drops_all_users(user_tokens_repo, monkeypatch):
@@ -338,8 +375,16 @@ def test_flow_consume_missing_nonce_returns_none(flows_repo):
 
 def test_flow_sweep_expired_removes_old_rows_only(flows_repo, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
+    clock = [datetime.now(UTC) - timedelta(minutes=10)]
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    monkeypatch.setattr(sys.modules[type(flows_repo).__module__], "datetime", _Clock)
     flows_repo.create("old-nonce", "src-1", "user-1", "verifier-old")
-    time.sleep(1.1)
+    clock[0] += timedelta(seconds=2)
     flows_repo.create("fresh-nonce", "src-1", "user-1", "verifier-fresh")
 
     deleted = flows_repo.sweep_expired(ttl_seconds=1)

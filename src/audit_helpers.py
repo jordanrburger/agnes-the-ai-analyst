@@ -29,10 +29,23 @@ def hash_args(args: Any) -> str:
 # may produce, and every surface a caller can stamp explicitly (F0 —
 # audit-full-coverage plan, Task 1). Kept as the single source of truth so a
 # new surface doesn't invent its own ad-hoc string.
-CLIENT_KINDS = ("web", "cli", "mcp", "slack", "telegram", "agent", "broker", "scheduler", "system")
+CLIENT_KINDS = (
+    "web",
+    "cli",
+    "mcp",
+    "slack",
+    "teams",
+    "telegram",
+    "api",
+    "agent",
+    "broker",
+    "scheduler",
+    "webhook",
+    "system",
+)
 
 
-def log_safe(**kwargs) -> None:
+def log_safe(**kwargs) -> str | None:
     """``audit_repo().log(**kwargs)``, never raising.
 
     The audit trail is best-effort by policy: a failed audit write must not
@@ -44,9 +57,10 @@ def log_safe(**kwargs) -> None:
     from src.repositories import audit_repo
 
     try:
-        audit_repo().log(**kwargs)
+        return audit_repo().log(**kwargs)
     except Exception:
         logger.exception("audit_log write failed for %s; continuing", kwargs.get("action", "<unknown action>"))
+        return None
 
 
 # One scheduler rule for the whole codebase — the same predicate
@@ -135,6 +149,27 @@ def client_kind_from_user(user) -> str:
     return "web"
 
 
+def data_app_slug_of(user) -> str | None:
+    from app.switches import switch_value
+
+    if not switch_value("data_app_query_cost"):
+        return None
+    from app.auth.session_principal import DataAppViewerPrincipal
+
+    if isinstance(user, DataAppViewerPrincipal):
+        return user.slug or None
+    if isinstance(user, dict):
+        return user.get("data_app_slug") or None
+    return None
+
+
+def with_data_app_slug(params: dict, user) -> dict:
+    slug = data_app_slug_of(user)
+    if slug:
+        params["data_app_slug"] = slug
+    return params
+
+
 def identity_for_audit(user) -> tuple:
     """``(user_id, email)`` for audit-log rows and quota-key bookkeeping
     only — NEVER for an authorization decision (a narrowed principal must
@@ -154,7 +189,9 @@ def identity_for_audit(user) -> tuple:
         return None, None
     if not isinstance(user, dict):
         return (
-            getattr(user, "viewer_user_id", None) or getattr(user, "owner_user_id", None),
+            getattr(user, "viewer_user_id", None)
+            or getattr(user, "owner_user_id", None)
+            or getattr(user, "actor_user_id", None),
             getattr(user, "viewer_email", None) or getattr(user, "owner_email", None),
         )
     return user.get("id"), user.get("email")

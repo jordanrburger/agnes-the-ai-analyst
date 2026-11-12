@@ -79,3 +79,47 @@ def test_cost_since_with_no_matching_rows_is_zero(repo):
     assert (
         repo.cost_usd_since(workload="corporate_memory", purposes=("memory_check_run",), since=datetime.now(UTC)) == 0.0
     )
+
+
+def test_totals_for_sessions_counts_only_ok_calls(repo):
+    def call(model: str, status: str) -> dict:
+        return build_record(
+            kind="generation",
+            context=LlmCallContext(workload="chat", purpose="reply", session_id="sess-1"),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested=model,
+            model_response=model,
+            usage=_USAGE,
+            latency_ms=7,
+            status=status,
+            error_type="LLMModelNotFoundError" if status == "error" else None,
+        ).to_row()
+
+    repo.insert_batch(
+        [call("model-a", "ok"), call("model-a", "ok")] + [call("model-b", "error") for _ in range(3)]
+    )
+    totals = repo.totals_for_sessions(["sess-1"])["sess-1"]
+    assert totals["llm_run_count"] == 2
+    assert totals["primary_model"] == "model-a"
+    assert totals["total_prompt_tokens"] == 500
+
+
+def test_totals_for_sessions_keeps_cost_when_every_call_failed(repo):
+    row = build_record(
+        kind="generation",
+        context=LlmCallContext(workload="chat", purpose="reply", session_id="sess-2"),
+        provider="anthropic",
+        upstream="anthropic",
+        model_requested="model-b",
+        model_response="model-b",
+        usage=_USAGE,
+        latency_ms=7,
+        status="error",
+        error_type="LLMModelNotFoundError",
+    ).to_row()
+    repo.insert_batch([row])
+    totals = repo.totals_for_sessions(["sess-2"])["sess-2"]
+    assert totals["llm_run_count"] == 0
+    assert totals["primary_model"] is None
+    assert totals["total_prompt_tokens"] == 100

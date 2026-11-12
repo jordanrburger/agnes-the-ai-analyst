@@ -1,4 +1,4 @@
-import { Label, TextInput } from '@keboola/design'
+import { FormGroup, Label, TextInput } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { PanelSteps, PanelStepsIndicator } from './PanelSteps'
@@ -21,20 +21,20 @@ function InviteWizard() {
           {
             label: 'Person',
             body: (
-              <>
+              <FormGroup>
                 <Label htmlFor="story-email">Email</Label>
                 <TextInput id="story-email" value={email} onValueChange={setEmail} />
-              </>
+              </FormGroup>
             ),
             validate: () => (email.trim() ? null : 'An email is required.'),
           },
           {
             label: 'Team',
             body: (
-              <>
+              <FormGroup>
                 <Label htmlFor="story-team">Team</Label>
                 <TextInput id="story-team" value={team} onValueChange={setTeam} />
-              </>
+              </FormGroup>
             ),
             validate: () => (team.trim() ? null : 'Pick a team.'),
           },
@@ -57,6 +57,53 @@ function InviteWizard() {
   )
 }
 
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+function ConnectWizard() {
+  const [open, setOpen] = useState(true)
+  const [token, setToken] = useState('')
+  return (
+    <PanelSteps
+      open={open}
+      onOpenChange={setOpen}
+      size="wide"
+      title="Add a data source"
+      label="Data source steps"
+      steps={[
+        {
+          label: 'Connect',
+          submitLabel: 'Connect & validate',
+          busyLabel: 'Connecting…',
+          body: (
+            <FormGroup>
+              <Label htmlFor="story-token">Token</Label>
+              <TextInput id="story-token" value={token} onValueChange={setToken} />
+            </FormGroup>
+          ),
+          validate: async () => {
+            await wait(800)
+            return token.trim() ? null : 'The token was rejected.'
+          },
+        },
+        {
+          label: 'Choose tables',
+          body: <p>Pick the tables to register.</p>,
+          alternative: {
+            label: 'Register only & finish',
+            busyLabel: 'Registering…',
+            run: () => wait(600),
+          },
+        },
+        { label: 'Share', body: <p>Pick the groups that can read the tables.</p> },
+      ]}
+      finishLabel="Share & finish"
+      busyLabel="Sharing…"
+      onFinish={() => wait(600)}
+      result={{ label: 'Done', body: <p>The source is connected and its tables are syncing.</p> }}
+    />
+  )
+}
+
 const meta = {
   title: 'Patterns/PanelSteps',
   component: PanelStepsIndicator,
@@ -72,6 +119,10 @@ type Story = StoryObj<typeof meta>
 
 export const Wizard: Story = {
   render: () => <InviteWizard />,
+}
+
+export const AsyncStepsWithResult: Story = {
+  render: () => <ConnectWizard />,
 }
 
 export const IndicatorInProgress: Story = {}

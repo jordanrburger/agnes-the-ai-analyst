@@ -1,5 +1,6 @@
 import base64
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -29,6 +30,9 @@ from src.semantic.execution_category import CategorizedHTTPException, execution_
 from src.semantic.certified_query import CertifiedQueryError
 
 router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
+admin_router = APIRouter(
+    tags=["certified-queries"], dependencies=[Depends(require_admin), Depends(require_metric_governance)]
+)
 
 EXECUTION_TIMEOUT_S = 60
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -58,6 +62,10 @@ class CertifiedQueryUpdateBody(BaseModel):
 
 class CertifiedQueryOwnerBody(BaseModel):
     owner: str = Field(min_length=1, max_length=320)
+
+
+class CertifiedQueryRefreshPolicyBody(BaseModel):
+    refresh_on_open: bool
 
 
 class CertifiedQueryCertifyBody(BaseModel):
@@ -107,6 +115,11 @@ class CertifiedQuerySummary(BaseModel):
     )
     owner: OwnerRef | None = None
     definition_hash: str
+    refresh_on_open: bool = Field(
+        default=False,
+        description="Whether a report refreshes this query's numbers when a reader opens it, while the "
+        "certification is current and its daily check is healthy.",
+    )
     created_by: str
     created_by_email: str | None = None
     created_at: datetime
@@ -148,6 +161,15 @@ class CertifiedQueryList(BaseModel):
 
 def _coded(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
+
+
+def _validated_title(title: str) -> str:
+    title = title.strip()
+    if all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in title):
+        raise _coded(
+            400, "certified_query_title_empty", "a certified query needs a title with at least one visible character"
+        )
+    return title
 
 
 def _execution_failed(message: str, category: str | None) -> CategorizedHTTPException:
@@ -223,7 +245,7 @@ class _Reach:
             raise _invalid(exc) from None
         for table in tables:
             if table not in self.allowed_set:
-                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, self.user))
 
 
 def can_manage(user: Any, query: dict[str, Any]) -> bool:
@@ -241,7 +263,7 @@ def can_see_reference(user: Any, cert: dict[str, Any]) -> bool:
 
 
 def _certification_block(
-    query: dict[str, Any], cert: dict[str, Any] | None, emails: dict[str, str | None]
+    query: dict[str, Any], cert: dict[str, Any] | None, people: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
     if cert is None:
         return {"state": STATE_UNCERTIFIED}
@@ -257,16 +279,20 @@ def _certification_block(
         "definition_hash": cert["definition_hash"],
         "reference_owner": {
             "user_id": cert["reference_owner_user_id"],
-            "email": emails.get(cert["reference_owner_user_id"]),
+            "email": _person(people, cert["reference_owner_user_id"]).get("email"),
         },
         "certified_by": cert["certified_by"],
-        "certified_by_email": emails.get(cert["certified_by"]),
+        "certified_by_email": _person(people, cert["certified_by"]).get("email"),
         "certified_at": cert["certified_at"],
         "admin_override": cert["admin_override"],
     }
 
 
-def _emails(queries: list[dict[str, Any]], certs: dict[str, dict[str, Any]]) -> dict[str, str | None]:
+def _person(people: dict[str, dict[str, Any]], user_id: str | None) -> dict[str, Any]:
+    return people.get(user_id or "") or {}
+
+
+def _people(queries: list[dict[str, Any]], certs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     ids: set[str] = set()
     for q in queries:
         ids.add(q["created_by"])
@@ -275,11 +301,11 @@ def _emails(queries: list[dict[str, Any]], certs: dict[str, dict[str, Any]]) -> 
     for c in certs.values():
         ids.add(c["certified_by"])
         ids.add(c["reference_owner_user_id"])
-    return users_repo().get_by_ids(sorted(ids)) if ids else {}
+    return users_repo().get_info_by_ids(sorted(ids)) if ids else {}
 
 
 def _summary(
-    query: dict[str, Any], cert: dict[str, Any] | None, emails: dict[str, str | None], user: Any
+    query: dict[str, Any], cert: dict[str, Any] | None, people: dict[str, dict[str, Any]], user: Any
 ) -> dict[str, Any]:
     owner_id = query.get("owner_user_id")
     return {
@@ -289,13 +315,20 @@ def _summary(
         "question": query["question"],
         "parameters": query["parameters"],
         "metric_id": query.get("metric_id"),
-        "owner": {"user_id": owner_id, "email": emails.get(owner_id)} if owner_id else None,
+        "owner": {
+            "user_id": owner_id,
+            "email": _person(people, owner_id).get("email"),
+            "name": _person(people, owner_id).get("name"),
+        }
+        if owner_id
+        else None,
         "definition_hash": query["definition_hash"],
+        "refresh_on_open": bool(query.get("refresh_on_open")),
         "created_by": query["created_by"],
-        "created_by_email": emails.get(query["created_by"]),
+        "created_by_email": _person(people, query["created_by"]).get("email"),
         "created_at": query["created_at"],
         "updated_at": query["updated_at"],
-        "certification": _certification_block(query, cert, emails),
+        "certification": _certification_block(query, cert, people),
         "capabilities": {"can_manage": can_manage(user, query)},
     }
 
@@ -310,8 +343,8 @@ def _linked_metric_ids(query_id: str, user: Any, reach: _Reach) -> list[str]:
 def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     repo = certified_queries_repo()
     cert = repo.newest_active_certifications([query["id"]]).get(query["id"])
-    emails = _emails([query], {query["id"]: cert} if cert else {})
-    body = _summary(query, cert, emails, user)
+    people = _people([query], {query["id"]: cert} if cert else {})
+    body = _summary(query, cert, people, user)
     body["sql"] = query["sql"]
     body["reference"] = None
     body["linked_metric_ids"] = _linked_metric_ids(query["id"], user, reach)
@@ -477,8 +510,8 @@ def list_certified_queries(
     if needle:
         rows = [row for row in rows if needle in _search_text(row)]
     certs = repo.newest_active_certifications([q["id"] for q in rows])
-    emails = _emails(rows, certs)
-    pairs = [(q, _summary(q, certs.get(q["id"]), emails, user)) for q in rows]
+    people = _people(rows, certs)
+    pairs = [(q, _summary(q, certs.get(q["id"]), people, user)) for q in rows]
     if state != "all":
         pairs = [(q, s) for q, s in pairs if s["certification"]["state"] == state]
     page = pairs[:limit]
@@ -503,6 +536,7 @@ def create_certified_query(
     and are accepted only where a value stands; every one must be declared in
     `parameters` and every declared parameter must be used.
     """
+    title = _validated_title(body.title)
     if not SLUG_RE.match(body.slug) or _HEX_ID.match(body.slug):
         raise _coded(422, "invalid_slug", "slug must be lowercase letters, digits, '-' or '_' and not look like an id")
     reach = _Reach(user, conn)
@@ -510,7 +544,7 @@ def create_certified_query(
     try:
         row = certified_queries_repo().create(
             slug=body.slug,
-            title=body.title,
+            title=title,
             question=body.question,
             sql=body.sql,
             parameters=[s.as_dict() for s in specs],
@@ -553,6 +587,8 @@ def update_certified_query(
     query = _load_managed(query_id, user, reach)
     sent = body.model_fields_set
     fields: dict[str, Any] = {k: getattr(body, k) for k in ("title", "question") if k in sent and getattr(body, k)}
+    if body.title is not None:
+        fields["title"] = _validated_title(body.title)
     sql = body.sql if "sql" in sent and body.sql else query["sql"]
     parameters = body.parameters if "parameters" in sent and body.parameters is not None else query["parameters"]
     metric_id = body.metric_id if "metric_id" in sent else query.get("metric_id")
@@ -576,6 +612,34 @@ def update_certified_query(
         fields=sorted(fields),
         previous_definition_hash=query["definition_hash"],
         definition_hash=row["definition_hash"],
+    )
+    return _detail(row, user, reach)
+
+
+@router.put("/api/certified-queries/{query_id}/refresh-policy", response_model=CertifiedQueryDetail)
+def set_certified_query_refresh_policy(
+    query_id: str,
+    body: CertifiedQueryRefreshPolicyBody,
+    user: dict = Depends(_pg_ready),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Set whether reports refresh this query's numbers when a reader opens them (owner or admin).
+
+    The setting sits outside the definition hash: changing it never touches the
+    certification. A report entry is refreshed on open only while the certification
+    is current and its daily check is healthy.
+    """
+    reach = _Reach(user, conn)
+    query = _load_managed(query_id, user, reach)
+    row = certified_queries_repo().set_refresh_on_open(query["id"], body.refresh_on_open)
+    if row is None:
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    _audit(
+        user,
+        "certified_query.refresh_policy_update",
+        row["id"],
+        refresh_on_open=bool(row["refresh_on_open"]),
+        previous_refresh_on_open=bool(query.get("refresh_on_open")),
     )
     return _detail(row, user, reach)
 
@@ -692,7 +756,9 @@ def revoke_certification(
     return _detail(query, user, reach)
 
 
-@router.post("/api/admin/certified-queries/{query_id}/check", response_model=CertifiedQueryCheckQueued, status_code=202)
+@admin_router.post(
+    "/api/admin/certified-queries/{query_id}/check", response_model=CertifiedQueryCheckQueued, status_code=202
+)
 def request_certified_query_check(
     query_id: str,
     user: dict = Depends(_pg_ready_admin),
@@ -713,7 +779,7 @@ def request_certified_query_check(
     return {"status": "queued", "certification_id": cert["id"], "job_id": job.get("id")}
 
 
-@router.put("/api/admin/certified-query-owners/{query_id}", response_model=CertifiedQuerySummary)
+@admin_router.put("/api/admin/certified-query-owners/{query_id}", response_model=CertifiedQuerySummary)
 def assign_certified_query_owner(
     query_id: str,
     body: CertifiedQueryOwnerBody,
@@ -739,10 +805,10 @@ def assign_certified_query_owner(
         previous_owner_user_id=query.get("owner_user_id"),
     )
     cert = certified_queries_repo().newest_active_certifications([row["id"]]).get(row["id"])
-    return _summary(row, cert, _emails([row], {row["id"]: cert} if cert else {}), user)
+    return _summary(row, cert, _people([row], {row["id"]: cert} if cert else {}), user)
 
 
-@router.delete("/api/admin/certified-query-owners/{query_id}", status_code=204)
+@admin_router.delete("/api/admin/certified-query-owners/{query_id}", status_code=204)
 def remove_certified_query_owner(
     query_id: str,
     user: dict = Depends(_pg_ready_admin),

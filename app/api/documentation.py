@@ -77,10 +77,17 @@ def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
 MAX_LIST_LIMIT = 100
 
 
+MAX_QUERY_LENGTH = 2000
+
+
 @router.get("/api/documentation", response_model=DocumentationList)
-async def list_documentation(
+def list_documentation(
     request: Request,
-    q: str | None = Query(None, description="Search terms; omit to list every page"),
+    q: str | None = Query(
+        None,
+        max_length=MAX_QUERY_LENGTH,
+        description="Search terms, at most 2,000 characters; omit to list every page",
+    ),
     limit: int = Query(50, ge=1, le=MAX_LIST_LIMIT),
     user: dict = Depends(get_current_user),
 ):
@@ -99,6 +106,36 @@ async def list_documentation(
     else:
         pages = [_entry(page, request) for page in documentation.visible_pages()[:limit]]
     return {"query": q or None, "pages": pages, "count": len(pages)}
+
+
+@router.get("/api/documentation/api-reference", response_model=DocumentationPage)
+async def get_api_reference(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """The REST API reference (``docs/api-reference.md``) as Markdown. Unlisted:
+    it is not one of the user-guide pages."""
+    from pathlib import Path
+
+    md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "api-reference.md"
+    try:
+        markdown = md_path.read_text(encoding="utf-8")
+    except OSError:
+        raise HTTPException(
+            status_code=404,
+            detail="The API reference is missing from this deployment.",
+        )
+    headings = [line[3:].strip() for line in markdown.splitlines() if line.startswith("## ")]
+    return {
+        "slug": "api-reference",
+        "title": "API reference",
+        "summary": "Every REST endpoint, grouped by area.",
+        "section": "Reference",
+        "audience": "developer",
+        "url": f"{_server_url(request)}/documentation/api",
+        "markdown": markdown,
+        "headings": headings,
+    }
 
 
 @router.get("/api/documentation/{slug}", response_model=DocumentationPage)

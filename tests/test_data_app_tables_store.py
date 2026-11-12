@@ -8,7 +8,6 @@ naming/schema validation lives in `tests/test_data_app_tables_naming.py`.
 from __future__ import annotations
 
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -80,26 +79,39 @@ def test_table_lock_mutual_exclusion_across_threads(tmp_path):
     source_dir = tmp_path / "src"
     source_dir.mkdir()
     events: list[str] = []
+    held = threading.Event()
+    release = threading.Event()
+    b_attempting = threading.Event()
+    b_acquired = threading.Event()
 
     def hold_then_release():
         with table_lock(source_dir, "v"):
             events.append("a-start")
-            time.sleep(0.2)
+            held.set()
+            release.wait(5)
             events.append("a-end")
 
-    def wait_then_take():
-        time.sleep(0.05)  # ensure the first thread gets there first
+    def take():
+        b_attempting.set()
         with table_lock(source_dir, "v"):
             events.append("b-start")
+            b_acquired.set()
 
     t1 = threading.Thread(target=hold_then_release)
-    t2 = threading.Thread(target=wait_then_take)
+    t2 = threading.Thread(target=take)
     t1.start()
+    assert held.wait(5)
     t2.start()
+    assert b_attempting.wait(5)
+    try:
+        assert not b_acquired.wait(0.2), "the second thread entered while the first held the lock"
+    finally:
+        release.set()
     t1.join(timeout=5)
     t2.join(timeout=5)
 
-    assert events.index("a-end") < events.index("b-start")
+    assert b_acquired.is_set()
+    assert events == ["a-start", "a-end", "b-start"]
 
 
 def test_table_lock_non_blocking_raises_after_retries(tmp_path):
@@ -322,7 +334,7 @@ def test_refresh_meta_updates_stats(tmp_path):
 def test_refresh_meta_never_raises_when_meta_missing(tmp_path):
     source_dir = tmp_path / "extracts" / "data_app_x"
     source_dir.mkdir(parents=True)
-    ok = refresh_meta(source_dir, "nonexistent_view", rows=1, size_bytes=1, retries=1)
+    ok = refresh_meta(source_dir, "nonexistent_view", rows=1, size_bytes=1)
     assert ok is False
 
 
@@ -641,3 +653,100 @@ def test_a_keyed_append_is_findable_by_its_tag_and_still_dated(tmp_path):
         # An unrelated random-suffix part and a compaction output never match a tag glob.
         append_part(source_dir, view, ANSWERS_COLUMNS, [("c",)], submitted_by=None)
         assert ts.find_part_by_tag(source_dir, view, idempotency_part_tag("submission-2")) is None
+
+
+def _attached_reader(source_dir):
+    reader = _open_duckdb(":memory:")
+    reader.execute(f"ATTACH '{source_dir / 'extract.duckdb'}' AS {source_dir.name} (READ_ONLY)")
+    return reader
+
+
+def _read_extract(source_dir, sql):
+    reader = _attached_reader(source_dir)
+    try:
+        return reader.execute(sql).fetchall()
+    finally:
+        reader.close()
+
+
+def test_every_extract_write_succeeds_while_a_reader_in_the_process_has_the_file_attached(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    reader = _attached_reader(source_dir)
+    ingest = _open_duckdb(str(source_dir / "extract.duckdb"), read_only=True)
+    try:
+        with table_lock(source_dir, "v2"):
+            bootstrap_table(source_dir, "v2", ANSWERS_COLUMNS, description="second")
+        with table_lock(source_dir, "v1"):
+            write_schema_part(source_dir, "v1", [*ANSWERS_COLUMNS, {"name": "score", "type": "INTEGER"}])
+            assert refresh_meta(source_dir, "v1", rows=3, size_bytes=99) is True
+        with table_lock(source_dir, "v2"):
+            assert drop_table(source_dir, "v2") is False
+        held = reader.execute("SELECT table_name, rows FROM data_app_x._meta ORDER BY 1").fetchall()
+    finally:
+        ingest.close()
+        reader.close()
+    assert held == [("v1", 0)]
+
+    assert _read_extract(source_dir, "SELECT table_name, rows, size_bytes FROM data_app_x._meta") == [("v1", 3, 99)]
+    assert "score" in [r[0] for r in _read_extract(source_dir, "DESCRIBE data_app_x.v1")]
+    assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]
+
+
+def test_a_failed_extract_write_publishes_nothing(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    source_dir.mkdir(parents=True)
+    conn = _open_duckdb(str(source_dir / "extract.duckdb"))
+    try:
+        conn.execute("CREATE TABLE _meta (name VARCHAR)")
+    finally:
+        conn.close()
+
+    with table_lock(source_dir, "v1"), pytest.raises(duckdb.BinderException):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    assert _read_extract(source_dir, "SELECT view_name FROM duckdb_views() WHERE database_name = 'data_app_x'") == []
+    assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]
+
+
+def test_a_wal_left_by_a_crashed_writer_is_applied_once(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+    conn = _open_duckdb(str(source_dir / "extract.duckdb"))
+    try:
+        conn.execute("PRAGMA disable_checkpoint_on_shutdown")
+        conn.execute("SET wal_autocheckpoint = '1GB'")
+        conn.execute("UPDATE _meta SET rows = 7 WHERE table_name = 'v1'")
+        conn.execute("INSERT INTO _meta (table_name, rows) VALUES ('crashed', 1)")
+    finally:
+        conn.close()
+    assert (source_dir / "extract.duckdb.wal").exists()
+
+    with table_lock(source_dir, "v2"):
+        bootstrap_table(source_dir, "v2", ANSWERS_COLUMNS)
+
+    assert not (source_dir / "extract.duckdb.wal").exists()
+    meta = _read_extract(source_dir, "SELECT table_name, rows FROM data_app_x._meta ORDER BY 1")
+    assert meta == [("crashed", 1), ("v1", 7), ("v2", 0)]
+
+
+def test_a_staged_copy_left_by_a_crashed_writer_is_never_published(tmp_path):
+    from src.data_apps import tables_store as ts
+    from src.parquet_publish import atomic_publish_temp_path
+
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    source_dir.mkdir(parents=True)
+    conn = _open_duckdb(str(atomic_publish_temp_path(source_dir / "extract.duckdb")))
+    try:
+        conn.execute(ts._META_TABLE_DDL)
+        conn.execute("INSERT INTO _meta (table_name) VALUES ('ghost')")
+    finally:
+        conn.close()
+
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    assert _read_extract(source_dir, "SELECT table_name FROM data_app_x._meta") == [("v1",)]

@@ -1,7 +1,7 @@
 import pytest
 
 from app.roles import reset_roles_cache
-from app.startup_guards import DeploymentConfigError, validate_deployment
+from app.startup_guards import DeploymentConfigError, is_multi_process, validate_deployment
 from src.analytics_backend import reset_analytics_backend_cache
 
 
@@ -75,7 +75,8 @@ def test_redis_coordination_alone_triggers_multi_process(monkeypatch):
 def test_memory_coordination_all_in_one_stays_single_process(monkeypatch):
     monkeypatch.setattr("app.startup_guards._use_pg", lambda: False)
     monkeypatch.setattr("app.startup_guards._coordination_backend", lambda: "memory")
-    validate_deployment()  # must not raise — unchanged default topology
+    assert is_multi_process() is False
+    assert validate_deployment() is None
 
 
 def test_coordination_backend_env_override_wins_over_yaml(monkeypatch):
@@ -118,7 +119,8 @@ def test_multiprocess_backend_and_dsn_pass(monkeypatch, backend, dsn):
     monkeypatch.setattr("app.startup_guards._coordination_backend", lambda: "redis")
     monkeypatch.setattr("app.startup_guards._analytics_backend", lambda: backend)
     monkeypatch.setattr("app.startup_guards._ducklake_catalog_dsn", lambda: dsn)
-    validate_deployment()
+    assert is_multi_process() is True
+    assert validate_deployment() is None
 
 
 def test_ducklake_multiprocess_without_pg_dsn_refuses(monkeypatch):

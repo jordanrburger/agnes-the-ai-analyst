@@ -5,23 +5,58 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from sqlalchemy import exc as sa_exc
+from starlette.types import Message
 from starlette.websockets import WebSocketState
 
+if TYPE_CHECKING:
+    from app.chat.artifact_selection_images import SelectionImageStaging
+    from src.repositories.chat_turns_pg import Admission
+
+from app.api.chat_models import (
+    ChatCost,
+    ChatLanding,
+    ChatMessage,
+    ChatModelChoices,
+    ChatSessionRow,
+    ChatSessionsPage,
+    ChatSkillsCatalog,
+    ChatSuggestions,
+    CreatedSession,
+    FeedbackReason,
+    FeedbackRecorded,
+    JourneyState,
+    MessagesPage,
+    NextActionRecorded,
+    PrepareStarted,
+    SessionModelResponse,
+    SessionRuntimeUnavailableError,
+    StatusStreamTicket,
+)
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
+from app.auth.critical_actions import is_person_credential
 from app.auth.dependencies import _get_db, refuse_driving_another_session
-from app.chat import agent_run_cancel, inbound
+from app.chat import agent_run_cancel, early_admission, inbound
+from app.chat.agent_conversations import (
+    is_agent_thread,
+    is_main_conversation,
+    is_topic,
+    main_conversation_runnable,
+    refuse_agent_thread,
+)
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
@@ -29,6 +64,7 @@ from app.chat.agent_display import (
     unattended_session_ids,
 )
 from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
+from app.chat.answer_card import attach_card
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -40,11 +76,15 @@ from app.chat.artifact_sources import (
     read_uses,
 )
 from app.chat.audit import write_audit
+from app.chat.cant_help import attach_cant_help
+from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
 from app.chat.durable_turns import enabled as durable_turns_enabled
+from app.chat.early_admission import AdmissionInterrupted, EarlyAdmissionRefused, request_digest
 from app.chat.frame_seq import stamp_frame
+from app.chat.history_list import answered, curate_history, default_agent_ids, read_heads
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     SENDER_LIMIT_REASONS,
@@ -53,8 +93,10 @@ from app.chat.manager import (
     ConcurrencyCapHit,
     Delivery,
     SessionNotFound,
+    SessionRuntimeUnavailable,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
+    content_refusal,
 )
 from app.chat.message_parts import (
     artifact_read_uses_at_or_before,
@@ -69,7 +111,8 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
+from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, status_channel
@@ -80,12 +123,14 @@ from app.chat.skills_catalog import (
     merged_skills,
 )
 from app.chat.sources import verdict as sources_verdict
+from app.chat.steering_state import history_parts as _steering_history_parts
 from app.chat.turn_context import read_turn
-from app.chat.types import Surface
+from app.chat.types import ConversationHead, Surface
 from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
+    MAX_INT4,
     check_limit,
     decode_id_cursor,
     decode_key_cursor,
@@ -95,11 +140,14 @@ from app.cursor import (
 )
 from app.resource_types import ResourceType
 from app.services.chats_list import ChatsList, build_chats_list
+from app.web.look import look_next
 from src.audit_helpers import log_safe
 from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
+from src.plain_text import is_plain_text
+from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -107,6 +155,8 @@ from src.repositories import (
     use_pg,
     user_journey_repo,
 )
+from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
 from src.sharepoint_access.scope import read_scope_for_request
 from src.source_access import session_audience
@@ -216,22 +266,27 @@ _TICKET_TTL_SEC = 60
 _TICKET_KEY_PREFIX = "ws-ticket:"
 
 
-def _issue_ticket(chat_id: str, user_email: str) -> str:
+def _issue_ticket(chat_id: str, user_email: str, *, by_person: bool = False) -> str:
     ticket = secrets.token_urlsafe(32)
-    payload = json.dumps({"chat_id": chat_id, "user_email": user_email})
+    payload = json.dumps({"chat_id": chat_id, "user_email": user_email, "by_person": by_person})
     coordination().kv_set(f"{_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
     return ticket
 
 
-def _consume_ticket(ticket: str) -> tuple[str, str] | None:
+def _consume_session_ticket(ticket: str) -> tuple[str, str, bool] | None:
     raw = coordination().kv_delete(f"{_TICKET_KEY_PREFIX}{ticket}")
     if raw is None:
         return None
     try:
         rec = json.loads(raw)
-        return rec["chat_id"], rec["user_email"]
+        return rec["chat_id"], rec["user_email"], rec.get("by_person") is True
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def _consume_ticket(ticket: str) -> tuple[str, str] | None:
+    consumed = _consume_session_ticket(ticket)
+    return None if consumed is None else (consumed[0], consumed[1])
 
 
 # The per-USER status stream's tickets. Same TTL and same one-shot consume
@@ -267,6 +322,12 @@ class PreviewSkill(BaseModel):
     body: str = Field(default="", max_length=40_000)
 
 
+class ActionPreviewRef(BaseModel):
+    artifact: str = Field(min_length=1, max_length=200)
+    action: str = Field(min_length=1, max_length=64)
+    preview: str = Field(min_length=1, max_length=100)
+
+
 class CreateSessionBody(BaseModel):
     surface: str = "web"
     title: str | None = None
@@ -291,6 +352,7 @@ class CreateSessionBody(BaseModel):
     #: wired to it, which is why agents could be configured but not used.
     agent_slug: str | None = None
     memory_off: bool = False
+    model: str | None = Field(default=None, max_length=128)
     attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
@@ -308,6 +370,13 @@ class CreateSessionBody(BaseModel):
     #: because a preview that outlived the tab would be a copy of unfinished
     #: work nobody asked us to keep.
     preview_skill: PreviewSkill | None = None
+    action_preview: ActionPreviewRef | None = Field(
+        default=None,
+        description="Open an ordinary chat with the agent a report action names, for a preview you prepared. The "
+        "server revalidates the preview and derives the agent; the task is never sent as a message and is not "
+        "part of the session's context. Refused together with profile, profile_context, agent_slug or "
+        "preview_skill.",
+    )
 
 
 def _get_manager(request: Request) -> ChatManager:
@@ -318,6 +387,12 @@ def _get_manager(request: Request) -> ChatManager:
             detail={"kind": "chat_disabled", "hint": "Operator must enable chat.enabled in instance.yaml"},
         )
     return mgr
+
+
+def _hidden_agent_threads() -> tuple[str, ...]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    return ("main", "topic") if conversations_enabled() else ("topic",)
 
 
 def _get_repo(request: Request) -> ChatRepository:
@@ -365,10 +440,11 @@ def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
     row = agents_repo().get_runnable_by_slug(user["id"], agent_slug)
     if not row:
         raise HTTPException(status_code=404, detail={"kind": "agent_not_found", "hint": agent_slug})
-    from app.auth.run_identity import agent_owner_paused
+    from app.auth.run_identity import agent_run_block
 
-    if agent_owner_paused(row, user["id"]):
-        raise HTTPException(status_code=403, detail={"kind": "agent_owner_deactivated", "hint": agent_slug})
+    block = agent_run_block(row, user["id"])
+    if block:
+        raise HTTPException(status_code=403, detail={"kind": block, "hint": agent_slug})
     return str(row["id"])
 
 
@@ -440,6 +516,26 @@ def _artifact_chat_binding_for_create(body: CreateSessionBody, user: dict):
         raise refused.http() from refused
 
 
+def _action_preview_for_create(ref: ActionPreviewRef, user: dict, request: Request) -> dict[str, Any]:
+    from app.artifacts.access import at_least, effective_level, resolve_agent_artifact
+    from app.auth.human_witnessed import deny_non_human
+    from app.instance_config import artifacts_config
+    from src.artifacts import action_runs
+    from src.artifacts.errors import ArtifactError
+
+    deny_non_human(user, request, what="Opening a report action in chat is")
+    if not artifacts_config().get("enabled"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    pub = resolve_agent_artifact(ref.artifact)
+    level = effective_level(user, pub) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    try:
+        return action_runs.load_preview(pub, user, ref.action, ref.preview, request)
+    except ArtifactError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+
+
 def _run_start_toolset(session: Any, user: dict) -> dict[str, Any] | None:
     from app.chat.toolset_snapshot import snapshot_for_chat
     from src.agent_tool_preflight import failed_snapshot
@@ -457,7 +553,7 @@ def _run_start_toolset(session: Any, user: dict) -> dict[str, Any] | None:
     return snapshot_for_chat(session.id, agent, user["id"], session.surface)
 
 
-@router.post("/sessions", status_code=201)
+@router.post("/sessions", status_code=201, response_model=CreatedSession, response_model_exclude_unset=True)
 async def create_session(
     body: CreateSessionBody,
     request: Request,
@@ -470,6 +566,7 @@ async def create_session(
     # an agent session naming another of its owner's agents would be picking up
     # a persona built on grants it was not given.
     _reject_restricted_principal(user, "start a conversation")
+    title = _validated_title(body.title) if body.title and body.title.strip() else None
     mgr = _get_manager(request)
     if body.profile is not None and get_profile(body.profile) is None:
         raise HTTPException(
@@ -483,6 +580,11 @@ async def create_session(
                 "kind": "profile_retired",
                 "hint": "use profile artifact-discuss with profile_context {artifact_id, ask: true}",
             },
+        )
+    if body.profile == WORKFLOW_DESIGNER_SLUG and not body.profile_context:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_invalid", "hint": "the workflow designer needs {artifact_id}"},
         )
     context_text: str | None = None
     bound = None
@@ -509,13 +611,38 @@ async def create_session(
                 status_code=400,
                 detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
             ) from exc
-    agent_id = _resolve_agent_id(body.agent_slug, user)
+    agent_slug = body.agent_slug
+    action_run: dict[str, Any] | None = None
+    if body.action_preview is not None:
+        if (
+            body.profile is not None
+            or body.profile_context is not None
+            or body.agent_slug
+            or body.preview_skill is not None
+            or body.surface != Surface.WEB.value
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "kind": "action_preview_conflict",
+                    "hint": "an action preview opens an ordinary web chat and takes no profile, agent or skill preview",
+                },
+            )
+        action_run = await asyncio.to_thread(_action_preview_for_create, body.action_preview, user, request)
+        agent_slug = str(action_run["agent_id"])
+    agent_id = _resolve_agent_id(agent_slug, user)
+    wanted = body.model.strip() if body.model else ""
+    chosen = (
+        await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
+        if wanted
+        else None
+    )
     carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
             user_email=user["email"],
             surface=Surface(body.surface),
-            title=body.title,
+            title=title,
             profile=body.profile,
             profile_subject_id=profile_subject_id(body.profile or "", body.profile_context),
             agent_id=agent_id,
@@ -531,9 +658,28 @@ async def create_session(
         raise HTTPException(status_code=403, detail={"kind": exc.code, "hint": str(exc)}) from exc
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
+    if chosen is not None:
+        await asyncio.to_thread(_get_repo(request).set_model, s.id, chosen)
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
-    ticket = _issue_ticket(s.id, user["email"])
+    ticket = _issue_ticket(s.id, user["email"], by_person=is_person_credential(request, user))
     audit_params: dict[str, Any] = {"surface": body.surface}
+    if chosen is not None:
+        audit_params["model"] = chosen
+    if action_run is not None:
+        audit_params.update(
+            {
+                "artifact_id": action_run["artifact_id"],
+                "version": action_run["version_number"],
+                "action_id": action_run["action_id"],
+                "preview_id": action_run["id"],
+            }
+        )
+        try:
+            from src.artifacts import action_runs
+
+            await asyncio.to_thread(action_runs.bind_preview_session, action_run["id"], s.id)
+        except Exception:
+            logger.warning("action preview %s: could not record session %s", action_run["id"], s.id, exc_info=True)
     if body.profile:
         # A companion (or any profiled) row tells itself apart from a plain
         # chat in the audit trail — the slug, never the context.
@@ -581,6 +727,478 @@ async def create_session(
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{s.id}/stream?ticket={ticket}",
     }
+
+
+def _conversation_agent(agent_ref: str, user: dict) -> dict:
+    _reject_restricted_principal(user, "open an agent conversation")
+    row = agents_repo().get_by_id(_resolve_agent_id(agent_ref, user)) or {}
+    if row.get("is_default"):
+        raise HTTPException(status_code=400, detail={"error": "default_agent_has_chats", "hint": agent_ref})
+    return row
+
+
+def _plain_web_conversations(listed: list[Any]) -> list[Any]:
+    rows = [
+        s
+        for s in listed
+        if s.surface == Surface.WEB
+        and not s.profile
+        and not s.is_co_session
+        and not s.delegated_from
+        and not is_topic(s)
+    ]
+    unattended = unattended_session_ids(s.id for s in rows)
+    return [s for s in rows if s.id not in unattended]
+
+
+def _conversation_sessions(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    listed = repo.list_agent_sessions(user["email"], agent_id)
+    if conversations_enabled():
+        return [s for s in listed if is_main_conversation(s) and not s.archived]
+    return _plain_web_conversations(listed)
+
+
+def _earlier_web_conversations(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    from app.chat.agent_conversations import conversations_enabled
+
+    if not conversations_enabled():
+        return []
+    listed = [s for s in repo.list_agent_sessions(user["email"], agent_id) if not is_agent_thread(s)]
+    return [s for s in _plain_web_conversations(listed) if s.message_count and not s.archived]
+
+
+def _live_conversation(rows: list[Any]) -> Any | None:
+    live = [s for s in rows if not s.archived]
+    return next((s for s in live if s.message_count), live[0] if live else None)
+
+
+async def _conversation_payload(s: Any, user: dict) -> dict:
+    toolset = await asyncio.to_thread(_run_start_toolset, s, user)
+    return {
+        **(toolset or {}),
+        "id": s.id,
+        "surface": s.surface.value,
+        "title": s.title,
+        "agent_id": s.agent_id,
+        "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "attached_upload_ids": [],
+        "subject": None,
+    }
+
+
+def _agent_conversations(agent_ref: str, request: Request, user: dict) -> tuple[dict, Any, list[Any]]:
+    agent = _conversation_agent(agent_ref, user)
+    repo = _get_repo(request)
+    return agent, repo, _conversation_sessions(repo, user, str(agent["id"]))
+
+
+def _conversation_items(rows: list[Any], live_id: str | None) -> list[dict]:
+    return [
+        {
+            "id": s.id,
+            "title": s.title,
+            "started_at": s.started_at,
+            "last_message_at": s.last_message_at,
+            "message_count": s.message_count,
+            "archived": s.archived,
+            "live": s.id == live_id,
+        }
+        for s in rows
+        if s.message_count or s.id == live_id
+    ]
+
+
+class ConversationSession(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    surface: str
+    title: str | None = None
+    agent_id: str | None = None
+    memory_off: bool
+    attached_upload_ids: list[str]
+    subject: dict[str, Any] | None = None
+
+
+class ConversationResponse(BaseModel):
+    session: ConversationSession
+
+
+class ConversationListItem(BaseModel):
+    id: str
+    title: str | None = None
+    started_at: datetime | None = None
+    last_message_at: datetime | None = None
+    message_count: int
+    archived: bool
+    live: bool
+
+
+class ConversationListResponse(BaseModel):
+    live_session_id: str | None = None
+    items: list[ConversationListItem]
+
+
+class RunCardFile(BaseModel):
+    name: str
+    url: str
+    kind: str
+
+
+class RunCardFix(BaseModel):
+    label: str
+    href: str | None = None
+
+
+class RunCardError(BaseModel):
+    text: str | None = None
+    code: str | None = None
+    cause: str | None = None
+    raw: str | None = None
+    fix: RunCardFix | None = None
+
+
+class RunCardTask(BaseModel):
+    task_id: str
+    state: str
+    subject_label: str
+    topic_id: str
+    topic_title: str | None = None
+    outcome: str | None = None
+
+
+class RunCardBackgroundUpdate(BaseModel):
+    update_id: str
+    run_id: str
+    state: Literal["requested", "delivered", "rejected", "unconfirmed"]
+    phase: Literal["queued", "initial", "running"]
+    reason: (
+        Literal[
+            "too_late", "owner_changed", "delivery_unconfirmed", "unavailable", "outcome_not_recorded", "update_stopped"
+        ]
+        | None
+    ) = None
+    child_turn_id: str | None = None
+
+
+class RunCard(BaseModel):
+    run_id: str
+    schedule_id: str | None = None
+    schedule_name: str | None = None
+    run_now: bool
+    status: str
+    live: bool
+    report_kind: str | None = None
+    headline: str | None = None
+    summary: str | None = None
+    body: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    moment: str | None = None
+    error: RunCardError | None = None
+    superseded_by_run_id: str | None = None
+    files: list[RunCardFile]
+    session_id: str | None = None
+    can_cancel: bool = False
+    cancel_requested: bool = False
+    task: RunCardTask | None = None
+    background_updates: list[RunCardBackgroundUpdate] = Field(default_factory=list)
+
+
+class RunCardListResponse(BaseModel):
+    items: list[RunCard]
+    live: bool
+
+
+class RunConversationResponse(BaseModel):
+    session_id: str
+    live: bool
+
+
+@router.get("/agents/{agent_ref}/conversation", response_model=ConversationResponse)
+async def get_agent_conversation(
+    agent_ref: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """The caller's one ongoing conversation with a named agent. Never creates one:
+    `404 conversation_not_found` until the first message starts it."""
+    _agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    live = _live_conversation(rows)
+    if live is None:
+        raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
+    return {"session": await _conversation_payload(live, user)}
+
+
+@router.get("/agents/{agent_ref}/conversations", response_model=ConversationListResponse)
+async def list_agent_conversations(
+    agent_ref: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    _reject_restricted_principal(user, "list agent conversations")
+    agent, repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    live = _live_conversation(rows)
+    live_id = live.id if live is not None else None
+    earlier = await asyncio.to_thread(_earlier_web_conversations, repo, user, str(agent["id"]))
+    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier], live_id)}
+
+
+def _owned_agent_runs(agent: dict, user: dict) -> bool:
+    return str(agent.get("owner_user_id") or "") == str(user.get("id") or "")
+
+
+def _default_background_agent(agent_ref: str, user: dict) -> dict | None:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    _reject_restricted_principal(user, "read background runs")
+    agent = agents_repo().get_by_id(_resolve_agent_id(agent_ref, user)) or {}
+    return agent if agent.get("is_default") and _owned_agent_runs(agent, user) else None
+
+
+def _default_background_run(agent_ref: str, run_id: str, user: dict) -> tuple[dict, dict, dict] | None:
+    from app.chat.copilot_background_runs import owned_binding
+
+    agent = _default_background_agent(agent_ref, user)
+    if agent is None:
+        return None
+    background = owned_binding(run_id, agent, user)
+    if background is None:
+        return None
+    return agent, _owned_schedule_run(agent, run_id, user), background
+
+
+RUN_CARD_DETAIL_LIMIT = 30
+
+
+def _owned_schedule_run(agent: dict, run_id: str, user: dict) -> dict:
+    from src.repositories import agent_runs_repo
+
+    run = agent_runs_repo().get(run_id)
+    from app.chat.copilot_background_runs import owned_binding
+
+    if (
+        run is not None
+        and run.get("agent_id") == agent["id"]
+        and run.get("owner_user_id") == user["id"]
+        and owned_binding(run_id, agent, user) is not None
+    ):
+        return run
+    if (
+        run is None
+        or run["agent_id"] != agent["id"]
+        or run["trigger_kind"] != "schedule"
+        or run.get("owner_user_id") != user["id"]
+        or not _owned_agent_runs(agent, user)
+    ):
+        raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+    return run
+
+
+def _run_task_links(run_ids: list[str]) -> dict[str, dict]:
+    from src.repositories import agent_tasks_repo, use_pg
+
+    if not use_pg():
+        return {}
+    try:
+        return agent_tasks_repo().links_for_runs(run_ids)
+    except Exception:
+        logger.exception("run cards: reading task links failed")
+        return {}
+
+
+def _agent_run_cards(
+    agent: dict, rows: list[dict], user: dict, *, detail_limit: int = RUN_CARD_DETAIL_LIMIT
+) -> list[dict]:
+    from app.api.chat_session_files import _harvested_entries
+    from app.chat import agent_run_cards
+    from app.services.agent_activity import agent_connection_issues
+    from app.services.per_user_connections import connection_statuses
+    from src.agent_runs import cleared_by, run_report
+    from src.repositories import agent_runs_repo, agent_schedules_repo
+
+    names: dict[str, str | None] = {}
+    schedules = agent_schedules_repo()
+    runs = agent_runs_repo()
+    detailed: set[str] = set()
+    for row in sorted(rows, key=agent_run_cards.run_moment, reverse=True):
+        if len(detailed) == detail_limit:
+            break
+        if row["status"] in ("succeeded", "needs_attention") and row.get("session_id") and run_report(row)[0] != "none":
+            detailed.add(row["id"])
+    first_success: dict[str, list[dict]] = {}
+    for row in sorted(rows, key=lambda r: (r["started_at"], r["id"])):
+        if row["status"] == "succeeded" and row.get("report_kind") != "question" and row.get("trigger_ref"):
+            first_success.setdefault(row["trigger_ref"], []).append(row)
+    issue: list[Any] = []
+
+    def connection_issue() -> dict | None:
+        if not issue:
+            try:
+                found = agent_connection_issues(str(agent["id"]), connection_statuses(user))
+            except Exception:
+                logger.exception("run cards: reading per-user connections failed")
+                found = []
+            issue.append(found[0] if found else None)
+        return issue[0]
+
+    from app.chat.copilot_background_runs import update_receipts_for_runs
+
+    cancel_enabled = agent_run_cancel.enabled()
+    background_updates = update_receipts_for_runs([row["id"] for row in rows], agent["id"], user["email"])
+    task_links = _run_task_links([row["id"] for row in rows])
+    items: list[dict] = []
+    for row in rows:
+        ref = row.get("trigger_ref")
+        if ref and ref not in names:
+            schedule = schedules.get(ref)
+            names[ref] = schedule["name"] if schedule and schedule.get("agent_id") == agent["id"] else None
+        superseded = None
+        if row["status"] == "failed" and cleared_by(row) == "later_success" and ref:
+            later = next((s for s in first_success.get(ref, []) if s["started_at"] > row["started_at"]), None)
+            superseded = later["id"] if later else runs.next_success_id(ref, row["started_at"])
+        files: list[dict[str, str]] = []
+        body = None
+        if row["id"] in detailed:
+            files = agent_run_cards.run_files(row["session_id"], _harvested_entries(row["session_id"]))
+            body = agent_run_cards.run_body(row["session_id"], row.get("turn_id"))
+        items.append(
+            agent_run_cards.card_item(
+                row,
+                schedule_name=names.get(ref) if ref else None,
+                files=files,
+                superseded_by=superseded,
+                body=body,
+                connection_issue=connection_issue,
+                task=task_links.get(row["id"]),
+            )
+        )
+        may_cancel = cancel_enabled
+        if not may_cancel and items[-1]["live"] and row.get("cancel_requested_at") is None:
+            may_cancel = row["id"] in background_updates
+        items[-1]["can_cancel"] = may_cancel and items[-1]["live"] and row.get("cancel_requested_at") is None
+        items[-1]["cancel_requested"] = items[-1]["live"] and row.get("cancel_requested_at") is not None
+        items[-1]["background_updates"] = background_updates.get(row["id"], [])
+    return items
+
+
+def _conversation_windows(rows: list[Any]) -> dict[str, tuple[Any, Any]]:
+    from app.chat import agent_run_cards
+
+    live = _live_conversation(rows)
+    shown = [s for s in rows if s.message_count or (live is not None and s.id == live.id)]
+    return agent_run_cards.conversation_windows(shown)
+
+
+@router.get("/agents/{agent_ref}/runs", response_model=RunCardListResponse)
+async def list_agent_conversation_runs(
+    agent_ref: str,
+    request: Request,
+    session_id: str | None = Query(None, min_length=1, max_length=128),
+    user: dict = Depends(require_chat_access),
+):
+    """The owner's scheduled and Run now runs of an agent that belong to one of their
+    conversations with it: those that finished (or started, while live) inside the
+    conversation's window. Without ``session_id``: the runs the first conversation will
+    hold once it starts, while the caller has no conversation with the agent yet (an
+    empty list once they have one). Anyone else the agent is shared with gets an
+    empty list."""
+    from app.chat import agent_run_cards
+    from src.repositories import agent_runs_repo
+
+    _reject_restricted_principal(user, "list agent runs")
+    if session_id is not None:
+        default_agent = await asyncio.to_thread(_default_background_agent, agent_ref, user)
+        if default_agent is not None:
+            from app.chat.copilot_background_runs import owned_parent, repository
+
+            parent = await asyncio.to_thread(owned_parent, session_id, default_agent, user)
+            if parent is not None:
+                runs = await asyncio.to_thread(
+                    repository().list_for_parent, session_id, user["id"], default_agent["id"]
+                )
+                items = await asyncio.to_thread(_agent_run_cards, default_agent, runs, user)
+                return {"items": items, "live": not parent.archived}
+    agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    background_rows = []
+    bound_parent = None
+    if session_id is not None:
+        from app.chat.copilot_background_runs import owned_parent, repository
+
+        bound_parent = await asyncio.to_thread(owned_parent, session_id, agent, user)
+        if bound_parent is not None:
+            background_rows = await asyncio.to_thread(repository().list_for_parent, session_id, user["id"], agent["id"])
+    live = _live_conversation(rows)
+    live_id = live.id if live is not None else None
+    windows = _conversation_windows(rows)
+    if session_id is not None and session_id not in windows:
+        if bound_parent is not None:
+            items = await asyncio.to_thread(_agent_run_cards, agent, background_rows, user)
+            return {"items": items, "live": not bound_parent.archived}
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+    is_live = session_id is not None and session_id == live_id
+    if not _owned_agent_runs(agent, user) or (session_id is None and windows):
+        return {"items": [], "live": is_live}
+    if session_id is None:
+        start, end = datetime.now(UTC) - agent_run_cards.FIRST_WINDOW_LOOKBACK, None
+    else:
+        start, end = windows[session_id]
+    run_rows = await asyncio.to_thread(
+        lambda: agent_runs_repo().list_schedule_runs_in_window(str(agent["id"]), str(user["id"]), start=start, end=end)
+    )
+    run_rows = [*run_rows, *background_rows]
+    items = await asyncio.to_thread(_agent_run_cards, agent, run_rows, user)
+    return {"items": items, "live": is_live}
+
+
+@router.get("/agents/{agent_ref}/runs/{run_id}", response_model=RunCard)
+async def get_agent_conversation_run(
+    agent_ref: str,
+    run_id: str,
+    user: dict = Depends(require_chat_access),
+):
+    """One scheduled or Run now run of the caller's agent as its result card, with the findings and files."""
+    background = await asyncio.to_thread(_default_background_run, agent_ref, run_id, user)
+    if background is not None:
+        agent, run, _binding = background
+        items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
+        return items[0]
+    agent = await asyncio.to_thread(_conversation_agent, agent_ref, user)
+    run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
+    items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
+    return items[0]
+
+
+@router.get("/agents/{agent_ref}/runs/{run_id}/conversation", response_model=RunConversationResponse)
+async def get_agent_run_conversation(
+    agent_ref: str,
+    run_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Which of the caller's conversations with the agent holds this run's card."""
+    from app.chat import agent_run_cards
+
+    default_background = await asyncio.to_thread(_default_background_run, agent_ref, run_id, user)
+    if default_background is not None:
+        return {"session_id": default_background[2]["parent_session_id"], "live": True}
+    agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
+    run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
+    from app.chat.copilot_background_runs import owned_binding
+
+    background = await asyncio.to_thread(owned_binding, run_id, agent, user)
+    if background is not None:
+        return {"session_id": background["parent_session_id"], "live": True}
+    live = _live_conversation(rows)
+    live_id = live.id if live is not None else None
+    found = agent_run_cards.window_containing(_conversation_windows(rows), agent_run_cards.run_moment(run))
+    if found is None:
+        raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
+    return {"session_id": found, "live": found == live_id}
 
 
 #: The web's label for a session whose agent has no name to show — an
@@ -667,9 +1285,61 @@ def _project_sessions(
     the floor because that endpoint filters tombstones out. See
     `app.chat.agent_display` for why that mattered.
     """
+    from app.chat import copilot_choice
+
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
-    return [_session_row(s, agent_label_cache, subject_of) | _attribution_fields(s, display, unattended) for s in rows]
+    offered = frozenset(copilot_choice.models())
+    return [
+        _session_row(s, agent_label_cache, subject_of)
+        | _attribution_fields(s, display, unattended)
+        | _model_fields(s, display, offered)
+        for s in rows
+    ]
+
+
+def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str]) -> dict:
+    from app.chat import copilot_choice
+
+    shown = display.get(s.agent_id) if s.agent_id else None
+    fixed = shown.model if shown is not None and not shown.deleted else None
+    return {
+        "model": None if fixed else copilot_choice.chosen_model(s, offered=offered),
+        "agent_model": fixed,
+    }
+
+
+def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> str:
+    from app.chat import copilot_choice
+    from src.repositories import agents_repo
+
+    offered = copilot_choice.models()
+    agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
+    if not offered or agent is None or agent.get("deleted_at") is not None or surface != Surface.WEB.value:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "model_choice_unavailable",
+                "hint": "A model can be chosen only for a web conversation with an agent, while model choice is on.",
+            },
+        )
+    if agent.get("model"):
+        raise HTTPException(
+            status_code=409,
+            detail={"kind": "model_choice_locked", "hint": f"This agent always runs on {agent['model']}."},
+        )
+    if model not in offered:
+        raise HTTPException(
+            status_code=422,
+            detail={"kind": "model_not_allowed", "hint": "Choose one of: " + ", ".join(offered)},
+        )
+    return model
+
+
+def _with_answered(rows: list[dict], heads: dict[str, ConversationHead] | None) -> list[dict]:
+    if heads is None:
+        return rows
+    return [row | {"answered": answered(heads.get(row["id"]))} for row in rows]
 
 
 def _attribution_fields(s: Any, display: dict[str, AgentDisplay], unattended: set[str]) -> dict:
@@ -779,6 +1449,7 @@ def _session_row(
         # it was simply never projected onto the wire.
         "agent_id": s.agent_id,
         "agent_label": _agent_label(s.agent_id, agent_label_cache),
+        "agent_thread": getattr(s, "agent_thread", None),
         # Pin state for the history panel's Pinned group. `pinned_at` is
         # also exposed so a client can order pins itself; the repo already
         # returns pinned-first, so the flag alone is enough for the rail.
@@ -981,10 +1652,15 @@ async def get_chats_overview(
     page's filters offer.
     """
     _reject_restricted_principal(user, "list conversations")
-    return await asyncio.to_thread(build_chats_list, request.app, user)
+    return await asyncio.to_thread(build_chats_list, request.app, user, look_next(request))
 
 
-@router.get("/sessions")
+@router.get(
+    "/sessions",
+    response_model=list[ChatSessionRow] | ChatSessionsPage,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(request_memo_scope)],
+)
 def list_sessions(
     request: Request,
     archived: bool = Query(False, description="Only archived conversations"),
@@ -1009,6 +1685,13 @@ def list_sessions(
     ),
     version: int | None = Query(
         None, ge=1, description="With profile=artifact-companion: the bound artifact version the conversation is about"
+    ),
+    collapse: bool = Query(
+        False,
+        description=(
+            "Show only the newest of several conversations that asked the same single question, "
+            "as the web sidebar does. Off by default, so every conversation is listed"
+        ),
     ),
     user: dict = Depends(require_chat_access),
 ):
@@ -1046,6 +1729,13 @@ def list_sessions(
         # a page showing v3 never found v3's conversation once a v4 one
         # existed. Ignored for any other profile (nothing is bound there).
         bound = version if profile == ARTIFACT_COMPANION_SLUG else None
+        if profile == WORKFLOW_DESIGNER_SLUG:
+            from app.chat.workflow_designer import require_designer_access
+
+            try:
+                require_designer_access(subject, user)
+            except CompanionRefused as refused:
+                raise refused.http() from refused
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision
             # 3: adopt the newest), matched by the internal id AND the
@@ -1082,10 +1772,23 @@ def list_sessions(
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
         sessions = _without_private_under_view_as(
-            _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
+            _without_hidden_agents(
+                user["id"], repo.list_sessions(user["email"], hide_agent_threads=_hidden_agent_threads())
+            ),
+            user,
+        )
+        heads = read_heads(repo, sessions) if look_next(request) else None
+        sessions = curate_history(
+            sessions,
+            heads,
+            keep_unasked=True,
+            collapse_repeats=collapse,
+            plain_agents=default_agent_ids(user.get("id")) if collapse else (),
         )
         subject_map = _resolve_session_subjects(sessions, user)
-        return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
+        return _with_answered(
+            _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map)), heads
+        )
 
     mode = _sessions_filter_mode(archived, all_)
     try:
@@ -1116,6 +1819,7 @@ def list_sessions(
         archived_only=archived and not all_,
         after=after,
         limit=size + 1,
+        hide_agent_threads=_hidden_agent_threads(),
     )
     more = len(rows) > size
     window = rows[:size]
@@ -1169,7 +1873,7 @@ class TurnRecordResponse(BaseModel):
     """One tracked turn of a conversation when durable chat turns are on.
     `state` is `queued`, `running`, `stale` (its owner stopped renewing),
     `quiescing` (its sandbox is being stopped before input is accepted) or the
-    turn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);
+    turn's outcome (`completed`, `stopped`, `failed`, `interrupted`, `not_answered`);
     `exec_state` and `evidence` are the execution lifecycle and completion
     proof that the outcome is separate from. `stop` is `requested` once a Stop
     was asked for, `confirmed` only when the turn's execution is proven over and
@@ -1198,6 +1902,16 @@ class TurnStatusResponse(BaseModel):
     last_assistant_message_id: str | None = None
     turns: list[TurnRecordResponse] = Field(default_factory=list)
     durable: bool | None = None
+
+
+class ReissuedTicket(BaseModel):
+    """A fresh one-shot WS ticket for an existing conversation, and whether an answer is still being written."""
+
+    id: str
+    ws_ticket: str
+    ws_url: str
+    turn_in_flight: bool
+    turn_status: TurnStatusResponse
 
 
 _MAX_TRACKED_TURN_IDS = 20
@@ -1503,6 +2217,29 @@ async def set_session_pinned(
 _TITLE_MAX = 200
 
 
+def _validated_title(raw: str) -> str:
+    title = raw.strip()
+    if not title:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "invalid_title", "hint": "Title cannot be empty."},
+        )
+    if len(title) > _TITLE_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
+        )
+    if not is_plain_text(title):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "kind": "invalid_title",
+                "hint": "Title must be plain text (no line breaks, control or invisible formatting characters).",
+            },
+        )
+    return title
+
+
 class RenameSessionBody(BaseModel):
     title: str
 
@@ -1512,6 +2249,45 @@ class SessionRenamedResponse(BaseModel):
 
     id: str
     title: str
+
+
+@router.get("/models", response_model=ChatModelChoices)
+def list_model_choices(user: dict = Depends(require_chat_access)):
+    """The models a person may choose for a conversation, and how long a provider keeps a conversation cached."""
+    from app.chat import copilot_choice
+
+    return {"models": copilot_choice.models(), "cache_seconds": copilot_choice.CACHE_SECONDS}
+
+
+class SessionModelBody(BaseModel):
+    model: str | None = Field(default=None, max_length=128)
+
+
+@router.put("/sessions/{chat_id}/model", response_model=SessionModelResponse)
+def set_session_model(
+    chat_id: str,
+    body: SessionModelBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Choose the model of one of the caller's conversations, or clear the choice with ``null``."""
+    from app.chat.session_status import read_executing_turn
+
+    _reject_restricted_principal(user, "choose a conversation's model")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    model = body.model.strip() if body.model and body.model.strip() else None
+    if model is not None:
+        model = _checked_model_choice(model, agent_id=s.agent_id, surface=s.surface.value)
+    if read_executing_turn(chat_id) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={"kind": "turn_in_progress", "hint": "Wait for the reply to finish, then change the model."},
+        )
+    repo.set_model(chat_id, model)
+    return {"id": chat_id, "model": model}
 
 
 @router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)
@@ -1533,21 +2309,19 @@ async def rename_session(
     otherwise render as "Untitled chat" with no explanation.
     """
     _reject_restricted_principal(user, "rename a conversation")
-    title = body.title.strip()
-    if not title:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "invalid_title", "hint": "Title cannot be empty."},
-        )
-    if len(title) > _TITLE_MAX:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
-        )
+    title = _validated_title(body.title)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if is_topic(s):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "agent_topic",
+                "hint": "Rename a topic with PATCH /api/v1/agent-threads/{id} or `agnes chat topic rename`.",
+            },
+        )
     repo.set_title(chat_id, title)
     # Tell every sink of the live session about the new name — the caller's
     # own tab updates from this response, a co-driver's or a second tab's
@@ -1566,6 +2340,14 @@ class FeedbackBody(BaseModel):
     turn_id: str = Field(min_length=1, max_length=64)
     verdict: Literal["up", "down"]
     comment: str | None = Field(default=None, max_length=2000)
+    reasons: list[FeedbackReason] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def _reasons_only_on_down(self) -> FeedbackBody:
+        if self.reasons and self.verdict != "down":
+            raise ValueError("reasons go with a down verdict only")
+        self.reasons = list(dict.fromkeys(self.reasons))
+        return self
 
 
 def _feedback_repo() -> Any:
@@ -1608,8 +2390,8 @@ def _is_owner_or_live_participant(repo: ChatRepository, session: Any, user: dict
     return session.user_email == user["email"] or _is_live_participant(repo, session, user)
 
 
-@router.post("/sessions/{chat_id}/feedback")
-async def submit_feedback(
+@router.post("/sessions/{chat_id}/feedback", response_model=FeedbackRecorded)
+def submit_feedback(
     chat_id: str,
     body: FeedbackBody,
     request: Request,
@@ -1640,18 +2422,30 @@ async def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
+    from app.switches import switch_value
+
+    reasons = body.reasons if switch_value("quick_choices") else []
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
         user_id=user["id"],
         verdict=body.verdict,
         comment=comment,
+        reasons=reasons,
         message_id=None,
     )
     write_audit(
         user_email=user["email"],
         action="chat.feedback",
-        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict},
+        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict, "reasons": reasons},
+    )
+    product_events.record(
+        "chat.answer_rated",
+        actor=user,
+        object_id=chat_id,
+        source_ref=("chat_feedback", str(row["id"])),
+        upsert=True,
+        attrs={"verdict": body.verdict, "turn_id": body.turn_id},
     )
     logger.info(
         "chat feedback",
@@ -1661,6 +2455,7 @@ async def submit_feedback(
             "turn_id": body.turn_id,
             "verdict": body.verdict,
             "has_comment": comment is not None,
+            "reasons": reasons,
         },
     )
     # Parent the feedback span under the turn's own span context when the
@@ -1682,12 +2477,13 @@ async def submit_feedback(
         "turn_id": body.turn_id,
         "verdict": body.verdict,
         "comment": comment,
+        "reasons": reasons,
         "updated_at": row.get("updated_at"),
     }
 
 
-@router.get("/sessions/{chat_id}/cost")
-async def session_cost(
+@router.get("/sessions/{chat_id}/cost", response_model=ChatCost)
+def session_cost(
     chat_id: str,
     request: Request,
     window: str = "all",
@@ -1764,8 +2560,8 @@ def _assistant_message_for_turn_or_404(repo: ChatRepository, chat_id: str, turn_
     return m
 
 
-@router.post("/sessions/{chat_id}/next-actions/accept")
-async def accept_next_action(
+@router.post("/sessions/{chat_id}/next-actions/accept", response_model=NextActionRecorded)
+def accept_next_action(
     chat_id: str,
     body: NextActionAcceptBody,
     request: Request,
@@ -2106,7 +2902,22 @@ async def set_session_archived(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if is_topic(s):
+        from app.api.agent_topics import close_topic_for, reopen_topic_for
+
+        if body.archived:
+            await asyncio.to_thread(close_topic_for, request, chat_id)
+        else:
+            await asyncio.to_thread(reopen_topic_for, chat_id)
+        log_safe(
+            user_id=user["id"],
+            action="chat.session.archive",
+            resource=f"session:{chat_id}",
+            params={"archived": body.archived},
+        )
+        return {"id": chat_id, "archived": body.archived}
     if body.archived:
+        refuse_agent_thread(s)
         # Archiving is not a teardown PROMISE, but it must not hide a live
         # sandbox: an archived conversation leaves the normal history, so a
         # runner that survived it is attached to something nobody looks at
@@ -2193,6 +3004,7 @@ async def delete_session_permanently(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    refuse_agent_thread(s)
     if require_archived and not getattr(s, "archived", False):
         # The early, friendly refusal. NOT the enforcement — that is the
         # `require_archived=` on the delete below, which decides the
@@ -2245,7 +3057,7 @@ def _chat_config_for_delivery(request: Request):
     return load_chat_config(_state_dir() / "instance.yaml")
 
 
-@router.get("/skills")
+@router.get("/skills", response_model=ChatSkillsCatalog)
 async def list_skills(
     request: Request,
     user: dict = Depends(require_chat_access),
@@ -2287,11 +3099,11 @@ async def list_skills(
     delivery = marketplace_delivery(_chat_config_for_delivery(request))
     return {
         "skills": merged_skills(BUNDLED_TEMPLATE_DIR, conn, user, delivery=delivery),
-        "commands": merged_commands(conn, user, delivery=delivery),
+        "commands": builtin_commands() + merged_commands(conn, user, delivery=delivery),
     }
 
 
-@router.get("/suggestions")
+@router.get("/suggestions", response_model=ChatSuggestions)
 async def get_suggestions(
     request: Request,
     user: dict = Depends(require_chat_access),
@@ -2308,10 +3120,29 @@ async def get_suggestions(
     _reject_restricted_principal(user, "read suggested actions")
     from app.auth_context import build_auth_context
     from app.chat.suggestions import build_suggestions
-    from app.web.router import _chat_capability_snapshot
+    from app.web.chrome_state import chat_capability_snapshot
 
     auth = build_auth_context(user, request=request, conn=conn)
-    return build_suggestions(auth, _chat_capability_snapshot(conn, user))
+    return build_suggestions(auth, chat_capability_snapshot(conn, user))
+
+
+@router.get("/landing", response_model=ChatLanding)
+def get_landing(
+    request: Request,
+    preview: str | None = Query(
+        None, description="Local-dev render preview (member, empty, newcomer); inert elsewhere."
+    ),
+    user: dict = Depends(require_chat_access),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat)."""
+    del preview
+    _reject_restricted_principal(user, "read the chat landing")
+    from app.web.chrome_state import chat_landing
+    from src.request_memo import request_memo
+
+    with request_memo():
+        return chat_landing(request, user, conn)
 
 
 class JourneyUpdateBody(BaseModel):
@@ -2324,11 +3155,11 @@ class JourneyUpdateBody(BaseModel):
     use_anywhere: bool | None = None
     agent_created: bool | None = None
     onboarded: bool | None = None
-    successful_answers: int | None = None
+    successful_answers: int | None = Field(default=None, ge=0, le=MAX_INT4)
 
 
-@router.get("/journey")
-async def get_journey(
+@router.get("/journey", response_model=JourneyState)
+def get_journey(
     user: dict = Depends(require_chat_access),
 ):
     """Return the caller's own onboarding journey state (self-scoped —
@@ -2339,17 +3170,52 @@ async def get_journey(
     return user_journey_repo().get(user["id"])
 
 
-@router.put("/journey")
+_JOURNEY_UPDATES = asyncio.Lock()
+
+
+def _update_journey_state(user_id: str, fields: dict[str, bool | int]) -> dict[str, bool | int]:
+    return user_journey_repo().update(user_id, **fields)
+
+
+@router.put("/journey", response_model=JourneyState)
 async def update_journey(
     body: JourneyUpdateBody,
     user: dict = Depends(require_chat_access),
 ):
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
     _reject_restricted_principal(user, "update an onboarding journey")
-    return user_journey_repo().update(user["id"], **fields)
+    async with _JOURNEY_UPDATES:
+        return await asyncio.to_thread(_update_journey_state, user["id"], fields)
 
 
-@router.post("/sessions/{chat_id}/ticket", status_code=201)
+def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner", "participant", "revoked"]:
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
+    if s is None or (s.user_email != user["email"] and not is_participant):
+        raise HTTPException(404)
+    if is_agent_thread(s) and not main_conversation_runnable(s):
+        return "revoked"
+    return "participant" if is_participant else "owner"
+
+
+def _issue_session_ticket(chat_id: str, user_email: str, user_id: str, by_person: bool) -> str:
+    ticket = _issue_ticket(chat_id, user_email, by_person=by_person)
+    log_safe(user_id=user_id, action="chat.session.ticket", resource=f"session:{chat_id}")
+    return ticket
+
+
+def _ticket_turn_state(request: Request, chat_id: str, turn_ids: str | None) -> tuple[TurnStatus, TurnSnapshot | None]:
+    mgr = getattr(request.app.state, "chat_manager", None)
+    return turn_status(mgr, _get_repo(request), chat_id), turn_snapshot(chat_id, _parse_turn_ids(turn_ids))
+
+
+@router.post(
+    "/sessions/{chat_id}/ticket",
+    status_code=201,
+    response_model=ReissuedTicket,
+    response_model_exclude_unset=True,
+)
 async def reissue_ticket(
     chat_id: str,
     request: Request,
@@ -2381,17 +3247,17 @@ async def reissue_ticket(
     supported them end to end.
     """
     refuse_driving_another_session(request, user, chat_id)
-    repo = _get_repo(request)
-    s = repo.get_session(chat_id)
-    is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
-    if s is None or (s.user_email != user["email"] and not is_participant):
+    role = await asyncio.to_thread(_ticket_role, request, chat_id, user)
+    if role == "revoked":
+        revoked_mgr = getattr(request.app.state, "chat_manager", None)
+        if revoked_mgr is not None:
+            await revoked_mgr.evict_main_conversation_sinks(chat_id)
         raise HTTPException(404)
-    ticket = _issue_ticket(chat_id, user["email"])
-    log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
-    mgr = getattr(request.app.state, "chat_manager", None)
-    status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
-    turns = await asyncio.to_thread(turn_snapshot, chat_id, _parse_turn_ids(turn_ids))
-    ws_path = "join" if is_participant else "stream"
+    ticket = await asyncio.to_thread(
+        _issue_session_ticket, chat_id, user["email"], user["id"], is_person_credential(request, user)
+    )
+    status, turns = await asyncio.to_thread(_ticket_turn_state, request, chat_id, turn_ids)
+    ws_path = "join" if role == "participant" else "stream"
     return {
         "id": chat_id,
         "ws_ticket": ticket,
@@ -2475,6 +3341,46 @@ def _conversation_tracked(chat_id: str) -> bool:
     return snapshot is not None and snapshot.tracked
 
 
+def _request_socket_turn_cancel(repo: ChatRepository, chat_id: str, user_email: str) -> list[dict[str, Any]] | None:
+    from src.repositories import users_repo
+
+    snapshot = turn_snapshot(chat_id, [])
+    if snapshot is None or not snapshot.tracked:
+        return None
+    session = repo.get_session(chat_id)
+    user = users_repo().get_by_email_ci(user_email)
+    if session is None or user is None or not _is_owner_or_live_participant(repo, session, user):
+        return []
+    if session_audience.hidden_under_view_as(session, user):
+        return []
+    turn_ids = [row["turn_id"] for row in snapshot.records if row["state"] == "running"]
+    if not turn_ids:
+        return []
+    decisions = agent_run_cancel.request_turn_cancel(chat_id, turn_ids, str(user["id"]))
+    log_safe(
+        user_id=str(user["id"]),
+        action="chat.turn.cancel",
+        resource=f"session:{chat_id}",
+        params={"turn_ids": turn_ids, "states": [item["state"] for item in decisions]},
+    )
+    return decisions
+
+
+async def _cancel_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, user_email: str) -> str:
+    if durable_turns_enabled():
+        decisions = await asyncio.to_thread(_request_socket_turn_cancel, ws.app.state.chat_repo, chat_id, user_email)
+        if decisions is not None:
+            if not decisions:
+                return "not_running"
+            return {
+                agent_run_cancel.SIGNAL_DELIVERED: "delivered",
+                agent_run_cancel.SIGNAL_FORWARDED: "published",
+                "turn_changed": "turn_changed",
+                "not_running": "not_running",
+            }.get(str(decisions[0].get("signal") or ""), "no_runner")
+    return await mgr.cancel(chat_id, running_only=True)
+
+
 @router.post("/sessions/{chat_id}/turns/cancel", response_model=TurnCancelResponse)
 async def cancel_turns(
     chat_id: str,
@@ -2504,6 +3410,9 @@ async def cancel_turns(
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     durable = durable_turns_enabled()
+    if not durable and body.turn_ids:
+        snapshot = await asyncio.to_thread(turn_snapshot, chat_id, body.turn_ids)
+        durable = snapshot is not None and snapshot.tracked
     if not body.turn_ids:
         if durable and await asyncio.to_thread(_conversation_tracked, chat_id):
             raise HTTPException(422, "turn_ids needs at least one turn id for a conversation with durable turns")
@@ -2521,6 +3430,12 @@ async def cancel_turns(
         )
     if durable:
         decisions = await asyncio.to_thread(agent_run_cancel.request_turn_cancel, chat_id, body.turn_ids, user["id"])
+        for decision in decisions:
+            if decision["state"] == "stopped":
+                try:
+                    await _get_manager(request).publish_admitted_turn_state(chat_id, decision["turn_id"])
+                except Exception:
+                    logger.exception("chat %s: stopped turn notification failed", chat_id)
     else:
         decisions = await asyncio.to_thread(_signal_only_cancel, chat_id, body.turn_ids)
     log_safe(
@@ -2538,7 +3453,7 @@ async def cancel_turns(
     )
 
 
-@router.post("/status/ticket", status_code=201)
+@router.post("/status/ticket", status_code=201, response_model=StatusStreamTicket)
 async def issue_status_ticket(
     user: dict = Depends(require_chat_access),
 ):
@@ -2624,7 +3539,18 @@ async def ws_status_stream(ws: WebSocket, ticket: str) -> None:
         unsubscribe()
 
 
-@router.post("/sessions/{chat_id}/prepare", status_code=202)
+def _require_own_session(request: Request, chat_id: str, user_email: str) -> None:
+    s = _get_repo(request).get_session(chat_id)
+    if s is None or s.user_email != user_email:
+        raise HTTPException(404)
+
+
+@router.post(
+    "/sessions/{chat_id}/prepare",
+    status_code=202,
+    response_model=PrepareStarted,
+    responses={409: {"model": SessionRuntimeUnavailableError}},
+)
 async def prepare_session(
     chat_id: str,
     request: Request,
@@ -2638,26 +3564,28 @@ async def prepare_session(
     most of the wait before a first answer, and none of it depends on what the
     user is about to type. Doing it while they type is the whole feature.
 
-    Always 202, never a failure the composer has to handle: a provider that
-    cannot pre-warm, an engine build without the route and a pre-warm that
-    simply errors all answer ``{"started": false}`` and leave the next message
-    to pay what it would have paid anyway. The only refusals are the ones that
-    are really about access — an unknown session, or someone else's.
+    A pre-warm that cannot happen is still 202: a provider that cannot
+    pre-warm, an engine build without the route and a pre-warm that simply
+    errors all answer ``{"started": false}`` and leave the next message to pay
+    what it would have paid anyway. The refusals are 404 for an unknown
+    session or someone else's, and 409 when the conversation's runtime can no
+    longer start at all (``session_plugins_changed`` when its plugin access
+    changed since it began) — the composer then offers a new conversation.
     """
     # Before anything subscripts `user`: a restricted principal arrives as a
     # frozen dataclass, so the ownership check below would raise TypeError and
     # answer 500 where 403 is the answer. Same guard, same reason, as
     # `create_session` — and an agent-API caller has no composer to focus.
     _reject_restricted_principal(user, "pre-warm a conversation")
-    repo = _get_repo(request)
-    s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
-        raise HTTPException(404)
+    await asyncio.to_thread(_require_own_session, request, chat_id, user["email"])
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
         # An api-role replica hosts no sessions, so it has nothing to warm.
         return {"started": False}
-    started = await mgr.prepare_session(chat_id, user["email"])
+    try:
+        started = await mgr.prepare_session(chat_id, user["email"])
+    except SessionRuntimeUnavailable as exc:
+        raise HTTPException(status_code=409, detail={"error": exc.code, "message": str(exc)}) from exc
     if started:
         # Only the branch that actually spends something is audited: the
         # deduped calls are the common case (one per focus) and would bury the
@@ -2675,6 +3603,7 @@ def _message_sources(
     user_text: str | None = None,
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
+    record_resolver: RecordClaimResolver | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -2694,9 +3623,19 @@ def _message_sources(
         (prior_tool_calls or []) + (m.tool_calls or []),
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
         chat_id=getattr(m, "session_id", None),
+        checked=not (getattr(m, "client_msg_id", None) or "").startswith(AGENT_POST_KEY_PREFIX),
     ).to_dict()
+    attach_card(sources, m.content or "", getattr(m, "created_at", None))
+    attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user, read_scope_for_request(user))
+    attach_record_sources(
+        sources,
+        user,
+        getattr(m, "session_id", None),
+        as_of=getattr(m, "created_at", None),
+        resolver=record_resolver,
+    )
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`
@@ -2742,12 +3681,43 @@ def _own_client_msg_id(m: Any, user: dict) -> str | None:
     return getattr(m, "client_msg_id", None)
 
 
+def _recorded_turn_outputs(chat_id: str) -> list[dict]:
+    from src.repositories import chat_turn_outputs_repo
+
+    try:
+        rows = chat_turn_outputs_repo().list_for_session(chat_id)
+    except RequiresPostgresBackend:
+        return []
+    except Exception:
+        logger.exception("chat history: recorded turn outputs lookup failed for session %s", chat_id)
+        return []
+    return [
+        {
+            "filename": row["name"],
+            "size_bytes": row["size_bytes"],
+            "turn_id": row["turn_id"],
+            "created_at": row["recorded_at"],
+        }
+        for row in rows
+    ]
+
+
+def _row_time(row: dict) -> datetime:
+    stamp = row.get("created_at")
+    if not isinstance(stamp, datetime):
+        return datetime.min.replace(tzinfo=UTC)
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
 def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     from app.api.chat_session_files import _OUTPUTS_PREFIX, _harvested_rows
     from app.chat.artifact_harvest import is_helper_script_name, sanitize_filename
 
     by_turn: dict[str, list[dict]] = {}
-    rows = _harvested_rows(chat_id)
+    harvested = _harvested_rows(chat_id)
+    harvested_turns = {row.get("turn_id") for row in harvested}
+    recorded = [row for row in _recorded_turn_outputs(chat_id) if row["turn_id"] not in harvested_turns]
+    rows = sorted(harvested + recorded, key=_row_time)
     newest_turn_by_name = {
         sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows if row.get("turn_id")
     }
@@ -2772,6 +3742,41 @@ def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
     return by_turn
 
 
+def _message_history_parts(message: Any) -> list[dict[str, Any]] | None:
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+
+    parts = _steering_history_parts(message)
+    if not isinstance(parts, list):
+        return parts
+    marker_fields = ("scheduled_run_result", "background_run_result")
+    result = []
+    for part in parts:
+        if not isinstance(part, dict) or not any(field in part for field in marker_fields):
+            result.append(part)
+            continue
+        clean = {key: value for key, value in part.items() if key not in marker_fields}
+        for field in marker_fields:
+            marker = part.get(field)
+            run_id = marker.get("run_id") if isinstance(marker, dict) else None
+            client_key = getattr(message, "client_msg_id", None)
+            if (
+                getattr(message, "role", None) == "assistant"
+                and part.get("type") == "text"
+                and isinstance(marker, dict)
+                and type(marker.get("v")) is int
+                and marker["v"] == 1
+                and isinstance(run_id, str)
+                and re.fullmatch(r"run_[A-Za-z0-9_-]+", run_id)
+                and isinstance(client_key, str)
+                and client_key.startswith(prefix := f"{AGENT_POST_KEY_PREFIX}run:{run_id}:")
+                and len(client_key) > len(prefix)
+                and (field != "background_run_result" or client_key == f"{prefix}background-result-v1")
+            ):
+                clean[field] = {"v": 1, "run_id": run_id}
+        result.append(clean)
+    return result
+
+
 def _message_row(
     m: Any,
     user: dict,
@@ -2782,6 +3787,7 @@ def _message_row(
     user_text: str | None = None,
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
+    record_resolver: RecordClaimResolver | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2793,7 +3799,7 @@ def _message_row(
         # row written before schema v123 — the client falls back to the
         # positionless `tool_calls` above and renders those after the
         # answer, which is all the old row can honestly support.
-        "parts": m.parts,
+        "parts": _message_history_parts(m),
         # The composer reads this for two filters, both of which are dead
         # without it: the ArrowUp prompt-recall stack (a co-drive peer's
         # prompt must not surface under the owner's history) and
@@ -2832,6 +3838,7 @@ def _message_row(
                     user_text,
                     prior_uses,
                     subject_ref,
+                    record_resolver,
                 )
             }
             if m.role == "assistant"
@@ -2839,6 +3846,86 @@ def _message_row(
         ),
         **({"files": files_by_turn.get(m.turn_id, [])} if m.role == "assistant" and files_by_turn is not None else {}),
     }
+
+
+def _standing_instruction_events(rows: list[Any]) -> dict[str, list[dict]]:
+    if not rows:
+        return {}
+    try:
+        from src.standing_instructions import capture, settings
+
+        if not settings.enabled():
+            return {}
+        return capture.events_by_message(str(rows[0].session_id))
+    except Exception:
+        logger.warning("standing instruction events could not be read", exc_info=True)
+        return {}
+
+
+def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
+    from src.agent_tasks.questions import CARD_KEY
+    from src.repositories import agent_questions_repo, use_pg
+    from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
+
+    if not use_pg():
+        return {}
+    prefix = f"{AGENT_POST_KEY_PREFIX}{CARD_KEY}:"
+    ids = [
+        m.id
+        for m in rows
+        if getattr(m, "role", None) == "assistant" and str(getattr(m, "client_msg_id", None) or "").startswith(prefix)
+    ]
+    if not ids:
+        return {}
+    try:
+        found = agent_questions_repo().for_messages(ids, addressee_user_id=str(user["id"]))
+    except Exception:
+        logger.warning("agent question cards could not be read", exc_info=True)
+        return {}
+    return {
+        message_id: {
+            "question_id": q["id"],
+            "state": q["state"],
+            "paused": bool(q["paused"]),
+            "expires_at": q["expires_at"],
+            "answered": q["answered_at"] is not None,
+            "answered_late": q["late_answer_at"] is not None,
+            "for_owner": bool(q.get("for_owner")),
+            "exchange": _exchange_card(q["id"], user) if q.get("for_owner") else None,
+        }
+        for message_id, q in found.items()
+    }
+
+
+def _handoff_cards(rows: list[Any], user: dict) -> dict[str, dict]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return {}
+    keys = {
+        str(m.id): str(getattr(m, "client_msg_id", None) or "")
+        for m in rows
+        if getattr(m, "role", None) == "assistant" and "handoff_" in str(getattr(m, "client_msg_id", None) or "")
+    }
+    if not keys:
+        return {}
+    try:
+        from src.agent_handoffs.service import message_cards
+
+        return message_cards(keys, str(user["id"]))
+    except Exception:
+        logger.warning("agent handoff cards could not be read", exc_info=True)
+        return {}
+
+
+def _exchange_card(question_id: str, user: dict) -> dict | None:
+    try:
+        from src.agent_exchanges.service import card_view
+
+        return card_view(str(question_id), str(user["id"]))
+    except Exception:
+        logger.warning("agent exchange card for %s could not be read", question_id, exc_info=True)
+        return None
 
 
 def _message_rows(
@@ -2887,9 +3974,13 @@ def _message_rows(
     prior_tool_calls: list[Any] = list(seed_tool_calls or [])
     prior_tool_results: list[Any] = list(seed_tool_results or [])
     artifact_cache = ArtifactResolver(user)
+    record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
     out: list[dict] = []
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
+    instruction_events = _standing_instruction_events(rows)
+    question_cards = _agent_question_cards(rows, user)
+    handoff_cards = _handoff_cards(rows, user)
     for m in rows:
         out.append(
             _message_row(
@@ -2902,8 +3993,15 @@ def _message_rows(
                 user_text,
                 prior_uses,
                 subject_ref,
+                record_resolver,
             )
         )
+        if m.role == "user" and m.id in instruction_events:
+            out[-1]["standing_instruction_events"] = instruction_events[m.id]
+        if m.id in question_cards:
+            out[-1]["agent_question"] = question_cards[m.id]
+        if str(m.id) in handoff_cards:
+            out[-1]["agent_handoff"] = handoff_cards[str(m.id)]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content
@@ -2957,8 +4055,63 @@ def _artifact_subject_ref(session: Any) -> str | None:
     return None
 
 
-@router.get("/sessions/{chat_id}/messages")
-async def list_messages(
+_BACKWARD_SEED_MESSAGES = 200
+
+
+def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None) -> dict:
+    from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
+    from src.repositories import agent_conversation_repo
+
+    try:
+        before_id = decode_id_cursor(cursor, scope=s.id) if cursor else None
+        rows, more = agent_conversation_repo().list_messages_before(
+            s.id,
+            before_id=before_id,
+            limit=limit or MESSAGES_DEFAULT_PAGE_SIZE,
+        )
+    except (ValueError, LookupError):
+        raise_invalid_cursor()
+    seed_tool_calls: list[Any] = []
+    seed_tool_results: list[Any] = []
+    seed_artifact_uses: list[Any] = []
+    if rows and more:
+        from app.chat.artifact_sources import artifact_uses, read_uses
+        from app.chat.message_parts import extend_tool_history
+
+        preceding, _ = agent_conversation_repo().list_messages_before(
+            s.id,
+            before_id=rows[0].id,
+            limit=_BACKWARD_SEED_MESSAGES,
+        )
+        for m in preceding:
+            extend_tool_history(m, seed_tool_calls, seed_tool_results)
+            if getattr(m, "role", None) == "assistant":
+                seed_artifact_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
+    page = _message_rows(
+        rows,
+        user,
+        seed_tool_calls,
+        seed_tool_results,
+        seed_artifact_uses=seed_artifact_uses,
+        subject_ref=_artifact_subject_ref(s),
+        stamp_artifacts=False,
+        files_by_turn=_files_by_turn(s.id) if s.user_email == user["email"] else {},
+    )
+    body: dict[str, Any] = {
+        "messages": page,
+        "next_cursor": encode_id_cursor(rows[0].id, scope=s.id) if more and rows else None,
+    }
+    if before_id is None:
+        body["agent_post_seq"] = int(getattr(s, "thread_agent_post_seq", 0) or 0)
+    return body
+
+
+@router.get(
+    "/sessions/{chat_id}/messages",
+    response_model=list[ChatMessage] | MessagesPage,
+    response_model_exclude_unset=True,
+)
+def list_messages(
     chat_id: str,
     request: Request,
     after_id: str | None = None,
@@ -2968,6 +4121,7 @@ async def list_messages(
     # `400 invalid_query` rather than FastAPI's unparseable bare `422`.
     limit: int | None = Query(None, ge=1),
     cursor: str | None = Query(None),
+    direction: Literal["forward", "backward"] = Query("forward"),
     user: dict = Depends(require_chat_access),
 ):
     """This session's messages, oldest first — the route the web client's
@@ -2994,6 +4148,13 @@ async def list_messages(
     repository read per page instead of re-reading the thread each time;
     `ChatRepository.list_messages`' own 500-row default never bounds it,
     because each page asks for exactly `limit + 1`.
+
+    ``direction=backward`` selects from the newest end instead, in the same
+    envelope: the page holds the newest ``limit`` messages (oldest first
+    within the page) and ``next_cursor`` names the page just older, or is
+    null at the start of the conversation. It needs a Postgres app-state
+    backend. A main conversation read without ``limit``/``cursor``/
+    ``direction`` returns the historical bare array like any other.
     """
     check_limit(limit, MESSAGES_MAX_PAGE_SIZE)
     repo = _get_repo(request)
@@ -3002,11 +4163,15 @@ async def list_messages(
         raise HTTPException(404)
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
+    if is_agent_thread(s) and not main_conversation_runnable(s):
+        raise HTTPException(404)
+    if direction == "backward":
+        return _backward_page(s, user, cursor=cursor, limit=limit)
     paged = limit is not None or cursor is not None
     if not paged:
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
-        files_by_turn = await asyncio.to_thread(_files_by_turn, chat_id) if s.user_email == user["email"] else {}
+        files_by_turn = _files_by_turn(chat_id) if s.user_email == user["email"] else {}
         seed_tool_calls: list[Any] = []
         seed_tool_results: list[Any] = []
         if after_id:
@@ -3025,8 +4190,7 @@ async def list_messages(
             # ARTIFACTS_WINDOW messages (the live path's window), not the
             # delta — `recent` is newest-first, the aggregate wants
             # oldest-first. Off the event loop: see _message_rows.
-            return await asyncio.to_thread(
-                _message_rows,
+            return _message_rows(
                 repo.list_messages(chat_id, after_id=after_id),
                 user,
                 seed_tool_calls,
@@ -3037,8 +4201,7 @@ async def list_messages(
                 files_by_turn=files_by_turn,
             )
         rows = repo.list_messages(chat_id)
-        return await asyncio.to_thread(
-            _message_rows,
+        return _message_rows(
             rows,
             user,
             history_rows=_artifact_history(repo, chat_id, rows),
@@ -3081,11 +4244,14 @@ async def list_messages(
     # can still show unverified here; the unpaged branch above (the web
     # reload's own payload) sees the whole bounded history in one call and
     # does not have this gap.
-    page = await asyncio.to_thread(_message_rows, rows, user, stamp_artifacts=False)
-    return {
+    page = _message_rows(rows, user, stamp_artifacts=False)
+    body: dict[str, Any] = {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
     }
+    if not more:
+        body["agent_post_seq"] = int(getattr(s, "thread_agent_post_seq", 0) or 0)
+    return body
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)
@@ -3098,6 +4264,7 @@ async def archive_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    refuse_agent_thread(s)
     # The same rule as `PUT /archived` above — this route archives too, so it
     # must not hide a live sandbox either. Through `_kill_quietly` rather
     # than `_get_manager` so the role-split shapes work here as well: a
@@ -3187,6 +4354,18 @@ async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any])
 #: boundary (attach/spawn/resume). In chat.js's `WS_CLOSE_REJECTED`, so the
 #: client neither retries nor reports a dropped connection.
 WS_CLOSE_COMPANION_REFUSED = 4409
+
+
+async def _close_session_runtime_unavailable(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
+    try:
+        frame = {"type": "error", "kind": exc.code, "message": str(exc), "persisted": exc.persisted}
+        if exc.client_msg_id:
+            frame["client_msg_id"] = exc.client_msg_id
+        if exc.persisted_message_id:
+            frame["message_id"] = exc.persisted_message_id
+        await _send_answer_frame(ws, chat_id, frame)
+    finally:
+        await ws.close(code=4409, reason=exc.code)
 
 
 async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
@@ -3361,7 +4540,7 @@ async def _compose_user_msg(
     audit rows record the verdict and lengths, or the artifact ids and a
     count — a quote or a title is content and never enters ``params``.
     """
-    if raw_selection is None and raw_artifacts is None:
+    if raw_selection is None and raw_artifacts is None and content_refusal(text) is None:
         # An accepted frame all the same: it clears the socket's run of
         # refusals (Devin on #3021 — without this, eight refused attachments
         # locked the next valid one out for the whole window, however many
@@ -3390,6 +4569,10 @@ async def _compose_user_msg(
     if budget is not None and budget.exhausted():
         await _refuse("rate_limit", _REFUSAL_BUDGET_MESSAGE)
         return None
+    if raw_selection is None and raw_artifacts is None:
+        if budget is not None:
+            budget.note_refused()
+        return text
 
     def _compose() -> tuple[str, Any, list[Any]]:
         from app.chat.artifact_attachments import parse_refs, render_attached, resolve_attachments
@@ -3446,8 +4629,10 @@ async def _compose_user_msg(
                 {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
             )
         return None
-    if budget is not None:
+    if budget is not None and content_refusal(composed) is None:
         budget.note_accepted()
+    elif budget is not None:
+        budget.note_refused()
     if grounded is not None:
         # Verdict, lengths and counts only — a text selection's quote, a
         # pick's keys and rows are content and never enter ``params`` (each
@@ -3470,22 +4655,23 @@ async def _compose_user_msg(
     return composed
 
 
-def _session_agent_paused(repo: Any, chat_id: str, sender_email: str) -> bool:
-    from app.auth.run_identity import agent_owner_paused
+def _session_agent_block(repo: Any, chat_id: str, sender_email: str) -> tuple[str | None, str | None]:
+    from app.auth.run_identity import agent_run_block
     from src.repositories import users_repo
 
     if repo is None:
-        return False
+        return None, None
     try:
         session = repo.get_session(chat_id)
         agent_id = getattr(session, "agent_id", None) if session is not None else None
         if not agent_id:
-            return False
+            return None, None
         sender = users_repo().get_by_email_ci(sender_email) if sender_email else None
-        return agent_owner_paused(agents_repo().get_by_id(str(agent_id)), (sender or {}).get("id"))
+        block = agent_run_block(agents_repo().get_by_id(str(agent_id)), (sender or {}).get("id"))
+        return block, str(agent_id)
     except Exception:
         logger.warning("chat: could not check whether the agent of %s is paused", chat_id, exc_info=True)
-        return False
+        return None, None
 
 
 _PAUSE_RECHECK_S = 30.0
@@ -3495,23 +4681,40 @@ class _PausedAgentCheck:
     def __init__(self, repo: Any, chat_id: str, sender_email: str) -> None:
         self._args = (repo, chat_id, sender_email)
         self._checked_at: float | None = None
-        self._paused = False
+        self._owner_block: str | None = None
+        self._agent_id: str | None = None
 
-    async def paused(self) -> bool:
+    async def paused(self) -> str | None:
+        from app.auth.run_identity import AGENT_PAUSED, agent_is_paused
+
         now = time.monotonic()
         if self._checked_at is None or now - self._checked_at >= _PAUSE_RECHECK_S:
-            self._paused = await asyncio.to_thread(_session_agent_paused, *self._args)
+            block, self._agent_id = await asyncio.to_thread(_session_agent_block, *self._args)
+            self._owner_block = None if block == AGENT_PAUSED else block
             self._checked_at = now
-        return self._paused
+        if self._agent_id is not None:
+            try:
+                if await asyncio.to_thread(agent_is_paused, self._agent_id):
+                    return AGENT_PAUSED
+            except Exception:
+                logger.warning("chat: could not read the pause of agent %s", self._agent_id, exc_info=True)
+                return AGENT_PAUSED
+        return self._owner_block
 
 
-async def _refuse_paused_agent_turn(ws: WebSocket, chat_id: str, client_msg_id: str | None) -> None:
-    kind = "agent_owner_deactivated"
+async def _refuse_paused_agent_turn(
+    ws: WebSocket, chat_id: str, client_msg_id: str | None, kind: str = "agent_owner_deactivated"
+) -> None:
+    message = (
+        "This agent is paused."
+        if kind == "agent_paused"
+        else "This agent is paused: its owner's account is deactivated."
+    )
     err: dict[str, Any] = {
         "type": "error",
         "kind": kind,
         "persisted": False,
-        "message": "This agent is paused: its owner's account is deactivated.",
+        "message": message,
     }
     nack: dict[str, Any] = {"type": "user_message_nack", "reason": kind}
     if client_msg_id:
@@ -3519,6 +4722,38 @@ async def _refuse_paused_agent_turn(ws: WebSocket, chat_id: str, client_msg_id: 
         nack["client_msg_id"] = client_msg_id
     await _send_answer_frame(ws, chat_id, err)
     await _send_answer_frame(ws, chat_id, nack)
+
+
+def _text_about_run(repo: Any, chat_id: str, user_email: str, run_id: Any, text: str) -> str:
+    from app.api.chat_session_files import _harvested_entries
+    from app.chat import agent_run_cards, run_context
+
+    try:
+        run = run_context.run_for_reply(repo, chat_id, user_email, run_id)
+        if run is None:
+            return text
+        names = [
+            f["name"]
+            for f in agent_run_cards.run_files(
+                run.get("session_id"), _harvested_entries(run["session_id"]) if run.get("session_id") else []
+            )
+        ]
+        return run_context.compose(run, names, text)
+    except Exception:
+        logger.warning("chat: could not attach run %s to a message in %s", run_id, chat_id, exc_info=True)
+        return text
+
+
+def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
+    from app.chat import day_context
+    from app.instance_config import get_home_dashboard_enabled
+
+    if not get_home_dashboard_enabled():
+        return text
+    session = repo.get_session(chat_id)
+    if session is None or session.user_email != user_email:
+        return text
+    return day_context.compose(raw, text)
 
 
 async def _submit_with_selection(
@@ -3633,6 +4868,11 @@ async def _deliver_user_msg(
             if state == "released":
                 continue
             break
+        except SessionRuntimeUnavailable as exc:
+            exc.client_msg_id = client_msg_id or exc.client_msg_id
+            if outcome is not None and exc.persisted:
+                outcome["persisted"] = True
+            raise
         except ChatShuttingDown:
             # Handled by the route's outer try (closes with the dedicated
             # 4512, not the retry-scheduling here).
@@ -3675,6 +4915,24 @@ async def _deliver_user_msg(
                     ws,
                     chat_id,
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "job_session_busy"},
+                )
+            return
+        except ContextClearRefused as refused:
+            clear_error: dict[str, Any] = {
+                "type": "error",
+                "kind": "context_clear_refused",
+                "reason": refused.code,
+                "persisted": False,
+                "message": str(refused),
+            }
+            if client_msg_id:
+                clear_error["client_msg_id"] = client_msg_id
+            await _send_answer_frame(ws, chat_id, clear_error)
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "context_clear_refused"},
                 )
             return
         except ConcurrencyCapHit:
@@ -3729,7 +4987,11 @@ async def _deliver_user_msg(
                             # A companion refusal is not a budget: named so
                             # the companion page can say "closed", not
                             # "try again tomorrow".
-                            "reason": "companion_access" if str(exc) == "companion_access_revoked" else "sender_limit",
+                            "reason": {
+                                "companion_access_revoked": "companion_access",
+                                "agent_access_revoked": "agent_access",
+                                "topic_closed": "topic_closed",
+                            }.get(str(exc), "sender_limit"),
                         },
                     )
                 return
@@ -3758,6 +5020,17 @@ async def _deliver_user_msg(
             # after all): acknowledged, but nothing new is on screen for it.
             ack["duplicate"] = True
         await _send_answer_frame(ws, chat_id, ack)
+        if message_id:
+            try:
+                await mgr.announce_user_message(
+                    chat_id,
+                    text=text,
+                    sender_email=sender_email,
+                    message_id=message_id,
+                    client_msg_id=client_msg_id,
+                )
+            except Exception:
+                logger.warning("user message echo failed for %s", chat_id, exc_info=True)
         return
     # Out of budget — while waiting on the runner or on another producer's claim.
     if waiting_on == "claim":
@@ -3783,20 +5056,315 @@ async def _deliver_user_msg(
     await _send_answer_frame(ws, chat_id, not_ready)
 
 
+def _approval_change(frame: dict) -> str:
+    from app.switches import switch_value
+
+    change = frame.get("change")
+    if not switch_value("quick_choices"):
+        return ""
+    return change if isinstance(change, str) else ""
+
+
+async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email: str, frame: dict) -> None:
+    from app.chat.frames import SteerFrame
+    from app.chat.steering import SteeringRefused
+
+    result = {
+        "type": "steer_result",
+        "client_msg_id": str(frame.get("client_msg_id") or "")[:64],
+        "turn_id": str(frame.get("turn_id") or "")[:64],
+    }
+    try:
+        update = SteerFrame.model_validate(frame)
+    except ValidationError:
+        await _send_answer_frame(ws, chat_id, {**result, "status": "rejected", "reason": "invalid_update"})
+        return
+    await _send_answer_frame(ws, chat_id, {**result, "status": "requested"})
+    try:
+        await mgr.steer(chat_id, update.turn_id, update.text, sender_email=email, client_msg_id=update.client_msg_id)
+    except SteeringRefused as exc:
+        await _send_answer_frame(ws, chat_id, {**result, "status": "rejected", "reason": exc.reason})
+    except Exception:
+        logger.exception("steering delivery failed for chat %s", chat_id)
+        await _send_answer_frame(ws, chat_id, {**result, "status": "unconfirmed", "reason": "delivery_unconfirmed"})
+
+
+def _serialized_chat_socket(ws: WebSocket) -> WebSocket:
+    lock = asyncio.Lock()
+
+    async def send(message: Message) -> None:
+        early_admission.mark_admission("socket_lock_wait")
+        async with lock:
+            early_admission.mark_admission("socket_lock_acquired")
+            await ws.send(message)
+            early_admission.mark_admission("socket_send_done")
+
+    serialized = WebSocket(ws.scope, ws.receive, send)
+    serialized.application_state = ws.application_state
+    serialized.client_state = ws.client_state
+    return serialized
+
+
+async def _read_during_attach(
+    attach: Callable[[], Coroutine[Any, Any, None]], reader: Callable[[], Coroutine[Any, Any, None]]
+) -> None:
+    reading = asyncio.create_task(reader())
+    attaching = asyncio.create_task(attach())
+    try:
+        done, _pending = await asyncio.wait({reading, attaching}, return_when=asyncio.FIRST_COMPLETED)
+        if attaching in done:
+            await attaching
+            await reading
+        else:
+            await reading
+    finally:
+        for task in (reading, attaching):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(reading, attaching, return_exceptions=True)
+
+
+def _release_selection_after_admission(staging: SelectionImageStaging, completion: Future[Admission]) -> None:
+    def close_after_settlement(settled: Future[Admission]) -> None:
+        try:
+            try:
+                receipt = settled.result() if settled.exception() is None else None
+                if receipt is not None and receipt.status == "accepted" and receipt.message_id:
+                    staging.keep()
+            finally:
+                staging.close()
+        except Exception:
+            logger.exception("admission selection cleanup failed")
+
+    def consume_cleanup(cleanup: asyncio.Future[None]) -> None:
+        if not cleanup.cancelled():
+            cleanup.exception()
+
+    def settled_on_worker(settled: Future[Admission]) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            close_after_settlement(settled)
+        else:
+            cleanup = loop.run_in_executor(None, close_after_settlement, settled)
+            cleanup.add_done_callback(consume_cleanup)
+
+    completion.add_done_callback(settled_on_worker)
+
+
+async def _admit_on_socket(
+    ws: WebSocket,
+    mgr: ChatManager,
+    repo: ChatRepository,
+    chat_id: str,
+    user_email: str,
+    frame: dict[str, Any],
+    *,
+    advertised: bool,
+    budget: _RefusalBudget,
+    received_ns: int | None = None,
+    co_driver: bool = False,
+    foreign_driver: bool = False,
+) -> None:
+    from app.chat.artifact_selection_images import SelectionImageStaging
+    from src.repositories import chat_turns_repo
+
+    raw_id = frame.get("client_msg_id")
+    client_id = raw_id if isinstance(raw_id, str) and 0 < len(raw_id) <= 128 and raw_id.strip() else None
+
+    async def refuse(reason: str) -> None:
+        answer: dict[str, Any] = {"type": "user_message_nack", "reason": reason}
+        if client_id:
+            answer["client_msg_id"] = client_id
+        await _send_answer_frame(ws, chat_id, answer)
+
+    if type(frame.get("admission_protocol")) is not int or frame["admission_protocol"] != 1:
+        await refuse("invalid_submit")
+        return
+    raw_text = frame.get("text")
+    if client_id is None or not isinstance(raw_text, str) or not raw_text:
+        await refuse("invalid_submit")
+        return
+    if not advertised:
+        existing_receipt = (
+            await asyncio.to_thread(chat_turns_repo().get_admission_by_client_id, chat_id, client_id, user_email)
+            if use_pg()
+            else None
+        )
+        if existing_receipt is None:
+            await refuse("early_admission_unavailable")
+            return
+    text: str = raw_text
+    if co_driver and frame.get("selection") is not None:
+        await refuse("selection_unsupported")
+        return
+    from app.chat.context_clear import is_clear_command
+
+    if is_clear_command(text):
+        await _deliver_user_msg(ws, mgr, chat_id, text, sender_email=user_email, client_msg_id=client_id)
+        return
+    dispatch: dict[str, JsonValue] = {
+        key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None
+    }
+    try:
+        digest = request_digest(text, dispatch)
+    except EarlyAdmissionRefused as exc:
+        await refuse(exc.reason)
+        return
+    if foreign_driver:
+        try:
+            await asyncio.to_thread(mark_driven_by_foreign_principal, chat_id)
+        except SourceAccessRefusal:
+            await ws.close(code=4403, reason="session_private")
+            return
+    staging = SelectionImageStaging(user_email, chat_id) if frame.get("selection") is not None else None
+    transferred = False
+    accepted = False
+    saved = False
+    timing_token = early_admission.begin_admission_timing(chat_id, client_id, received_ns)
+
+    try:
+        existing = (
+            await asyncio.to_thread(chat_turns_repo().get_admission_by_client_id, chat_id, client_id, user_email)
+            if dispatch
+            else None
+        )
+        if existing is None:
+            if frame.get("reply_to_run_id"):
+                text = await asyncio.to_thread(
+                    _text_about_run, repo, chat_id, user_email, frame["reply_to_run_id"], text
+                )
+            elif frame.get("about") is not None and frame.get("selection") is None:
+                text = await asyncio.to_thread(_text_about_day, repo, chat_id, user_email, frame["about"], text)
+            composed = await _compose_user_msg(
+                ws,
+                repo,
+                chat_id,
+                user_email,
+                text,
+                frame.get("selection"),
+                client_msg_id=client_id,
+                raw_artifacts=frame.get("artifacts"),
+                budget=budget,
+                images=staging,
+            )
+            if composed is None:
+                return
+            text = composed
+        selection = dispatch.get("selection")
+        if isinstance(selection, dict):
+            dispatch["selection"] = {"target": selection["target"]} if "target" in selection else {}
+        early_admission.mark_admission("compose_done")
+        for attempt in range(_DELIVER_RETRY_ATTEMPTS):
+            try:
+                receipt = await mgr.admit_user_message(
+                    chat_id,
+                    text,
+                    sender_email=user_email,
+                    client_msg_id=client_id,
+                    request_digest=digest,
+                    dispatch_options=dispatch,
+                )
+                break
+            except UserMessageClaimBusy:
+                if attempt + 1 == _DELIVER_RETRY_ATTEMPTS:
+                    await ws.close(code=1013, reason="admission_pending")
+                    return
+                await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
+        else:
+            return
+        if receipt.status not in {"accepted", "duplicate"}:
+            await refuse(receipt.status)
+            return
+        early_admission.mark_admission("service_returned")
+        saved = True
+        accepted = receipt.status == "accepted" and receipt.message_id is not None
+        if accepted and staging is not None:
+            staging.keep()
+        answer: dict[str, Any] = {
+            "type": "user_message_ack",
+            "client_msg_id": client_id,
+            "state": (
+                receipt.outcome or ("queued" if receipt.exec_state == "pending" else "running")
+                if receipt.exec_state is not None
+                else "saved"
+            ),
+        }
+        if receipt.message_id:
+            answer["message_id"] = receipt.message_id
+        if receipt.turn_id:
+            answer["turn_id"] = receipt.turn_id
+        if receipt.status == "duplicate":
+            answer["duplicate"] = True
+        try:
+            early_admission.mark_admission("ack_begin")
+            await _send_answer_frame(ws, chat_id, answer)
+            early_admission.mark_admission("ack_sent")
+            if accepted and receipt.message_id:
+                try:
+                    await mgr.announce_user_message(
+                        chat_id,
+                        text=text,
+                        sender_email=user_email,
+                        message_id=receipt.message_id,
+                        client_msg_id=client_id,
+                    )
+                except Exception:
+                    logger.warning("user message echo failed for %s", chat_id, exc_info=True)
+        finally:
+            mgr.schedule_pending_dispatch(chat_id)
+    except AdmissionInterrupted as exc:
+        if staging is not None:
+            transferred = True
+            _release_selection_after_admission(staging, exc.completion)
+        raise
+    except EarlyAdmissionRefused as exc:
+        await refuse(exc.reason)
+    except CompanionRefused as exc:
+        await _send_companion_refusal(ws, chat_id, exc)
+        await refuse("companion_access")
+    except JobSessionBusy:
+        await refuse("job_session_busy")
+    except (ChatShuttingDown, ChatTurnQuiescing, ChatOwnedElsewhere):
+        raise
+    except RuntimeError as exc:
+        if str(exc) in SENDER_LIMIT_REASONS:
+            await refuse(str(exc))
+        elif not saved:
+            await _answer_delivery_failed(ws, chat_id, client_msg_id=client_id)
+        else:
+            raise
+    except Exception:
+        if saved:
+            raise
+        await _answer_delivery_failed(ws, chat_id, client_msg_id=client_id)
+    finally:
+        early_admission.end_admission_timing(timing_token)
+        if staging is not None and not transferred:
+            await asyncio.shield(asyncio.to_thread(staging.close))
+
+
 @router.websocket("/sessions/{chat_id}/stream")
 async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0):
     try:
-        consumed = _consume_ticket(ticket)
+        consumed = _consume_session_ticket(ticket)
     except CoordinationUnavailable:
         await ws.close(code=4503, reason="coordination_unavailable")
         return
     if consumed is None or consumed[0] != chat_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    chat_id_v, user_email = consumed
+    chat_id_v, user_email, by_person = consumed
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
+    try:
+        admission_advertised = mgr.early_admission_available()
+    except ChatShuttingDown:
+        await ws.close(code=4512, reason="chat_shutting_down")
+        return
+    if admission_advertised:
+        ws = _serialized_chat_socket(ws)
     pause_check = _PausedAgentCheck(getattr(ws.app.state, "chat_repo", None), chat_id_v, user_email)
     await pause_check.paused()
     # CRITICAL fix (2026-07-18): wrap ws in a GapReplayGate and seat the
@@ -3811,8 +5379,22 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         try:
             while True:
                 frame = await ws.receive_json()
+                received_ns = time.monotonic_ns()
                 kind = frame.get("type")
                 if kind == "user_msg":
+                    if "admission_protocol" in frame:
+                        await _admit_on_socket(
+                            ws,
+                            mgr,
+                            ws.app.state.chat_repo,
+                            chat_id_v,
+                            user_email,
+                            frame,
+                            advertised=admission_advertised,
+                            received_ns=received_ns,
+                            budget=refusal_budget,
+                        )
+                        continue
                     # The client may send ``user_msg`` as soon as the WS is
                     # TCP-open, but ``attach()`` hasn't necessarily finished
                     # ``_spawn_runner`` (sandbox creation can take ~5 s),
@@ -3821,7 +5403,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # this, an early ``user_msg`` triggers SessionNotFound,
                     # ws_stream closes the WS with 4404, and the user sees
                     # "Disconnected" before the runner has a chance to boot.
-                    text = frame.get("text", "")
+                    text = frame.get("text") if isinstance(frame.get("text"), str) else ""
                     # #1973: an opaque per-submit id from the client. The
                     # manager records it only once the message is persisted, so
                     # the retry below still covers a booting sandbox while a
@@ -3830,9 +5412,23 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # an older client — the manager treats that as today.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    if await pause_check.paused():
-                        await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id)
+                    blocked = await pause_check.paused()
+                    if blocked:
+                        await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id, blocked)
                         continue
+                    if frame.get("reply_to_run_id") and isinstance(text, str):
+                        text = await asyncio.to_thread(
+                            _text_about_run,
+                            ws.app.state.chat_repo,
+                            chat_id_v,
+                            user_email,
+                            frame.get("reply_to_run_id"),
+                            text,
+                        )
+                    elif frame.get("about") is not None and frame.get("selection") is None and isinstance(text, str):
+                        text = await asyncio.to_thread(
+                            _text_about_day, ws.app.state.chat_repo, chat_id_v, user_email, frame.get("about"), text
+                        )
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
                     # refused (`_compose_user_msg`). The composer's
@@ -3852,15 +5448,24 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
                     )
+                elif kind == "steer":
+                    await _steer_on_socket(ws, mgr, chat_id_v, user_email, frame)
                 elif kind == "cancel":
-                    outcome = await mgr.cancel(chat_id_v, running_only=True)
+                    outcome = await _cancel_on_socket(ws, mgr, chat_id_v, user_email)
                     await _send_answer_frame(ws, chat_id_v, {"type": "cancel_result", "outcome": outcome})
                 elif kind == "approval_decision":
                     rid = frame.get("request_id")
                     dec = frame.get("decision")
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
-                            await mgr.deliver_approval_decision(chat_id_v, rid, dec, sender_email=user_email)
+                            await mgr.deliver_approval_decision(
+                                chat_id_v,
+                                rid,
+                                dec,
+                                sender_email=user_email,
+                                by_person=by_person,
+                                change=_approval_change(frame),
+                            )
                         except SessionNotFound:
                             pass
                 elif kind == "question_answer":
@@ -3901,10 +5506,23 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                 return
             raise
 
-    try:
+    async def attach_and_replay() -> None:
         await mgr.attach(chat_id_v, gate)
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
-        await reader_loop()
+        from app.chat.steering import steering_supported
+
+        supported = await asyncio.to_thread(steering_supported, mgr, ws.app.state.chat_repo, chat_id_v, user_email)
+        await _send_answer_frame(ws, chat_id_v, {"type": "ready", "steering_supported": supported})
+
+    try:
+        if admission_advertised:
+            await _send_answer_frame(ws, chat_id_v, {"type": "admission_ready", "protocol": 1})
+            await _read_during_attach(attach_and_replay, reader_loop)
+        else:
+            await attach_and_replay()
+            await reader_loop()
+    except SessionRuntimeUnavailable as exc:
+        await _close_session_runtime_unavailable(ws, chat_id_v, exc)
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
     except CompanionRefused as refused:
@@ -3960,14 +5578,14 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     The primary owner always connects via ws_stream (which calls attach).
     """
     try:
-        consumed = _consume_ticket(ticket)
+        consumed = _consume_session_ticket(ticket)
     except CoordinationUnavailable:
         await ws.close(code=4503, reason="coordination_unavailable")
         return
     if consumed is None or consumed[0] != session_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    _session_id_v, participant_email = consumed
+    _session_id_v, participant_email, participant_is_person = consumed
 
     mgr: ChatManager = ws.app.state.chat_manager
     repo = ws.app.state.chat_repo
@@ -3986,6 +5604,13 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     drives_for_someone_else = joined is None or (joined.user_email or "").lower() != participant_email.lower()
 
     await ws.accept()
+    try:
+        admission_advertised = mgr.early_admission_available()
+    except ChatShuttingDown:
+        await ws.close(code=4512, reason="chat_shutting_down")
+        return
+    if admission_advertised:
+        ws = _serialized_chat_socket(ws)
     # CRITICAL fix (2026-07-18): same seat-before-replay gate as ws_stream
     # (see _flush_gap_replay's docstring), using the verified session_id
     # (consumed[0] already checked == session_id above).
@@ -3999,16 +5624,33 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         try:
             while True:
                 frame = await ws.receive_json()
+                received_ns = time.monotonic_ns()
                 kind = frame.get("type")
                 if kind == "user_msg":
-                    text = frame.get("text", "")
+                    if "admission_protocol" in frame:
+                        await _admit_on_socket(
+                            ws,
+                            mgr,
+                            repo,
+                            session_id,
+                            participant_email,
+                            frame,
+                            advertised=admission_advertised,
+                            received_ns=received_ns,
+                            budget=refusal_budget,
+                            co_driver=True,
+                            foreign_driver=drives_for_someone_else,
+                        )
+                        continue
+                    text = frame.get("text") if isinstance(frame.get("text"), str) else ""
                     # Same per-submit idempotency key as ws_stream (#1973) — a
                     # co-driver's client reloads and reconnects exactly like the
                     # owner's does.
                     raw_cmid = frame.get("client_msg_id")
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
-                    if await pause_check.paused():
-                        await _refuse_paused_agent_turn(ws, session_id, client_msg_id)
+                    blocked = await pause_check.paused()
+                    if blocked:
+                        await _refuse_paused_agent_turn(ws, session_id, client_msg_id, blocked)
                         continue
                     if frame.get("selection") is not None:
                         # A companion is never co-driven, so a co-driver's
@@ -4047,8 +5689,19 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     await _deliver_user_msg(
                         ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )
+                elif kind == "steer":
+                    await _send_answer_frame(
+                        ws,
+                        session_id,
+                        {
+                            "type": "steer_result",
+                            "client_msg_id": str(frame.get("client_msg_id") or "")[:64],
+                            "status": "rejected",
+                            "reason": "human_owner_required",
+                        },
+                    )
                 elif kind == "cancel":
-                    outcome = await mgr.cancel(session_id, running_only=True)
+                    outcome = await _cancel_on_socket(ws, mgr, session_id, participant_email)
                     await _send_answer_frame(ws, session_id, {"type": "cancel_result", "outcome": outcome})
                 elif kind == "approval_decision":
                     # Co-drive participants may approve: they can already
@@ -4058,7 +5711,9 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     dec = frame.get("decision")
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
-                            await mgr.deliver_approval_decision(session_id, rid, dec, sender_email=participant_email)
+                            await mgr.deliver_approval_decision(
+                                session_id, rid, dec, sender_email=participant_email, by_person=participant_is_person
+                            )
                         except SessionNotFound:
                             pass
                 elif kind == "question_answer":
@@ -4086,8 +5741,12 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     )
         except WebSocketDisconnect:
             return
+        except RuntimeError:
+            if WebSocketState.DISCONNECTED in (ws.application_state, ws.client_state):
+                return
+            raise
 
-    try:
+    async def attach_and_replay() -> None:
         # add_sink appends the gate to live.sinks. SR-9: raises PermissionError
         # if participant left between accept() and add_sink(); close with 4403
         # in that case.
@@ -4107,7 +5766,16 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         # #2466).
         await mgr.add_sink(session_id, gate, participant_email, replay_history=False, ensure_live=True)
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
-        await joiner_reader_loop()
+
+    try:
+        if admission_advertised:
+            await _send_answer_frame(ws, session_id, {"type": "admission_ready", "protocol": 1})
+            await _read_during_attach(attach_and_replay, joiner_reader_loop)
+        else:
+            await attach_and_replay()
+            await joiner_reader_loop()
+    except SessionRuntimeUnavailable as exc:
+        await _close_session_runtime_unavailable(ws, session_id, exc)
     except PermissionError:
         await ws.close(code=4403, reason="not_a_live_participant")
     except CompanionRefused as refused:

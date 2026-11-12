@@ -6,6 +6,7 @@
   - DELETE /api/admin/sso/client-secret        — clear (last-login-door guarded)
   - DELETE /api/admin/sso/config               — delete config, KEEP identities
   - POST   /api/admin/sso/test-config          — server-side discovery probe
+  - GET    /api/admin/sso/test-result          — this session's last test sign-in result
   - GET    /api/admin/sso/identities           — paginated linked identities
   - DELETE /api/admin/sso/identities/{user_id} — admin unlink (hard delete)
 
@@ -30,6 +31,8 @@ from pydantic import BaseModel, Field
 
 from app.auth import sso_presets
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
+from app.cursor import MAX_OFFSET
 from app.secrets_vault import VaultKeyNotConfiguredError, vault_key_configured
 from src.repositories import audit_repo, sso_config_repo, user_external_identities_repo
 
@@ -214,7 +217,7 @@ async def get_sso_config(request: Request, user: dict = Depends(require_admin)):
 
 
 @router.put("/config", response_model=SsoConfigStatus)
-async def put_sso_config(body: SsoConfigBody, request: Request, user: dict = Depends(require_admin)):
+def put_sso_config(body: SsoConfigBody, request: Request, user: dict = Depends(require_super_admin)):
     """Upsert the singleton config. ``entra`` validates ``tenant_id`` via the
     imported single-tenant validator; ``okta`` and ``generic`` validate
     ``issuer`` as an absolute https URL with no query or fragment.
@@ -226,9 +229,7 @@ async def put_sso_config(body: SsoConfigBody, request: Request, user: dict = Dep
     if problem:
         raise HTTPException(status_code=422, detail=problem)
     if sso_presets.uses_issuer(body.preset):
-        from starlette.concurrency import run_in_threadpool
-
-        problem = await run_in_threadpool(sso_presets.destination_error, body.issuer)
+        problem = sso_presets.destination_error(body.issuer)
         if problem:
             raise HTTPException(status_code=422, detail=problem)
     if not body.client_id.strip():
@@ -279,7 +280,7 @@ async def put_sso_config(body: SsoConfigBody, request: Request, user: dict = Dep
 
 
 @router.put("/client-secret", status_code=204)
-async def set_sso_client_secret(body: SsoSecretBody, user: dict = Depends(require_admin)):
+def set_sso_client_secret(body: SsoSecretBody, user: dict = Depends(require_super_admin)):
     """Store (or rotate) the client secret. Write-only."""
     if not body.value:
         raise HTTPException(status_code=400, detail="secret value required")
@@ -296,7 +297,7 @@ async def set_sso_client_secret(body: SsoSecretBody, user: dict = Depends(requir
 
 
 @router.delete("/client-secret", status_code=204)
-async def clear_sso_client_secret(user: dict = Depends(require_admin)):
+def clear_sso_client_secret(user: dict = Depends(require_super_admin)):
     """Clear the stored secret (the provider becomes unavailable)."""
     _refuse_if_last_login_door("clearing the SSO client secret")
     if not sso_config_repo().clear_client_secret():
@@ -305,7 +306,7 @@ async def clear_sso_client_secret(user: dict = Depends(require_admin)):
 
 
 @router.delete("/config", status_code=204)
-async def delete_sso_config(user: dict = Depends(require_admin)):
+def delete_sso_config(user: dict = Depends(require_super_admin)):
     """Delete the config row + secret. KEEPS ``user_external_identities``
     rows — they are historically true links, inert unless the same tenant is
     configured again; purgeable per-user via the identities endpoint."""
@@ -397,10 +398,40 @@ async def test_sso_config(user: dict = Depends(require_admin)):
     }
 
 
+class SsoTestResult(BaseModel):
+    error: str | None = None
+    email: str = ""
+    subject: str = ""
+    realm: str = ""
+    preset: str
+    preset_label: str
+    subject_claim: str
+    realm_claim: str
+    domain: str = ""
+    domain_allowed: bool = False
+    allowed_domains: list[str] = Field(default_factory=list)
+    display_name: str = ""
+    binding_outcome: str | None = None
+    binding_refusal: str | None = None
+    binding_account_email: str | None = None
+
+
+@router.get("/test-result", response_model=SsoTestResult)
+async def get_sso_test_result(request: Request, user: dict = Depends(require_admin)):
+    """The result of the test sign-in this browser session ran last
+    (``/auth/sso/login?mode=test``); 404 when it ran none."""
+    from app.auth.providers.sso import TEST_RESULT_SESSION_KEY
+
+    result = request.session.get(TEST_RESULT_SESSION_KEY)
+    if not isinstance(result, dict) or result.get("admin_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="No SSO test sign-in result in this session.")
+    return result
+
+
 @router.get("/identities")
 async def list_sso_identities(
     limit: int = Query(default=_IDENTITIES_PAGE_DEFAULT, ge=1),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_admin),
 ):
     """Paginated list of linked external identities, newest link first."""
@@ -428,9 +459,13 @@ async def list_sso_identities(
 
 
 @router.delete("/identities/{user_id}", status_code=204)
-async def unlink_sso_identity(user_id: str, user: dict = Depends(require_admin)):
+def unlink_sso_identity(user_id: str, user: dict = Depends(require_super_admin)):
     """Admin unlink — hard delete of the identity row; the recovery tool for
     a mis-attach. Does not touch the user row itself."""
+    from app.auth.super_admin import guard_listed_email
+    from src.repositories import users_repo
+
+    guard_listed_email((users_repo().get_by_id(user_id) or {}).get("email") or "", user)
     if not user_external_identities_repo().unlink(user_id):
         raise HTTPException(status_code=404, detail="identity_not_found")
     from src.repositories import sharepoint_memberships_repo

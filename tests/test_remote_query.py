@@ -323,7 +323,7 @@ class TestValidateSql:
     )
     def test_allowed_sql(self, sql):
         # Should not raise
-        _validate_sql(sql)
+        assert _validate_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -335,7 +335,7 @@ class TestValidateSql:
     def test_allows_single_trailing_semicolon(self, sql):
         # A single trailing `;` is routine SQL formatting, not a second
         # statement — must not be confused with the multi-statement guard.
-        _validate_sql(sql)
+        assert _validate_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -349,7 +349,7 @@ class TestValidateSql:
     def test_allowed_sql_with_leading_comment(self, sql):
         # DuckDB tolerates leading comments, so the local `agnes query` path
         # runs them fine — the --remote guard must not reject them either.
-        _validate_sql(sql)
+        assert _validate_sql(sql) is None
 
     def test_blocked_keyword_in_leading_comment_still_blocked(self):
         # The blocklist must keep scanning the full SQL (comments included),
@@ -372,7 +372,7 @@ class TestValidateSql:
         # `/*/ header */` is a valid block comment (body starts with `/`); a
         # real SELECT after it must still pass. The overlapping-close bug used
         # to reject this too.
-        _validate_sql("/*/ header */ SELECT 1")
+        assert _validate_sql("/*/ header */ SELECT 1") is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -428,7 +428,7 @@ class TestValidateBqSql:
     def test_allowed_bq_sql(self, sql):
         """Valid read-only BQ queries must pass."""
         # Should not raise
-        _validate_bq_sql(sql)
+        assert _validate_bq_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -442,7 +442,7 @@ class TestValidateBqSql:
         # `\n` — a leading-comment header using only `\r` must not be read as
         # running to end-of-string (which strips the query down to nothing
         # and wrongly refuses it as not starting with SELECT/WITH).
-        _validate_bq_sql(sql)
+        assert _validate_bq_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -454,7 +454,7 @@ class TestValidateBqSql:
     def test_allows_single_trailing_semicolon(self, sql):
         # A single trailing `;` is routine SQL formatting, not a second
         # statement — must not be confused with the multi-statement guard.
-        _validate_bq_sql(sql)
+        assert _validate_bq_sql(sql) is None
 
     @pytest.mark.parametrize(
         "sql",
@@ -468,7 +468,7 @@ class TestValidateBqSql:
     def test_allowed_bq_sql_with_leading_comment(self, sql):
         # BigQuery tolerates leading comments; the guard must not reject a
         # stored metric whose SQL begins with a `--` header comment.
-        _validate_bq_sql(sql)
+        assert _validate_bq_sql(sql) is None
 
     def test_blocked_keyword_in_leading_comment_still_blocked(self):
         # Blocklist keeps scanning the full SQL — a comment cannot smuggle a
@@ -484,7 +484,7 @@ class TestValidateBqSql:
         assert exc_info.value.error_type == "query_error"
 
     def test_block_comment_with_slash_body_before_real_select_allowed(self):
-        _validate_bq_sql("/*/ header */ SELECT 1")
+        assert _validate_bq_sql("/*/ header */ SELECT 1") is None
 
 
 # ---------------------------------------------------------------------------
@@ -763,7 +763,7 @@ def test_hybrid_blocklist_names_the_refused_table_function(sql, name):
 def test_hybrid_blocklist_leaves_lookalikes_alone(sql):
     from src.remote_query import _validate_sql
 
-    _validate_sql(sql)
+    assert _validate_sql(sql) is None
 
 
 @pytest.mark.parametrize(
@@ -837,4 +837,4 @@ def test_hybrid_blocklist_refuses_sql_introspection(sql):
     ],
 )
 def test_hybrid_blocklist_accepts_introspection_lookalikes(sql):
-    _validate_sql(sql)
+    assert _validate_sql(sql) is None

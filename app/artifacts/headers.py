@@ -107,7 +107,20 @@ GATE_CSP = (
 )
 
 
-def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
+GOOGLE_FRAME_SRC = "frame-src https://docs.google.com/spreadsheets/ https://docs.google.com/document/"
+
+
+def _open_google_frames(policy: str) -> str:
+    return policy.replace("frame-src 'none'", GOOGLE_FRAME_SRC)
+
+
+def content_csp(
+    asset_origin: str | None = None,
+    *,
+    frame: bool = False,
+    assets: str | None = None,
+    google_frames: bool = False,
+) -> str:
     """The §8.1 policy, with the reader host named EXPLICITLY as a source.
 
     ``sandbox`` (without ``allow-same-origin``) gives the document an opaque
@@ -120,20 +133,44 @@ def content_csp(asset_origin: str | None = None, *, frame: bool = False) -> str:
     that resolve it from the URL (Chromium does; verified headless).
     """
     base = FRAME_CSP if frame else CONTENT_CSP
+    if google_frames:
+        base = _open_google_frames(base)
     if not asset_origin:
         return base
+    from app.switches import switch_value
+
+    if assets and switch_value("artifact_knowledge_spaces"):
+        base = base.replace("img-src data: blob:", f"img-src data: blob: {assets}").replace(
+            "media-src data: blob:", f"media-src data: blob: {assets}"
+        )
+    connect = asset_origin
+    if not frame and switch_value("artifact_live_cursors"):
+        socket_origin = _socket_origin(asset_origin)
+        if socket_origin:
+            connect = f"{asset_origin} {socket_origin}"
     return (
         base.replace("script-src 'self' 'unsafe-inline'", f"script-src 'self' {asset_origin} 'unsafe-inline'")
         .replace("style-src 'self' 'unsafe-inline'", f"style-src 'self' {asset_origin} 'unsafe-inline'")
         # The `/data` routes the vendored helper calls live on this very
         # host; naming the origin (rather than `'self'`, inert under
         # `sandbox`) keeps every other destination unreachable.
-        .replace("connect-src 'none'", f"connect-src {asset_origin}")
+        .replace("connect-src 'none'", f"connect-src {connect}")
         # The bundled design-system fonts (`/_static/fonts/*.woff2`) load
         # from this same host; `data:` stays for an author's own inlined
         # font.
         .replace("font-src data:", f"font-src data: {asset_origin}")
     )
+
+
+def _socket_origin(asset_origin: str) -> str | None:
+    scheme, sep, rest = asset_origin.partition("://")
+    if not sep or not rest:
+        return None
+    if scheme == "https":
+        return f"wss://{rest}"
+    if scheme == "http":
+        return f"ws://{rest}"
+    return None
 
 
 def asset_origin_for(request: object) -> str:
@@ -148,7 +185,21 @@ def asset_origin_for(request: object) -> str:
     return f"{scheme}://{host}"
 
 
-def apply_content_headers(response: Response, *, frame: bool = False, asset_origin: str | None = None) -> None:
+def assets_source_for(request: object) -> str | None:
+    share_id = getattr(request, "path_params", {}).get("share_id")
+    if not share_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", str(share_id)):
+        return None
+    return f"{asset_origin_for(request)}/p/{share_id}/assets/"
+
+
+def apply_content_headers(
+    response: Response,
+    *,
+    frame: bool = False,
+    asset_origin: str | None = None,
+    assets: str | None = None,
+    google_frames: bool = False,
+) -> None:
     """Stamp the §8.1 set on a response that carries author content.
 
     ``frame=True`` selects :data:`FRAME_CSP` — only ``/review/frame`` may.
@@ -164,7 +215,7 @@ def apply_content_headers(response: Response, *, frame: bool = False, asset_orig
     the two headers agreeing about the same decision.
     """
     h = response.headers
-    h["content-security-policy"] = content_csp(asset_origin, frame=frame)
+    h["content-security-policy"] = content_csp(asset_origin, frame=frame, assets=assets, google_frames=google_frames)
     h["x-frame-options"] = "SAMEORIGIN" if frame else "DENY"
     h["x-content-type-options"] = "nosniff"
     # No speculative DNS resolution of hosts named in author content: a
@@ -218,7 +269,14 @@ def main_origin() -> str:
     return origin if _ORIGIN_RE.match(origin) else ""
 
 
-def embed_csp(asset_origin: str | None, parent_origin: str, *, ask: bool = False) -> str:
+def embed_csp(
+    asset_origin: str | None,
+    parent_origin: str,
+    *,
+    ask: bool = False,
+    assets: str | None = None,
+    google_frames: bool = False,
+) -> str:
     """The content policy for ``/p/{share_id}/v/{n}/embed``.
 
     Identical to :func:`content_csp` — the sandbox without
@@ -234,7 +292,7 @@ def embed_csp(asset_origin: str | None, parent_origin: str, *, ask: bool = False
       reader host's own origin, exactly as on ``/p/{share_id}``: the frame
       gets the rules of the reading page, nothing more.
     """
-    policy = content_csp(asset_origin)
+    policy = content_csp(asset_origin, assets=assets, google_frames=google_frames)
     if asset_origin and not ask:
         policy = policy.replace(f"connect-src {asset_origin}", "connect-src 'none'")
     ancestors = parent_origin or "'none'"
@@ -273,6 +331,50 @@ def apply_embed_headers(response: Response, *, csp: str, parent_origin: str) -> 
     h["x-content-type-options"] = "nosniff"
     h["referrer-policy"] = "no-referrer"
     h["cache-control"] = "private, no-store"
+    h["permissions-policy"] = PERMISSIONS_POLICY
+    h["x-robots-tag"] = ROBOTS
+
+
+def player_csp(player_origins: tuple[str, ...], parent_origin: str) -> str:
+    ancestors = f"'self' {parent_origin}" if parent_origin else "'self'"
+    return (
+        f"default-src 'none'; frame-src {' '.join(player_origins)}; style-src 'unsafe-inline'; img-src data:; "
+        f"script-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors {ancestors}"
+    )
+
+
+def player_permissions_policy(player_origins: tuple[str, ...]) -> str:
+    allowlist = " ".join(f'"{origin}"' for origin in player_origins)
+    return PERMISSIONS_POLICY.replace(
+        "fullscreen=(self)", f"fullscreen=(self {allowlist}), autoplay=(self {allowlist})"
+    )
+
+
+def apply_player_headers(response: Response, *, player_origins: tuple[str, ...], parent_origin: str) -> None:
+    h = response.headers
+    h["content-security-policy"] = player_csp(player_origins, parent_origin)
+    h[FRAME_ALLOWLIST_SENTINEL] = "1"
+    if "x-frame-options" in h:
+        del h["x-frame-options"]
+    h["x-content-type-options"] = "nosniff"
+    h["referrer-policy"] = "strict-origin-when-cross-origin"
+    h["cache-control"] = "private, no-store"
+    h["cross-origin-opener-policy"] = "same-origin"
+    h["permissions-policy"] = player_permissions_policy(player_origins)
+    h["x-robots-tag"] = ROBOTS
+
+
+ASSET_CSP = "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+
+def apply_asset_headers(response: Response) -> None:
+    h = response.headers
+    h["content-security-policy"] = ASSET_CSP
+    h["x-frame-options"] = "DENY"
+    h["x-content-type-options"] = "nosniff"
+    h["referrer-policy"] = "no-referrer"
+    h["cache-control"] = "private, no-store"
+    h["cross-origin-opener-policy"] = "same-origin"
     h["permissions-policy"] = PERMISSIONS_POLICY
     h["x-robots-tag"] = ROBOTS
 
@@ -318,18 +420,25 @@ def apply_static_headers(response: Response) -> None:
 
 
 __all__ = [
+    "ASSET_CSP",
     "CONTENT_CSP",
     "DESCRIBED_BY_LINK",
     "FRAME_ALLOWLIST_SENTINEL",
     "FRAME_CSP",
     "GATE_CSP",
+    "GOOGLE_FRAME_SRC",
     "PERMISSIONS_POLICY",
     "ROBOTS",
+    "apply_asset_headers",
     "apply_chrome_headers",
     "apply_content_headers",
     "apply_embed_headers",
+    "apply_player_headers",
     "apply_static_headers",
+    "assets_source_for",
     "embed_csp",
     "embed_gate_csp",
     "main_origin",
+    "player_csp",
+    "player_permissions_policy",
 ]

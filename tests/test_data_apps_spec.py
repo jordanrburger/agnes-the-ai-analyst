@@ -1,3 +1,4 @@
+from services.apps_runner.api import cache_volume_name
 from src.data_apps.spec import NETWORK, SLUG_RE, build_config_json, build_container_spec
 
 APP = {
@@ -13,7 +14,7 @@ APP = {
     "sleep_mode": "recreate",
 }
 DEFAULTS = {
-    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24",
+    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24",
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
 }
@@ -94,6 +95,7 @@ def test_container_spec_defaults_and_overrides():
     assert spec["network"] == NETWORK
     assert spec["labels"] == {"agnes.data-app": "app_abc"}
     assert spec["cache_volume"] == "agnes-dataapp-cache-sales"
+    assert spec["cache_volume"] == cache_volume_name("sales")
     assert spec["env"]["AGNES_URL"] == "http://app:8000"
     assert spec["env"]["FOO"] == "bar"
     assert "DATA_LOADER_API_URL" not in spec["env"]

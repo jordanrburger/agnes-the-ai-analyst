@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 @MainActor
@@ -334,6 +335,98 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertEqual(cli.libraryQueries.count, 2)
     XCTAssertEqual(cli.libraryQueries.last?.query, "second")
     XCTAssertFalse(model.isLoading)
+  }
+
+  func testAViewCancelledMidLoadLeavesNoErrorAndTheLoadCompletesForTheNextAppearance()
+    async throws
+  {
+    let cli = ChatTestCLI()
+    cli.libraryListResult = .success(try Self.markerModel(credential: "loaded"))
+    let model = LibraryBrowseModel(cli: cli)
+
+    cli.blockNextLibraryList()
+    let appearance = Task { await model.ensureLoaded(executable: executable) }
+    await cli.waitUntilLibraryListIsBlocked()
+    appearance.cancel()
+    cli.resumeLibraryList()
+    await appearance.value
+
+    XCTAssertNil(model.errorMessage)
+    XCTAssertEqual(model.model?.generatedFor.credential, "loaded")
+    XCTAssertFalse(model.isLoading)
+
+    await model.ensureLoaded(executable: executable)
+    XCTAssertEqual(cli.libraryQueries.count, 1)
+  }
+
+  func testIdenticalLoadsCoalesceIntoOneCLICallAndAChangedQuerySupersedes() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [
+      .success(try Self.markerModel(credential: "first")),
+      .success(try Self.markerModel(credential: "second")),
+    ]
+    let model = LibraryBrowseModel(cli: cli)
+
+    cli.blockNextLibraryList()
+    let firstAppearance = Task { await model.ensureLoaded(executable: executable) }
+    await cli.waitUntilLibraryListIsBlocked()
+    let sweep = Task { await model.refreshSharingInFlight(executable: executable) }
+    let secondAppearance = Task { await model.ensureLoaded(executable: executable) }
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(cli.libraryQueries.count, 1)
+
+    model.searchTerm = "changed"
+    await model.ensureLoaded(executable: executable)
+    XCTAssertEqual(model.model?.generatedFor.credential, "second")
+
+    cli.resumeLibraryList()
+    await firstAppearance.value
+    await sweep.value
+    await secondAppearance.value
+
+    XCTAssertEqual(cli.libraryQueries.count, 2)
+    XCTAssertEqual(cli.libraryQueries.last?.query, "changed")
+    XCTAssertEqual(model.model?.generatedFor.credential, "second")
+    XCTAssertNil(model.errorMessage)
+  }
+
+  func testANewSearchTermDropsTheOldTermsAnswerDuringTheDebounce() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResultsQueue = [.success(try Self.markerModel(credential: "old-term"))]
+    let model = LibraryBrowseModel(cli: cli)
+    model.searchTerm = "old"
+
+    cli.blockNextLibraryList()
+    let oldTerm = Task { await model.refresh(executable: executable) }
+    await cli.waitUntilLibraryListIsBlocked()
+    model.searchTerm = "new"
+    model.searchTermChanged(executable: executable)
+    cli.resumeLibraryList()
+    await oldTerm.value
+    model.cancelLoads()
+
+    XCTAssertNil(model.model, "the old term's rows must not land under the new term")
+    XCTAssertNil(model.errorMessage)
+  }
+
+  func testANewSearchTermDisablesLoadMoreUntilItsFirstPageLands() async throws {
+    let cli = ChatTestCLI()
+    cli.libraryListResult = .success(
+      try AgnesCLIOutputParser.parseLibraryList(
+        CLIFixture.text("handauthored_library_list").replacingOccurrences(
+          of: "\"next_cursor\": null", with: "\"next_cursor\": \"page-2\"")))
+    let model = LibraryBrowseModel(cli: cli)
+    await model.refresh(executable: executable)
+    XCTAssertTrue(model.hasMoreRows)
+
+    model.searchTerm = "new"
+    model.searchTermChanged(executable: executable)
+    let queriesBefore = cli.libraryQueries.count
+    await model.loadMore(executable: executable)
+    model.cancelLoads()
+
+    XCTAssertFalse(model.hasMoreRows)
+    XCTAssertEqual(cli.libraryQueries.count, queriesBefore, "no page of the old cursor is fetched")
   }
 
   /// A load failure (signed-out, network, server error — anything besides

@@ -29,6 +29,7 @@ export async function findLayoutDefects(
       const UA_LINK_COLORS = new Set(['rgb(0, 0, 238)', 'rgb(85, 26, 139)'])
       const UNFRAMED = 'pre, code'
       const CONTROLS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'IMG', 'IFRAME', 'svg'])
+      const EDITORS = '.cm-editor'
 
       const describe = (el: Element): string => {
         const parts: string[] = []
@@ -58,15 +59,21 @@ export async function findLayoutDefects(
         style.getPropertyValue(`border-${side}-style`) !== 'none' &&
         !/rgba\(.*,\s*0\)$|transparent/.test(style.getPropertyValue(`border-${side}-color`))
 
+      const textOutsideControls = (el: Element): string =>
+        [...el.querySelectorAll('textarea')].reduce(
+          (text, control) => text.replace(control.textContent ?? '', ''),
+          el.textContent ?? '',
+        )
+
       const isFrame = (el: Element): boolean => {
-        if (CONTROLS.has(el.tagName)) return false
+        if (CONTROLS.has(el.tagName) || el.matches(EDITORS)) return false
         const rect = el.getBoundingClientRect()
         if (rect.width < limits.minFrameWidth || rect.height < limits.minFrameHeight) return false
         const style = getComputedStyle(el)
         if (!['top', 'right', 'bottom', 'left'].every((side) => sideDrawn(style, side)))
           return false
         if (!visible(el) || el.matches(UNFRAMED)) return false
-        return (el.textContent ?? '').trim() !== ''
+        return textOutsideControls(el).trim() !== ''
       }
 
       for (const link of rootEl.querySelectorAll('a[href]')) {
@@ -83,6 +90,13 @@ export async function findLayoutDefects(
 
       const frames = [...rootEl.querySelectorAll('*')].filter(isFrame)
       const frameSet = new Set(frames)
+      const MEDIA = 'img, iframe, video, canvas'
+
+      const insideInnerFrame = (el: Element, frame: Element): boolean => {
+        for (let inner: Element | null = el; inner && inner !== frame; inner = inner.parentElement)
+          if (frameSet.has(inner)) return true
+        return false
+      }
 
       for (const frame of frames) {
         let ancestor = frame.parentElement
@@ -108,18 +122,17 @@ export async function findLayoutDefects(
         for (let text = walker.nextNode(); text; text = walker.nextNode()) {
           if (!text.textContent?.trim()) continue
           const owner = text.parentElement
-          if (!owner || !visible(owner)) continue
-          let inner: Element | null = owner
-          let nested = false
-          while (inner && inner !== frame) {
-            if (frameSet.has(inner)) nested = true
-            inner = inner.parentElement
-          }
-          if (nested) continue
+          if (!owner || !visible(owner) || insideInnerFrame(owner, frame)) continue
           const range = document.createRange()
           range.selectNodeContents(text)
           for (const rect of range.getClientRects()) if (rect.width > 0) lines.push(rect)
         }
+        for (const media of frame.querySelectorAll(MEDIA)) {
+          const rect = media.getBoundingClientRect()
+          if (rect.width === 0 || rect.height === 0 || insideInnerFrame(media, frame)) continue
+          lines.push(rect)
+        }
+        lines.sort((a, b) => a.top - b.top || a.left - b.left)
         const first = lines[0]
         if (!first) continue
         const top = first.top

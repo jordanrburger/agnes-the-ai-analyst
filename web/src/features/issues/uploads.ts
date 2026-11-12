@@ -1,9 +1,12 @@
+import { sessionFetch } from '../../api/sessionExpiry'
+import { formatNumber } from '../../patterns/numberFormat'
+
 export const MAX_UPLOADS = 5
 export const MAX_UPLOAD_BYTES = 3_500_000
 export const UPLOAD_CONTENT_TYPE = 'application/octet-stream'
 
 function inMegabytes(bytes: number): string {
-  return String(Number((bytes / 1_000_000).toFixed(1)))
+  return formatNumber(bytes / 1_000_000, { digits: 1 })
 }
 
 const INLINE_MEDIA_TYPES = new Set([
@@ -88,7 +91,7 @@ export async function uploadCommentFile(
     encodeURIComponent(file.name) +
     '&media_type=' +
     encodeURIComponent(file.type || '')
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': UPLOAD_CONTENT_TYPE },
@@ -102,7 +105,7 @@ export async function deleteCommentUpload(
   issueId: string,
   uploadId: string,
 ): Promise<UploadResult> {
-  const response = await fetch(uploadUrl(issueId, uploadId), {
+  const response = await sessionFetch(uploadUrl(issueId, uploadId), {
     method: 'DELETE',
     credentials: 'include',
   })

@@ -8,8 +8,10 @@ import pytest
 
 from tests.remote import _corpus_agnes_content as content
 from tests.remote import _purge
+from tests.remote._config import hashed_slug_prefix
 
 PREFIX = "rcqa-t4-unit-"
+WORKFLOW_PREFIX = "rcqa-gh-40070356255-1-baseline-"
 
 
 def _resolve(kind: str, name: str) -> str:
@@ -131,11 +133,15 @@ def test_design_system_payload_validates(entry):
     from app.instance_config import artifacts_limits
     from src.artifacts.designs import DesignLimits, validate_bundle
 
-    create, bundle = content.design_system_payload(entry, prefix=PREFIX)
-    DesignSystemCreate(**create)
-    BundleSubmit(bundle=bundle)
-    assert len(create["slug"]) <= entry["slug_max_len"]
-    assert create["slug"] == f"rcqa-t4-unit-{entry['slug']}"
+    for prefix in (PREFIX, WORKFLOW_PREFIX):
+        for variant in (None, "fork", "bind"):
+            create, bundle = content.design_system_payload(entry, prefix=prefix, variant=variant)
+            DesignSystemCreate(**create)
+            BundleSubmit(bundle=bundle)
+            assert len(create["slug"]) <= entry["slug_max_len"]
+            value = f"{variant}-{entry['slug']}" if variant else entry["slug"]
+            assert create["slug"] == f"{hashed_slug_prefix(prefix)}{value}"
+            assert _purge._prefixed(prefix, create["name"])
     normalized, warnings = validate_bundle(
         bundle, limits=DesignLimits.from_config(artifacts_limits()["design_systems"])
     )
@@ -179,7 +185,7 @@ def test_content_names_carry_the_prefix_the_purge_finds():
         content.agent_payload(e, prefix=PREFIX, resolve=_resolve)[0]["slug"]
         for e in content.agnes_entries("agent_profile")
     ]
-    names += [content.design_system_payload(content.agnes_entry("design_system"), prefix=PREFIX)[0]["slug"]]
+    names += [content.design_system_payload(content.agnes_entry("design_system"), prefix=PREFIX)[0]["name"]]
     names += [content.artifact_payload(e, prefix=PREFIX)["title"] for e in content.agnes_entries("artifact")]
     missed = [n for n in names if not _purge._prefixed(PREFIX, n)]
     assert not missed, f"the orphan purge would not find {missed[:3]}"

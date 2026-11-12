@@ -384,17 +384,6 @@ class TestTheWarningStripDoesNotSweepEveryMetastore:
         assert resp.status_code == 200, resp.text
         compute.assert_called_once_with(warnings_only=expected)
 
-    def test_the_data_sources_page_asks_for_the_cheap_form(self):
-        from pathlib import Path
-
-        from tests._admin_data_sources_source import read_admin_data_sources_source
-
-        page = read_admin_data_sources_source()
-        assert "semantic-layer/coverage?warnings_only=true" in page
-        # …and the Semantic layer page still wants the full report.
-        full = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_semantic_layer.html").read_text()
-        assert "warnings_only" not in full
-
 
 def _run_multi(models, items_by_model, *, project=("12345", "Demo")):
     """Run the coverage computation against a Metastore exposing SEVERAL

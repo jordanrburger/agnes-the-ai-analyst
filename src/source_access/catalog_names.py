@@ -10,7 +10,7 @@ from src.source_access.refusals import SourceAccessRefusal
 CATALOG_NAMES_HINT = (
     "While some BigQuery tables read as each person, Agnes runs statements under the service account only "
     "over tables named the way `agnes catalog` lists them: use the catalog name, not a BigQuery path "
-    "(dataset.table, project.dataset.table or a backtick-quoted name). Write a correlated array path as "
+    "(dataset.table, project.dataset.table or a backtick-quoted path). Write a correlated array path as "
     "UNNEST(alias.field)."
 )
 
@@ -24,6 +24,8 @@ _TOKEN = re.compile(
     re.DOTALL,
 )
 _PIPE = re.compile(r"\|\s*>")
+_PLAIN_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_QUOTED_NAME = "a backtick-quoted name"
 
 _RESETS = frozenset(
     {
@@ -148,7 +150,7 @@ def _scan(masked: str, visit: Callable[[list[str], int, int], str | None]) -> st
             parts, end = _item(tokens, i, table=frame.expect_table)
             if end == i:
                 end = i + 1
-            single = parts[-1].upper() if len(parts) == 1 else ""
+            single = parts[-1].upper() if len(parts) == 1 and kind != "quoted" else ""
             if not frame.tokens and kind == "word":
                 frame.first = single
             table = frame.expect_table and not (len(parts) == 1 and single in _CLAUSE_WORDS)
@@ -256,6 +258,19 @@ def refuse_pipe_syntax(user: Any, sql: str) -> None:
         )
 
 
+def _quoted_name_violation(masked: str) -> bool:
+    tokens = _tokens(masked)
+    for i, (kind, text) in enumerate(tokens):
+        if kind == "quoted":
+            if _PLAIN_IDENTIFIER.fullmatch(text[1:-1]) is None:
+                return True
+            if i + 1 < len(tokens) and tokens[i + 1] == ("other", "."):
+                return True
+        elif kind == "other" and text == "`":
+            return True
+    return False
+
+
 def physical_reference(sql: str, *, catalog_names: Iterable[str] = ()) -> str | None:
     from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
 
@@ -263,8 +278,8 @@ def physical_reference(sql: str, *, catalog_names: Iterable[str] = ()) -> str | 
         masked = mask_engine_sql(sql or "", dialect="bigquery", mask_identifiers=False)
     except UnterminatedSqlLiteralError:
         return "an unterminated literal, quoted name or comment"
-    if "`" in masked:
-        return "a backtick-quoted name"
+    if "`" in masked and _quoted_name_violation(masked):
+        return _QUOTED_NAME
     names = frozenset(n.lower() for n in catalog_names if n)
     return _scan(masked, lambda parts, _start, _end: _violation(parts, names))
 

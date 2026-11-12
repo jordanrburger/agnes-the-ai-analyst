@@ -16,13 +16,13 @@ Three contracts:
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
+
+from tests._page_refusal import closed_guard, page_bootstrap
 
 NOW = datetime(2026, 3, 15, 12, 0, 0, tzinfo=UTC)
 
@@ -92,10 +92,7 @@ class TestThePage:
 
         monkeypatch.setattr(wr, "get_agent_profiles_enabled", lambda: False)
         monkeypatch.setitem(spa.GUARDS, "agent_profiles", lambda: False)
-        for path in ("/agents/schedules",):
-            resp = web_client.get(path, cookies=admin_cookie, follow_redirects=False)
-            assert resp.status_code == 302, path
-            assert resp.headers["location"] == "/", path
+        assert closed_guard(web_client, "/agents/schedules", cookies=admin_cookie) == "agent_profiles"
 
 
 class TestTheAssembly:
@@ -210,7 +207,7 @@ class TestALapsedConnectionIsSaidBeforeTheRun:
         assert [(c["name"], c["kind"]) for c in issues] == [("Jira", "expired")], (
             "a working connection and a never-connected one are not warnings for an agent on 'all'"
         )
-        assert issues[0]["href"] == "/me/connections?source=src_jira"
+        assert issues[0]["href"] == "/library?view=connections&sel=mcp_source%3Asrc_jira"
 
     def test_an_agent_on_selected_connections_reports_only_its_own(self, web_client, admin_cookie):
         from app.services.agent_activity import owner_schedules
@@ -271,8 +268,8 @@ class TestTheBadgeCountsSchedules:
         _schedule("s_quiet", "a1", "weekly-digest", schedule="daily 06:00")
 
         class FakeRuns:
-            def latest_for_trigger(self, kind, ref):
-                return None
+            def latest_for_triggers(self, kind, refs):
+                return {}
 
             def list_attention_for_owner(self, owner, *, limit=50):
                 # The window is all the noisy schedule's runs; the quiet one's
@@ -323,8 +320,8 @@ class TestTheBadgeCountsSchedules:
             def attention_span_by_schedule(self, owner):
                 return {}
 
-            def latest_for_trigger(self, kind, ref):
-                return None
+            def latest_for_triggers(self, kind, refs):
+                return {}
 
             def list_attention_for_owner(self, owner, *, limit=50):
                 return [
@@ -373,102 +370,13 @@ class TestTheRailBadge:
     screen would ever mention it. The badge is the only thing that does.
     """
 
-    def _rail(self, web_client, admin_cookie) -> str:
-        return web_client.get("/agents", cookies=admin_cookie).text
-
-    def test_no_badge_when_nothing_needs_you(self, web_client, admin_cookie):
-        assert "rail-i-attn" not in self._rail(web_client, admin_cookie)
-
-    def test_the_count_is_shown_not_a_dot(self, web_client, admin_cookie, monkeypatch):
-        """ "Three things broke" and "one thing broke" are different mornings,
-        and a dot makes them look the same."""
+    def test_the_rail_gets_the_count_not_a_dot(self, web_client, admin_cookie, monkeypatch):
         import app.web.router as wr
 
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 3)
-
-        html = self._rail(web_client, admin_cookie)
-
-        assert "rail-i-attn" in html
-        assert ">3<" in html
-
-    def test_a_big_count_does_not_stretch_the_row(self, web_client, admin_cookie, monkeypatch):
-        import app.web.router as wr
-
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 42)
-
-        assert ">9+<" in self._rail(web_client, admin_cookie)
-
-    def test_the_rail_row_goes_to_the_same_place_either_way(self, web_client, admin_cookie, monkeypatch):
-        """A rail row whose target moves with state is a row you cannot learn.
-        The badge's promise is kept one step in, by the notice on /agents.
-
-        (This replaces a test that could not fail: both its branches matched
-        strings every rail page contains.)"""
-
-        import app.web.router as wr
-
-        def rail_href(html: str) -> str:
-            m = re.search(r'<a class="rail-i[^"]*" href="([^"]+)"[^>]*>\s*<svg[^>]*><rect x="4" y="8"', html)
-            assert m, "could not find the Agents rail row"
-            return m.group(1)
-
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 0)
-        assert rail_href(self._rail(web_client, admin_cookie)) == "/agents"
-
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 3)
-        assert rail_href(self._rail(web_client, admin_cookie)) == "/agents"
-
-    def test_the_count_is_repeated_on_the_activity_tab(self, web_client, admin_cookie, monkeypatch):
-        """The trail: rail badge → the tab that answers it → the row itself.
-
-        The rail's badge says "1" beside the word Agents, which is a number
-        with no referent — 1 of what. Repeating it on the Activity TAB is what
-        makes it legible: the count sits against the word it counts, one step
-        from the rows it points at. This is also one of the two doors
-        `DYNAMIC_CHROME_LINKS` exempts from the textual link sweep, so the tab
-        has to be proven to render here.
-        """
-        import app.web.router as wr
-
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
-
-        html = self._rail(web_client, admin_cookie)
-
-        assert "tab-strip__count" in html
-        assert "2 schedules need you" in html, "the bare digit has no accessible name"
-        assert 'href="/agents/schedules"' in html
-
-    def test_no_count_on_the_tab_when_nothing_is_waiting(self, web_client, admin_cookie):
-        assert "tab-strip__count" not in self._rail(web_client, admin_cookie)
-
-    def test_the_page_the_badge_lands_on_says_what_it_counts(self, web_client, admin_cookie, monkeypatch):
-        """Decision D2 (scheduled-agents UX plan): the badge keeps landing on
-        /agents, so /agents has to say what the number is and hand the reader
-        straight to it. This REVERSES an earlier round that removed a banner
-        here; that banner moved the page as it came and went and left the
-        reader to find the row. This one is server-rendered (it changes only
-        on a page load — Dismiss happens on the Schedules tab) and its Review
-        opens the Schedules tab already on "Needs you"."""
-        import app.web.router as wr
-
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
-
-        html = self._rail(web_client, admin_cookie)
-
-        assert 'id="ag-attention-notice"' in html
-        assert "2 schedules need you" in html
-        assert 'href="/agents/schedules?show=attention"' in html
-
-    def test_the_badge_is_named_for_a_screen_reader(self, web_client, admin_cookie, monkeypatch):
-        """The badge itself is aria-hidden — a bare "3" read aloud is noise —
-        so the row's own label has to carry it."""
-        import app.web.router as wr
-
-        monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 1)
-
-        html = self._rail(web_client, admin_cookie)
-
-        assert "1 schedule needs you" in html
+        for count in (0, 3):
+            monkeypatch.setattr(wr, "_agent_attention_count", lambda user, count=count: count)
+            nav = page_bootstrap(web_client, "/agents", cookies=admin_cookie)["nav"]
+            assert nav["agent_attention"] == count
 
 
 class TestTheAttentionCount:
@@ -613,8 +521,18 @@ class TestTheOrderTheRowsArriveIn:
         return sorted(out, key=svc._order)
 
     def test_a_failure_comes_first_and_a_quiet_paused_schedule_last(self):
-        ok = {"id": "r", "status": "succeeded", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
-        bad = {"id": "r", "status": "failed", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        ok = {
+            "id": "r",
+            "status": "succeeded",
+            "trigger_kind": "schedule",
+            "started_at": datetime(2026, 3, 15, tzinfo=UTC),
+        }
+        bad = {
+            "id": "r",
+            "status": "failed",
+            "trigger_kind": "schedule",
+            "started_at": datetime(2026, 3, 15, tzinfo=UTC),
+        }
         seen = {**bad, "acknowledged_at": datetime(2026, 3, 15, 1, tzinfo=UTC)}
         order = [
             r["name"]
@@ -636,8 +554,18 @@ class TestTheOrderTheRowsArriveIn:
         rows. Sinking one because its schedule is paused puts the thing they
         were sent to find underneath the things that are fine — and paused
         BECAUSE it broke is the likeliest order of events."""
-        ok = {"id": "r", "status": "succeeded", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
-        bad = {"id": "r", "status": "failed", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        ok = {
+            "id": "r",
+            "status": "succeeded",
+            "trigger_kind": "schedule",
+            "started_at": datetime(2026, 3, 15, tzinfo=UTC),
+        }
+        bad = {
+            "id": "r",
+            "status": "failed",
+            "trigger_kind": "schedule",
+            "started_at": datetime(2026, 3, 15, tzinfo=UTC),
+        }
         order = [
             r["name"]
             for r in self._rows(
@@ -746,8 +674,8 @@ class TestEveryUnseenFailureIsFindable:
             def attention_span_by_schedule(self, owner):
                 return {}
 
-            def latest_for_trigger(self, kind, ref):
-                return dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS)
+            def latest_for_triggers(self, kind, refs):
+                return {ref: dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS) for ref in refs}
 
             def list_attention_for_owner(self, owner, *, limit=50):
                 return [dict(TestEveryUnseenFailureIsFindable.OLDER_FAILURE)]
@@ -763,7 +691,6 @@ class TestEveryUnseenFailureIsFindable:
         assert row["attention_count"] == 1
         assert row["attention_run_ids"] == ["run_old"]
         assert result.attention_total == 1
-
 
     def test_such_a_row_sorts_first(self, web_client, admin_cookie):
         import app.services.agent_activity as svc
@@ -860,35 +787,6 @@ class TestADraftAgentsSchedules:
         assert order == ["s2", "s1"]
 
 
-class TestEditScheduleLandsOnSchedules:
-    """The row menu has always SENT `&section=schedules`; nothing read it, so
-    the item named a section and then dropped the reader on Identity, five
-    collapsed sections above the one they asked for — the exact hunt the
-    parameter exists to remove."""
-
-    @staticmethod
-    def _page() -> str:
-
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
-            encoding="utf-8"
-        )
-
-    @staticmethod
-    def _js() -> str:
-
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
-            encoding="utf-8"
-        )
-
-
-    def test_the_builder_reads_it(self):
-        page = self._page()
-        assert "params.get('section')" in page
-        assert "params.delete('section')" in page, "the param survives into the address bar"
-        assert "var openOpts = wantSection ? { section: wantSection, tool: wantTool } : undefined;" in page
-        assert "openBuilder(openId, openOpts)" in page
-
-
 class TestTheCardCountsAddUpToTheBadge:
     """`attention_by_agent` splits the badge's own per-schedule count by agent,
     so the cards on /agents sum to the rail's number."""
@@ -901,6 +799,9 @@ class TestTheCardCountsAddUpToTheBadge:
                 if raise_:
                     raise raise_
                 return counts
+
+            def stuck_by_schedule(self, owner):
+                return {}
 
         class Schedules:
             def list_for_owner(self, owner):

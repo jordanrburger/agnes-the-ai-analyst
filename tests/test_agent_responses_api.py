@@ -144,18 +144,22 @@ def test_sync_happy_path_returns_answer(env, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_sync_turn_that_ended_on_an_error_is_a_502_not_an_empty_200(env, monkeypatch):
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [("run_budget_exhausted", 502), ("budget_exhausted", 429)],
+)
+def test_sync_turn_that_ended_on_an_error_is_never_an_empty_200(env, monkeypatch, kind, status):
     """The same failure the background path records as a failed run: an
     `error` frame and no answer is never served as success."""
-    _patch_run_one_shot(monkeypatch, answer="", error={"kind": "run_budget_exhausted", "message": "budget spent"})
+    _patch_run_one_shot(monkeypatch, answer="", error={"kind": kind, "message": "budget spent"})
     r = env["client"].post(
         "/api/v1/agents/support-bot/responses",
         json={"input": "what's up"},
         headers=_auth(env["owner_token"]),
     )
-    assert r.status_code == 502, r.text
+    assert r.status_code == status, r.text
     body = r.json()
-    assert body["code"] == "run_budget_exhausted"
+    assert body["code"] == kind
     assert body["message"] == "budget spent"
     assert body["session_id"] == "chat-1"
     assert "answer" not in body
@@ -700,18 +704,15 @@ def test_idempotency_stale_reservation_allows_execution(env, monkeypatch):
     """A reservation whose owning request crashed and never fulfilled it is
     only held for `RESERVATION_TTL_S` — once stale, a fresh call under the
     same key must execute normally rather than 409 forever."""
-    import time
-
     import src.repositories.idempotency as idempotency_module
     from src.repositories import idempotency_repo
 
     calls = []
     _patch_run_one_shot(monkeypatch, answer="fresh execution", calls=calls)
 
-    monkeypatch.setattr(idempotency_module, "RESERVATION_TTL_S", 0)
+    monkeypatch.setattr(idempotency_module, "RESERVATION_TTL_S", -1)
     reserved = idempotency_repo().reserve("stale-key", "owner1", env["agent_id"], "some-other-hash")
     assert reserved is True
-    time.sleep(0.01)
 
     r = env["client"].post(
         "/api/v1/agents/support-bot/responses",
@@ -935,3 +936,9 @@ def test_background_message_limit_errors_use_structured_422():
         status, body = _durable_sync_response({"status": "failed", "error": error}, {}, "request", None, Response())
         assert status == 422
         assert body["detail"]["code"] == "message_too_long"
+
+
+    budget_error = TURN_FAILED_ERROR_PREFIX + json.dumps({"code": "budget_exhausted", "message": "budget spent"})
+    status, body = _durable_sync_response({"status": "failed", "error": budget_error}, {}, "request", None, Response())
+    assert status == 429
+    assert body["code"] == "budget_exhausted"

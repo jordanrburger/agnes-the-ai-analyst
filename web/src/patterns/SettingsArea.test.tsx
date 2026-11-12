@@ -82,7 +82,7 @@ describe('SettingsArea', () => {
 
   it('marks the area current in the sidebar', async () => {
     renderArea(props('look'))
-    const nav = await screen.findByRole('navigation', { name: 'Server config areas' })
+    const nav = await screen.findByRole('navigation', { name: 'Instance settings areas' })
     expect(within(nav).getByRole('link', { name: /Look & feel/ })).toHaveAttribute(
       'aria-current',
       'page',
@@ -239,6 +239,16 @@ describe('SettingsArea', () => {
   it('opens the group holding a linked setting', async () => {
     renderArea(props('look'), '/#setting-look-retention')
     expect(await screen.findByLabelText('Keep activity for')).toBeInTheDocument()
+  })
+
+  it('disables every control of a read-only area and blames the server only for its own locks', async () => {
+    renderArea(props('look', { readOnly: 'Only a super admin changes these.' }))
+    expect(await screen.findByText('Only a super admin changes these.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Instance name')).toBeDisabled()
+    await userEvent.click(screen.getByText('Limits'))
+    expect(screen.getByLabelText('Query scan cap')).toBeDisabled()
+    expect(screen.getAllByText('Set by the server')).toHaveLength(1)
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
   })
 
   it('shows a locked setting read-only with the reason', async () => {

@@ -143,8 +143,6 @@ def test_missing_refresh_token_is_never_stored(env):
     "userinfo",
     [
         {"sub": "google-sub-1", "email": "someone-else@example.com", "email_verified": True},
-        {"sub": "google-sub-1", "email": EMAIL, "email_verified": False},
-        {"sub": "google-sub-1", "email": EMAIL},
     ],
 )
 def test_identity_mismatch_refuses_the_credential_but_not_the_login(env, monkeypatch, userinfo):
@@ -221,7 +219,7 @@ def test_passthrough_login_asks_for_the_data_scope_offline_without_forcing_conse
     params = _login_params(real_oauth)
     assert set(params["scope"].split()) == {"openid", "email", "profile", DATA_SCOPE}
     assert params["access_type"] == "offline"
-    assert params["include_granted_scopes"] == "true"
+    assert "include_granted_scopes" not in params
     assert "prompt" not in params
     assert params["code_challenge_method"] == "S256"
     assert params["code_challenge"]
@@ -269,8 +267,23 @@ def test_domain_refused_sign_in_stores_nothing(env, monkeypatch):
 def test_group_denied_sign_in_stores_nothing(env, monkeypatch):
     import app.auth.group_sync as gs_mod
 
-    monkeypatch.setattr(gs_mod, "apply_user_groups", lambda *a, **kw: SimpleNamespace(denied=True))
+    monkeypatch.setenv("AGNES_GOOGLE_GROUP_PREFIX", "grp_acme_")
+    monkeypatch.setattr(gs_mod, "fetch_user_groups", lambda email: ["drinks@example.com"])
     assert _gated_callback(env) == "/login?error=not_in_allowed_group"
+
+
+@pytest.mark.parametrize("verified", [{"email_verified": False}, {}])
+def test_unverified_email_sign_in_stores_nothing(env, monkeypatch, verified):
+    import app.auth.providers.google as g_mod
+
+    userinfo = {"sub": "google-sub-1", "email": EMAIL, "name": "Tester", **verified}
+    monkeypatch.setattr(
+        g_mod.oauth,
+        "google",
+        SimpleNamespace(authorize_access_token=AsyncMock(return_value={**env["token"], "userinfo": userinfo})),
+        raising=False,
+    )
+    assert _gated_callback(env) == "/login?error=google_email_unverified"
 
 
 def test_pkce_code_verifier_reaches_the_token_exchange(real_oauth, monkeypatch):
@@ -312,7 +325,7 @@ def test_refused_data_scope_retries_sign_in_once_without_it(real_oauth, error):
 
     again = client.get(f"/auth/google/callback?error={error}&state={retry_params['state']}")
     assert again.status_code in (302, 307)
-    assert again.headers["location"] == "/login?error=oauth_failed"
+    assert again.headers["location"] == "/login?error=oauth_failed&next=%2Fchat"
 
     fresh = _login_params(real_oauth)
     assert DATA_SCOPE in fresh["scope"].split()
@@ -332,7 +345,7 @@ def test_retry_keeps_the_post_login_target(real_oauth, monkeypatch):
     monkeypatch.setattr(
         real_oauth["g_mod"].oauth.google,
         "authorize_access_token",
-        AsyncMock(return_value={"userinfo": {"email": EMAIL, "name": "T", "sub": "s"}}),
+        AsyncMock(return_value={"userinfo": {"email": EMAIL, "email_verified": True, "name": "T", "sub": "s"}}),
     )
     done = client.get(f"/auth/google/callback?code=c&state={state}")
     assert done.status_code == 302

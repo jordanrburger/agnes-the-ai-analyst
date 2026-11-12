@@ -56,6 +56,30 @@ def test_set_keeps_values_that_were_not_passed(cli):
     assert (body["domain"], body["client_id"], body["group_prefix"]) == ("acme.okta.com", "0oaCLIENT", "team-")
 
 
+def test_admin_group_is_set_shown_tested_and_cleared(cli):
+    from app.auth.group_sources import okta
+    from app.auth.group_sources.okta_client import OktaClient
+
+    _run(cli, "set", "--domain", "acme.okta.com", "--client-id", "0oaCLIENT")
+    assert _api(cli, "GET").json()["admin_group"] == ""
+    assert _run(cli, "set", "--admin-group", "Okta Admins").exit_code == 1
+    assert _run(cli, "set", "--admin-group", "00gADM").exit_code == 0
+    assert "00gADM" in _run(cli, "status").output
+    assert _api(cli, "GET").json()["admin_group"] == "00gADM"
+
+    _run(cli, "new-key", "--yes")
+    fake = FakeOkta(public_jwk=_api(cli, "GET").json()["public_jwk"])
+    okta.set_client_factory(lambda domain, client_id, key: OktaClient(domain, client_id, key, http=fake.client()))
+    fake.add_user("00u1", "admin@test.com")
+    fake.set_groups("00u1", [("00gADM", "agnes-admins", "OKTA_GROUP")])
+    tested = _run(cli, "test")
+    assert tested.exit_code == 0, tested.output
+    assert "00gADM" in tested.output
+
+    assert _run(cli, "set", "--admin-group", "").exit_code == 0
+    assert _api(cli, "GET").json()["admin_group"] == ""
+
+
 def test_set_domain_before_the_client_id_exists(cli):
     first = _run(cli, "set", "--domain", "acme.okta.com")
     assert first.exit_code == 0, first.output
@@ -134,3 +158,42 @@ def test_status_reports_memberships_left_while_off_and_accounts_not_eligible(cli
     assert "1 accounts get no Okta groups" in result.output
     assert _run(cli, "disable", "--yes").exit_code == 0
     assert "Memberships:    0" in _run(cli, "status").output
+
+
+def test_entra_admin_group_is_set_shown_tested_and_cleared(cli):
+    from app.auth.group_sources import entra
+    from app.auth.group_sources.entra_client import GraphClient
+    from tests._fake_graph import CLIENT_ID, TENANT_ID, FakeGraph
+
+    runner, cli_app, client, admin_token = cli
+    group = "99999999-8888-7777-6666-555555555555"
+
+    def run_entra(*args):
+        return runner.invoke(cli_app, ["admin", "group-source", "entra", *args])
+
+    def status():
+        return client.get("/api/admin/group-sources/entra", headers={"Authorization": f"Bearer {admin_token}"}).json()
+
+    assert run_entra("set", "--tenant-id", TENANT_ID, "--client-id", CLIENT_ID).exit_code == 0
+    assert status()["admin_group"] == ""
+    assert run_entra("set", "--admin-group", "Agnes admins").exit_code == 1
+    assert run_entra("set", "--admin-group", group).exit_code == 0
+    assert group in run_entra("status").output
+    assert status()["admin_group"] == group
+
+    fake = FakeGraph()
+    fake.add_user("oid-admin", "admin@test.com")
+    fake.set_groups("oid-admin", [(group, "", "Agnes admins")])
+    entra.set_client_factory(lambda tenant, cid, secret: GraphClient(tenant, cid, secret, http=fake.client()))
+    client.put(
+        "/api/admin/group-sources/entra/client-secret",
+        json={"value": fake.client_secret},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    tested = run_entra("test")
+    assert tested.exit_code == 0, tested.output
+    assert group in tested.output
+
+    assert run_entra("set", "--admin-group", "").exit_code == 0
+    assert status()["admin_group"] == ""
+    entra.set_client_factory(None)

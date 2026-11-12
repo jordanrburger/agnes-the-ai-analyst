@@ -1,7 +1,6 @@
-import { Badge, Link } from '@keboola/design'
-import { FactList, Note } from '../../patterns'
-import { fmtTime } from './state'
+import { AppLink, FactList, Note, Timestamp } from '../../patterns'
 import { certifiedQueryPath } from './url'
+import { StatusMark } from '../../patterns/StatusMark'
 
 export interface MetricReferenceBlock {
   state?: string
@@ -36,25 +35,31 @@ export function MetricReference({ reference }: { reference: MetricReferenceBlock
         facts={[
           {
             label: 'Certified query',
-            value: slug ? <Link href={certifiedQueryPath(slug)}>{slug}</Link> : ref,
+            value: slug ? <AppLink href={certifiedQueryPath(slug)}>{slug}</AppLink> : ref,
           },
           {
             label: 'Reference',
             value: (
-              <Badge
-                variant="pill"
-                color={lapsed ? 'amber-inverse' : 'green'}
-                data-state={reference.state}
-              >
-                {lapsed ? 'Lapsed' : 'OK'}
-              </Badge>
+              <span data-state={reference.state}>
+                <StatusMark
+                  tone={lapsed ? 'needs-you' : 'ready'}
+                  label={lapsed ? 'Lapsed' : 'OK'}
+                />
+              </span>
             ),
           },
           {
             label: 'Period',
             value: period?.from && period?.to ? `${period.from} to ${period.to}` : '',
           },
-          { label: 'Last compared', value: fmtTime(reference.last_compared_at) },
+          {
+            label: 'Last compared',
+            value: reference.last_compared_at ? (
+              <Timestamp value={reference.last_compared_at} />
+            ) : (
+              ''
+            ),
+          },
         ].filter((fact) => fact.value !== '')}
       />
       {lapsed && (

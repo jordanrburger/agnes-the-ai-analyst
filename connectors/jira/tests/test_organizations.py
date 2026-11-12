@@ -14,6 +14,7 @@ Covers:
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -1051,8 +1052,9 @@ class TestDevinReviewRoundTwo:
         from app.worker import kinds
 
         stats = {"skipped_reason": "jira_not_configured"}
-        with patch("connectors.jira.organizations.refresh_organizations", return_value=stats):
-            kinds._run_jira_org_refresh({})  # must not raise
+        with patch("connectors.jira.organizations.refresh_organizations", return_value=stats) as refresh:
+            assert kinds._run_jira_org_refresh({}) is None
+        refresh.assert_called_once_with()
 
     def test_cli_survives_missing_credentials(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         """`load_config` validates creds and raises; the documented run must still report
@@ -1251,7 +1253,7 @@ class TestConcurrentPublishSafety:
             orgs.refresh_organizations(extract_dir=tmp_path)
 
         assert seen, "expected a parquet write"
-        assert seen[0] == f"data.parquet.{os.getpid()}.tmp", seen
+        assert re.fullmatch(rf"data\.parquet\.{os.getpid()}\.[0-9a-f]+\.tmp", seen[0]), seen
         # A second process would pick a different name, so neither can replace or
         # delete the other's in-flight temp.
         assert str(os.getpid()) in seen[0]

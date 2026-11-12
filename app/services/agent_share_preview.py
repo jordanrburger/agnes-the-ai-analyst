@@ -344,6 +344,10 @@ def compute_severity(facts: ShareFacts) -> tuple[Severity, list[str], str]:
     return severity, reasons, why[:1].upper() + why[1:]
 
 
+def _source_label(source: dict[str, Any], source_id: str) -> str:
+    return str(mcp_catalog.own_display_name(source) or source.get("name") or source_id)
+
+
 def humanise_tool(name: str, source_name: str) -> str:
     """``update_deal_stage`` -> ``update deal stage``; a leading source name is dropped."""
     import re
@@ -444,7 +448,8 @@ def _describe(item_type: str, item_id: str, lk: _Lookups) -> tuple[str, str | No
         return str(row.get("name") or item_id), _short(row.get("description")), f"/catalog/t/{item_id}"
     if item_type == "collection":
         row = lk.collections.get(item_id) or {}
-        return str(row.get("name") or item_id), _short(row.get("description")), None
+        slug = row.get("slug")
+        return str(row.get("name") or item_id), _short(row.get("description")), f"/library/{slug}" if slug else None
     if item_type == "memory_domain":
         row = lk.domains.get(item_id) or {}
         slug = row.get("slug")
@@ -497,7 +502,13 @@ def _store_in_scope(row: dict[str, Any], scoped: set[str]) -> bool:
 
 
 def build_share_preview(
-    agent: dict[str, Any], group_id: str, group_name: str, is_everyone: bool, show_all: bool = False
+    agent: dict[str, Any],
+    group_id: str,
+    group_name: str,
+    is_everyone: bool,
+    show_all: bool = False,
+    *,
+    attached_connections: bool = False,
 ) -> dict[str, Any]:
     """The preview for ``agent`` (a live ``agents`` row) and one audience."""
     from app.api.mcp_passthrough import _may_call, _visible_passthrough_tools
@@ -595,7 +606,7 @@ def build_share_preview(
         unresolved.add("connections")
     if modes["connections"] == "all":
         candidates = sorted(tools_by_source)
-    elif tools_known:
+    elif tools_known and not attached_connections:
         candidates = sorted(c for c in set(scope_ids["connection"]) if c in tools_by_source)
     else:
         candidates = sorted(scope_ids["connection"])
@@ -610,7 +621,7 @@ def build_share_preview(
     resolved["connection"] = []
     for source_id in candidates:
         if sign_in is not None and _personal(source_id) and sign_in.get(source_id) == "owner_only":
-            owner_only.append(str((lk.sources.get(source_id) or {}).get("name") or source_id))
+            owner_only.append(_source_label(lk.sources.get(source_id) or {}, source_id))
         else:
             resolved["connection"].append(source_id)
 
@@ -790,7 +801,7 @@ def build_share_preview(
     )
 
     def _name(source_id: str) -> str:
-        return str((lk.sources.get(source_id) or {}).get("name") or source_id)
+        return _source_label(lk.sources.get(source_id) or {}, source_id)
 
     owner_connections = [_name(c) for c in resolved["connection"] if _acts_as_owner(c)]
     write_as_owner = [_name(c) for c in resolved["connection"] if _acts_as_owner(c) and c in mutating_sources]

@@ -6,7 +6,7 @@ For unattended clients (CI, cron, Claude Code), authenticate with a Personal Acc
 
 ## Create a PAT
 
-**Via UI:** sign in, open `/me/profile`, create a token. Copy the raw value — it is shown exactly once.
+**Via UI:** sign in, open `/settings/api`, create a token. Copy the raw value — it is shown exactly once.
 
 **Via CLI (requires an interactive session):**
 
@@ -52,8 +52,8 @@ agnes query "SELECT 1"
 `AGNES_LOCAL_DIR`, for pipelines that sync more than one workspace.
 
 Without either, `agnes pull` exits 1 with
-`No workspace found — run 'agnes init' first, or pass --workspace <dir> /
-set AGNES_LOCAL_DIR`. That is deliberate: an analyst standing in an
+`Error: not in an Agnes workspace. Run 'agnes init' first, or pass
+--workspace <dir> / set AGNES_LOCAL_DIR`. That is deliberate: an analyst standing in an
 unrelated repository should not have a `server/parquet` + `user/duckdb`
 tree scaffolded into it. CI is the case that wants the scaffold, so CI
 says where.
@@ -65,7 +65,7 @@ agnes auth token list
 agnes auth token revoke <id|prefix|name>
 ```
 
-Or from `/me/profile` → Revoke.
+Or from `/settings/api` → Revoke.
 
 ## Renewal (interactive analysts)
 
@@ -119,7 +119,8 @@ identity payload (name, features, onboarding journey) or want a non-zero
 exit when the stored credential is rejected — `whoami` surfaces that
 rejection as a typed error, one of `{"error": "not_signed_in"}` (no
 credential sent at all), `{"error": "credential_expired"}` (revoked,
-expired, or otherwise fixed by running `agnes auth login` again), or
+expired, or otherwise fixed by running `agnes auth login` again; the
+`message` field names the server's reason when it gives one), or
 `{"error": "credential_rejected"}` (a structural refusal — a wrong-surface
 agent PAT, a deactivated account — where re-running `agnes auth login`
 would fail again identically; the `message` field carries the server's own

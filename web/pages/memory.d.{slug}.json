@@ -1,0 +1,17 @@
+{
+  "path": "/memory/d/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Memory",
+    "chrome": "app",
+    "admin": false,
+    "entity": "memory_domain_by_slug",
+    "detail_back": "memory_domain"
+  },
+  "gate": {
+    "seed": "memory-domain"
+  }
+}

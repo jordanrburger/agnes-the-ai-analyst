@@ -27,6 +27,10 @@ _FUNCTION_UNKNOWN_LOCALLY_MESSAGE = (
     "Snowflake, Databricks) are available only in a statement that reads one of that source's registered "
     "tables; query registered views by name."
 )
+_FUNCTION_NOT_IN_DUCKDB_MESSAGE = (
+    "The function {name!r} does not exist here: this statement runs on DuckDB, which has no such function. "
+    "Functions from other SQL dialects (Snowflake, BigQuery, Databricks) are not available; rewrite it in DuckDB SQL."
+)
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,7 @@ class GatePrincipal:
     readable_views: frozenset[str]
     internal_readable: Callable[[str], bool]
     source_path_refusal: Callable[[str, str, str], Refusal | None]
+    not_in_stack_message: Callable[[str, str], str] | None = None
 
 
 def catalog_unavailable_refusal() -> Refusal:
@@ -47,11 +52,14 @@ def _metadata_refusal() -> Refusal:
     return Refusal("sql_catalog_metadata", 400, _CATALOG_METADATA_MESSAGE)
 
 
-def _not_in_stack(name: str) -> Refusal:
+def _not_in_stack(name: str, principal: GatePrincipal, lookup: str | None = None) -> Refusal:
     from src.query_error_hints import source_system_path_hint
     from src.rbac import table_not_in_stack_message
 
-    message = table_not_in_stack_message(name)
+    if principal.not_in_stack_message is not None:
+        message = principal.not_in_stack_message(name, lookup or name)
+    else:
+        message = table_not_in_stack_message(name)
     hint = source_system_path_hint(name)
     return Refusal("sql_reference_not_allowed", 403, f"{message} {hint}" if hint else message, subject=name)
 
@@ -60,7 +68,7 @@ def _unknown_relation(written: str, principal: GatePrincipal) -> Refusal:
     from src.query_error_hints import unregistered_table_name_hint
 
     if not principal.is_admin:
-        return _not_in_stack(written)
+        return _not_in_stack(written, principal)
     return Refusal(
         "sql_reference_not_found",
         400,
@@ -88,10 +96,10 @@ def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> R
     if place == "extract":
         return Refusal("sql_reference_not_allowed", 403, _EXTRACT_CATALOG_MESSAGE, subject=relation.ref.written)
     if relation.schema == "main" and is_internal_table(relation.name):
-        return None if principal.internal_readable(relation.name) else _not_in_stack(relation.name)
+        return None if principal.internal_readable(relation.name) else _not_in_stack(relation.name, principal)
     if relation.schema == "main" and relation.name in principal.readable_views:
         return None
-    return _not_in_stack(relation.ref.written)
+    return _not_in_stack(relation.ref.written, principal, relation.name if relation.schema == "main" else None)
 
 
 def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal: GatePrincipal) -> Refusal | None:
@@ -105,11 +113,12 @@ def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal
         if not function_allowed(function.name, function.kind):
             if SQL_INTROSPECTION_RE.fullmatch(function.name.lower()):
                 return _metadata_refusal()
-            if function.kind == "scalar" and not resolved and function.name.lower() not in DENIED:
+            if function.kind == "scalar" and function.name.lower() not in DENIED:
+                message = _FUNCTION_NOT_IN_DUCKDB_MESSAGE if resolved else _FUNCTION_UNKNOWN_LOCALLY_MESSAGE
                 return Refusal(
                     "sql_function_not_allowed",
                     400,
-                    _FUNCTION_UNKNOWN_LOCALLY_MESSAGE.format(name=function.name),
+                    message.format(name=function.name),
                     subject=function.name,
                 )
             return Refusal(

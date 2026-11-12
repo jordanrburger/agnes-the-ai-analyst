@@ -11,6 +11,7 @@ from scripts.verify_syncmap import (
     check_async_route_blocking_repo,
     check_cloud_provider_dependencies,
     check_code_comments,
+    check_markitdown_imports,
     check_new_env_reads,
     env_names_read,
 )
@@ -420,3 +421,28 @@ def test_repo_work_evaluated_on_the_loop_before_or_without_a_thread_hop_is_refus
 def test_existing_async_route_with_an_edited_body_is_not_reported():
     added, sources = _py("app/api/things.py", _ASYNC_ROUTE, added=[3])
     assert check_async_route_blocking_repo(added, sources) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "import markitdown",
+        "from markitdown import MarkItDown",
+        "import magika.content_types",
+        'mod = importlib.import_module("markitdown")',
+        '__import__("magika")',
+        'pytest.importorskip("markitdown")',
+        'importlib.import_module(name="magika")',
+        'pytest.importorskip(modname="markitdown")',
+    ],
+)
+def test_direct_markitdown_import_outside_the_helper_is_refused(text: str):
+    added, sources = _py("src/ingest/foo.py", f"import importlib\n\n\ndef f():\n    {text}\n")
+    assert [f.severity for f in check_markitdown_imports(added, sources)] == [BLOCKING]
+
+
+def test_the_import_helper_and_untouched_imports_are_not_reported():
+    added, sources = _py("src/ingest/markitdown_import.py", 'importlib.import_module("markitdown")')
+    assert check_markitdown_imports(added, sources) == []
+    added, sources = _py("src/ingest/foo.py", "import markitdown\nx = 1\n", added=[2])
+    assert check_markitdown_imports(added, sources) == []

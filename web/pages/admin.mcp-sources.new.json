@@ -1,10 +1,13 @@
 {
   "path": "/admin/mcp-sources/new",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "route": {
+    "spa": true,
+    "title": "New MCP source",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {}
 }

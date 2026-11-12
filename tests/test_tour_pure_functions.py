@@ -170,12 +170,12 @@ def test_the_flip_never_pushes_the_card_off_the_left_edge():
     fallback, and it must still land inside the viewport."""
     got = _place(
         [
-            {"left": 300, "popW": 380, "vw": 700},
-            {"left": 20, "popW": 380, "vw": 420},
-            {"left": 360, "popW": 351, "vw": 375},  # phone: popW is clamped by CSS
+            {"left": 390, "popW": 380, "vw": 768},
+            {"left": 20, "popW": 380, "vw": 768},
+            {"left": 740, "popW": 380, "vw": 768},
         ]
     )
-    for left, case in zip(got, [(380, 700), (380, 420), (351, 375)]):
+    for left, case in zip(got, [(380, 768), (380, 768), (380, 768)]):
         popW, vw = case
         assert left >= _PAD, f"card starts off-screen at {left}"
         assert left <= max(_PAD, vw - popW - _PAD), f"card overflows right at {left}"

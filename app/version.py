@@ -38,12 +38,15 @@ MIN_COMPAT_CLI_VERSION = "0.0.0"
 # treat an absent header as "none" and fall back to legacy formats.
 # `session-gzip`: POST /api/upload/sessions accepts a gzip-compressed
 # transcript when the part filename ends in `.gz`.
-SERVER_CAPABILITIES = "session-gzip,session-retract"
+SERVER_CAPABILITIES = "session-gzip,session-retract,session-private,query-dry-run"
 
 
 CAPABILITY_SWITCHES = (
     ("claude_http_mcp", "claude-http-mcp"),
     ("mcp_fast_start_windows", "mcp-fast-start-windows"),
+    ("agnes_private_everywhere", "agnes-private-everywhere"),
+    ("grok_bot_skills", "grok-bot-skills"),
+    ("telemetry_honours_content_export", "telemetry-honours-content-export"),
 )
 
 

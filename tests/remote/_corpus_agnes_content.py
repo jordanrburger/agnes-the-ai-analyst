@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from tests.remote._config import hashed_slug_prefix
 from tests.remote._corpus import ZIP_DATE, corpus_path, entries, sha256
 
 SECTION = "agnes"
@@ -65,6 +66,10 @@ def slug_base(prefix: str) -> str:
 
 def prefixed_slug(prefix: str, value: str) -> str:
     return f"{slug_base(prefix)}-{value}"
+
+
+def hashed_slug(prefix: str, value: str) -> str:
+    return f"{hashed_slug_prefix(prefix)}{value}"
 
 
 def prefixed_label(prefix: str, value: str) -> str:
@@ -190,7 +195,7 @@ def agent_payload(entry: dict, *, prefix: str, resolve: Resolver) -> tuple[dict,
 
 def design_system_payload(entry: dict, *, prefix: str, variant: str | None = None) -> tuple[dict, dict]:
     doc = json.loads(corpus_path(entry["path"]).read_text(encoding="utf-8"))
-    slug = prefixed_slug(prefix, f"{variant}-{doc['slug']}" if variant else doc["slug"])
+    slug = hashed_slug(prefix, f"{variant}-{doc['slug']}" if variant else doc["slug"])
     if len(slug) > DESIGN_SLUG_MAX or not DESIGN_SLUG_RE.match(slug):
         raise ValueError(f"design-system slug {slug!r} must match {DESIGN_SLUG_RE.pattern}")
     create = {"slug": slug, "name": prefixed_label(prefix, doc["name"]), "description": doc["description"]}

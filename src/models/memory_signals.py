@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     PrimaryKeyConstraint,
@@ -55,6 +56,9 @@ class MemorySignal(Base):
     approved_upstream: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     content_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index(
@@ -106,6 +110,40 @@ class MemorySignal(Base):
         ),
         Index("idx_memory_signals_kind_created", "signal_kind", "created_at"),
         Index("idx_memory_signals_conversation", "source", "thread_id"),
+        Index(
+            "uq_memory_signals_personal_decline",
+            "owner_user_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'personal_decline'"),
+        ),
+        Index(
+            "uq_memory_signals_personal_capture",
+            "owner_user_id",
+            "source",
+            "thread_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'personal_capture'"),
+        ),
+        Index("idx_memory_signals_owner", "owner_user_id", postgresql_where=text("owner_user_id IS NOT NULL")),
+        Index(
+            "uq_memory_signals_agent_capture",
+            "agent_id",
+            "source",
+            "thread_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'agent_capture'"),
+        ),
+        Index(
+            "uq_memory_signals_agent_decline",
+            "agent_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'agent_decline'"),
+        ),
+        Index("idx_memory_signals_agent", "agent_id", postgresql_where=text("agent_id IS NOT NULL")),
     )
 
 
@@ -143,5 +181,31 @@ class MemoryOpenQuestion(Base):
     answer_signal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     considered_threads: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    decision_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("company_decisions.id", ondelete="SET NULL"), nullable=True
+    )
 
-    __table_args__ = (CheckConstraint("status IN ('answered', 'dismissed')", name="ck_memory_open_questions_status"),)
+    __table_args__ = (
+        CheckConstraint("status IN ('answered', 'dismissed', 'decided')", name="ck_memory_open_questions_status"),
+    )
+
+
+class MemoryOpenQuestionGroup(Base):
+    __tablename__ = "memory_open_question_groups"
+
+    question_key: Mapped[str] = mapped_column(Text, nullable=False)
+    group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    split: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    domain_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("memory_domains.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("question_key", name="pk_memory_open_question_groups"),
+        CheckConstraint("NOT split OR group_id IS NULL", name="ck_memory_open_question_groups_split"),
+        Index("ix_memory_open_question_groups_group", "group_id"),
+    )

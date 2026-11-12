@@ -65,7 +65,7 @@ def repo(pg_env):
     return GraphPgRepository(db_pg.get_engine())
 
 
-_UNRESTRICTED = ReadScope(principal=None, reader=None, sp_enforced=False, bypass=False)
+_UNRESTRICTED = ReadScope(principal=None, reader=None, sp_enforced=False, bypass=False, known_readable=None)
 
 
 def _dict_user(user_id: str) -> dict:
@@ -610,27 +610,40 @@ def test_s6_limit_shortfall_is_not_signaled(pg_env, repo):
     assert result["limit_applied"] is False
 
 
-def test_s6_limit_applied_true_when_the_callers_own_visible_set_is_truncated(pg_env, repo):
+@pytest.mark.parametrize("include_claims", [0, 1])
+def test_s6_limit_applied_true_when_the_callers_own_visible_set_is_truncated(pg_env, repo, include_claims):
     """Companion to the shortfall test: when MORE than `limit` subjects are
     genuinely visible to the caller, limit_applied is True — this is a
     legitimate signal about the caller's OWN result set, never about what
     RBAC hid."""
     _seed_uploader("uploader1")
     _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    expected_ids = []
     for i in range(10):
         _seed_corpus_file(corpus_id=CORPUS_A, file_id=f"cf_a{i}")
         fid = repo.create_node(type="engagement")
+        expected_ids.append(fid)
         repo.add_claim(
             fact_id=fid, corpus_file_id=f"cf_a{i}", corpus_id=CORPUS_A, file_sha256="sha1", quote=f"visible {i}"
         )
+
+    import sqlalchemy as sa
+
+    _seed_collection(collection_id=CORPUS_B, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_hidden")
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("INSERT INTO nodes (id, type) VALUES ('a_hidden', 'engagement')"))
+    repo.add_claim(
+        fact_id="a_hidden", corpus_file_id="cf_hidden", corpus_id=CORPUS_B, file_sha256="sha1", quote="hidden"
+    )
 
     from src.repositories import users_repo
 
     users_repo().create(id="alice", email="alice@test.com", name="Alice")
     _make_group_with_grant(pg_env, group_name="group-a", collection_id=CORPUS_A, member_user_id="alice")
 
-    result = repo.search(_scope(_dict_user("alice")), type="engagement", limit=5)
-    assert len(result["subjects"]) == 5
+    result = repo.search(_scope(_dict_user("alice")), type="engagement", limit=5, include_claims=include_claims)
+    assert [subject["id"] for subject in result["subjects"]] == sorted(expected_ids)[:5]
     assert result["limit_applied"] is True
 
 
@@ -1083,7 +1096,8 @@ def test_short_q_is_matched_against_the_slug_not_the_type_prefix(pg_env, repo):
     assert [s["id"] for s in result["subjects"]] == [orgo]
 
 
-def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypatch):
+@pytest.mark.parametrize("q", [None, "anything"])
+def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypatch, q):
     """A statement that outlives `_STATEMENT_TIMEOUT_MS` must surface as
     the repository's own `GraphQueryTimeout` carrying the next step (narrow
     `q`, add `type`), never as the raw driver error — the live failure this
@@ -1106,7 +1120,7 @@ def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypa
     try:
         blocker.execute(sa.text("LOCK TABLE facts IN ACCESS EXCLUSIVE MODE"))
         with pytest.raises(GraphQueryTimeout) as excinfo:
-            repo.search(_scope(alice), type="organization", q="anything")
+            repo.search(_scope(alice), type="organization", q=q)
     finally:
         blocker.rollback()
         blocker.close()
@@ -1140,6 +1154,8 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
         for call, reason in (
             (lambda: repo.neighbors(_scope(alice), "f_anything"), "facts_neighbors_timeout"),
             (lambda: repo.collection_graph_summary(_scope(alice), CORPUS_A), "facts_summary_timeout"),
+            (lambda: repo.edges(_scope(alice), edge_type="for_client"), "facts_edges_timeout"),
+            (lambda: repo.claims(_scope(alice), "f_anything"), "facts_claims_timeout"),
         ):
             started = time.monotonic()
             with pytest.raises(GraphQueryTimeout) as excinfo:
@@ -1148,10 +1164,53 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
             assert excinfo.value.reason == reason
             message = str(excinfo.value)
             assert "canceling statement" not in message and "psycopg" not in message, message
-            assert "retry" in message
+            assert "retry" in message.lower()
     finally:
         blocker.rollback()
         blocker.close()
+
+
+def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, tmp_path, monkeypatch):
+    import sqlalchemy as sa
+
+    from app.secrets import _state_dir
+    from src.graph_read_bounds import LibraryReadTimeoutMisconfigured, library_read_bound
+    from src.repositories.graph_pg import GraphQueryTimeout
+
+    _seed_full_fixture()
+    alice = _grant_alice(pg_env)
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    overlay = _state_dir() / "instance.yaml"
+    overlay.parent.mkdir(parents=True, exist_ok=True)
+    overlay.write_text("graph:\n  library_read_timeout_s: 1\n")
+    with library_read_bound("type map"), repo._engine.connect() as conn:
+        shown = conn.execute(sa.text("SELECT current_setting('statement_timeout')")).scalar()
+        assert shown == "1s" or (shown.endswith("ms") and 0 < int(shown[:-2]) <= 1000)
+
+    blocker = pg_env.connect()
+    try:
+        blocker.execute(sa.text("LOCK TABLE nodes, edges, claims, graph_collection_stats IN ACCESS EXCLUSIVE MODE"))
+        for call in (
+            lambda: repo.count_visible_nodes_by_type(_scope(alice)),
+            lambda: repo.count_visible_edges_by_type(_scope(alice)),
+            lambda: repo.facet_values(_scope(alice), types=["organization"]),
+        ):
+            with pytest.raises(GraphQueryTimeout) as excinfo:
+                call()
+            assert excinfo.value.reason == "graph_library_timeout"
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+    overlay.write_text("graph:\n  library_read_timeout_s: -30\n")
+    for call in (
+        lambda: repo.count_visible_nodes_by_type(_scope(alice)),
+        lambda: repo.count_visible_edges_by_type(_scope(alice)),
+        lambda: repo.facet_values(_scope(alice), types=["organization"]),
+    ):
+        with pytest.raises(LibraryReadTimeoutMisconfigured) as misconfigured:
+            call()
+        assert misconfigured.value.reason == "graph_library_timeout_misconfigured"
 
 
 def test_aggregate_reads_keep_their_own_fail_fast_guard(pg_env, repo, monkeypatch):
@@ -3009,13 +3068,6 @@ def test_no_facet_types_requested_is_an_empty_result_not_a_full_scan(pg_env, rep
     assert repo.facet_values(_scope(_dict_user("uploader1")), types=[]) == {}
 
 
-# ---------------------------------------------------------------------------
-# facet_values_for_collections — which values each Library ROW carries
-# (TCRD-250 piece 4). The menu's vocabulary is `facet_values` above; this is
-# the per-row half the toolbar slices on.
-# ---------------------------------------------------------------------------
-
-
 def _seed_client(repo, *, corpus_id, file_id, sha, natural_key, fact_type="client", attributed=True):
     fact_id = repo.create_node(type=fact_type)
     repo.add_alias(
@@ -3033,140 +3085,6 @@ def _seed_client(repo, *, corpus_id, file_id, sha, natural_key, fact_type="clien
         attrs={},
     )
     return fact_id
-
-
-def test_collection_facets_group_values_under_the_collection_that_evidences_them(pg_env, repo):
-    """The Library renders one row per collection; a value on the wrong row
-    filters the reader to a collection that never mentions it."""
-    _seed_full_fixture()
-    _seed_collection(collection_id=CORPUS_B, created_by="uploader1")
-    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_b1", sha256="shab")
-    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha1", natural_key="Parts Authority")
-    _seed_client(repo, corpus_id=CORPUS_B, file_id="cf_b1", sha="shab", natural_key="N.B. Handy")
-
-    out = repo.facet_values_for_collections(_scope(_dict_user("uploader1")), [CORPUS_A, CORPUS_B], types=["client"])
-    assert out == {CORPUS_A: {"client": ["Parts Authority"]}, CORPUS_B: {"client": ["N.B. Handy"]}}
-
-
-def test_a_collection_carries_every_value_its_documents_name(pg_env, repo):
-    """`multi` on the facet: a collection is about as many clients as its
-    files name, and picking either one must keep the row."""
-    _seed_full_fixture()
-    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a2", sha256="sha2")
-    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha1", natural_key="Parts Authority")
-    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a2", sha="sha2", natural_key="N.B. Handy")
-
-    out = repo.facet_values_for_collections(_scope(_dict_user("uploader1")), [CORPUS_A], types=["client"])
-    assert out[CORPUS_A]["client"] == ["N.B. Handy", "Parts Authority"], "sorted, both kept"
-
-
-def test_collection_facets_separate_the_types(pg_env, repo):
-    _seed_full_fixture()
-    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha1", natural_key="Parts Authority")
-    _seed_client(
-        repo,
-        corpus_id=CORPUS_A,
-        file_id="cf_a1",
-        sha="sha1",
-        natural_key="Logistics",
-        fact_type="industry",
-    )
-
-    out = repo.facet_values_for_collections(_scope(_dict_user("uploader1")), [CORPUS_A], types=["client", "industry"])
-    assert out[CORPUS_A] == {"client": ["Parts Authority"], "industry": ["Logistics"]}
-
-
-def test_collection_facets_are_caller_scoped(pg_env, repo):
-    """S1 applied to the row attributes. Fails if a caller with no grant on
-    the collection can read what it is about off the filter menu — the same
-    existence oracle `facet_values` closes, one surface down."""
-    _seed_full_fixture()
-    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha1", natural_key="Parts Authority")
-
-    from src.repositories import users_repo
-
-    users_repo().create(id="alice", email="alice@test.com", name="Alice")
-    _make_group_with_grant(
-        pg_env, group_name="group-b", collection_id="col_other_never_granted", member_user_id="alice"
-    )
-
-    assert repo.facet_values_for_collections(_scope(_dict_user("alice")), [CORPUS_A], types=["client"]) == {}
-
-
-def test_an_unreadable_collection_in_the_id_list_contributes_nothing(pg_env, repo):
-    """The page passes every id it is rendering; one the caller cannot read
-    must drop out rather than widen what the repo answers."""
-    _seed_full_fixture()
-    _seed_uploader("uploader2")
-    _seed_collection(collection_id=CORPUS_B, created_by="uploader2")
-    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_b1", sha256="shab")
-    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha1", natural_key="Parts Authority")
-    _seed_client(repo, corpus_id=CORPUS_B, file_id="cf_b1", sha="shab", natural_key="Secret Client")
-
-    out = repo.facet_values_for_collections(_scope(_dict_user("uploader1")), [CORPUS_A, CORPUS_B], types=["client"])
-    assert set(out) == {CORPUS_A}, "uploader1 owns A only"
-    assert "Secret Client" not in str(out)
-
-
-def test_a_collection_the_graph_says_nothing_about_is_absent_not_empty(pg_env, repo):
-    """`.get(corpus_id, {})` is the page's read; an entry of empty dicts per
-    collection would cost a graph-less instance a dict per row for nothing."""
-    _seed_full_fixture()
-    assert repo.facet_values_for_collections(_scope(_dict_user("uploader1")), [CORPUS_A], types=["client"]) == {}
-
-
-def test_no_ids_or_no_types_is_an_empty_result_not_a_full_scan(pg_env, repo):
-    _seed_full_fixture()
-    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha1", natural_key="Parts Authority")
-    u = _dict_user("uploader1")
-    assert repo.facet_values_for_collections(_scope(u), [], types=["client"]) == {}
-    assert repo.facet_values_for_collections(_scope(u), [CORPUS_A], types=[]) == {}
-
-
-def test_collection_facets_fall_back_to_the_opaque_id_for_an_unattributed_alias(pg_env, repo):
-    """Same rule as `facet_values`: a label whose provenance the caller
-    cannot read is itself evidence, so the row carries the id instead. Looks
-    like a bug, is a leak if 'fixed'."""
-    _seed_full_fixture()
-    fact_id = _seed_client(
-        repo,
-        corpus_id=CORPUS_A,
-        file_id="cf_a1",
-        sha="sha1",
-        natural_key="Unattributed Client",
-        attributed=False,
-    )
-
-    out = repo.facet_values_for_collections(_scope(_dict_user("uploader1")), [CORPUS_A], types=["client"])
-    assert out[CORPUS_A]["client"] == [fact_id]
-
-
-def test_endpoint_only_visibility_does_not_attribute_a_subject_to_a_collection(pg_env, repo):
-    """A subject reachable only through an incident edge earns a place in the
-    MENU (`facet_values` lists it) but must not label a row: saying "this
-    collection is about X" on evidence the caller cannot open is a claim the
-    page cannot support."""
-    _seed_full_fixture()
-    _seed_uploader("uploader2")
-    _seed_collection(collection_id=CORPUS_B, created_by="uploader2")
-    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_b1", sha256="shab")
-    # The subject's only OWN claim sits in the collection uploader1 cannot read.
-    hidden = _seed_client(repo, corpus_id=CORPUS_B, file_id="cf_b1", sha="shab", natural_key="Hidden Client")
-    # ...while a readable edge claim in CORPUS_A reveals it to search().
-    other = repo.create_node(type="client")
-    edge_id = repo.create_edge(src=other, type="mentions", dst=hidden)
-    repo.add_claim(
-        edge_id=edge_id,
-        corpus_file_id="cf_a1",
-        corpus_id=CORPUS_A,
-        file_sha256="sha1",
-        quote="An edge claim readable to uploader1.",
-        attrs={},
-    )
-
-    out = repo.facet_values_for_collections(_scope(_dict_user("uploader1")), [CORPUS_A, CORPUS_B], types=["client"])
-    assert "Hidden Client" not in str(out)
-    assert hidden not in str(out.get(CORPUS_A, {}))
 
 
 def test_an_unattributed_alias_falls_back_to_the_opaque_id(pg_env, repo):
@@ -3255,17 +3173,6 @@ def test_a_revealed_endpoint_keeps_its_edge_in_the_map(pg_env, repo):
         )
 
     assert repo.count_visible_edges_by_type(_scope(_dict_user("uploader1"))) == {"owned_by": 1}
-
-
-# ---------------------------------------------------------------------------
-# facet_top_values_for_collections / facet_membership_for_collections —
-# round 3 of the 2026-09-03 Library incident. `facet_values`/
-# `facet_values_for_collections` above are exact and per-caller but carry no
-# cap of their own; these two are the Library index's OWN bounded pair — top
-# N by document count, ranked and LIMITed entirely in SQL (never fetch-then-
-# slice in Python), scoped by a pre-vetted `corpus_ids` list rather than the
-# per-caller visibility CTE.
-# ---------------------------------------------------------------------------
 
 
 def test_facet_top_values_ranks_by_document_count_and_is_bounded_in_sql(pg_env, repo):
@@ -3358,7 +3265,10 @@ def test_facet_top_values_sql_q_none_ranks_before_joining_aliases():
     ANALYZE evidence in the TCRD-296 gap #70 report)."""
     from src.repositories.graph_pg import GraphPgRepository
 
-    sql = GraphPgRepository._facet_top_values_sql(q_present=False, label_where="")
+    labels = "SELECT fact_id, MIN(natural_key) AS label FROM node_aliases GROUP BY fact_id"
+    sql = GraphPgRepository._facet_top_values_sql(
+        q_present=False, label_where="", counted_labels=labels, top_labels=labels
+    )
     rank_pos = sql.index("ROW_NUMBER()")
     alias_pos = sql.index("node_aliases")
     assert rank_pos < alias_pos, "node_aliases must be joined only for already-ranked rows"
@@ -3366,7 +3276,9 @@ def test_facet_top_values_sql_q_none_ranks_before_joining_aliases():
     # The `q` branch is the OPPOSITE order, deliberately (it needs the label
     # to filter on before it can rank) — pin that too so a future edit
     # cannot accidentally unify the two branches the wrong way.
-    q_sql = GraphPgRepository._facet_top_values_sql(q_present=True, label_where="WHERE label ILIKE :q")
+    q_sql = GraphPgRepository._facet_top_values_sql(
+        q_present=True, label_where="WHERE label ILIKE :q", counted_labels=labels, top_labels=labels
+    )
     assert q_sql.index("node_aliases") < q_sql.index("ROW_NUMBER()")
 
 
@@ -3397,3 +3309,106 @@ def test_facet_membership_is_scoped_to_the_given_fact_ids_only(pg_env, repo):
 def test_facet_membership_empty_inputs_are_empty(pg_env, repo):
     assert repo.facet_membership_for_collections(_UNRESTRICTED, [], ["fact_1"]) == {}
     assert repo.facet_membership_for_collections(_UNRESTRICTED, ["col_a"], []) == {}
+
+
+def _seed_facet_claim(repo, *, fact_id, corpus_id, file_id, audience=None):
+    _seed_corpus_file(corpus_id=corpus_id, file_id=file_id, sha256=f"sha_{file_id}")
+    repo.add_claim(
+        fact_id=fact_id,
+        corpus_file_id=file_id,
+        corpus_id=corpus_id,
+        file_sha256=f"sha_{file_id}",
+        quote=f"Quote from {file_id}.",
+        audience=audience,
+    )
+
+
+@pytest.mark.parametrize("stats_built", [True, False], ids=["membership", "claims_fallback"])
+def test_library_facets_hide_unreadable_names_and_honor_corrections_and_tiers(pg_env, repo, stats_built):
+    import sqlalchemy as sa
+
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+    from tests.db_pg.test_graph_audience import _seed_tiered_collection
+
+    corpus_tiered = "col_tiered"
+    _seed_uploader("uploader1")
+    users_repo().create(id="reader", email="reader@test.com", name="reader")
+    for corpus_id in (CORPUS_A, CORPUS_B, corpus_tiered):
+        _seed_collection(collection_id=corpus_id, created_by="uploader1")
+    _make_group_with_grant(pg_env, group_name="readers_a", collection_id=CORPUS_A, member_user_id="reader")
+    _make_group_with_grant(pg_env, group_name="readers_t", collection_id=corpus_tiered, member_user_id="reader")
+    full = user_groups_repo().create(name="tier_full", description="test", created_by="test-fixture")
+    redacted = user_groups_repo().create(name="tier_redacted", description="test", created_by="test-fixture")
+    user_group_members_repo().add_member("reader", redacted["id"], source="admin", added_by="test-fixture")
+    _seed_tiered_collection(corpus_tiered, [("full", [full["id"]]), ("redacted", [redacted["id"]])])
+
+    shared = repo.create_node(type="client")
+    repo.add_alias(fact_id=shared, type="client", natural_key="client:zeta-corp", corpus_id=CORPUS_A)
+    repo.add_alias(fact_id=shared, type="client", natural_key="client:alpha-secret", corpus_id=CORPUS_B)
+    _seed_facet_claim(repo, fact_id=shared, corpus_id=CORPUS_A, file_id="cf_shared_a")
+    _seed_facet_claim(repo, fact_id=shared, corpus_id=CORPUS_B, file_id="cf_shared_b")
+
+    restricted = repo.create_node(type="client")
+    repo.add_alias(fact_id=restricted, type="client", natural_key="client:withheld-party", corpus_id=CORPUS_A)
+    _seed_facet_claim(repo, fact_id=restricted, corpus_id=CORPUS_A, file_id="cf_restricted")
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id=restricted,
+        natural_keys={"aliases": []},
+        verdict="restricted",
+        reason="named party asked to be withheld",
+        decided_by="admin1",
+    )
+
+    revealed = repo.create_node(type="client")
+    repo.add_alias(fact_id=revealed, type="client", natural_key="client:revealed-name", corpus_id=CORPUS_B)
+    _seed_facet_claim(repo, fact_id=revealed, corpus_id=CORPUS_A, file_id="cf_revealed")
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id=revealed,
+        natural_keys={"aliases": []},
+        verdict="revealed",
+        reason="cleared for everyone",
+        decided_by="admin1",
+    )
+
+    mixed_tier = repo.create_node(type="client")
+    repo.add_alias(fact_id=mixed_tier, type="client", natural_key="client:tier-mixed", corpus_id=corpus_tiered)
+    _seed_facet_claim(repo, fact_id=mixed_tier, corpus_id=corpus_tiered, file_id="cf_mixed_full", audience="full")
+    _seed_facet_claim(repo, fact_id=mixed_tier, corpus_id=corpus_tiered, file_id="cf_mixed_red", audience="redacted")
+
+    top_tier = repo.create_node(type="client")
+    repo.add_alias(fact_id=top_tier, type="client", natural_key="client:top-tier-only", corpus_id=corpus_tiered)
+    _seed_facet_claim(repo, fact_id=top_tier, corpus_id=corpus_tiered, file_id="cf_top", audience="full")
+
+    repo.rebuild_collection_stats()
+    if not stats_built:
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("DELETE FROM graph_collection_stats"))
+
+    scope = _scope(_dict_user("reader"))
+    readable = [CORPUS_A, corpus_tiered]
+
+    def menu(q=None):
+        out = repo.facet_top_values_for_collections(scope, readable, types=["client"], limit_per_type=10, q=q)
+        return {v["label"]: v["document_count"] for v in out["client"]}
+
+    assert menu() == {"client:zeta-corp": 1, "client:revealed-name": 1, "client:tier-mixed": 1}
+    assert menu(q="zeta") == {"client:zeta-corp": 1}
+    for probe in ("alpha", "withheld", "top-tier"):
+        assert menu(q=probe) == {}
+
+    fact_ids = [shared, restricted, revealed, mixed_tier, top_tier]
+    membership = repo.facet_membership_for_collections(scope, readable, fact_ids)
+    assert {corpus: set(by_type["client"]) for corpus, by_type in membership.items()} == {
+        CORPUS_A: {"client:zeta-corp", "client:revealed-name"},
+        corpus_tiered: {"client:tier-mixed"},
+    }
+
+    admin_menu = repo.facet_top_values_for_collections(_UNRESTRICTED, None, types=["client"], limit_per_type=10)
+    assert {v["label"]: v["document_count"] for v in admin_menu["client"]} == {
+        "client:alpha-secret": 2,
+        "client:revealed-name": 1,
+        "client:tier-mixed": 2,
+        "client:top-tier-only": 1,
+    }

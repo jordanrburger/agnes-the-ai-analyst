@@ -55,6 +55,13 @@ contacts:
 
 data_seed: 20260301
 
+decision_rights:
+  finance: [Finance]
+  sales: [Sales]
+  support: [Support]
+  ops: [Ops]
+  company: [Finance]
+
 domain_descriptions:
   finance: Finance knowledge (accounting close, payroll, capital spending) for the Finance team.
   sales: Sales knowledge (wholesale accounts, pricing, customer terms) for the Sales team.

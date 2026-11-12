@@ -86,7 +86,17 @@ export function RepositoryDialog({ open, current, busy, onCancel, onSave }: Repo
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={busy || !valid}>
+          <Button
+            onClick={submit}
+            disabled={busy}
+            disabledReason={
+              url.trim() === ''
+                ? 'Enter the repository URL.'
+                : valid
+                  ? undefined
+                  : 'Complete the sync schedule.'
+            }
+          >
             {busy ? 'Saving…' : editing ? 'Save changes' : 'Link repository'}
           </Button>
         </>
@@ -112,7 +122,6 @@ export function RepositoryDialog({ open, current, busy, onCancel, onSave }: Repo
         <Label htmlFor="iw-schedule-mode">Auto-sync</Label>
         <Select
           id="iw-schedule-mode"
-          sizing="medium"
           items={MODES}
           value={schedule.mode}
           onValueChange={(value) =>

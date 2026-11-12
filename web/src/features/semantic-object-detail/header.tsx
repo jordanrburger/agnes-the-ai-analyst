@@ -1,25 +1,21 @@
+import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
 import type { DetailHeader, PageHeaderFact } from '../../patterns'
 import { modelHref } from './links'
 import type { SemanticObjectDetail } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 function status(detail: SemanticObjectDetail): DetailHeader['status'] {
-  if (!detail.is_imported) return undefined
-  if (detail.sync_mode === 'detached') {
-    return {
-      label: 'Detached',
-      color: 'amber-inverse',
-      hint: `Imported from ${detail.source_label} and no longer kept in sync with it.`,
-    }
-  }
+  if (!detail.is_imported || detail.sync_mode !== 'detached') return undefined
   return {
-    label: 'Read-only',
-    hint: `Imported from ${detail.source_label}. Change it in the source, not here.`,
+    label: 'Detached',
+    tone: 'paused',
+    hint: `Imported from ${detail.source_label} and no longer kept in sync with it.`,
   }
 }
 
 function count(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`
+  return pluralize(n, noun)
 }
 
 function specificFacts(detail: SemanticObjectDetail): PageHeaderFact[] {
@@ -56,7 +52,14 @@ function facts(detail: SemanticObjectDetail): PageHeaderFact[] {
     { label: 'Source', value: detail.is_imported ? detail.source_label : 'Created in Agnes' },
   ]
   if (detail.is_imported && detail.sync_mode !== 'detached') {
-    list.push({ label: 'Sync', value: 'Synced' })
+    list.push(
+      { label: 'Sync', value: 'Synced' },
+      {
+        label: 'Editing',
+        value: 'Read-only',
+        hint: `Imported from ${detail.source_label}. Change it in the source, not here.`,
+      },
+    )
   }
   list.push(...specificFacts(detail), {
     label: 'AI context',
@@ -82,7 +85,7 @@ export function objectHeader(
     facts: facts(detail),
     secondaryAction: detail.registry_href ? (
       <Button asChild variant="secondary">
-        <a href={detail.registry_href}>Open in the metric registry</a>
+        <AppLink href={detail.registry_href}>Open in the metric registry</AppLink>
       </Button>
     ) : undefined,
     menu: isAdmin ? [{ label: 'Semantic layer health', href: '/admin/semantic-layer' }] : undefined,

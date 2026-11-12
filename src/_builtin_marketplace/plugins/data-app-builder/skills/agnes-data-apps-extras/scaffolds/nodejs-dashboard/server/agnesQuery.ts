@@ -271,3 +271,37 @@ export async function appendRowsFromRequest(
     opts,
   );
 }
+
+export interface AppFile {
+  path: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  serve_path: string;
+  url: string;
+  created?: boolean;
+}
+
+export async function uploadFile(
+  path: string,
+  data: Buffer | Uint8Array,
+  contentType: string,
+): Promise<AppFile> {
+  const res = await agnesFetch(
+    `/api/data-apps/${AGNES_APP_SLUG}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
+    { method: "PUT", body: data as unknown as BodyInit, headers: { "Content-Type": contentType } },
+    undefined,
+    true,
+  );
+  return (await res.json()) as AppFile;
+}
+
+export async function listFiles(prefix?: string): Promise<AppFile[]> {
+  const query = prefix ? `?prefix=${encodeURIComponent(prefix)}` : "";
+  const res = await agnesFetch(`/api/data-apps/${AGNES_APP_SLUG}/files${query}`, {}, undefined, true);
+  return ((await res.json()) as { files: AppFile[] }).files;
+}
+
+export function fileRef(path: string): string {
+  return `_files/${path}`;
+}

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -232,7 +232,7 @@ def build_context(
         },
         "user": user_ctx,
         "now": now,
-        "today": date.today().isoformat(),
+        "today": now.date().isoformat(),
     }
 
 
@@ -275,9 +275,9 @@ def compute_default_agent_prompt(
 
         ca_pem: str | None = None
         try:
-            from app.web.router import _read_agnes_ca_pem
+            from app.web.tls_trust import read_agnes_ca_pem
 
-            ca_pem = _read_agnes_ca_pem()
+            ca_pem = read_agnes_ca_pem()
         except Exception:
             pass
 

@@ -32,6 +32,7 @@ from app.api.wallet_finance import _csv_cell
 from app.api.wallet_purchases import WalletError
 from app.auth.access import WALLET_READ_IDS, require_any_resource_access, require_resource_access
 from app.auth.dependencies import require_human_credential
+from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_access_repo
@@ -118,7 +119,7 @@ async def list_finance_access(
     adapter: str | None = Query(None, max_length=64, description="Only this Access Adapter, e.g. apify"),
     funding_user_id: str | None = Query(None, max_length=64, description="Only accesses this Funding User paid for in any generation"),
     limit: int = Query(100, ge=1, le=500, description="Most accesses returned, newest first"),
-    offset: int = Query(0, ge=0, description="Accesses to skip; pass the previous page's next_offset"),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET, description="Accesses to skip; pass the previous page's next_offset"),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """Every Purchased Access across all users, newest first, for finance (an Admin, a holder of the

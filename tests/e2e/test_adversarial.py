@@ -65,6 +65,7 @@ from urllib.parse import urlparse
 
 import pytest
 
+from tests._wait import wait_until
 from tests.e2e._helpers import (
     E2E_USER_EMAIL,
     E2E_USER_PASSWORD,
@@ -86,15 +87,6 @@ try:
 except ImportError:  # pragma: no cover
     ws_connect = None  # type: ignore[assignment]
     _WS_AVAILABLE = False
-
-
-def _skip_unless_fake_agent() -> None:
-    """Reserved for future LLM-driven adversarial tests; currently
-    unused since section B's nsjail/iptables tests were removed."""
-    if not os.environ.get("AGNES_E2E_FAKE_AGENT"):
-        pytest.skip(
-            "AGNES_E2E_FAKE_AGENT=1 required for LLM-driven adversarial tests",
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -835,16 +827,12 @@ def test_resume_uses_fresh_ticket(docker_e2e_agnes: str) -> None:
     tickets_before = set(_ticket_tokens(chat_id))
     assert tickets_before, "expected the initial spawn to have minted broker tickets"
 
-    paused = False
-    deadline = time.monotonic() + 150
-    while time.monotonic() < deadline:
+    def session_paused() -> bool:
         _, live = admin.get("/admin/chat")
         row = next((s for s in live.get("sessions", []) if s["id"] == chat_id), None)
-        if row is not None and row.get("state") == "PAUSED":
-            paused = True
-            break
-        time.sleep(2.0)
-    assert paused, "session never reached PAUSED after WS detach — check chat.detach_linger_seconds"
+        return row is not None and row.get("state") == "PAUSED"
+
+    wait_until(session_paused, timeout=150, interval=2.0)
 
     # Reconnect: mint a fresh WS ticket (POST .../ticket) and reattach — the
     # resume path (ChatManager.attach's decision tree, "Live PAUSED → resume").

@@ -5,21 +5,24 @@ Mirrors ``src/repositories/user_groups.py``.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 # Re-export the canonical exception class from the DuckDB module so callers
 # can catch one ``SystemGroupProtected`` regardless of which backend is
 # active. Both implementations raise the same class.
 from src.repositories.user_groups import SystemGroupProtected  # noqa: F401
 
+logger = logging.getLogger(__name__)
+
 
 class UserGroupsPgRepository:
-    _SELECT_COLS = "id, name, description, is_system, created_at, created_by"
+    _SELECT_COLS = "id, name, description, is_system, created_at, created_by, owner_id"
 
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -41,17 +44,40 @@ class UserGroupsPgRepository:
             )
         return dict(row) if row else None
 
-    def get_by_name(self, name: str) -> Optional[Dict[str, Any]]:
-        with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(f"SELECT {self._SELECT_COLS} FROM user_groups WHERE name = :name"),
-                    {"name": name},
-                )
-                .mappings()
-                .first()
-            )
+    def get_by_name(self, name: str, *, conn: Connection | None = None) -> Dict[str, Any] | None:
+        statement = sa.text(f"SELECT {self._SELECT_COLS} FROM user_groups WHERE name = :name")
+        if conn is not None:
+            row = conn.execute(statement, {"name": name}).mappings().first()
+        else:
+            with self._engine.connect() as own:
+                row = own.execute(statement, {"name": name}).mappings().first()
         return dict(row) if row else None
+
+    def create_if_absent(
+        self,
+        name: str,
+        description: str | None,
+        created_by: str | None,
+        is_system: bool,
+        *,
+        conn: Connection,
+    ) -> str | None:
+        row = conn.execute(
+            sa.text(
+                """INSERT INTO user_groups (id, name, description, is_system, created_at, created_by)
+                   VALUES (:id, :name, :description, :is_system, :created_at, :created_by)
+                   ON CONFLICT (name) DO NOTHING RETURNING id"""
+            ),
+            {
+                "id": uuid4().hex,
+                "name": name,
+                "description": description,
+                "is_system": is_system,
+                "created_at": datetime.now(timezone.utc),
+                "created_by": created_by,
+            },
+        ).first()
+        return row[0] if row else None
 
     def list_names_by_ids(self, group_ids: Iterable[str]) -> List[str]:
         """PG mirror of ``UserGroupsRepository.list_names_by_ids``."""
@@ -103,8 +129,11 @@ class UserGroupsPgRepository:
         name: str,
         description: Optional[str] = None,
         created_by: str = "system:google-sync",
-    ) -> Dict[str, Any]:
+    ) -> Dict[str, Any] | None:
         existing = self.get_by_name(name)
+        if existing and existing.get("owner_id"):
+            logger.warning("group %r has an owner; %s does not adopt it", name, created_by)
+            return None
         if existing:
             return existing
         return self.create(
@@ -125,6 +154,15 @@ class UserGroupsPgRepository:
                 existing = self.get(existing["id"])  # type: ignore[assignment]
             return existing  # type: ignore[return-value]
         return self.create(name=name, description=description, is_system=True)
+
+    def ensure_system_strict(self, name: str, description: str) -> Optional[Dict[str, Any]]:
+        existing = self.get_by_name(name)
+        if existing is None:
+            return self.create(name=name, description=description, is_system=True)
+        if existing.get("is_system"):
+            return existing
+        logger.error("system group %r not seeded: a non-system group already holds the name", name)
+        return None
 
     def update(
         self,
@@ -157,6 +195,9 @@ class UserGroupsPgRepository:
         if existing and existing.get("is_system"):
             raise SystemGroupProtected(f"group {existing.get('name')!r} is a system group and cannot be deleted")
         with self._engine.begin() as conn:
+            from src.repositories.artifact_access_ends_pg import ArtifactAccessEndsPgRepository
+
+            ArtifactAccessEndsPgRepository(self._engine).delete_target_in(conn, "group", group_id)
             conn.execute(
                 sa.text("DELETE FROM user_groups WHERE id = :id"),
                 {"id": group_id},

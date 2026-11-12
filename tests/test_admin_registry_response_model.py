@@ -40,6 +40,16 @@ def test_registry_response_model_matches_untyped_dict(seeded_app):
         gotchas=[{"key": True, "body": "watch the timezone"}],
     )
     registry.register(id="typing-pin-mapping", name="cost_centres", source_type="keboola", query_mode="local")
+    upload_id = "collection_col_typingpin_quarterly_sales_ab12cd34"
+    registry.register(
+        id=upload_id,
+        name=upload_id,
+        source_type="collection",
+        bucket="col_typingpin",
+        source_table=upload_id,
+        query_mode="local",
+        description="Uploaded file quarterly_sales in collection col_typingpin",
+    )
     registry.set_policy_mapping("typing-pin-mapping", True)
     registry.set_access_policy("typing-pin-table", sql=_POLICY_SQL, note="unit filter", updated_by="admin")
 
@@ -68,6 +78,9 @@ def test_registry_response_model_matches_untyped_dict(seeded_app):
     assert http_policied["access_policy_updated_at"].endswith("+00:00")
     http_unpolicied = next(t for t in body["tables"] if t["id"] == "typing-pin-mapping")
     assert "policy_mapping_status" not in http_unpolicied
+    http_upload = next(t for t in body["tables"] if t["id"] == upload_id)
+    assert http_upload["name"] == upload_id
+    assert http_upload["display_name"] == "quarterly_sales"
 
 
 def _admin_headers(seeded_app):

@@ -171,6 +171,10 @@ def lme_judge(
     return {"correct": verdict == "yes", "label": verdict.upper() or "ERROR", "reasoning": ""}
 
 
+def strict_judge(extractor: Any, *, question: str, answer: str, response: str) -> dict[str, Any]:
+    return lme_judge(extractor, kind="", abstention=False, question=question, answer=answer, response=response)
+
+
 CONTAINS_PROMPT = """<notes>
 {notes}
 </notes>

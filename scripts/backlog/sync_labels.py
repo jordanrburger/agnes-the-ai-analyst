@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -20,6 +21,8 @@ MAX_NAME_LENGTH = 50
 MAX_DESCRIPTION_LENGTH = 100
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 COLOR_PATTERN = re.compile(r"^[0-9A-Fa-f]{6}$")
+DIGEST_LENGTH = 16
+DIGEST_PATTERN = re.compile(rf"[0-9a-f]{{{DIGEST_LENGTH}}}")
 
 
 class SyncConfigError(Exception):
@@ -64,6 +67,7 @@ def load_label_specs(path: Path) -> list[LabelSpec]:
     entries = data.get("labels") if isinstance(data, dict) else None
     if not isinstance(entries, list):
         raise SyncConfigError(f"labels file {path} must be a mapping with a 'labels' list")
+    rules = _prefix_rules(path, data.get("prefixes") or [])
     specs: list[LabelSpec] = []
     seen: set[str] = set()
     for index, entry in enumerate(entries):
@@ -72,7 +76,94 @@ def load_label_specs(path: Path) -> list[LabelSpec]:
         if key in seen:
             raise SyncConfigError(f"{path}: label {specs[-1].name!r} is listed more than once")
         seen.add(key)
+        _check_prefix_rules(path, index, specs[-1], rules)
     return specs
+
+
+@dataclass(frozen=True)
+class PrefixRule:
+    prefix: str
+    name_pattern: re.Pattern[str] | None
+    description_pattern: re.Pattern[str] | None
+    predates: dict[str, str]
+
+
+def _prefix_rules(path: Path, prefixes: Any) -> list[PrefixRule]:
+    if not isinstance(prefixes, list):
+        raise SyncConfigError(f"{path}: 'prefixes' must be a list")
+    rules: list[PrefixRule] = []
+    for index, entry in enumerate(prefixes):
+        where = f"{path}: prefixes[{index}]"
+        if not isinstance(entry, dict) or not isinstance(entry.get("prefix"), str):
+            raise SyncConfigError(f"{where} must be a mapping with a prefix")
+        predates = entry.get("predates_pattern") or {}
+        if not isinstance(predates, dict) or not all(
+            isinstance(name, str) and isinstance(digest, str) and DIGEST_PATTERN.fullmatch(digest)
+            for name, digest in predates.items()
+        ):
+            raise SyncConfigError(
+                f"{where} predates_pattern must map label names to {DIGEST_LENGTH} hex digits of a SHA-256"
+            )
+        rules.append(
+            PrefixRule(
+                entry["prefix"],
+                _compile(where, "name_pattern", entry.get("name_pattern")),
+                _compile(where, "label_description_pattern", entry.get("label_description_pattern")),
+                dict(predates),
+            )
+        )
+    return rules
+
+
+def _compile(where: str, key: str, pattern: Any) -> re.Pattern[str] | None:
+    if pattern is None:
+        return None
+    if not isinstance(pattern, str):
+        raise SyncConfigError(f"{where} {key} must be a string")
+    try:
+        return re.compile(pattern)
+    except re.error as exc:
+        raise SyncConfigError(f"{where} {key} does not compile: {exc}") from exc
+
+
+def _check_prefix_rules(path: Path, index: int, spec: LabelSpec, rules: Sequence[PrefixRule]) -> None:
+    where = f"{path}: labels[{index}] ({spec.name})"
+    for rule in rules:
+        if not spec.name.startswith(rule.prefix):
+            continue
+        if spec.name in rule.predates:
+            if description_digest(spec.description) != rule.predates[spec.name]:
+                raise SyncConfigError(
+                    f"{where}: the description of a label exempt from the {rule.prefix}* patterns cannot change"
+                )
+            continue
+        name_match = rule.name_pattern.fullmatch(spec.name) if rule.name_pattern else None
+        if rule.name_pattern and not name_match:
+            raise SyncConfigError(f"{where}: a {rule.prefix}* name must match {rule.name_pattern.pattern}")
+        description_match = rule.description_pattern.fullmatch(spec.description) if rule.description_pattern else None
+        if rule.description_pattern and not description_match:
+            raise SyncConfigError(
+                f"{where}: a {rule.prefix}* description must match {rule.description_pattern.pattern}; "
+                "it names no person, client or instance"
+            )
+        if name_match and description_match:
+            _check_groups_agree(where, name_match, description_match)
+
+
+def _check_groups_agree(where: str, name_match: re.Match[str], description_match: re.Match[str]) -> None:
+    for group, in_name in name_match.groupdict().items():
+        in_description = description_match.groupdict().get(group)
+        if in_name is None or in_description is None:
+            continue
+        shorter, longer = sorted((in_name.casefold(), in_description.casefold()), key=len)
+        if not longer.startswith(shorter):
+            raise SyncConfigError(
+                f"{where}: the {group} in the name ({in_name}) and the description ({in_description}) differ"
+            )
+
+
+def description_digest(description: str) -> str:
+    return hashlib.sha256(description.encode("utf-8")).hexdigest()[:DIGEST_LENGTH]
 
 
 def _parse_entry(path: Path, index: int, entry: Any) -> LabelSpec:

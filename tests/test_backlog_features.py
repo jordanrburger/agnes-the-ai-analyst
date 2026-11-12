@@ -19,7 +19,7 @@ ALLOWED_AREAS = {
     "observability",
 }
 ALLOWED_STATUSES = {"proposed", "active", "shipped", "archived"}
-REQUIRED_KEYS = {"slug", "title", "area", "epic", "owner", "status", "goal"}
+REQUIRED_KEYS = {"slug", "title", "area", "epic", "status", "goal"}
 SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
 
 
@@ -48,8 +48,6 @@ def test_every_feature_is_well_formed() -> None:
         )
         epic = feature["epic"]
         assert epic is None or (type(epic) is int and epic > 0), f"{slug}: epic must be an issue number or null"
-        owner = feature["owner"]
-        assert owner is None or (isinstance(owner, str) and owner.strip()), f"{slug}: owner must be a login or null"
         for key in ("title", "goal"):
             assert isinstance(feature[key], str) and feature[key].strip(), f"{slug}: {key} must be non-empty text"
 

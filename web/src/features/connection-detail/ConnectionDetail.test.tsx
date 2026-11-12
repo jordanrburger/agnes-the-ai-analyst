@@ -38,9 +38,27 @@ const BASE_SOURCE: SourceDetail = {
   auth_kind: null,
   state: null,
   tools: [
-    { name: 'list_tables', description: 'List tables', allowed: true, mutating: false },
-    { name: 'run_query', description: 'Run a query', allowed: true, mutating: true },
-    { name: 'drop_table', description: 'Drop a table', allowed: false, mutating: true },
+    {
+      name: 'list_tables',
+      description: 'List tables',
+      allowed: true,
+      agents_allowed: true,
+      mutating: false,
+    },
+    {
+      name: 'run_query',
+      description: 'Run a query',
+      allowed: true,
+      agents_allowed: true,
+      mutating: true,
+    },
+    {
+      name: 'drop_table',
+      description: 'Drop a table',
+      allowed: false,
+      agents_allowed: false,
+      mutating: true,
+    },
   ],
 }
 
@@ -158,7 +176,13 @@ describe('ConnectionDetail — header', () => {
 })
 
 const ONE_READ_TOOL = [
-  { name: 'list_tables', description: 'List tables', allowed: true, mutating: false },
+  {
+    name: 'list_tables',
+    description: 'List tables',
+    allowed: true,
+    agents_allowed: true,
+    mutating: false,
+  },
 ]
 
 function header(): HTMLElement {
@@ -184,7 +208,7 @@ describe('ConnectionDetail — sign-in in the header', () => {
     expect(within(header()).getByText('Connected')).not.toHaveAttribute('title')
     expect(within(header()).getByRole('link', { name: 'Manage your sign-in' })).toHaveAttribute(
       'href',
-      '/me/connections',
+      '/settings/connections',
     )
     expect(screen.queryByRole('menuitem', { name: 'Manage your sign-in' })).not.toBeInTheDocument()
   })
@@ -195,7 +219,7 @@ describe('ConnectionDetail — sign-in in the header', () => {
     expect(within(header()).getByText('Sign-in expired')).toBeInTheDocument()
     expect(within(header()).getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
       'href',
-      '/me/connections',
+      '/settings/connections',
     )
   })
 
@@ -205,7 +229,7 @@ describe('ConnectionDetail — sign-in in the header', () => {
     expect(within(header()).getByText('Sign in needed')).toBeInTheDocument()
     expect(within(header()).getByRole('link', { name: 'Sign in' })).toHaveAttribute(
       'href',
-      '/me/connections',
+      '/settings/connections',
     )
   })
 })
@@ -236,7 +260,13 @@ describe('ConnectionDetail — Tools', () => {
       ok(
         source({
           tools: [
-            { name: 'list_tables', description: 'List tables', allowed: true, mutating: false },
+            {
+              name: 'list_tables',
+              description: 'List tables',
+              allowed: true,
+              agents_allowed: true,
+              mutating: false,
+            },
           ],
         }),
       ),

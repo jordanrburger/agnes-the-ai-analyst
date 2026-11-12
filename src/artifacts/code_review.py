@@ -54,6 +54,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts.code_review_scan import ScanResult, raw_script_tag_count, scan_html
+from src.artifacts.code_review_trusted import only_trusted_scripts, system_section, verified_scripts
 from src.artifacts.errors import ArtifactError
 
 log = logging.getLogger(__name__)
@@ -65,6 +66,7 @@ log = logging.getLogger(__name__)
 POLICY_VERSION = "2026-09-24.2"
 
 JOB_KIND = "artifacts-code-review"
+JOB_PRIORITY = 20
 STATES: tuple[str, ...] = ("pending", "approved", "flagged", "needs_admin", "error")
 
 #: What a held version answers on the data routes, and what the reader sees.
@@ -111,13 +113,19 @@ LLM_MAX_OUTPUT_TOKENS = 1500
 # ---------------------------------------------------------------------------
 
 
+def legacy_model() -> str | None:
+    from app.instance_config import artifacts_config
+
+    return artifacts_config().get("code_review_model")
+
+
 def review_config() -> dict:
     from app.instance_config import artifacts_config
 
     cfg = artifacts_config()
     return {
         "enabled": bool(cfg.get("code_review_enabled", True)),
-        "model": cfg.get("code_review_model"),
+        "model": legacy_model(),
         "timeout_seconds": int(cfg.get("code_review_timeout_seconds") or 120),
         "max_input_chars": int(cfg.get("code_review_max_input_chars") or 200_000),
         "chunk_chars": int(cfg.get("code_review_chunk_chars") or 60_000),
@@ -154,7 +162,9 @@ def _repo() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def request_review(artifact_id: str, number: int, *, force: bool = False, repo: Any = None) -> bool:
+def request_review(
+    artifact_id: str, number: int, *, force: bool = False, repo: Any = None, strict: bool = False
+) -> bool:
     """Mark ``(artifact, version)`` pending and enqueue the job.
 
     Not forced, a version that already has a state is left alone — safe to
@@ -166,21 +176,46 @@ def request_review(artifact_id: str, number: int, *, force: bool = False, repo: 
     repo = repo or _repo()
     run = uuid4().hex
     if not repo.request_code_review(artifact_id, number, run=run, force=force):
-        return False
+        if not strict:
+            return False
+        version = repo.get_version(artifact_id, number) or {}
+        if version.get("code_review_state") != "pending" or not version.get("code_review_run"):
+            return False
+        run = str(version["code_review_run"])
     try:
         from src.repositories import jobs_repo
 
         jobs_repo().enqueue(
             JOB_KIND,
             {"artifact_id": artifact_id, "number": int(number), "run": run},
-            idempotency_key=f"{JOB_KIND}:{artifact_id}:{number}:{run}",
+            priority=JOB_PRIORITY,
+            idempotency_key=_job_key(artifact_id, number, run),
         )
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not enqueue a code review for %s/v%s", artifact_id, number)
     return True
 
 
-def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
+def _job_key(artifact_id: str, number: int, run: str) -> str:
+    return f"{JOB_KIND}:{artifact_id}:{number}:{run}"
+
+
+def _job_queued(artifact_id: str, number: int, run: str | None) -> bool:
+    if not run:
+        return False
+    try:
+        from src.repositories import jobs_repo
+
+        jobs = jobs_repo().list_by_idempotency_prefix(_job_key(artifact_id, number, run), statuses=["queued"])
+        return any(int(job.get("priority") or 0) >= JOB_PRIORITY for job in jobs)
+    except Exception:
+        log.exception("artifacts: could not look up the queued code review of %s/v%s", artifact_id, number)
+        return False
+
+
+def ensure_head_reviewed(artifact: dict, repo: Any = None, *, strict: bool = False) -> None:
     """For a ``viewer`` artifact, make sure its head version is (being)
     reviewed. Called after a publish, a head change and a switch to viewer
     mode, so the check has usually finished before the first reader arrives."""
@@ -198,8 +233,10 @@ def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
             # No model spend on code whose data could not be served anyway;
             # the data routes request it lazily once the author is approved.
             return
-        request_review(str(artifact["id"]), int(head), repo=repo)
+        request_review(str(artifact["id"]), int(head), repo=repo, strict=strict)
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not request a code review for %s", artifact.get("id"))
 
 
@@ -250,8 +287,11 @@ def _version_hold(artifact: dict, num: int, repo: Any, *, schedule: bool) -> dic
     version = repo.get_version(str(artifact["id"]), num)
     if version is None or version.get("state") != "live":
         return _hold("pending")
+    from src.artifacts.owner_only_data import owner_only_chat_live_data
     from src.artifacts.viewer_authors import version_author_approved
 
+    if owner_only_chat_live_data(artifact, version):
+        return None
     if not version_author_approved(version):
         return {"state": "author_not_approved", "error": AUTHOR_HOLD[0], "message": AUTHOR_HOLD[1]}
     state = version.get("code_review_state")
@@ -420,6 +460,8 @@ def rerun(artifact: dict, *, number: int | None, is_admin: bool, repo: Any = Non
             "only a failed check can be re-run by the owner",
             hint="publish a new version, or ask an admin to review this one",
         )
+    if state == "pending" and _job_queued(str(artifact["id"]), int(version["number"]), version.get("code_review_run")):
+        return {"previous_state": state, **status(artifact, int(version["number"]), repo=repo)}
     if not is_admin:
         cfg = review_config()
         if state == "error":
@@ -559,7 +601,7 @@ short-lived data token on the helper's <script data-token> attribute. The rows b
 author, and must stay on the reader's screen.
 
 The page runs sandboxed: opaque origin, CSP default-src 'none', connect-src only the page's own host, \
-form-action 'none', no 'unsafe-eval', img-src only data:/blob:, frame-src 'none', allow-popups and \
+form-action 'none', no 'unsafe-eval', img-src only data:/blob:, frame-src 'none' (the one exception is a page with the embeds switch on, no live data and form responses off, outside an inert preview, which may frame two Google Sheets and Docs paths; this review is for pages with live data, which never get it), allow-popups and \
 allow-downloads on. So fetch/XHR/beacons/images cannot reach third parties, but these CAN carry data away and \
 count as leaks: assigning location/location.href/.search/.hash, location.assign/replace, window.open, \
 navigation.navigate, an <a>/<area> whose href or ping is built from data (clicked by script or left for the \
@@ -584,9 +626,17 @@ person who reads the check, saying what the code does with the live data and why
 (for an approve, where the data ends up and why it stays on the page). Keep each field under 300 characters."""
 
 
-def _prompt(chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str) -> str:
+def _prompt(
+    chunk: str, *, part: int, parts: int, mode: str, scan: ScanResult, title: str, verified: frozenset[str]
+) -> str:
     notes = [f"- [{f.severity}] {f.rule} at {f.where}: {f.why}" for f in scan.findings[:40]]
-    external = ", ".join(scan.external_scripts[:20]) or "none"
+    external = (
+        ", ".join(
+            f"{src} (Agnes's own, described in your instructions)" if src in verified else src
+            for src in scan.external_scripts[:20]
+        )
+        or "none"
+    )
     what = (
         "the full HTML document"
         if mode == "html"
@@ -658,24 +708,21 @@ def _parser_differential(html: str, scan: ScanResult, chunks: list[str]) -> bool
     )
 
 
-def _extractor(cfg: dict | None = None) -> Any:
-    """The instance's server-side structured-output client (same resolution
-    as summaries; ``artifacts.code_review.model`` overrides the ``ai:``
-    block's model). Raises ``ValueError`` when none is configured. A seam
-    for tests."""
+def _extractor(cfg: dict | None = None, purpose: str = "artifact_code_review", pinned: str | None = None) -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         ai_config = (load_instance_config() or {}).get("ai")
     except (ValueError, FileNotFoundError):
         ai_config = None
-    model = (cfg or {}).get("model")
-    if model and isinstance(ai_config, dict) and ai_config:
-        ai_config = {**ai_config, "model": model}
-    # With no `ai:` block the factory falls back to env credentials; the
-    # override still applies there instead of the factory's default model.
-    return create_extractor_from_env_or_config(ai_config, model=model or None)
+    return create_routed_extractor(
+        "artifacts",
+        purpose=purpose,
+        legacy_model=(cfg or {}).get("model"),
+        agent_model=pinned,
+        ai_config=ai_config if isinstance(ai_config, dict) else {},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -704,8 +751,9 @@ _PROVIDER_NAMES = {
 
 
 def _provider_of(extractor: Any) -> str:
-    kind = type(extractor).__name__
-    return _PROVIDER_NAMES.get(kind, kind)
+    inner = getattr(extractor, "_inner", extractor)
+    kind = type(getattr(inner, "_primary", inner)).__name__
+    return getattr(extractor, "provider_name", None) or _PROVIDER_NAMES.get(kind, kind)
 
 
 def _not_configured_detail(exc: ValueError) -> str:
@@ -731,7 +779,9 @@ def probe_model(model: str | None) -> dict:
     wanted = (model or "").strip()
     out: dict = {"ok": False, "provider": None, "model": wanted or None, "latency_ms": None}
     try:
-        extractor = _extractor({"model": wanted} if wanted else None)
+        extractor = _extractor(
+            {"model": wanted} if wanted else None, purpose="artifact_code_review_probe", pinned=wanted or None
+        )
     except ValueError as exc:
         return {**out, "reason": "not_configured", "detail": _not_configured_detail(exc)}
     except Exception as exc:  # noqa: BLE001 - a broken setup is an answer, not a 500
@@ -848,12 +898,46 @@ def available_models() -> dict:
     live = _live_models(extractor, provider)
     # Claude ids mean nothing to an OpenAI-compatible server: offer none
     # there (Default and Other… remain) rather than misleading suggestions.
-    fallback = [] if provider == "openai_compat" else _curated_models()
+    fallback = _curated_models() if provider in ("anthropic", "vertex") else []
     return {
         "provider": provider,
         "default_model": getattr(extractor, "_model", None),
         "current_model": current,
         "models": live if live is not None else fallback,
+        "source": "provider" if live is not None else "curated",
+    }
+
+
+def available_chat_models() -> dict:
+    from types import SimpleNamespace
+
+    from app.instance_config import get_value
+    from src.llm_client_select import build_messages_client, instance_credentials
+
+    from src.personal_agent.settings import setting
+
+    current = str(get_value("personal_agent", "model", default="") or "")
+    wake_default = str(setting("model"))
+    curated = {
+        "provider": None,
+        "default_model": wake_default,
+        "current_model": current,
+        "models": _curated_models(),
+        "source": "curated",
+    }
+    try:
+        credentials = instance_credentials()
+        client, _ = build_messages_client(
+            wake_default, credentials, timeout=LIST_MODELS_TIMEOUT_SECONDS, max_retries=0
+        )
+    except Exception:  # noqa: BLE001 - "no provider" is an answer
+        return curated
+    provider = "vertex" if credentials.vertex is not None else "anthropic"
+    live = _live_models(SimpleNamespace(_client=client), provider)
+    return {
+        **curated,
+        "provider": provider,
+        "models": live if live is not None else curated["models"],
         "source": "provider" if live is not None else "curated",
     }
 
@@ -921,12 +1005,14 @@ def run_code_review_job(payload: dict) -> dict:
 
     svc = service()
     repo = svc.repo
+    artifact = repo.get(artifact_id)
+    if artifact is None:
+        return {"status": "skipped", "reason": "artifact is gone"}
     version = repo.get_version(artifact_id, number)
     if version is None or version.get("state") != "live":
         return {"status": "skipped", "reason": "version is gone or not published"}
     if version.get("code_review_run") != run:
         return {"status": "skipped", "reason": "superseded by a newer request or an admin decision"}
-    artifact = repo.get(artifact_id) or {"id": artifact_id}
 
     def finish(state: str, findings: list[dict], *, reviewer: str | None, note: str | None) -> dict:
         written = repo.set_code_review_result(
@@ -977,6 +1063,14 @@ def run_code_review_job(payload: dict) -> dict:
             reviewer=None,
             note="the automatic check is switched off on this instance; an admin approves each version",
         )
+    verified = verified_scripts()
+    if only_trusted_scripts(html, scan, verified):
+        return finish(
+            "approved",
+            [],
+            reviewer="scan",
+            note="the document's only scripts are Agnes's own report components, which keep the data on the page",
+        )
     try:
         extractor = _extractor(cfg)
     except ValueError:
@@ -1016,6 +1110,8 @@ def run_code_review_job(payload: dict) -> dict:
     llm_findings: list[dict] = []
     assessments: list[tuple[str, str]] = []  # (chunk verdict, its assessment)
     title = str(version.get("title") or "")
+    section = system_section(scan.external_scripts, verified)
+    system = f"{SYSTEM_PROMPT}\n\n{section}" if section else SYSTEM_PROMPT
     for index, chunk in enumerate(chunks, start=1):
         remaining = deadline - time.monotonic()
         if remaining <= 1:
@@ -1023,11 +1119,13 @@ def run_code_review_job(payload: dict) -> dict:
         try:
             with llm_context(workload="artifacts", purpose="artifact_code_review", subject_id=artifact_id):
                 result = extractor.extract_json(
-                    prompt=_prompt(chunk, part=index, parts=len(chunks), mode=mode, scan=scan, title=title),
+                    prompt=_prompt(
+                        chunk, part=index, parts=len(chunks), mode=mode, scan=scan, title=title, verified=verified
+                    ),
                     max_tokens=LLM_MAX_OUTPUT_TOKENS,
                     json_schema=REVIEW_SCHEMA,
                     schema_name="artifact_code_review",
-                    system=SYSTEM_PROMPT,
+                    system=system,
                     timeout_s=remaining,
                 )
         except Exception as exc:  # noqa: BLE001 - LLMError, timeouts, transport: all fail closed

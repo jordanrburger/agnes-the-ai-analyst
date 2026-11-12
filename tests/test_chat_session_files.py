@@ -39,17 +39,13 @@ class _FakeChatRepo:
         # chat_id -> owner email
         self._sessions = sessions
         # chat_id -> sandbox_id override. Chats not listed here default to
-        # an already-has-a-sandbox placeholder, so the many pre-existing
-        # engine tests below keep exercising the real engine round trip they
-        # were written against; only the no-sandbox-yet tests opt out with
-        # an explicit ``None``.
         self._sandbox_ids = sandbox_ids or {}
 
     def get_session(self, chat_id: str):
         email = self._sessions.get(chat_id)
         if email is None:
             return None
-        sandbox_id = self._sandbox_ids.get(chat_id, f"kai-engine:{chat_id}")
+        sandbox_id = self._sandbox_ids.get(chat_id, f"sandbox-placeholder:{chat_id}")
         return SimpleNamespace(id=chat_id, user_email=email, sandbox_id=sandbox_id)
 
 
@@ -66,7 +62,6 @@ def _make_app(
     sandbox_ids: dict[str, str | None] | None = None,
     chat_config: object | None = _DOCKER_CONFIG,
 ) -> FastAPI:
-    os.environ["DATA_DIR"] = str(data_dir)
 
     from app.api.chat_session_files import require_chat_access
     from app.api.chat_session_files import router as files_router
@@ -109,9 +104,10 @@ def _isolate_module_level_engine_state():
 
 
 @pytest.fixture
-def data_dir(tmp_path: Path) -> Path:
+def data_dir(tmp_path: Path, monkeypatch) -> Path:
     d = tmp_path / "data"
     d.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(d))
     return d
 
 
@@ -354,7 +350,8 @@ def test_list_skips_symlink_planted_in_the_pool(
     assert "uploads/deck.pptx" not in _listed(client)
 
 
-def test_list_skips_uploads_when_nothing_is_visible(client: TestClient, session_dir: Path) -> None:
+def test_list_skips_uploads_when_nothing_is_visible(client: TestClient, session_dir: Path, monkeypatch) -> None:
+    _visible_uploads(monkeypatch)
     _pooled_uploads(session_dir, **{"deck.pptx": b"uploaded bytes"})
 
     assert not any(p.startswith("uploads/") for p in _listed(client))
@@ -562,7 +559,17 @@ def test_list_under_kai_agent_with_a_sandbox_still_reaches_the_engine(
     def _handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json={"entries": [{"name": "report.txt", "path": "report.txt", "type": "file", "size": 5}]},
+            json={
+                "entries": [
+                    {"name": "report.txt", "path": "report.txt", "type": "file", "size": 5},
+                    {
+                        "name": "events.jsonl",
+                        "path": ".agnes-runtime/copilot/session-state/conversation/events.jsonl",
+                        "type": "file",
+                        "size": 12,
+                    },
+                ]
+            },
         )
 
     monkeypatch.setattr(mod, "_ENGINE_TRANSPORT", httpx.MockTransport(_handler))
@@ -1223,3 +1230,113 @@ def test_thumb_releases_its_permit_after_every_outcome(
     assert _thumb(client, "bad.png").status_code == 422
     assert _thumb(client, "missing.png").status_code == 404
     assert _thumb(client, "pic.png").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        ".agnes/native-session.sqlite3",
+        ".agnes/native-session.sqlite3-wal",
+        ".agnes/native-session.sqlite3-shm",
+        ".agnes/skills/example/SKILL.md",
+        ".agnes-runtime/copilot/session-state/conversation/events.jsonl",
+    ],
+)
+def test_native_runtime_state_is_not_a_deliverable(client: TestClient, session_dir: Path, relative: str) -> None:
+    private = session_dir / relative
+    private.parent.mkdir(parents=True, exist_ok=True)
+    private.write_bytes(b"private runtime state")
+    output = session_dir / "outputs" / "report.csv"
+    output.parent.mkdir()
+    output.write_bytes(b"value\n7\n")
+    ordinary = session_dir / ".personal-notes.txt"
+    ordinary.write_bytes(b"user notes")
+    base = f"/api/chat/sessions/{CHAT_ID}/files"
+
+    for route in ("download", "preview", "raw"):
+        assert client.get(f"{base}/{route}", params={"path": relative}).status_code == 404
+    for route in ("save-artefact", "publish"):
+        assert client.post(f"{base}/{route}", json={"path": relative}).status_code == 404
+    listed = client.get(base)
+    assert listed.status_code == 200
+    assert {entry["path"] for entry in listed.json()["files"]} == {"outputs/report.csv", ".personal-notes.txt"}
+    assert client.get(f"{base}/download", params={"path": "outputs/report.csv"}).content == output.read_bytes()
+    assert client.get(f"{base}/download", params={"path": ordinary.name}).content == ordinary.read_bytes()
+    assert private.read_bytes() == b"private runtime state"
+
+
+@pytest.mark.parametrize(
+    ("root", "relative"),
+    [
+        (".agnes", "skills/example/SKILL.md"),
+        (".agnes-runtime", "copilot/session-state/conversation/events.jsonl"),
+    ],
+)
+@pytest.mark.parametrize("location", ["session", "workspace", "linked-root"])
+def test_native_runtime_state_cannot_be_exposed_through_aliases(
+    client: TestClient, session_dir: Path, root: str, relative: str, location: str
+) -> None:
+    workspace = (session_dir / ".claude").resolve().parent
+    private_root = workspace / root if location == "workspace" else session_dir / root
+    if location == "linked-root":
+        private_root = workspace / "runtime-state"
+        (session_dir / root).symlink_to(private_root, target_is_directory=True)
+    private = private_root / relative
+    private.parent.mkdir(parents=True)
+    private.write_bytes(b"private runtime instructions")
+    (session_dir / "state-alias").symlink_to(private_root, target_is_directory=True)
+    (session_dir / "export.md").symlink_to(private)
+    ordinary = session_dir / "notes.txt"
+    ordinary.write_bytes(b"user notes")
+    base = f"/api/chat/sessions/{CHAT_ID}/files"
+
+    for path in (f"state-alias/{relative}", "export.md"):
+        for route in ("download", "preview"):
+            assert client.get(f"{base}/{route}", params={"path": path}).status_code == 404
+        for route in ("save-artefact", "publish"):
+            assert client.post(f"{base}/{route}", json={"path": path}).status_code == 404
+    listed = client.get(base)
+    assert listed.status_code == 200
+    assert {entry["path"] for entry in listed.json()["files"]} == {ordinary.name}
+    assert client.get(f"{base}/download", params={"path": ordinary.name}).content == ordinary.read_bytes()
+    assert private.read_bytes() == b"private runtime instructions"
+
+
+@pytest.mark.parametrize(
+    ("provider", "sandbox_id", "expected"),
+    [("docker", "kai-engine:chat_filestest01", "host"), ("kai-agent", "agnes-chatsbx-chat-123", "host")],
+)
+def test_files_follow_the_existing_sandbox_after_an_instance_runtime_switch(
+    data_dir, session_dir, monkeypatch, provider, sandbox_id, expected
+):
+    from fastapi import Response
+
+    from app.api import chat_session_files as files
+
+    output = session_dir / "outputs" / "report.csv"
+    output.parent.mkdir()
+    output.write_bytes(b"host file")
+
+    async def listing(user, chat_id, cfg):
+        return files.SessionFilesResponse(
+            files=[files.SessionFileEntry(path="outputs/report.csv", name="report.csv", size_bytes=11)],
+            truncated=False,
+            source="engine",
+        )
+
+    async def download(user, chat_id, rel, cfg):
+        return Response(b"engine file")
+
+    monkeypatch.setattr(files, "_list_engine_files", listing)
+    monkeypatch.setattr(files, "_download_engine_file", download)
+    config = SimpleNamespace(provider=provider, kai_agent_url="http://engine.invalid")
+    app = _make_app(data_dir=data_dir, chat_config=config, sandbox_ids={CHAT_ID: sandbox_id})
+    client = TestClient(app)
+    base = f"/api/chat/sessions/{CHAT_ID}/files"
+    response = client.get(base)
+    assert response.status_code == 200
+    assert response.json()["source"] == expected
+    downloaded = client.get(base + "/download", params={"path": "outputs/report.csv"})
+    assert downloaded.status_code == 200
+    assert downloaded.content == (b"engine file" if expected == "engine" else b"host file")
+    assert config.provider == provider

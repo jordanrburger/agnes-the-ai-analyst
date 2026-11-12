@@ -53,7 +53,7 @@ def _run(monkeypatch, tmp_path, report, argv):
 
     repo = _FakeRepo(report)
     monkeypatch.setattr(mod, "metric_repo", lambda: repo)
-    monkeypatch.setattr(mod, "use_pg", lambda: True)  # skip opening the system DuckDB
+    monkeypatch.setattr(mod, "require_local_state", lambda: None)
     monkeypatch.setattr(mod, "_audit_prune", lambda *a, **k: None)
     monkeypatch.setattr(mod, "resolve_server_url", lambda: None)
     (tmp_path / "m").mkdir()
@@ -104,7 +104,7 @@ def test_refused_prune_exits_with_the_reason_not_a_traceback(monkeypatch, tmp_pa
             raise ValueError("refusing to prune against a single file: …")
 
     monkeypatch.setattr(mod, "metric_repo", lambda: _Refusing())
-    monkeypatch.setattr(mod, "use_pg", lambda: True)
+    monkeypatch.setattr(mod, "require_local_state", lambda: None)
     (tmp_path / "m").mkdir()
     result = CliRunner().invoke(admin_app, ["metrics", "import", str(tmp_path / "m"), "--prune"])
     assert result.exit_code == 1
@@ -211,7 +211,7 @@ def _api_run(monkeypatch, tmp_path, argv, response=None, configured=True):
     monkeypatch.setattr(mod, "resolve_server_url", lambda: "https://agnes.example.com" if configured else None)
     monkeypatch.setattr(mod, "get_token", lambda: "tok" if configured else None)
     monkeypatch.setattr(mod, "metric_repo", lambda: (_ for _ in ()).throw(AssertionError("direct DB path used")))
-    monkeypatch.setattr(mod, "use_pg", lambda: True)
+    monkeypatch.setattr(mod, "require_local_state", lambda: None)
     root = _api_tree(tmp_path)
     result = CliRunner().invoke(admin_app, ["metrics", "import", str(root), *argv])
     return result, calls

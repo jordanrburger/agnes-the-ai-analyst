@@ -3,7 +3,7 @@
 As soon as the first user message is delivered to the runner, the manager
 calls :func:`generate_title` with it (the first ``assistant_message`` of a
 session re-arms the same call as a backstop, e.g. after a restart cancelled
-the in-flight task). We ask Haiku 4.5 for a 2–6 word title and write it back
+the in-flight task). We ask Haiku for a 2–6 word title and write it back
 to ``chat_sessions.title``. The result is broadcast as a ``session_renamed``
 frame so the sidebar + thread header update live.
 
@@ -62,14 +62,13 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
 # Haiku is the right tier for this — fast, cheap, and the task is
 # trivial. The model id matches the one used by other Haiku call-sites
 # in the codebase (Corporate Memory batch extraction).
-_TITLE_MODEL = "claude-haiku-4-5-20251001"
+_TITLE_MODEL = "claude-haiku-5-5"
 _TITLE_MAX_TOKENS = 24
 _MESSAGE_CLIP_CHARS = 600
 _TITLE_MAX_CHARS = 60
@@ -198,7 +197,7 @@ def _warn_no_credential(exc: Exception) -> None:
     )
 
 
-def _strip_title(raw: str) -> Optional[str]:
+def _strip_title(raw: str) -> str | None:
     """Normalize Haiku's reply into a stored title.
 
     Trims whitespace, strips wrapping quotes / brackets, drops trailing
@@ -270,7 +269,7 @@ _COMPOSED_ATTACHMENT_LINE = re.compile(
 )
 
 
-def attachment_only_title(user_message: str) -> Optional[str]:
+def attachment_only_title(user_message: str) -> str | None:
     user_message = _COMPOSED_ATTACHMENT_LINE.sub(r"\1", user_message or "")
     references = _UPLOAD_REFERENCE.findall(user_message)
     if not references:
@@ -286,7 +285,7 @@ def attachment_only_title(user_message: str) -> Optional[str]:
     return title
 
 
-def fallback_title(user_message: str) -> Optional[str]:
+def fallback_title(user_message: str) -> str | None:
     """Deterministic title cut from the user's own first message.
 
     Used by the manager when :func:`generate_title` produced nothing (no
@@ -337,6 +336,7 @@ def _generate_title_sync(
     auth_token: str | None = None,
     vertex: tuple[str, str] | None = None,
     session_id: str | None = None,
+    base_url: str | None = None,
 ) -> str | None:
     """Synchronous Haiku call. Returns the trimmed title or ``None``.
 
@@ -354,26 +354,20 @@ def _generate_title_sync(
     ``src/observability/llm_context.py``.
     """
     try:
-        import anthropic  # local import keeps test envs without the SDK clean
+        import anthropic  # noqa: F401
     except ImportError:  # pragma: no cover - SDK is a hard dep for chat
         logger.debug("anthropic SDK missing; skipping auto-title")
         return None
     model = _TITLE_MODEL
     try:
-        if vertex is not None:
-            from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
+        from connectors.llm.routing import route_model
+        from src.llm_client_select import LlmCredentials, build_messages_client
 
-            region = vertex_region_for_model(_TITLE_MODEL, vertex[1])
-            client = anthropic.AnthropicVertex(project_id=vertex[0], region=region, timeout=8.0)
-            model = to_vertex_model_id(_TITLE_MODEL)
-        elif auth_token:
-            client = anthropic.Anthropic(
-                auth_token=auth_token,
-                default_headers={"anthropic-beta": "oauth-2025-04-20"},
-                timeout=8.0,
-            )
-        else:
-            client = anthropic.Anthropic(api_key=api_key, timeout=8.0)
+        client, model = build_messages_client(
+            route_model("auto_title", default_tier="light"),
+            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex, base_url=base_url),
+            timeout=8.0,
+        )
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 
@@ -450,6 +444,22 @@ async def generate_title(
             _warn_no_credential(RuntimeError("chat.llm.provider=vertex but no vertex project/region resolvable"))
             return None
         return await asyncio.to_thread(_generate_title_sync, user_message, vertex=vertex, session_id=session_id)
+
+    if llm_provider == "gateway":
+        from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
+
+        try:
+            gateway = await asyncio.to_thread(resolve)
+        except ChatGatewayUnavailable as exc:
+            logger.warning("auto-title model skipped: %s", exc)
+            return None
+        return await asyncio.to_thread(
+            _generate_title_sync,
+            user_message,
+            api_key=gateway.api_key,
+            base_url=gateway.base_url,
+            session_id=session_id,
+        )
 
     if llm_auth != "workload_identity":
         api_key = os.environ.get("ANTHROPIC_API_KEY")

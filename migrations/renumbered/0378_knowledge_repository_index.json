@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0378_users_managed_by",
+    "0379_agnes_ops_views"
+  ],
+  "stamp": "0380_knowledge_repository_index"
+}

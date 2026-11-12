@@ -11,6 +11,7 @@ export type Handler = (req: Request) => Response | Promise<Response>
 
 const handlers = new Map<string, Handler>()
 const requests: Request[] = []
+const rendered: ReturnType<typeof createAppRouter>[] = []
 
 export function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -32,7 +33,13 @@ export function stubFetch() {
       return handler(req)
     })
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(async () => {
+    for (const router of rendered.splice(0))
+      await waitFor(() =>
+        expect(router.state.status === 'idle' && !router.state.isLoading).toBe(true),
+      )
+    vi.unstubAllGlobals()
+  })
 }
 
 export async function bodyOf(method: string, path: string) {
@@ -45,7 +52,12 @@ export async function bodyOf(method: string, path: string) {
 export function renderAt(
   path: string,
   routes: Record<string, Handler>,
-  options: { isAdmin?: boolean } = {},
+  options: {
+    isAdmin?: boolean
+    canReadTranscripts?: boolean
+    canChat?: boolean
+    memoryReview?: Bootstrap['memory_review']
+  } = {},
 ) {
   handlers.set('GET /api/memory/domains', () =>
     json({ domains: [{ id: 'md_finance', slug: 'finance', name: 'Finance' }] }),
@@ -59,13 +71,26 @@ export function renderAt(
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: options.isAdmin ?? true },
+    user: {
+      id: '1',
+      email: 'ada@example.com',
+      name: 'Ada',
+      is_admin: options.isAdmin ?? true,
+      can_chat: options.canChat,
+      can_read_transcripts: options.canReadTranscripts ?? options.isAdmin ?? true,
+    },
     csrf_token: 'csrf-test',
+    memory_review: options.memoryReview,
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
-    routes: [{ path: new URL(path, 'http://localhost').pathname, spa: true }],
+    routes: [
+      { path: new URL(path, 'http://localhost').pathname, spa: true },
+      { path: '/admin/improvement', spa: true },
+      { path: '/admin/improvement/{rest:path}', spa: true },
+    ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
+  rendered.push(router)
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -94,12 +119,15 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     subject: 'bench',
     title: 'Bench',
     statement: 'Bench is is_bench',
+    scope: 'all',
     audience: 'all',
     audience_hint: null,
     domain_ids: ['md_finance'],
     conflict_item_ids: [],
     support_distinct_users: 2,
     evidence_count: 3,
+    evidence_people: 2,
+    evidence_conversations: 3,
     signal_kinds: { user_corrected: 3 },
     shared_with: {
       kind: 'groups',
@@ -116,6 +144,7 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     semantic: null,
     evaluation: null,
     retargeted_from: null,
+    can_decide: true,
     ...overrides,
   }
 }
@@ -131,6 +160,7 @@ export function item(overrides: Record<string, unknown> = {}) {
     title: 'Bench',
     statement: 'Bench is the is_bench flag',
     entities: [],
+    scope: 'all',
     audience: 'all',
     domain_ids: ['md_finance'],
     shared_with: {

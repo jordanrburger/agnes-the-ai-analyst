@@ -1,7 +1,7 @@
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+import { expect, fn, userEvent, within } from 'storybook/test'
 import {
   ConfirmAction,
   FactList,
@@ -10,6 +10,7 @@ import {
   PrimaryActionButton,
   RowActions,
   SidePanel,
+  StatusMark,
   type Column,
   type QueryLike,
 } from '.'
@@ -22,19 +23,16 @@ import {
   type PackageRow,
   type PackageStatus,
 } from './fixtures/archetypes'
+import { sentenceWord } from './statusWords'
 
-const STATUS_COLOR = {
-  active: 'green-inverse',
-  draft: 'amber-inverse',
-  archived: 'gray-inverse',
+const STATUS_TONE = {
+  active: 'ready',
+  draft: 'draft',
+  archived: 'stopped',
 } as const
 
 function StatusBadge({ status }: { status: PackageStatus }) {
-  return (
-    <Badge variant="pill" color={STATUS_COLOR[status]}>
-      {status}
-    </Badge>
-  )
+  return <StatusMark tone={STATUS_TONE[status]} label={sentenceWord(status)} />
 }
 
 const COLUMNS: Column<PackageRow>[] = [
@@ -217,8 +215,7 @@ export const ConfirmDeleteOpen: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: 'Delete Finance' }))
-    const dialog = await canvas.findByRole('dialog', { name: 'Delete Finance?' })
-    await waitFor(() => expect(dialog).toHaveClass('is-open'))
+    await within(document.body).findByRole('dialog', { name: 'Delete Finance?' })
   },
 }
 

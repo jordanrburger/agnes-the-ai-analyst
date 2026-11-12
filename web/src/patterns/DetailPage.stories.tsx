@@ -1,6 +1,6 @@
-import { Badge, Button } from '@keboola/design'
+import { Badge, Button, TextInput } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { fn } from 'storybook/test'
 import {
   DetailPage,
@@ -8,6 +8,7 @@ import {
   IndexBody,
   PageHeader,
   Note,
+  SideNav,
   StateView,
   type Column,
   type DetailSection,
@@ -24,6 +25,12 @@ import {
   type PackageDetail,
   type PackageTable,
 } from './fixtures/archetypes'
+
+const SIBLINGS = [
+  { id: 'overview', label: 'Overview', href: '#' },
+  { id: 'tables', label: 'Tables', href: '#' },
+  { id: 'access', label: 'Access', href: '#', separated: true },
+]
 
 const TABLE_COLUMNS: Column<PackageTable>[] = [
   { id: 'name', header: 'Table', cell: (t) => <code>{t.name}</code> },
@@ -100,6 +107,8 @@ interface PackageDetailPageProps {
   factsOnly?: boolean
   withProse?: boolean
   framedAside?: boolean
+  inSideNav?: boolean
+  rememberSections?: boolean
   onEdit: () => void
   onAddTable: () => void
 }
@@ -109,11 +118,15 @@ function PackageDetailPage({
   factsOnly = false,
   withProse = false,
   framedAside = false,
+  inSideNav = false,
+  rememberSections = false,
   onEdit,
   onAddTable,
 }: PackageDetailPageProps) {
   return (
     <DetailPage<PackageDetail>
+      rememberSections={rememberSections}
+      nav={inSideNav ? <SideNav title="Package" items={SIBLINGS} current="overview" /> : undefined}
       query={query}
       header={(pkg) => ({
         eyebrow: 'Data package',
@@ -121,7 +134,7 @@ function PackageDetailPage({
         subtitle: pkg.description,
         back: { href: '#', label: 'All data packages' },
         kind: 'data',
-        status: pkg.status === 'draft' ? { label: 'Draft' } : undefined,
+        status: pkg.status === 'draft' ? { label: 'Draft', tone: 'draft' } : undefined,
         facts: [
           { label: 'Tables', value: String(pkg.tables.length) },
           { label: 'Owner', value: pkg.owner },
@@ -167,7 +180,19 @@ function PackageDetailPage({
                     },
                   ]
                 : []),
-              tablesSection(pkg, onAddTable),
+              rememberSections
+                ? { ...tablesSection(pkg, onAddTable), collapsible: 'open' as const }
+                : tablesSection(pkg, onAddTable),
+              ...(rememberSections
+                ? [
+                    {
+                      id: 'story-remembered-notes',
+                      title: 'Notes',
+                      collapsible: 'closed' as const,
+                      body: <p>Close or open this section, then reload the story.</p>,
+                    },
+                  ]
+                : []),
             ]
       }
       aside={(pkg) =>
@@ -309,7 +334,11 @@ function DetailPageRules() {
         eyebrow="Data package"
         title="CRM"
         kind="data"
-        status={{ label: 'Not downloaded', hint: 'Download it to query it on your laptop.' }}
+        status={{
+          label: 'Not downloaded',
+          tone: 'draft',
+          hint: 'Download it to query it on your laptop.',
+        }}
         subtitle="Accounts, contacts, pipeline and signed orders from the company CRM, refreshed nightly."
         secondaryAction={<Button variant="secondary">Ask Agnes</Button>}
         primaryAction={<Button>Download locally</Button>}
@@ -374,6 +403,14 @@ export const SingleColumn: Story = {
   args: { factsOnly: true },
 }
 
+export const InSideNav: Story = {
+  args: { inSideNav: true },
+}
+
+export const RememberedSections: Story = {
+  args: { rememberSections: true },
+}
+
 export const Loading: Story = {
   args: { query: pending() },
 }
@@ -390,3 +427,69 @@ export const Rules: Story = {
   render: () => <DetailPageRules />,
   parameters: { sheet: true, chrome: undefined },
 }
+
+function ControlledDetailExample() {
+  const [open, setOpen] = useState(false)
+  return (
+    <DetailPage
+      query={loaded(PACKAGE_DETAIL)}
+      header={(pkg) => ({ title: pkg.name })}
+      sectionsBar
+      sections={() => [
+        {
+          id: 'controlled-settings',
+          title: 'Settings',
+          collapsible: 'closed',
+          open,
+          onOpenChange: setOpen,
+          body: <p>Opening a linked setting can reveal this section without losing its draft.</p>,
+        },
+        {
+          id: 'controlled-history',
+          title: 'History',
+          collapsible: 'closed',
+          body: <p>Expand all and Collapse all also control the settings section.</p>,
+        },
+      ]}
+      loading={<p>Loading</p>}
+      notFound={<p>Not found</p>}
+    />
+  )
+}
+
+export const ControlledSections: Story = { render: () => <ControlledDetailExample /> }
+
+function RetainedSectionsExample() {
+  const [settings, setSettings] = useState(false)
+  return (
+    <DetailPage
+      query={loaded(PACKAGE_DETAIL)}
+      header={(pkg) => ({ title: pkg.name })}
+      notes={() => (
+        <Button variant="secondary" onClick={() => setSettings((current) => !current)}>
+          {settings ? 'Show overview' : 'Show settings'}
+        </Button>
+      )}
+      sectionsBar
+      sections={() => [
+        {
+          id: 'retained-overview',
+          title: 'Overview',
+          hidden: settings,
+          body: <p>Switch views and return to the unfinished settings.</p>,
+        },
+        {
+          id: 'retained-settings',
+          title: 'Settings',
+          hidden: !settings,
+          collapsible: 'open',
+          body: <TextInput aria-label="Unpublished title" defaultValue="Working copy" />,
+        },
+      ]}
+      loading="Loading"
+      notFound="Not found"
+    />
+  )
+}
+
+export const RetainedSections: Story = { render: () => <RetainedSectionsExample /> }

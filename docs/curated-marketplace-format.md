@@ -115,6 +115,8 @@ the detail page) and `when_to_use` (markdown disambiguation block).
 | `doc_links[]`        | Optional standalone docs (PDF / MD / TXT). `{name, path}` for repo files or `{name, url}` for external. **Use only for genuine extras** (deep-dive PDFs, examples) — don't dump README / CLAUDE.md / SKILL.md here; the curated marketplace UI shows them only as downloadables, not rendered docs. | Detail page "Documentation" panel. |
 | `display_name`       | Friendly plugin name (1 line, ≤ ~40 chars). | Hero h1, listing card name, mac-window titlebar label. |
 | `tagline`            | Punchy value prop (1 line, ≤ ~120 chars — beyond that the listing card 2-line clamp truncates). | Hero subtitle, listing card description. |
+| `what_it_does`       | **Plugin only.** One outcome sentence for the people who will use it, ≤ 120 chars, e.g. `Turns interview notes into themes with quotes and counts.` May also be set in the plugin's `.claude-plugin/plugin.json`; this file wins. | Library card line, in place of the technical description. |
+| `try_asking`         | **Plugin only.** One example question a user could ask, ≤ 200 chars. Same two places as `what_it_does`. | Library card "Try asking" line. |
 | `description`        | Multi-paragraph markdown body. Bold, italic, lists, links, fenced code, tables, blockquotes supported. Raw HTML and inline JavaScript are stripped by the server-side sanitizer. | Detail page "What it does" panel, rendered as HTML. |
 | `use_cases[]`        | Concrete usage examples. Each entry: `title` (heading), `description` (1-2 sentences), `prompt` (the literal text a user pastes into Claude Code). | Detail page "When to use it" 3-column card grid. |
 | `sample_interaction` | One example dialog. `{user, assistant}` — both required; `assistant` accepts markdown (renders to safe HTML). | Detail page "Example" Claude Code-style dark Q&A panel. |
@@ -127,7 +129,7 @@ the detail page) and `when_to_use` (markdown disambiguation block).
 | `replacement`        | **Plugin only, with `deprecated`.** Single line: what to use instead (plugin name or short pointer). | Tooltip on the DEPRECATED pill. |
 
 The rich-content fields (`display_name`, `tagline`, `description`,
-`use_cases`, `sample_interaction`) are **read on-demand** from the working
+`use_cases`, `sample_interaction`, `what_it_does`, `try_asking`) are **read on-demand** from the working
 tree at request time — curator edits to `marketplace-metadata.json` land at
 the next page refresh without waiting for the next sync cycle. The visual
 fields (`cover_photo`, `video_url`, `category`, `doc_links`) are persisted
@@ -227,3 +229,8 @@ Agnes accepts a small set of formats — anything else is silently skipped.
 
 **Documentation files:** PDF (`.pdf`), Markdown (`.md` / `.markdown`),
 plain text (`.txt`).
+
+The Library card also shows "Bundle of N skills" for a plugin. `N` is counted
+from the `SKILL.md` files in the plugin directory; there is nothing to author.
+A skill's own `SKILL.md` frontmatter carries `what_it_does` and `try_asking` the
+same way (see the skill builder, `agnes store publish-md --what-it-does`).

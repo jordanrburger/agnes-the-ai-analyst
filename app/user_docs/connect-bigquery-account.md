@@ -18,7 +18,7 @@ tables read as you; other tables keep using the shared account.
 If you sign in to {{ brand }} with Google, you are connected automatically:
 the Google sign-in screen also asks for access to BigQuery. Leave that box
 ticked. If you untick it, you are still signed in, and you can connect later
-from [My connections](/me/connections).
+from [Settings › Connections](/settings/connections).
 
 If you sign in another way, such as your company's single sign-on,
 {{ brand }} takes you to Google's consent screen right after you sign in.
@@ -29,17 +29,18 @@ going and can connect later.
 
 If you skipped that step, or need to reconnect:
 
-1. Open [My connections](/me/connections).
-2. On the **Google (BigQuery)** card, click **Connect Google account**.
+1. Open [Settings › Connections](/settings/connections).
+2. Click the **Google (BigQuery)** card, then **Connect Google account** in
+   its details.
 3. Sign in with the Google account that matches your {{ brand }} sign-in, and
    allow access. Keep the BigQuery box ticked: if Google does not grant
    BigQuery access, nothing is stored and the page asks you to connect again.
 
-The card then shows **Connected** and the account you used. Until you
+Its details then show **Connected** and the account you used. Until you
 connect, BigQuery questions are answered with a message that asks you to
 connect and gives you a link to do it.
 
-If the card shows **Expired**, click **Reconnect**. A connection ends when
+If the card shows **Sign-in expired**, click **Reconnect**. A connection ends when
 your organization's Google settings end it or when you remove {{ brand }}'s
 access in your Google account. A long query never ends it: {{ brand }}
 renews your access while the query runs.
@@ -85,10 +86,13 @@ renews your access while the query runs.
   only to your own agents: asking someone else's agent from it is refused,
   so start a new conversation for that. Agent memory is the exception: a note your own agent writes from
   the rows can reach the agent's other users, so keep data out of notes on
-  agents you share.
+  agents you share. An administrator can still read the conversation,
+  including the rows you were shown, in the admin session viewer, and every
+  such read is recorded in the audit log.
 - **Name tables the way the catalog lists them.** A question over tables that
   use the shared account must use the table names `agnes catalog` shows, not
-  BigQuery paths such as `dataset.table` or a name in backticks. Write an
+  BigQuery paths such as `dataset.table` or `` `project.dataset.table` ``. A
+  single column or alias in backticks, such as `` `group` ``, is fine. Write an
   array field as `UNNEST(alias.field)`.
 - **Some stored results pause.** A shared artifact's data or a synced table
   built with the shared account from tables that now read as each person is
@@ -113,5 +117,5 @@ Disconnecting deletes the stored connection and withdraws it at Google.
 - For access to a BigQuery table, ask whoever manages BigQuery permissions in
   your organization: on this instance BigQuery decides what you can read.
 - If a question about a table you can read in BigQuery is refused, check
-  [My connections](/me/connections) first. An expired connection is the most
+  [Settings › Connections](/settings/connections) first. An expired connection is the most
   common cause.

@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { addGroup, applyAct, availableGroups, desiredGroupIds, newModel } from './model'
+import { statusMessage } from '../../api/errorMessages'
+import {
+  addGroup,
+  addPerson,
+  applyAct,
+  audienceCount,
+  availableGroups,
+  buildRows,
+  changeSummary,
+  clearedDeclines,
+  desiredGroupIds,
+  needsSharingSave,
+  newModel,
+  peopleBody,
+  removePerson,
+  savedToast,
+  setPersonLevel,
+  sharingSaveError,
+} from './model'
 
 const GROUPS = [
   { id: 'everyone', name: 'Everyone (workspace)', is_everyone: true },
@@ -44,5 +62,138 @@ describe('share dialog save body', () => {
     const found = availableGroups(m, 'leg')
     expect(found.length).toBeGreaterThan(0)
     expect(found.every((g) => g.name.toLowerCase().includes('leg'))).toBe(true)
+  })
+})
+
+describe('clearing a decline with Got it', () => {
+  const declined = () =>
+    newModel({ resourceType: 'agent', resourceId: 'a1', approvalRequired: true }, GROUPS, {
+      group_ids: ['g_dp'],
+      declined: [{ group_id: 'g_fin', group_name: 'Finance', note: 'Not yet.' }],
+    })
+
+  it('stages it until save and can be undone', () => {
+    const m = applyAct(declined(), 'dismiss', 'g_fin')
+    const row = buildRows(m).find((r) => r.id === 'g_fin')
+    expect(row).toMatchObject({
+      status: 'Will be cleared',
+      removing: true,
+      actions: [{ act: 'undo-dismiss', label: 'Undo' }],
+    })
+    expect(clearedDeclines(m)).toEqual(['g_fin'])
+    expect(changeSummary(m)).toMatchObject({ dirty: true, text: 'Saving clears 1 decline.' })
+    expect(needsSharingSave(m)).toBe(false)
+    const undone = applyAct(m, 'undo-dismiss', 'g_fin')
+    expect(buildRows(undone).find((r) => r.id === 'g_fin')?.status).toBe('Declined')
+    expect(changeSummary(undone)).toMatchObject({ dirty: false, text: 'No changes yet.' })
+  })
+
+  it('counts it next to other changes, which still need a sharing save', () => {
+    const m = applyAct(applyAct(declined(), 'dismiss', 'g_fin'), 'remove', 'g_dp')
+    expect(changeSummary(m).text).toBe(
+      'Saving removes 1 group and clears 1 decline. Only you will be able to use it.',
+    )
+    expect(needsSharingSave(m)).toBe(true)
+    expect(desiredGroupIds(m)).toEqual([])
+  })
+})
+
+describe('a share waiting for an admin', () => {
+  it('reads Waiting for approval on the row and in the toast', () => {
+    const opts = { resourceType: 'collection' as const, resourceId: 'c1', approvalRequired: true }
+    const m = newModel(opts, GROUPS, { group_ids: [], pending_group_ids: ['g_emea'] })
+    const pending = buildRows(m).find((r) => r.id === 'g_emea')
+    expect(pending?.status).toBe('Waiting for approval')
+    expect(pending?.meta).toBe('An admin reviews it')
+    expect(savedToast(opts, true, {}, ['g_emea'], [], [], (id) => id)).toBe(
+      'Share requested. Waiting for approval.',
+    )
+  })
+})
+
+describe('the count beside Who can use it', () => {
+  const template = { resourceType: 'store_entity', resourceId: 't1', approvalRequired: true }
+
+  it('words Everyone apart from the groups', () => {
+    const m = newModel(template, GROUPS, {
+      group_ids: ['g_fin'],
+      pending_group_ids: ['everyone', 'g_legal'],
+    })
+    expect(audienceCount(m)).toBe('1 group · Everyone and 1 group waiting for approval')
+  })
+
+  it('counts plain groups as before', () => {
+    const m = newModel(template, GROUPS, { group_ids: ['g_fin', 'g_dp'], pending_group_ids: [] })
+    expect(audienceCount(m)).toBe('2 groups')
+  })
+
+  it('says Everyone alone when only Everyone has it', () => {
+    const m = newModel(template, GROUPS, { group_ids: ['everyone'] })
+    expect(audienceCount(m)).toBe('Everyone')
+  })
+
+  it('says nothing when nobody has it', () => {
+    expect(audienceCount(newModel(template, GROUPS, { group_ids: [] }))).toBe('')
+  })
+})
+
+describe('direct people in the artifact dialog', () => {
+  const PEOPLE = {
+    group_ids: [],
+    users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'contribute' }],
+  }
+  const own = (editPeople: boolean) =>
+    newModel({ resourceType: 'artifact', resourceId: 'x1', editPeople }, GROUPS, PEOPLE)
+
+  it('counts them beside Who can see it', () => {
+    expect(audienceCount(own(true))).toBe('1 person')
+    expect(audienceCount(removePerson(own(true), 'u1'))).toBe('')
+  })
+
+  it('lists them once, as editable people, when the dialog edits people', () => {
+    expect(buildRows(own(true)).some((r) => r.id === 'user:u1')).toBe(false)
+    expect(own(true).people).toEqual([
+      { id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'contribute' },
+    ])
+  })
+
+  it('keeps the locked row where the dialog cannot edit people', () => {
+    expect(buildRows(own(false)).find((r) => r.id === 'user:u1')).toMatchObject({
+      kind: 'locked',
+      name: 'Ana',
+    })
+  })
+
+  it('counts adds, role changes and removals as unsaved changes', () => {
+    const m = own(true)
+    expect(changeSummary(m).dirty).toBe(false)
+    const added = addPerson(m, { id: 'u2', email: 'bo@x.io', name: 'Bo', level: 'read' })
+    expect(changeSummary(added)).toMatchObject({ dirty: true, text: 'Saving adds 1 person.' })
+    expect(needsSharingSave(added)).toBe(true)
+    const changed = setPersonLevel(m, 'u1', 'manage')
+    expect(changeSummary(changed).text).toBe('Saving changes the role of 1 person.')
+    const removed = removePerson(m, 'u1')
+    expect(changeSummary(removed).text).toBe('Saving removes 1 person. Only you will see it.')
+    expect(changeSummary(setPersonLevel(changed, 'u1', 'contribute')).dirty).toBe(false)
+  })
+
+  it('sends every kept person with their role', () => {
+    const m = setPersonLevel(
+      addPerson(own(true), { id: 'u2', email: 'bo@x.io', name: 'Bo', level: 'read' }),
+      'u2',
+      'contribute',
+    )
+    expect(peopleBody(m)).toEqual([
+      { email: 'ana@x.io', level: 'contribute' },
+      { email: 'bo@x.io', level: 'contribute' },
+    ])
+    expect(peopleBody(own(true))).toBeNull()
+  })
+})
+
+describe('sharing save refusal', () => {
+  it.each([true, false])('sends an expired session to sign in again (agent=%s)', (agent) => {
+    expect(sharingSaveError(401, undefined, agent)).toBe(statusMessage(401))
+    expect(sharingSaveError(500, undefined, agent)).not.toBe(statusMessage(401))
   })
 })

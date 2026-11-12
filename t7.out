@@ -1,0 +1,9 @@
+== project: agnes
+== ref:    claude/rnd-main-port
+== commit: a4bfc93d01 Declare artifact_visits.user_id as text in the model, as the migration creates it
+== box:    64 CPUs, 223 GB RAM
+== args:   tests/db_pg/test_alembic_roundtrip.py tests/test_alembic_revision_ratchet.py tests/test_openapi_snapshot.py --broad-local
+== log:    /home/keboola-user/agnes-petr/agnes-runs/20261105-175738-claude_rnd-main-port.log
+== workers: 32 on CPUs 0-31
+== pytest exit code: 0 after 204s
+20 passed, 3 warnings in 201.80s (0:03:21)

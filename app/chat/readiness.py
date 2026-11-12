@@ -19,8 +19,8 @@ only fails at the first sandbox spawn, deep inside a user's chat.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 # Env-var names chat reads — the single source of truth for what it needs.
 ENV_ANTHROPIC = "ANTHROPIC_API_KEY"
@@ -60,7 +60,8 @@ def secret_status(chat_config: Any) -> dict:
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
     vertex_needed = enabled and llm_provider == "vertex"
-    anthropic_key_needed = enabled and llm_auth != "workload_identity" and not vertex_needed
+    gateway_needed = enabled and llm_provider == "gateway"
+    anthropic_key_needed = enabled and llm_auth != "workload_identity" and not vertex_needed and not gateway_needed
 
     jwt_val = os.environ.get(ENV_JWT, "")
     jwt_ok = len(jwt_val.encode()) >= _JWT_MIN_BYTES
@@ -99,6 +100,7 @@ def secret_status(chat_config: Any) -> dict:
             "required": vertex_needed,
         },
         "google_credentials": {"set": google_creds_ok, "required": vertex_needed},
+        **_gateway_secrets(llm_provider, enabled),
     }
     missing = sorted(k for k, v in secrets.items() if v["required"] and not v["set"])
 
@@ -123,8 +125,21 @@ def secret_status(chat_config: Any) -> dict:
     }
 
 
+def _gateway_secrets(llm_provider: str, enabled: bool) -> dict:
+    from app.chat.llm_gateway import PROVIDER, readiness, saved_provider
+
+    needed = enabled and llm_provider == PROVIDER
+    shown = llm_provider == PROVIDER or saved_provider() == PROVIDER
+    state = readiness() if shown else {"switch": False, "base_url": False, "key": False}
+    return {
+        "chat_llm_gateway_switch": {"set": state["switch"], "required": needed},
+        "chat_gateway_base_url": {"set": state["base_url"], "required": needed},
+        "chat_gateway_api_key": {"set": state["key"], "required": needed},
+    }
+
+
 def classify_llm_failure(
-    status_code: Optional[int],
+    status_code: int | None,
     message: str = "",
     *,
     exc_name: str = "",
@@ -196,7 +211,7 @@ def _classify(exc: Exception) -> str:
 _LLM_DIAG_ATTR = "llm_runtime_diagnostic"
 
 
-def record_llm_runtime_failure(app_state: Any, status_code: Optional[int], message: str = "") -> dict:
+def record_llm_runtime_failure(app_state: Any, status_code: int | None, message: str = "") -> dict:
     """Classify and store the latest runtime LLM failure on ``app_state``.
 
     Returns the recorded diagnostic (``{reason, detail, status_code, at}``).
@@ -204,7 +219,7 @@ def record_llm_runtime_failure(app_state: Any, status_code: Optional[int], messa
     """
     diag = classify_llm_failure(status_code, message)
     diag["status_code"] = status_code
-    diag["at"] = datetime.now(timezone.utc).isoformat()
+    diag["at"] = datetime.now(UTC).isoformat()
     try:
         setattr(app_state, _LLM_DIAG_ATTR, diag)
     except Exception:  # noqa: BLE001 — best-effort signal, never fatal
@@ -221,12 +236,12 @@ def clear_llm_runtime_diagnostic(app_state: Any) -> None:
         pass
 
 
-def get_llm_runtime_diagnostic(app_state: Any) -> Optional[dict]:
+def get_llm_runtime_diagnostic(app_state: Any) -> dict | None:
     """Return the last recorded runtime LLM failure, or ``None`` if healthy."""
     return getattr(app_state, _LLM_DIAG_ATTR, None)
 
 
-async def test_docker_sandbox(image: Optional[str] = None, *, timeout: float = 8.0) -> dict:
+async def test_docker_sandbox(image: str | None = None, *, timeout: float = 8.0) -> dict:
     """Probe the docker chat-sandbox runner.
 
     One round trip to the apps-runner sidecar's ``/sandboxes/probe`` — the
@@ -252,7 +267,13 @@ async def test_docker_sandbox(image: Optional[str] = None, *, timeout: float = 8
     return {"ok": bool(result.get("ok")), "detail": str(result.get("detail") or "")}
 
 
-def _test_anthropic_sync(key: str, timeout: float) -> dict:
+def probe_model() -> str:
+    from app.chat.auto_title import _TITLE_MODEL
+
+    return _TITLE_MODEL
+
+
+def _test_anthropic_sync(key: str, timeout: float, base_url: str | None = None) -> dict:
     try:
         import anthropic
     except ImportError:
@@ -263,7 +284,7 @@ def _test_anthropic_sync(key: str, timeout: float) -> dict:
     from src.observability import llm_context, trace_generation
 
     try:
-        client = anthropic.Anthropic(api_key=key, timeout=timeout)
+        client = anthropic.Anthropic(api_key=key, base_url=base_url, timeout=timeout)
         with (
             llm_context(workload="readiness"),
             trace_generation(provider="anthropic", model=_TITLE_MODEL, purpose="probe") as cap,
@@ -278,10 +299,10 @@ def _test_anthropic_sync(key: str, timeout: float) -> dict:
             cap.set_output_from_anthropic(response)
     except Exception as exc:  # noqa: BLE001 — classify, never raise to the admin
         return {"ok": False, "detail": _classify(exc)}
-    return {"ok": True, "detail": "Anthropic API key valid"}
+    return {"ok": True, "detail": "the chat LLM gateway answered" if base_url else "Anthropic API key valid"}
 
 
-async def test_anthropic_key(api_key: Optional[str] = None, *, timeout: float = 8.0) -> dict:
+async def test_anthropic_key(api_key: str | None = None, *, timeout: float = 8.0) -> dict:
     """Probe the Anthropic API key with a 1-token Haiku completion.
 
     Returns ``{ok, detail}``. Runs the blocking SDK call on a worker thread
@@ -294,6 +315,18 @@ async def test_anthropic_key(api_key: Optional[str] = None, *, timeout: float = 
     import asyncio
 
     return await asyncio.to_thread(_test_anthropic_sync, key, timeout)
+
+
+async def test_gateway_credentials(*, timeout: float = 8.0) -> dict:
+    import asyncio
+
+    from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
+
+    try:
+        gateway = await asyncio.to_thread(resolve)
+    except ChatGatewayUnavailable as exc:
+        return {"ok": False, "detail": str(exc)}
+    return await asyncio.to_thread(_test_anthropic_sync, gateway.api_key, timeout, gateway.base_url)
 
 
 def _test_wif_sync(timeout: float) -> dict:

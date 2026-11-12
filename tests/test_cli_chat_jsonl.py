@@ -11,28 +11,36 @@ JSON record per stdout line, signal handling, and shutdown.
 
 Every `Child.read`/`read_until` call carries an explicit deadline and raises
 `AssertionError` rather than hang, so a genuinely broken implementation
-fails in seconds. The only two `time.sleep` calls in this file are called
-out inline as the two the task brief allows (a negative check that a
-latched cancel hasn't reached the server yet, and letting an undrained
-stdout pipe actually fill) — everything else synchronizes on the record
-stream or a `threading.Event` the fake server blocks on.
+fails in seconds.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import shutil
 import signal
+import struct
 import sys
+import termios
 import threading
 import time
 
 import pytest
 
+from tests._wait import wait_until
 from tests.chat_jsonl_fake_server import Child, FakeAgnes, spawn
 from tests.test_cli_chat_jsonl_goldens import FIXTURES, _normalize
+
+_SMALL_RECORDS_BYTES = 8192
+
+
+def _buffered_stdout_bytes(c: Child) -> int:
+    assert c.proc.stdout is not None
+    raw = fcntl.ioctl(c.proc.stdout.fileno(), termios.FIONREAD, b"\0\0\0\0")
+    return struct.unpack("i", raw)[0]
 
 
 @pytest.fixture
@@ -494,10 +502,7 @@ class TestAnswerLane:
         # process could submit every op before the lane's one worker thread
         # gets scheduled to dequeue the first, overflowing the bounded queue
         # one op earlier than the boundary this test means to pin.
-        deadline = time.monotonic() + 5
-        while not any(p.endswith("/approvals/r") for _, p, _ in fake.requests):
-            assert time.monotonic() < deadline, "the first approve never reached the server"
-            time.sleep(0.01)
+        wait_until(lambda: any(p.endswith("/approvals/r") for _, p, _ in fake.requests))
         # `a0` is now running (blocked on `answer_hold`); the queue can hold
         # `ANSWER_QUEUE_MAX` more before it is full.
         ids = [f"a{i}" for i in range(1, j.ANSWER_QUEUE_MAX + 1)]
@@ -522,7 +527,10 @@ class TestStartup:
             and sess["agent_slug"] == "bot"
             and sess["messages"] == []
         )
-        assert [r[1] for r in fake.requests] == ["/api/v1/agents/bot/sessions", "/api/v1/sessions/s1"]
+        assert [(m, p) for m, p, _ in fake.requests if p != "/api/v1/agents/bot/conversation"] == [
+            ("POST", "/api/v1/agents/bot/sessions"),
+            ("GET", "/api/v1/sessions/s1"),
+        ]
         c.close_stdin()
         assert c.read()["reason"] == "eof" and c.exit_code() == 0
         assert not any(m == "DELETE" for m, _, _ in fake.requests)
@@ -903,7 +911,7 @@ class TestNonTurnAndShutdown:
         c = self._open(fake, child_factory)
         c.stop_reading()  # reader thread stops draining; pipe fills
         c.send({"op": "send", "op_id": "t1", "input": "x"})
-        time.sleep(0.5)  # allowed: lets the pipe fill (second and last sleep)
+        wait_until(lambda: not c._thread.is_alive() and _buffered_stdout_bytes(c) > _SMALL_RECORDS_BYTES, timeout=10)
         c.proc.send_signal(signal.SIGTERM)
         assert c.exit_code(timeout=5) == 143
 
@@ -912,7 +920,7 @@ class TestNonTurnAndShutdown:
         # Both headers are required: `_check_version_headers` (cli/client.py)
         # bails out early unless BOTH X-Agnes-Latest-Version and
         # X-Agnes-Min-Version are present on the response.
-        t2["headers"] = {"X-Agnes-Min-Version": "999.0.0", "X-Agnes-Latest-Version": "999.0.0"}
+        t2["headers"] = {"X-Agnes-Min-Version": "9999.0.0", "X-Agnes-Latest-Version": "9999.0.0"}
         fake.script["turns"] = [_turn_ok(), t2]
         c = self._open(fake, child_factory)
         c.send({"op": "send", "op_id": "t1", "input": "x"})
@@ -1062,7 +1070,7 @@ class TestGoldenTranscripts:
 
     def test_golden_fatal_version_floor(self, fake, child_factory):
         t2 = _turn_ok()
-        t2["headers"] = {"X-Agnes-Min-Version": "999.0.0", "X-Agnes-Latest-Version": "999.0.0"}
+        t2["headers"] = {"X-Agnes-Min-Version": "9999.0.0", "X-Agnes-Latest-Version": "9999.0.0"}
         fake.script["turns"] = [_turn_ok(), t2]
         c = child_factory("bot", "--jsonl")
         records = [c.read(), c.read()]

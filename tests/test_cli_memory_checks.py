@@ -38,6 +38,8 @@ RUN = {
     "cost_usd": 0.05,
     "created_at": "2026-10-09T10:05:00+00:00",
     "evaluation_id": "meval_1",
+    "label": "With the change",
+    "outcome": "3 of 3 answers were right.",
 }
 
 
@@ -101,7 +103,7 @@ def test_checks_show_prints_the_question_and_each_run(monkeypatch):
     assert result.exit_code == 0, result.output
     assert calls == ["/api/memory/checks/mchk_1"]
     assert "Who counts as on bench?" in result.output
-    assert "candidate" in result.output and "pass" in result.output and "3/3" in result.output
+    assert RUN["label"] in result.output and RUN["outcome"] in result.output
     assert "meval_1" in result.output
 
 

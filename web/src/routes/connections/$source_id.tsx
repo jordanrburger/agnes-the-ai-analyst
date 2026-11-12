@@ -13,8 +13,14 @@ import {
   mainSections,
 } from '../../features/connection-detail/sections'
 import type { SourceDetail } from '../../features/connection-detail/types'
+import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
+import { sourceLabel } from '../../features/mcp-sources/displayName'
+import { pluginsDestinationOn } from '../../features/library-classic/switch'
 
-const FALLBACK_BACK = { href: '/library?section=mcp_source', label: 'All connections' }
+const fallbackBack = (pluginsOn: boolean) => ({
+  href: pluginsOn ? '/plugins?view=connections' : '/library?section=mcp_source',
+  label: 'All connections',
+})
 
 export const Route = createFileRoute('/connections/$source_id')({
   component: ConnectionDetailRoute,
@@ -24,7 +30,9 @@ function ConnectionDetailRoute() {
   const { source_id } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const client = connectionDetailApi(api)
-  const back = detailBackFor(bootstrap, `/connections/${source_id}`) ?? FALLBACK_BACK
+  const back =
+    detailBackFor(bootstrap, `/connections/${source_id}`) ??
+    fallbackBack(pluginsDestinationOn(bootstrap))
 
   const query = useQuery({
     queryKey: ['connection-detail', source_id],
@@ -33,7 +41,7 @@ function ConnectionDetailRoute() {
 
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — Connection — ${bootstrap.instance.name}`
+      document.title = `${sourceLabel(query.data)} — Connection — ${bootstrap.instance.name}`
     }
   }, [query.data, bootstrap.instance.name])
 
@@ -42,7 +50,8 @@ function ConnectionDetailRoute() {
       query={query}
       header={(source) => ({
         eyebrow: 'Connection',
-        title: source.name,
+        title: sourceLabel(source),
+        media: mcpHeaderMedia(source.catalog_slug, source.catalog_name || sourceLabel(source)),
         subtitle: connectionSubtitle(source),
         back,
         facts: headerFacts(source),

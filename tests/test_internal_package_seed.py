@@ -66,7 +66,13 @@ def _member_ids(pkg_id: str) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_fresh_boot_seeds_package_with_every_internal_table(system_db):
+def test_fresh_boot_seeds_package_with_every_internal_table(system_db, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "usage_visible_to_everyone" else real(name)
+    )
     _boot()
 
     pkg = data_packages_repo().get_by_slug(USAGE_PACKAGE_SLUG)

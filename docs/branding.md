@@ -179,10 +179,12 @@ from three sources in `scripts/brand_from_tokens.py`:
   "paper"]` block of `app/web/static/css/design-tokens.css` (`PAPER_TO_
   REGISTRY`, hex-only, fails loudly on a non-hex source);
 - `theme.colorsDark` from the two `:root[data-theme="dark"]` blocks in the
-  same file, projected through the same `PAPER_TO_REGISTRY` — partially: a
-  registry colour whose dark source is not redeclared, or does not resolve to
-  a plain hex (directly or through one `var()` alias), is left out rather
-  than guessed at, and the SPA falls back to the light value for it;
+  same file, projected through the same `PAPER_TO_REGISTRY`, with an
+  `rgba()` tint flattened onto the dark `--ds-bg` (as for navy and blue). A
+  registry colour whose dark source is not redeclared or does not resolve is
+  left out and the SPA falls back to its light value, so
+  `tests/test_brand_from_tokens.py` requires every dark palette to be
+  complete;
 - `theme.typography` (plus the theme-independent `--ds-font-mono`) from the
   same file, and `theme.radii` from `app/web/static/style-custom.css`'s
   `--radius-{sm,md,lg}` — a different file because the radius scale predates

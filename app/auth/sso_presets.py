@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from ipaddress import ip_address
 from typing import Any
 from urllib.parse import quote, urlsplit
+
+from authlib.integrations.httpx_client.utils import HTTPX_CLIENT_KWARGS
 
 ENTRA = "entra"
 OKTA = "okta"
@@ -19,6 +22,7 @@ CALLBACK_PATH = "/auth/sso/callback"
 
 _ENTRA_DISCOVERY = "https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration"
 _WELL_KNOWN = "/.well-known/openid-configuration"
+_TENANT_GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 @dataclass(frozen=True)
@@ -103,6 +107,26 @@ def normalize_issuer(issuer: str | None) -> str:
     return (issuer or "").strip().rstrip("/")
 
 
+def realm_ignores_case(provider_type: str) -> bool:
+    return provider_type == PROVIDER_TYPES[ENTRA]
+
+
+def normalize_realm(provider_type: str, realm: str | None) -> str:
+    if realm_ignores_case(provider_type):
+        return (realm or "").strip().lower()
+    return normalize_issuer(realm)
+
+
+def realm_error(provider_type: str, realm: str | None) -> str | None:
+    if provider_type not in PRESET_BY_PROVIDER_TYPE:
+        return f"provider type must be one of {', '.join(PROVIDER_TYPES.values())}"
+    if realm_ignores_case(provider_type):
+        if _TENANT_GUID.match(normalize_realm(provider_type, realm)):
+            return None
+        return f"{provider_type} needs the directory (tenant) ID, e.g. 00000000-0000-0000-0000-000000000000"
+    return issuer_error(normalize_realm(provider_type, realm))
+
+
 def issuer_error(issuer: str | None) -> str | None:
     value = (issuer or "").strip()
     if not value:
@@ -163,6 +187,19 @@ def destination_error(issuer: str | None) -> str | None:
 
 _ENDPOINT_KEYS = ("authorization_endpoint", "token_endpoint", "jwks_uri")
 
+_CLIENT_OPTION_KEYS = frozenset(HTTPX_CLIENT_KWARGS) | {
+    "client_id",
+    "client_secret",
+    "token_endpoint_auth_method",
+    "revocation_endpoint_auth_method",
+    "scope",
+    "redirect_uri",
+    "token",
+    "token_placement",
+    "update_token",
+    "leeway",
+}
+
 
 def metadata_error(document: dict[str, Any], cfg: dict[str, Any]) -> str | None:
     if not uses_issuer(preset_of(cfg)):
@@ -170,16 +207,26 @@ def metadata_error(document: dict[str, Any], cfg: dict[str, Any]) -> str | None:
     published = normalize_issuer(str(document.get("issuer") or ""))
     if published != normalize_issuer(cfg.get("issuer")):
         return f"discovery document names issuer {published or '(none)'!r}, not the configured issuer"
-    host = issuer_host(cfg.get("issuer"))
+    overrides = sorted(_CLIENT_OPTION_KEYS.intersection(document))
+    if overrides:
+        return f"discovery document sets HTTP client options {overrides}"
     for key in _ENDPOINT_KEYS:
-        value = str(document.get(key) or "")
-        parts = urlsplit(value)
-        if not value:
-            return f"discovery document has no {key}"
-        if parts.scheme != "https":
-            return f"{key} must be an https:// URL, got {value!r}"
-        if parts.netloc.lower() != host:
-            return f"{key} is on {parts.netloc!r}, not on the issuer host {host!r}"
+        problem = endpoint_error(document, cfg, key)
+        if problem:
+            return problem
+    return None
+
+
+def endpoint_error(document: dict[str, Any], cfg: dict[str, Any], key: str) -> str | None:
+    host = issuer_host(cfg.get("issuer"))
+    value = str(document.get(key) or "")
+    parts = urlsplit(value)
+    if not value:
+        return f"discovery document has no {key}"
+    if parts.scheme != "https":
+        return f"{key} must be an https:// URL, got {value!r}"
+    if parts.netloc.lower() != host:
+        return f"{key} is on {parts.netloc!r}, not on the issuer host {host!r}"
     return None
 
 

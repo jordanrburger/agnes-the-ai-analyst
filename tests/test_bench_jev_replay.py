@@ -106,8 +106,8 @@ def _clusters(mapping: dict[str, str]) -> list[set[str]]:
     return list(out.values())
 
 
-_OSPREY = "engagement:osprey-fulfillment-group-ai-value-backlog"
-_VANTABLE = "engagement:vantable-systems-ai-value-backlog"
+_OSPREY = "engagement:osprey-fulfillment-group-ops-value-review"
+_VANTABLE = "engagement:vantable-systems-ops-value-review"
 
 
 def test_single_linkage_chains_two_clients_engagements(run):

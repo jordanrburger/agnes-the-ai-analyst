@@ -80,6 +80,19 @@ if ! id -u agnes-applier >/dev/null 2>&1; then
             --gid agnes-applier agnes-applier
 fi
 
+if [ -f /opt/agnes/runtime-control/chat-runtime-host.pending.json ]; then
+    echo "Incomplete chat runtime transition requires operator recovery" >&2
+    exit 78
+fi
+if [ -f /opt/agnes/runtime-control/chat-runtime-host.json ]; then
+    exec systemctl start agnes-chat-runtime-boot.service
+fi
+
+exec 9>/var/lock/agnes-auto-upgrade.lock
+if ! flock -w 1800 9; then
+    echo "WARN: an auto-upgrade tick still holds /var/lock/agnes-auto-upgrade.lock after 30 minutes; booting without waiting for it"
+fi
+
 # --- 0a. VM-derived sizing: container memory ceilings + Postgres tuning ---
 # Terraform's app_mem_limit / scheduler_mem_limit / extraction_worker_mem_limit
 # accept "auto" (the default) to defer sizing to the box this script actually
@@ -176,8 +189,9 @@ agnes_pg_max_parallel_workers_per_gather() {
 }
 
 agnes_pg_shm_size_mb() {
-    local ram_mb="$1"
-    agnes_clamp $(( ram_mb * 2 / 100 )) 256 999999
+    local ram_mb="$1" maintenance_mb
+    maintenance_mb=$(agnes_pg_maintenance_work_mem_mb "$ram_mb")
+    agnes_clamp $(( maintenance_mb + ram_mb * 2 / 100 )) 256 999999
 }
 
 # Per-replica Postgres connection budget for the `extraction-worker` service
@@ -904,6 +918,7 @@ else
     # sidecar, and the app's own gate refuses the ChatManager with the fix in
     # the log line rather than serving sessions that silently cannot egress.
     agnes_chat_egress_allowlist_active() { false; }
+    agnes_chat_docker_network() { echo agnes-apps; }
     echo "WARNING: $APP_DIR/scripts/ops/agnes-compose-file.sh missing from this image (AGNES_TAG predates the shared resolver?) — Cloud Logging overlay disabled" >&2
 fi
 
@@ -951,6 +966,11 @@ fi
 usermod -aG docker agnes-applier
 mkdir -p /data/state /data/postgres
 chown -R agnes-applier:agnes-applier /data/state
+
+AGNES_CONFIG_HASH=""
+if command -v agnes_release_config_files >/dev/null 2>&1; then
+    AGNES_CONFIG_HASH=$(agnes_config_hash "$APP_DIR") || AGNES_CONFIG_HASH=""
+fi
 
 # Tighten instance.yaml to 0600 — but ONLY when the invariant that makes 0600
 # safe actually holds. The file carries the Postgres URL with its password
@@ -1163,12 +1183,6 @@ if [ -z "$${OAUTH_SECRET_NAME}" ]; then OAUTH_SECRET_NAME="google-oauth-client-s
 GOOGLE_CLIENT_ID=$(gcloud secrets versions access latest --secret="$${OAUTH_ID_SECRET_NAME}" 2>/dev/null || echo "")
 GOOGLE_CLIENT_SECRET=$(gcloud secrets versions access latest --secret="$${OAUTH_SECRET_NAME}" 2>/dev/null || echo "")
 
-# Optional app-level secrets injected via the caller's `runtime_secret_env` map
-# (e.g. ANTHROPIC_API_KEY, SLACK_BOT_TOKEN). Module auto-grants
-# secretAccessor for each map key. Missing / 403 / empty -> silent fallback to ""
-# so the operator can wire a secret name before the value exists; the app
-# surfaces its own missing-key error at startup (e.g. _chat_anthropic_key_ok).
-#
 # Two hardening steps before a value reaches the .env heredoc below:
 # - A MULTILINE value (a PEM, an SA-key JSON) is refused — blanked with a
 #   warning — because written raw it corrupts every following .env line, and
@@ -2264,6 +2278,68 @@ fi
 chown agnes-applier:agnes-applier /opt/agnes/.env
 chmod 0600 /opt/agnes/.env
 
+%{ if otel_collector_enabled ~}
+OTELCOL_UID=950
+OTELCOL_DEB="otelcol-contrib_${otel_collector_version}_linux_amd64.deb"
+OTLP_TOKEN_VALUE=$(gcloud secrets versions access latest --secret=${otel_collector_token_secret} 2>/dev/null || echo "")
+case "$OTLP_TOKEN_VALUE" in
+    *[!A-Za-z0-9._~+/=-]*) OTLP_TOKEN_VALUE=""; echo "WARNING: OTLP token secret '${otel_collector_token_secret}' holds characters a bearer token cannot contain — the OpenTelemetry Collector is not configured this boot" >&2 ;;
+esac
+if [ -z "$OTLP_TOKEN_VALUE" ]; then
+    echo "WARNING: OTLP token secret '${otel_collector_token_secret}' is unreadable or empty — the OpenTelemetry Collector is not configured this boot" >&2
+else
+    if ! getent group otelcol-contrib >/dev/null 2>&1; then
+        groupadd --system --gid "$OTELCOL_UID" otelcol-contrib 2>/dev/null \
+        || groupadd --system otelcol-contrib 2>/dev/null \
+        || echo "WARNING: could not pre-create the otelcol-contrib group" >&2
+    fi
+    if ! id -u otelcol-contrib >/dev/null 2>&1; then
+        useradd --system --no-create-home --home-dir /var/lib/otelcol-contrib --shell /usr/sbin/nologin \
+                --uid "$OTELCOL_UID" --gid otelcol-contrib otelcol-contrib 2>/dev/null \
+        || useradd --system --no-create-home --home-dir /var/lib/otelcol-contrib --shell /usr/sbin/nologin \
+                --gid otelcol-contrib otelcol-contrib 2>/dev/null \
+        || echo "WARNING: could not pre-create the otelcol-contrib user — the package's postinst will create it instead, unpinned" >&2
+    fi
+
+    mkdir -p /etc/otelcol-contrib /etc/systemd/system/otelcol-contrib.service.d /var/lib/otelcol-contrib/storage
+    chown otelcol-contrib:otelcol-contrib /var/lib/otelcol-contrib /var/lib/otelcol-contrib/storage 2>/dev/null || true
+    chmod 0750 /var/lib/otelcol-contrib/storage 2>/dev/null || true
+
+    _otel_tmp=$(mktemp)
+    if printf '%s' "${otel_collector_config_b64}" | base64 -d > "$_otel_tmp" 2>/dev/null; then
+        install -o root -g otelcol-contrib -m 0640 "$_otel_tmp" /etc/otelcol-contrib/config.yaml \
+            || echo "WARNING: could not install the OpenTelemetry Collector config" >&2
+    else
+        echo "WARNING: could not decode the OpenTelemetry Collector config" >&2
+    fi
+    rm -f "$_otel_tmp"
+
+    ( umask 077; printf 'OTLP_TOKEN=%s\n' "$OTLP_TOKEN_VALUE" > /etc/otelcol-contrib/otlp.env ) \
+        || echo "WARNING: could not write the OTLP token file — the collector cannot authenticate" >&2
+    printf '[Service]\nEnvironment=PG_PASSWORD=unset\nEnvironmentFile=/etc/otelcol-contrib/otlp.env\nEnvironmentFile=-/etc/otelcol-contrib/pg.env\nSupplementaryGroups=docker systemd-journal adm\nAmbientCapabilities=CAP_DAC_READ_SEARCH\n' \
+        > /etc/systemd/system/otelcol-contrib.service.d/agnes.conf \
+        || echo "WARNING: could not write the OpenTelemetry Collector service drop-in" >&2
+
+    if [ "$(dpkg-query -W -f='$${Version}' otelcol-contrib 2>/dev/null || true)" != "${otel_collector_version}" ]; then
+        echo "installing the OpenTelemetry Collector ${otel_collector_version}..."
+        _otel_dir=$(mktemp -d)
+        (
+            cd "$_otel_dir" \
+            && curl --connect-timeout 10 --max-time 120 -fsSL -o "$OTELCOL_DEB" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${otel_collector_version}/$OTELCOL_DEB" \
+            && echo "${otel_collector_deb_sha256}  $OTELCOL_DEB" | sha256sum -c - >/dev/null \
+            && DEBIAN_FRONTEND=noninteractive dpkg --force-confold --force-confdef -i "$OTELCOL_DEB" >/dev/null
+        ) || echo "WARNING: OpenTelemetry Collector ${otel_collector_version} install failed — OTLP monitoring unavailable this boot" >&2
+        rm -rf "$_otel_dir"
+    fi
+
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable otelcol-contrib >/dev/null 2>&1 || true
+    systemctl restart otelcol-contrib >/dev/null 2>&1 \
+        || echo "WARNING: the OpenTelemetry Collector did not start — inspect 'systemctl status otelcol-contrib'" >&2
+fi
+unset OTLP_TOKEN_VALUE
+%{ endif ~}
+
 # --- 5. Start Agnes ---
 COMPOSE_PROFILES_ARG=""
 if [ "$TLS_MODE" = "caddy" ] && [ -n "$DOMAIN" ]; then
@@ -2359,6 +2435,11 @@ docker compose $COMPOSE_PROFILES_ARG pull
 # failed reporting a missing image that was merely still downloading.
 # Best-effort (`|| true`) — a registry hiccup must not fail the whole boot;
 # the deploy path still works, just slowly, on the cold-pull backstop.
+DATA_APPS_RUNTIME_IMAGE_HOST="$${AGNES_DATA_APPS_RUNTIME_IMAGE%%/*}"
+case "$DATA_APPS_RUNTIME_IMAGE_HOST" in
+    *-docker.pkg.dev) gcloud auth configure-docker "$DATA_APPS_RUNTIME_IMAGE_HOST" --quiet \
+        || echo "WARN: gcloud auth configure-docker $DATA_APPS_RUNTIME_IMAGE_HOST failed — the data-app runtime image pull will likely fail" >&2 ;;
+esac
 docker pull "$AGNES_DATA_APPS_RUNTIME_IMAGE" || echo "WARN: could not pre-pull data-app runtime image $AGNES_DATA_APPS_RUNTIME_IMAGE"
 %{ endif ~}
 %{ if chat_provider == "docker" ~}
@@ -2368,8 +2449,15 @@ docker pull "$AGNES_DATA_APPS_RUNTIME_IMAGE" || echo "WARN: could not pre-pull d
 # something restarted the app. Best-effort by the same rule as the pre-pull
 # above — a build failure must not strand the boot before cron and the
 # watchdog are installed; the app's gate then says why chat is off.
-"$APP_DIR/scripts/ops/agnes-chat-sandbox-image.sh" "$${IMAGE_REPO}:$${IMAGE_TAG}" \
-    || echo "WARN: chat sandbox image unavailable — chat.provider=docker will refuse to start"
+if "$APP_DIR/scripts/ops/agnes-chat-sandbox-image.sh" "$${IMAGE_REPO}:$${IMAGE_TAG}"; then
+    :
+else
+    SANDBOX_IMAGE_STATUS=$?
+    if [ "$SANDBOX_IMAGE_STATUS" -eq 78 ]; then
+        exit 78
+    fi
+    echo "WARN: chat sandbox image unavailable — chat.provider=docker will refuse to start"
+fi
 %{ endif ~}
 # Retry `up`: on a first boot the app can exceed its healthcheck start window
 # (fresh image, DuckDB->PG data migration, keboola table attach), which makes
@@ -2393,6 +2481,15 @@ done
 if [ "$COMPOSE_UP_OK" != "1" ]; then
     echo "ERROR: docker compose up failed after 3 attempts"
     exit 1
+fi
+if [ -n "$AGNES_CONFIG_HASH" ] && [ "$EFFECTIVE_AGNES_TAG" = "$IMAGE_TAG" ]; then
+    printf '%s\n' "$AGNES_CONFIG_HASH" > /data/state/config-hash.new \
+        && chmod 0644 /data/state/config-hash.new \
+        && mv -f /data/state/config-hash.new /data/state/config-hash \
+        || echo "WARNING: could not record the config hash in /data/state/config-hash — /api/version reports config_hash=unknown" >&2
+else
+    rm -f /data/state/config-hash
+    echo "INFO: config hash not recorded (resolver missing, or AGNES_TAG=$EFFECTIVE_AGNES_TAG differs from the extracted $IMAGE_TAG) — /api/version reports config_hash=unknown"
 fi
 %{ if data_apps_enabled ~}
 # --- container-metadata-hardening begin (extracted + executed by tests/test_startup_container_metadata_hardening.py) ---
@@ -2455,6 +2552,11 @@ fi
     || echo "WARN: kai-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
 # --- kai-sandbox-metadata-hardening end ---
 %{ endif ~}
+CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$DATA_MNT/state")" || CHAT_SANDBOX_NETWORK=agnes-apps
+for sandbox_network in agnes-apps $([ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || printf '%s' "$CHAT_SANDBOX_NETWORK"); do
+    "$APP_DIR/scripts/ops/agnes-metadata-harden.sh" "$sandbox_network" "chat sandbox" \
+        || echo "WARN: chat-sandbox metadata hardening helper failed for $sandbox_network; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
+done
 %{ if kai_agent_enabled ~}
 # Now the engine, tolerantly: the base stack (incl. Caddy/TLS) is up, and the
 # sections below (auto-upgrade cron, watchdog) must install regardless of the
@@ -2568,9 +2670,13 @@ install -m 0644 "$WD_STAGE/agnes-watchdog.service" /etc/systemd/system/agnes-wat
 install -m 0644 "$WD_STAGE/agnes-watchdog.timer" /etc/systemd/system/agnes-watchdog.timer
 install -m 0644 "$WD_STAGE/agnes-db-backup.service" /etc/systemd/system/agnes-db-backup.service
 install -m 0644 "$WD_STAGE/agnes-db-backup.timer" /etc/systemd/system/agnes-db-backup.timer
-mkdir -p "$DATA_MNT/backups"
-install -m 0644 "$WD_STAGE/agnes-db-verify.py" "$DATA_MNT/backups/agnes-db-verify.py"
-chown 999:999 "$DATA_MNT/backups" "$DATA_MNT/backups/agnes-db-verify.py"
+install -m 0644 "$WD_STAGE/agnes-db-restore-full.service" /etc/systemd/system/agnes-db-restore-full.service
+install -m 0644 "$WD_STAGE/agnes-db-restore-full.timer" /etc/systemd/system/agnes-db-restore-full.timer
+install -m 0644 "$WD_STAGE/agnes-db-backup-schedule.service" /etc/systemd/system/agnes-db-backup-schedule.service
+install -m 0644 "$WD_STAGE/agnes-db-backup-schedule.timer" /etc/systemd/system/agnes-db-backup-schedule.timer
+chown 999:999 "$DATA_MNT"
+setpriv --reuid=999 --regid=999 --clear-groups -- mkdir -p "$DATA_MNT/backups"
+setpriv --reuid=999 --regid=999 --clear-groups -- install -m 0644 "$WD_STAGE/agnes-db-verify.py" "$DATA_MNT/backups/agnes-db-verify.py"
 
 # Alert config. A non-empty Terraform alert_webhook_url wins; when it is
 # empty, preserve an operator-hand-edited webhook across reboots (same
@@ -2589,7 +2695,8 @@ WDEOF
 chmod 600 /etc/agnes-watchdog.env
 
 systemctl daemon-reload
-systemctl enable --now agnes-watchdog.timer agnes-db-backup.timer
+/usr/local/bin/agnes-db-backup.sh --apply-schedule || echo "WARNING: could not apply the backup schedules"
+systemctl enable --now agnes-watchdog.timer agnes-db-backup.timer agnes-db-restore-full.timer agnes-db-backup-schedule.timer
 %{ endif ~}
 
 echo "=== [Agnes $CUSTOMER_NAME $ROLE] Startup complete at $(date) ==="

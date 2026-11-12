@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,10 @@ def parse_jsonl(path: Path) -> list[dict]:
     return _maybe_convert(turns)
 
 
+def thread_id_of(turns: list[dict]) -> str | None:
+    return next((str(t["sessionId"]) for t in turns if isinstance(t, dict) and t.get("sessionId")), None)
+
+
 def parse_jsonl_text(text: str, *, source: object = "<text>") -> list[dict]:
     """:func:`parse_jsonl` for a caller that ALREADY holds the bytes, and
     only for such a caller — see that function on why it does not delegate
@@ -101,6 +106,27 @@ def compute_file_hash(path: Path) -> str:
 #: ``summary``, ``file-history-snapshot`` … — and a reader that wants the
 #: conversation must drop it rather than enumerate it.
 CONVERSATION_TURN_TYPES = frozenset({"user", "assistant"})
+
+INJECTED_PROMPT_PREFIXES = (
+    "<task-notification>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<local-command-caveat>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<ci-monitor-event>",
+    "<side-sessions-event>",
+    "<cross-session-message",
+    "<scheduled-task",
+    "<environment_context>",
+    "<user_instructions>",
+    "<recommended_plugins>",
+    "<turn_aborted>",
+    "# AGENTS.md instructions",
+    "[Request interrupted by user",
+    "This session is being continued from a previous conversation",
+)
+LEADING_SYSTEM_REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.DOTALL)
 
 
 def flatten_text_content(content: object) -> str:

@@ -60,6 +60,9 @@ class RichCache(FakeCache):
         if self.leases.get(name) == holder_id:
             del self.leases[name]
 
+    def lease_renew(self, name, holder_id, *, ttl_s):
+        return self.leases.get(name) == holder_id
+
     def incr(self, key, *, amount=1, ttl_s):
         self.counters[key] = self.counters.get(key, 0) + amount
         return self.counters[key]
@@ -378,3 +381,155 @@ def test_evicting_an_expired_ledger_record_keeps_a_newer_entry_under_the_same_ke
     assert cache.kv_get("artfr:k1") is not None
     assert cache.kv_get("artfr:k2") is None
     assert cache.kv_get("artfr-r:old-result") is None
+
+
+PARAM_ENTRY = {
+    "name": "orders_in_range",
+    "sql": "SELECT COUNT(*) AS n FROM subs_tbl WHERE day BETWEEN $from AND $to",
+    "parameters": [
+        {"name": "from", "type": "date", "min": "2026-01-01", "default": "2026-09-01"},
+        {"name": "to", "type": "date", "min": "2026-01-01", "max": "today", "default": "2026-09-30"},
+    ],
+}
+RANGE = {"from": "2026-03-01", "to": "2026-03-31"}
+
+
+@pytest.fixture
+def params_on(monkeypatch):
+    from src.artifacts import reader_params
+
+    monkeypatch.setattr(reader_params, "enabled", lambda: True)
+
+
+def _param_artifact(svc, repos, *, mode):
+    return _artifact(svc, repos, mode=mode, queries=[dict(PARAM_ENTRY)])
+
+
+def test_a_parameter_entry_publishes_its_defaults_and_re_runs_as_the_reader_for_their_range(
+    svc, repos, runs, runner, params_on
+):
+    pub = _param_artifact(svc, repos, mode="viewer")
+    query = runs.live.manifest(pub).get("orders_in_range")
+    assert "DATE '2026-09-01' AND DATE '2026-09-30'" in runs.live._executable_sql(query)
+    assert runs.live._reader_capability(query)["parameters"][0] == {
+        "name": "from",
+        "type": "date",
+        "default": "2026-09-01",
+        "min": "2026-01-01",
+    }
+
+    status, body, plan = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
+    )
+    assert (status, body["status"]) == (200, "ready")
+    assert "DATE '2026-03-01' AND DATE '2026-03-31'" in runner.calls[-1]["sql"]
+    assert runner.calls[-1]["user"]["id"] == "u2" and runner.calls[-1]["shared_identity"] is False
+    assert (body["verification"]["status"], body["verification"]["reason"]) == ("unverified", "sql_entry")
+    assert body["filters"] == {"params": RANGE} and plan.param_names == ("from", "to")
+
+
+@pytest.mark.parametrize(
+    ("raw", "code"),
+    [
+        ({"from": "2026-03-01'; DROP TABLE subs_tbl; --"}, "invalid_parameter_value"),
+        ({"from": ["2026-03-01"]}, "invalid_parameter_value"),
+        ({"from": "2025-12-31"}, "parameter_out_of_range"),
+        ({"from": "2026-04-01", "to": "2026-03-01"}, "parameter_out_of_range"),
+    ],
+)
+def test_reader_parameters_refuse_malformed_out_of_range_and_injected_values(
+    svc, repos, runs, runner, params_on, raw, code
+):
+    pub = _param_artifact(svc, repos, mode="viewer")
+    with pytest.raises(ArtifactError) as raised:
+        runs.admit(pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=raw)
+    assert (raised.value.code, raised.value.status) == (code, 422)
+    assert runner.calls == [] and _hour_used(repos, pub["id"]) == 0
+
+
+def test_a_shared_parameter_run_serves_every_reader_of_the_same_range_from_one_charged_run(
+    svc, repos, runs, jobs, params_on
+):
+    pub = _param_artifact(svc, repos, mode="shared")
+    status, _body, _plan = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
+    )
+    assert status == 202 and jobs.enqueued[0]["params"] == RANGE
+    runs.run_job(jobs.enqueued[0])
+    other = {**VIEWER, "id": "u3"}
+    status, ready, _plan = runs.admit(
+        pub, "orders_in_range", None, None, viewer=other, requested_by="u3", raw_params=RANGE
+    )
+    assert (status, ready["status"], len(jobs.enqueued)) == (200, "ready", 1)
+    assert _hour_used(repos, pub["id"]) == 1
+    wider = runs.plan(pub, "orders_in_range", None, None, VIEWER, {**RANGE, "to": "2026-04-30"})
+    assert wider.run_key != runs.plan(pub, "orders_in_range", None, None, VIEWER, RANGE).run_key
+    with pytest.raises(ArtifactError) as mixed:
+        runs.admit(pub, "orders_in_range", {"country": "CZ"}, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE)
+    assert mixed.value.code == "filters_not_allowed"
+
+
+def test_reader_parameters_are_off_with_the_switch_but_the_published_defaults_still_render(
+    svc, repos, runs, params_on, monkeypatch
+):
+    from src.artifacts import reader_params
+
+    pub = _param_artifact(svc, repos, mode="viewer")
+    monkeypatch.setattr(reader_params, "enabled", lambda: False)
+    query = runs.live.manifest(pub).get("orders_in_range")
+    assert "DATE '2026-09-01'" in runs.live._executable_sql(query)
+    assert runs.live._reader_capability(query) == {}
+    with pytest.raises(ArtifactError) as raised:
+        runs.admit(pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE)
+    assert (raised.value.code, raised.value.status) == ("feature_disabled", 404)
+    with pytest.raises(ArtifactError) as publish:
+        _param_artifact(svc, repos, mode="viewer")
+    assert (publish.value.code, publish.value.status) == ("feature_disabled", 422)
+
+
+def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until_the_job_lands(
+    svc, repos, runs, jobs, params_on, monkeypatch
+):
+    from app.coordination.memory import MemoryCoordinationBackend
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
+    cache = MemoryCoordinationBackend()
+    now = [0.0]
+    monkeypatch.setattr(cache, "_now", lambda: now[0])
+    runs.live.cache = cache
+    timeout = int(runs.live.limits["query_timeout_s"])
+    pub = _param_artifact(svc, repos, mode="shared")
+    status, body, plan = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
+    )
+    assert status == 202
+    one_refresh_s = _artifacts_refresh_lease_ttl_s()
+    assert body["max_wait_s"] == one_refresh_s + timeout + 300
+
+    now[0] += one_refresh_s
+    assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "running"
+    now[0] += timeout + 240
+
+    original = runs._run_to_entry
+    during: list[str] = []
+
+    def slow(*args, **kwargs):
+        now[0] += timeout + 200
+        during.append(runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runs, "_run_to_entry", slow)
+    runs.run_job(jobs.enqueued[0])
+    assert during == ["running"]
+    assert runs.result(pub, "orders_in_range", plan.run_key, viewer=VIEWER)["status"] == "ready"
+    assert cache.lease_owner(f"artfr-lock:{plan.run_key}") is None
+
+    other = {**RANGE, "to": "2026-04-30"}
+    _status, body, never = runs.admit(
+        pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=other
+    )
+    now[0] += body["max_wait_s"]
+    with pytest.raises(ArtifactError) as gone:
+        runs.result(pub, "orders_in_range", never.run_key, viewer=VIEWER)
+    assert gone.value.code == "run_not_found"
+    assert cache.lease_owner(f"artfr-lock:{never.run_key}") is None

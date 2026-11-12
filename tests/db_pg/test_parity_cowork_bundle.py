@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 
@@ -85,6 +86,30 @@ def test_revoke_owned_setup_token_succeeds(seeded_app_both):
     )
 
 
+def test_revoke_after_exchange_disarms_the_bundle_access_token(seeded_app_both):
+    import io
+    import json
+    import zipfile
+
+    client = seeded_app_both["client"]
+    analyst = _auth(seeded_app_both, "analyst")
+    archive = zipfile.ZipFile(io.BytesIO(client.post("/api/user/cowork-bundle", headers=analyst).content))
+    bundle = json.loads(archive.read(next(n for n in archive.namelist() if n.endswith("/agnes-bundle.json"))))
+    token_id = client.get("/api/user/setup-tokens", headers=analyst).json()[0]["id"]
+    exchanged = client.post("/api/auth/exchange-setup-token", json={"setup_token": bundle["setup_token"]})
+    assert exchanged.status_code == 200, exchanged.text
+    baked = {"Authorization": f"Bearer {bundle['access_token']}"}
+    assert client.get("/api/user/setup-tokens", headers=baked).status_code == 200
+
+    foreign = client.delete(f"/api/user/setup-tokens/{token_id}", headers=_auth(seeded_app_both))
+    assert foreign.status_code == 404, foreign.text
+    revoked = client.delete(f"/api/user/setup-tokens/{token_id}", headers=analyst)
+    assert revoked.status_code == 204, f"[{seeded_app_both['backend']}] {revoked.text}"
+    assert client.get("/api/user/setup-tokens", headers=baked).status_code == 401
+    again = client.delete(f"/api/user/setup-tokens/{token_id}", headers=analyst)
+    assert again.status_code == 404, again.text
+
+
 # ---------------------------------------------------------------------------
 # POST /api/auth/exchange-setup-token — unauthenticated exchange → PAT
 #
@@ -109,3 +134,20 @@ def test_exchange_setup_token_returns_pat(seeded_app_both):
     body = r.json()
     assert body.get("access_token"), f"no access_token in exchange response: {body}"
     assert body.get("user_email") == "admin@test.com", body
+
+
+def test_parallel_bundle_requests_respect_the_setup_token_cap(seeded_app_both):
+    from src.repositories import setup_tokens_repo
+
+    client = seeded_app_both["client"]
+    headers = _auth(seeded_app_both, "analyst")
+
+    def _generate(_):
+        return client.post("/api/user/cowork-bundle", headers=headers).status_code
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        codes = list(pool.map(_generate, range(10)))
+
+    assert codes.count(200) == 5, codes
+    assert codes.count(400) == 5, codes
+    assert len(setup_tokens_repo().list_active_for_user("analyst1")) == 5

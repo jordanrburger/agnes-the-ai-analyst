@@ -1,0 +1,44 @@
+2026-10-13T19:02:49.6488184Z tests/test_sharepoint_crawler.py::TestFolderScopeRootFromGraph::test_a_stale_zone_rel_path_is_re_resolved_and_routes_to_the_zone_collection
+2026-10-13T19:02:49.6989095Z [gw1] [ 82%] PASSED tests/test_sharepoint_crawler.py::TestFailedAndSkippedItemVisibility::test_an_anonymized_scope_records_no_raw_path_for_a_failed_item
+2026-10-13T19:02:49.9504985Z tests/test_sharepoint_crawler.py::TestFailedAndSkippedItemVisibility::test_unsupported_extensions_config_override_is_additive
+2026-10-13T19:02:49.9984388Z [gw0] [ 82%] PASSED tests/test_sharepoint_crawler.py::TestFolderScopeRootFromGraph::test_a_stale_zone_rel_path_is_re_resolved_and_routes_to_the_zone_collection
+2026-10-13T19:02:50.6088457Z tests/test_sharepoint_crawler.py::TestFolderScopeRootFromGraph::test_a_zone_under_the_resolved_root_without_an_item_id_skips_the_scope
+2026-10-13T19:02:50.6453805Z [gw1] [ 82%] PASSED tests/test_sharepoint_crawler.py::TestFailedAndSkippedItemVisibility::test_unsupported_extensions_config_override_is_additive
+2026-10-13T19:02:50.9048563Z tests/test_sharepoint_crawler.py::TestConversionCrashIsolation::test_a_signal_crash_is_counted_convert_failed_and_the_run_continues
+2026-10-13T19:02:50.9462464Z Fatal Python error: Aborted
+2026-10-13T19:02:50.9464330Z
+2026-10-13T19:02:50.9464793Z Thread 0x00007f7c78fec6c0 (most recent call first):
+2026-10-13T19:02:50.9488805Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 363 in wait
+2026-10-13T19:02:50.9490103Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 660 in wait
+2026-10-13T19:02:50.9491684Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/opentelemetry/sdk/_shared_internal/__init__.py", line 156 in worker
+2026-10-13T19:02:50.9493201Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 995 in run
+2026-10-13T19:02:50.9494480Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+2026-10-13T19:02:50.9495758Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1015 in _bootstrap
+2026-10-13T19:02:50.9497040Z
+2026-10-13T19:02:50.9497410Z Current thread 0x00007f7d3e48fb80 (most recent call first):
+2026-10-13T19:02:50.9498784Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/tests/test_sharepoint_crawler.py", line 2516 in _convert
+2026-10-13T19:02:50.9500759Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/connectors/sharepoint/crawler.py", line 4211 in _convert_worker_main
+2026-10-13T19:02:50.9502653Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/multiprocessing/process.py", line 108 in run
+2026-10-13T19:02:50.9504141Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/multiprocessing/process.py", line 313 in _bootstrap
+2026-10-13T19:02:50.9505852Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/multiprocessing/popen_fork.py", line 84 in _launch
+2026-10-13T19:02:50.9519499Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/multiprocessing/popen_fork.py", line 20 in __init__
+2026-10-13T19:02:50.9520527Z   File "__init__", line ??? in __init__
+2026-10-13T19:02:50.9520978Z   <invalid frame>
+2026-10-13T19:02:50.9521195Z
+2026-10-13T19:02:50.9567796Z Extension modules: psycopg_binary.pq, psycopg_binary._psycopg, psutil._psutil_linux, _cffi_backend, numpy._core._multiarray_umath, numpy.linalg._umath_linalg, pyarrow.lib, sqlalchemy.cyextension.collections, sqlalchemy.cyextension.immutabledict, sqlalchemy.cyextension.processors, sqlalchemy.cyextension.resultproxy, sqlalchemy.cyextension.util, greenlet._greenlet, marku
+2026-10-13T19:02:50.9679942Z [gw0] [ 83%] PASSED tests/test_sharepoint_crawler.py::TestFolderScopeRootFromGraph::test_a_zone_under_the_resolved_root_without_an_item_id_skips_the_scope
+2026-10-13T19:02:51.0733418Z tests/test_sharepoint_crawler.py::TestFolderScopeRootFromGraph::test_a_zone_outside_the_resolved_root_without_an_item_id_skips_the_scope
+2026-10-13T19:02:51.1118515Z [gw1] [ 83%] PASSED tests/test_sharepoint_crawler.py::TestConversionCrashIsolation::test_a_signal_crash_is_counted_convert_failed_and_the_run_continues
+2026-10-13T19:03:46.6260882Z     self.pid = os.fork()
+2026-10-13T19:03:46.6261113Z
+2026-10-13T19:03:46.6261702Z -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2026-10-13T19:03:46.6262499Z ------------ generated xml file: /home/runner/work/_temp/junit.xml -------------
+2026-10-13T19:03:46.6263195Z =========================== short test summary info ============================
+2026-10-13T19:03:46.6264244Z FAILED tests/test_spa_role_parity.py::test_status_and_redirect_parity[/admin-admin] - AssertionError: /admin (admin): spa=200 legacy=404
+2026-10-13T19:03:46.6265180Z assert 200 == 404
+2026-10-13T19:03:46.6265535Z  +  where 200 = <Response [200 OK]>.status_code
+2026-10-13T19:03:46.6266024Z  +  and   404 = <Response [404 Not Found]>.status_code
+2026-10-13T19:03:46.6266582Z !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+2026-10-13T19:03:46.6267477Z !!!!!!!!!!!! xdist.dsession.Interrupted: stopping after 1 failures !!!!!!!!!!!!!
+2026-10-13T19:03:46.6268263Z ===== 1 failed, 3855 passed, 9 skipped, 2248 warnings in 415.23s (0:06:55) =====
+2026-10-13T19:03:46.8995080Z ##[error]Process completed with exit code 2.

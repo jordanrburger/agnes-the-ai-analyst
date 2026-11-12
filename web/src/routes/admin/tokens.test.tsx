@@ -127,22 +127,20 @@ describe('AdminTokensPage', () => {
     mount()
     await screen.findByText('CI token')
     expect(screen.getByText('ada@example.com')).toBeInTheDocument()
-    expect(within(rowOf('CI token')).getByText('active')).toHaveClass(
-      'status-pill',
-      'status-active',
-    )
-    expect(within(rowOf('Almost-gone token')).getByText('expiring')).toHaveClass(
-      'status-pill',
-      'status-expiring',
-    )
-    expect(within(rowOf('Dead token')).getByText('expired')).toHaveClass(
-      'status-pill',
-      'status-expired',
-    )
-    expect(within(rowOf('Pulled token')).getByText('revoked')).toHaveClass(
-      'status-pill',
-      'status-revoked',
-    )
+    expect(
+      within(rowOf('CI token')).getByText('Active', { selector: '.status-mark__label' }),
+    ).toBeInTheDocument()
+    expect(
+      within(rowOf('Almost-gone token')).getByText('Expiring', {
+        selector: '.status-mark__label',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(rowOf('Dead token')).getByText('Expired', { selector: '.status-mark__label' }),
+    ).toBeInTheDocument()
+    expect(
+      within(rowOf('Pulled token')).getByText('Revoked', { selector: '.status-mark__label' }),
+    ).toBeInTheDocument()
     expect(within(rowOf('CI token')).getByText(/from 10\.0\.0\.1/)).toBeInTheDocument()
     expect(within(rowOf('Almost-gone token')).getByText('Never used')).toBeInTheDocument()
   })
@@ -269,7 +267,9 @@ describe('AdminTokensPage', () => {
     )
     const dialog = screen.getByRole('dialog', { name: 'Revoke this token?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke token' }))
-    await screen.findByText('Failed: boom')
+    await screen.findByText(
+      'Failed: The server did not accept that. Check what you entered and try again.',
+    )
   })
 
   it('disables the revoke button for an already-revoked token', async () => {

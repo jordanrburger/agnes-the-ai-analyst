@@ -17,13 +17,13 @@ const run = (css: string, from: string) =>
 describe('scopeRootSelector', () => {
   it('replaces :root with the SPA subtree', () => {
     expect(scopeRootSelector(':root')).toBe(
-      '#agnes-spa, .tailwindcss-preflight, body > [role=toolbar]',
+      "#agnes-spa, .tailwindcss-preflight, body > [role=toolbar], [class~='tw:z-overlay']",
     )
   })
 
   it('keeps :host, which addresses a shadow root and never the legacy document', () => {
     expect(scopeRootSelector(':root,:host')).toBe(
-      '#agnes-spa, .tailwindcss-preflight, body > [role=toolbar], :host',
+      "#agnes-spa, .tailwindcss-preflight, body > [role=toolbar], [class~='tw:z-overlay'], :host",
     )
   })
 })
@@ -43,7 +43,7 @@ describe('the server’s mirror of SCOPE', () => {
 describe('scopeDesignTokensPostcss', () => {
   it('scopes the design system’s token block', () => {
     expect(run(':root{--border:229 231 235}', DESIGN_CSS)).toBe(
-      '#agnes-spa, .tailwindcss-preflight, body > [role=toolbar]{--border:229 231 235}',
+      "#agnes-spa, .tailwindcss-preflight, body > [role=toolbar], [class~='tw:z-overlay']{--border:229 231 235}",
     )
   })
 

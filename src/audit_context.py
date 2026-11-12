@@ -21,9 +21,13 @@ this module, just defined here alongside the rest of the request context.
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 _request_started: ContextVar[float | None] = ContextVar("audit_request_started", default=None)
+_request_started_wall: ContextVar[datetime | None] = ContextVar("audit_request_started_wall", default=None)
 
 # (client_ip, correlation_id) for the current request — stamped once by
 # ``app/middleware/audit_timing.py`` from the trusted-proxy-derived IP and
@@ -74,10 +78,13 @@ class _WriteCounter:
 
 _written: ContextVar["_WriteCounter | None"] = ContextVar("audit_written_count", default=None)
 
+_broker_replay_session: ContextVar[str | None] = ContextVar("audit_broker_replay_session", default=None)
+
 
 def mark_request_start() -> None:
     """Record 'now' as the current request's start (monotonic clock)."""
     _request_started.set(time.monotonic())
+    _request_started_wall.set(datetime.now(UTC))
 
 
 def auto_duration_ms() -> int | None:
@@ -88,6 +95,10 @@ def auto_duration_ms() -> int | None:
     if t0 is None:
         return None
     return int((time.monotonic() - t0) * 1000)
+
+
+def request_started_at() -> datetime | None:
+    return _request_started_wall.get()
 
 
 def run_without_request_timing(fn, /, *args, **kwargs):
@@ -111,6 +122,7 @@ def run_without_request_timing(fn, /, *args, **kwargs):
 
     def _cleared():
         _request_started.set(None)
+        _request_started_wall.set(None)
         return fn(*args, **kwargs)
 
     return ctx.run(_cleared)
@@ -198,6 +210,26 @@ def apply_view_as_attribution(user_id: "str | None", params: "dict | None") -> "
     return ticket.viewer_user_id, enriched
 
 
+@contextmanager
+def broker_replay(session_id: str) -> Iterator[None]:
+    token = _broker_replay_session.set(session_id)
+    try:
+        yield
+    finally:
+        _broker_replay_session.reset(token)
+
+
+def apply_broker_replay_attribution(client_kind: str | None, params: dict | None) -> tuple[str | None, dict | None]:
+    session_id = _broker_replay_session.get()
+    if session_id is None:
+        return client_kind, params
+    enriched = dict(params or {})
+    enriched.setdefault("broker_session_id", session_id)
+    if client_kind not in (None, "web", "broker"):
+        enriched.setdefault("replayed_client_kind", client_kind)
+    return "broker", enriched
+
+
 def begin_request_write_tracking() -> None:
     """Install a fresh write counter for this request.
 
@@ -241,7 +273,9 @@ def _reset_for_tests() -> None:
     ACROSS-test boundary.
     """
     _request_started.set(None)
+    _request_started_wall.set(None)
     _request_meta.set(None)
     _client_kind.set(None)
     _audit_identity.set(None)
     _written.set(None)
+    _broker_replay_session.set(None)

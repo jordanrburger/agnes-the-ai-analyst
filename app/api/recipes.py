@@ -25,6 +25,7 @@ from typing import Any
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
+from sqlalchemy import exc as sa_exc
 
 from app.api.data_packages import _validate_color, _validate_status
 from app.auth.access import _allowed_ids_for_user, can_access, is_user_admin, require_admin
@@ -100,6 +101,21 @@ class UpdateRecipeRequest(BaseModel):
     @classmethod
     def _check_status(cls, v: str | None) -> str | None:
         return _validate_status(v)
+
+
+class RecipeOut(BaseModel):
+    id: str
+    slug: str
+    title: str
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+    sql_template: str | None = None
+    related_table_ids: list[str] = []
+    status: str = "prod"
+    created_by: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 def _audit(conn, actor_id, action, resource, params=None, before=None):
@@ -316,7 +332,7 @@ async def create_recipe(
             status=payload.status or "prod",
             created_by=user.get("email") or user["id"],
         )
-    except duckdb.ConstraintException:
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
     _audit(conn, user["id"], "recipe.create", f"recipe:{recipe_id}", {"slug": payload.slug, "title": payload.title})
     return {"id": recipe_id}
@@ -332,8 +348,8 @@ async def admin_list_recipes(
     return [_serialize(r) for r in rows]
 
 
-@admin_router.get("/{recipe_id}")
-async def admin_get_recipe(
+@admin_router.get("/{recipe_id}", response_model=RecipeOut)
+def admin_get_recipe(
     recipe_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -344,8 +360,8 @@ async def admin_get_recipe(
     return _serialize(r)
 
 
-@admin_router.put("/{recipe_id}")
-async def update_recipe(
+@admin_router.put("/{recipe_id}", response_model=RecipeOut)
+def update_recipe(
     recipe_id: str,
     payload: UpdateRecipeRequest,
     user: dict = Depends(require_admin),
@@ -355,10 +371,13 @@ async def update_recipe(
     existing = repo.get(recipe_id)
     if not existing:
         raise HTTPException(status_code=404, detail="recipe_not_found")
+    title = payload.title.strip() if payload.title is not None else None
+    if title == "":
+        raise HTTPException(status_code=400, detail="title is required")
     clear_related = payload.related_table_ids == []
     repo.update(
         recipe_id,
-        title=payload.title,
+        title=title,
         description=payload.description,
         icon=payload.icon,
         color=payload.color,
@@ -376,7 +395,9 @@ async def update_recipe(
         {"after": {k: fresh.get(k) for k in ("title", "status")}},
         before={k: existing.get(k) for k in ("title", "status")},
     )
-    return _serialize(fresh) if fresh else {"id": recipe_id}
+    if not fresh:
+        raise HTTPException(status_code=404, detail="recipe_not_found")
+    return _serialize(fresh)
 
 
 @admin_router.delete("/{recipe_id}", status_code=204)

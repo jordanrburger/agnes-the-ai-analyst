@@ -21,9 +21,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.eval import corpus_gen
 from scripts.eval.corpus_helpers import writers
@@ -343,3 +345,57 @@ class TestSlugGrammar:
         from scripts.eval.corpus_helpers import vocab
 
         assert vocab.slugify("Tomáš Padrák") == "tomas-padrak"
+
+
+OUTFITTERS_DIR = REPO_ROOT / "tests" / "fixtures" / "eval" / "outfitters"
+
+
+def test_outfitters_fixture_regenerates_from_its_seed(tmp_path):
+    from scripts.eval.cases_gen import build_fixture
+    from scripts.eval.lock import load_lock
+
+    committed = load_lock(OUTFITTERS_DIR / "protocol.lock")
+    shutil.copytree(OUTFITTERS_DIR / "saved_build", tmp_path / "saved_build")
+    build_fixture(committed.raw["seed"], tmp_path)
+    assert load_lock(tmp_path / "protocol.lock").raw["files"] == committed.raw["files"]
+
+
+def test_outfitters_store_crossings_follow_their_selection_rule():
+    from scripts.eval.cases_gen import build_store_crossings
+
+    facts = corpus_gen.load_facts(OUTFITTERS_DIR / "facts.jsonl")
+    held = set(json.loads((OUTFITTERS_DIR / "split.json").read_text())["heldout"]["facts"])
+    crossings = build_store_crossings(facts, held, OUTFITTERS_DIR, corpus_gen.OUTFITTERS_SEED)
+    assert crossings
+    assert len({tuple(c["subjects"][:2]) for c in crossings}) == len({c["subjects"][0] for c in crossings})
+    stockists = {}
+    for fact in facts:
+        if fact["relation"] == "stocks":
+            stockists.setdefault(fact["object"], set()).add(fact["subject"])
+    held_docs = {f["doc"] for f in facts if f["id"] in held}
+    regression = yaml.safe_load((OUTFITTERS_DIR / "heldout" / "regression.yaml").read_text())
+    for case in crossings:
+        store, product = case["subjects"][:2]
+        assert stockists[product] == {store}
+        assert len(case["source_docs"]) == 2 and set(case["source_docs"]) <= held_docs
+    assert not {c["id"] for c in crossings} & {c["id"] for c in regression}
+
+
+def test_outfitters_case_refused_when_answer_missing_from_source(tmp_path):
+    from scripts.eval.cases_gen import write_cases
+
+    corpus_gen.generate_outfitters(7, tmp_path)
+    facts = corpus_gen.load_facts(tmp_path / "facts.jsonl")
+    _, held = corpus_gen.split_facts(facts, seed=7)
+    fact = next(f for f in facts if f["id"] in held and f["relation"] == "payment_terms")
+    doc = tmp_path / "documents" / f"{fact['doc']}.md"
+    doc.write_text(doc.read_text().replace(fact["object_name"], "an undisclosed term"))
+    with pytest.raises(ValueError, match=fact["id"]):
+        write_cases(facts, held, tmp_path / "heldout", seed=7)
+
+
+def test_outfitters_split_refuses_a_fact_in_both_halves():
+    fact = {"subject": "supplier:a", "relation": "based_in", "object": "value:b"}
+    facts = [fact | {"id": "one", "doc": "d1"}, fact | {"id": "two", "doc": "d2"}]
+    with pytest.raises(ValueError, match="both"):
+        corpus_gen.split_facts(facts, seed=7)

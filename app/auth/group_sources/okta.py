@@ -6,9 +6,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.auth.group_sources import okta_config
+from app.auth.group_sources.apply import admin_report_from_member_groups
 from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaNotFound, OktaUnavailable
 from app.auth.group_sources.okta_config import OktaConfig
-from app.auth.group_sources.types import ExternalGroup, FetchResult, Groups, Unavailable, UserGone
+from app.auth.group_sources.types import (
+    AdminGroupReport,
+    ExternalGroup,
+    FetchResult,
+    Groups,
+    Unavailable,
+    UserGone,
+)
 
 SOURCE = "okta_sync"
 ADDED_BY = "system:okta-sync"
@@ -26,8 +34,10 @@ class _GroupData:
     name: str = ""
     by_address: dict[str, str] = field(default_factory=dict)
     ids: frozenset[str] = frozenset()
+    gone: frozenset[str] = frozenset()
     loaded: bool = False
     attempted_at: float = 0.0
+    read_at: float = 0.0
     error: str = ""
     member_count: int = 0
 
@@ -62,6 +72,7 @@ class ProbeResult:
     group_reports: tuple[GroupReport, ...] = ()
     discovery_path: str = ""
     listing_error: str = ""
+    admin_group: AdminGroupReport | None = None
 
 
 def _discard_clients() -> None:
@@ -129,9 +140,12 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
         else:
             data.error = exc.code
         return data
-    data.by_address = {addr: m.id for m in members for addr in (m.login, m.email) if addr}
-    data.ids = frozenset(m.id for m in members)
-    data.member_count = len(members)
+    active = [m for m in members if m.status not in GONE_STATUSES]
+    data.by_address = {addr: m.id for m in active for addr in (m.login, m.email) if addr}
+    data.ids = frozenset(m.id for m in active)
+    data.gone = frozenset(m.id for m in members if m.status in GONE_STATUSES)
+    data.member_count = len(active)
+    data.read_at = data.attempted_at
     data.loaded = True
     data.error = ""
     if name:
@@ -148,6 +162,7 @@ def _refuse(data: _GroupData, code: str) -> None:
     data.loaded = False
     data.by_address = {}
     data.ids = frozenset()
+    data.gone = frozenset()
     data.member_count = 0
     data.error = code
 
@@ -207,6 +222,12 @@ def _held_groups(user_id: str) -> dict[str, str]:
     }
 
 
+def _last_seen_gone(rows: list[tuple[str, _GroupData]], okta_id: str) -> bool:
+    gone_at = max((data.read_at for _, data in rows if data.loaded and okta_id in data.gone), default=None)
+    active_at = max((data.read_at for _, data in rows if data.loaded and okta_id in data.ids), default=None)
+    return gone_at is not None and (active_at is None or gone_at >= active_at)
+
+
 def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: str) -> FetchResult:
     from src.repositories import group_sync_state_repo
     from src.repositories.group_sync_state_pg import BindingConflictError
@@ -230,6 +251,8 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
                 repo.link(user_id, SOURCE, external_id=okta_id, external_tenant=cfg.domain, login_at_link=address)
             except BindingConflictError:
                 return Unavailable("binding_conflict")
+    elif _last_seen_gone(rows, bound_id):
+        return UserGone()
     elif bound_id not in {i for _, data in rows for i in data.ids} and candidates - {bound_id}:
         return UserGone(conflict=True)
     held = _held_groups(user_id)
@@ -300,8 +323,10 @@ def _apply(user_id: str, email: str) -> str:
     from app.auth.group_sources.apply import apply_fetch
     from src.repositories import group_sync_state_repo
 
+    cfg = okta_config.load()
     started = group_sync_state_repo().db_now()
-    return apply_fetch(SOURCE, ADDED_BY, user_id, fetch(user_id, email), started)
+    admin_key = f"okta:{cfg.admin_group}" if cfg.admin_group else None
+    return apply_fetch(SOURCE, ADDED_BY, user_id, fetch(user_id, email), started, admin_key=admin_key)
 
 
 def _synced_names(user_id: str) -> set[str]:
@@ -370,13 +395,13 @@ def probe(login: str, *, cfg: OktaConfig | None = None) -> ProbeResult:
         return ProbeResult(False, exc.code, "", login, ())
     except OktaNotFound:
         return ProbeResult(False, "user_not_found", "", login, ())
-    return ProbeResult(
-        True,
-        "",
-        hits[0].id,
-        hits[0].login,
-        tuple(ProbeGroup(g.id, g.name, g.type, _mirrored(cfg, g.name, g.type)) for g in groups),
+    mine = tuple(ProbeGroup(g.id, g.name, g.type, _mirrored(cfg, g.name, g.type)) for g in groups)
+    report = (
+        admin_report_from_member_groups(cfg.admin_group, ((g.id, g.name, g.mirrored) for g in mine))
+        if cfg.admin_group
+        else None
     )
+    return ProbeResult(True, "", hits[0].id, hits[0].login, mine, admin_group=report)
 
 
 def _probe_groups(cfg: OktaConfig, signing_key: str, login: str) -> ProbeResult:
@@ -393,4 +418,32 @@ def _probe_groups(cfg: OktaConfig, signing_key: str, login: str) -> ProbeResult:
     )
     readable = any(data.loaded for _, data in rows)
     code = "" if readable else next((r.error_code for r in reports if r.error_code), "no_groups_found")
-    return ProbeResult(readable, code, "", address, mine, reports, _listing.get("path", ""), _listing.get("error", ""))
+    return ProbeResult(
+        readable,
+        code,
+        "",
+        address,
+        mine,
+        reports,
+        _listing.get("path", ""),
+        _listing.get("error", ""),
+        _admin_report_per_group(cfg, rows, {g.id for g in mine}),
+    )
+
+
+def _admin_report_per_group(
+    cfg: OktaConfig, rows: list[tuple[str, _GroupData]], member_of: set[str]
+) -> AdminGroupReport | None:
+    if not cfg.admin_group:
+        return None
+    data = next((d for gid, d in rows if gid == cfg.admin_group), None)
+    if data is None:
+        return AdminGroupReport(cfg.admin_group, "", None, False, False, "admin_group_not_read")
+    return AdminGroupReport(
+        cfg.admin_group,
+        data.name or cfg.admin_group,
+        data.member_count if data.loaded else None,
+        data.loaded,
+        cfg.admin_group in member_of,
+        data.error,
+    )

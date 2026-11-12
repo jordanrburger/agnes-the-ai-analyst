@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import configparser
 import os
 import subprocess
 import sys
@@ -56,13 +55,6 @@ def _selected(expression: str, volume: str | None = None) -> set[str]:
     )
     prefix = f"{remote_conftest.REMOTE_DIR.relative_to(REPO_ROOT).as_posix()}/"
     return {line.removeprefix(prefix) for line in completed.stdout.splitlines() if "::" in line}
-
-
-def test_heavy_marker_is_registered():
-    parser = configparser.ConfigParser()
-    parser.read(REPO_ROOT / "pytest.ini")
-    names = [line.split(":", 1)[0].strip() for line in parser["pytest"]["markers"].strip().splitlines()]
-    assert "heavy" in names
 
 
 def test_heavy_marker_selects_every_heavy_size_case():

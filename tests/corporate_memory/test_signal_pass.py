@@ -80,6 +80,22 @@ def test_a_lesson_becomes_a_signal_with_verbatim_evidence():
     assert row["evidence_turn_ids"] == [2]
 
 
+def test_a_guests_lesson_in_a_co_session_is_credited_to_the_guest_not_the_owner():
+    guest_turn = Message(
+        "user",
+        "No - bench is the is_bench flag in the staffing assignments table.",
+        by_other_person=True,
+        author_user_id="u-guest",
+    )
+    co_session = _record((*MESSAGES[:2], guest_turn, MESSAGES[3]))
+    draft = run_signal_pass(co_session, REF, 0, Fake())
+    assert draft is not None
+    assert draft.to_row(co_session, model="m")["user_id"] == "u-guest"
+    owner_and_guest = _record((MESSAGES[0], MESSAGES[1], guest_turn, MESSAGES[2]))
+    mixed = KnowledgeSignalRef(REF.kind, REF.subject, (0, 2))
+    assert run_signal_pass(owner_and_guest, mixed, 0, Fake()).to_row(owner_and_guest, model="m")["user_id"] == "u-7"
+
+
 @pytest.mark.parametrize(
     "quote",
     [
@@ -114,6 +130,30 @@ def test_a_user_lesson_quoted_from_an_assistant_turn_is_dropped():
     assert run_signal_pass(_record(), ref, 0, Fake(payload)) is None
 
 
+ECHOED_CORRECTION = (
+    Message("user", "what counts as an active customer?"),
+    Message("assistant", "Any account that logged in during the last 30 days."),
+    Message("user", "No, active means an account with a paid order in the last 90 days."),
+    Message("assistant", "Got it: active customers are accounts that placed a paid order within the past 90 days."),
+)
+
+
+@pytest.mark.parametrize(
+    ("quote", "kept"),
+    [
+        pytest.param("active means an account with a paid order in the last 90 days", True, id="user_words"),
+        pytest.param("accounts that placed a paid order within the past 90 days", False, id="assistant_echo"),
+    ],
+)
+def test_a_correction_echoed_by_the_assistant_must_be_quoted_from_the_user(quote, kept):
+    ref = KnowledgeSignalRef("user_corrected", "definition of active customer", (2,))
+    payload = dict(
+        GOOD, statement="Active customers are accounts with a paid order in the last 90 days.", evidence_quote=quote
+    )
+    draft = run_signal_pass(_record(ECHOED_CORRECTION), ref, 0, Fake(payload))
+    assert (draft is not None) is kept
+
+
 def test_a_source_gap_may_quote_the_assistant():
     ref = KnowledgeSignalRef("source_gap", "how bench is recorded", (1,))
     payload = dict(GOOD, evidence_quote="counted everyone with zero billable hours")
@@ -124,20 +164,6 @@ def test_a_source_gap_may_quote_the_assistant():
 def test_a_number_the_excerpt_does_not_contain_drops_the_signal():
     payload = dict(GOOD, statement="Bench is the is_bench flag; the standard bench is 120 to 150 people.")
     assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
-
-
-def test_a_thousands_suffix_in_the_excerpt_supports_the_spelled_out_amount():
-    messages = (
-        Message("assistant", "The draft uses a fee of $50,000."),
-        Message("user", "No, for the four-week offering the fee should be 110k."),
-    )
-    ref = KnowledgeSignalRef("user_corrected", "fee of the four-week offering", (1,))
-    payload = dict(
-        GOOD,
-        statement="The four-week offering's fee is $110,000.",
-        evidence_quote="the fee should be 110k",
-    )
-    assert run_signal_pass(_record(messages), ref, 0, Fake(payload)) is not None
 
 
 def _number_check(statement, evidence):
@@ -167,6 +193,7 @@ def test_a_changed_figure_drops_the_signal(statement, evidence):
     [
         ("The margin changed by -20% last quarter.", "the margin changed by -20% last quarter"),
         ("The four-week offering's fee is $110k.", "the four-week offering's fee is $110,000"),
+        ("The four-week offering's fee is $110,000.", "the four-week offering's fee should be 110k"),
         ("The target billability rate is 12.5%.", "the target billability rate is 12,5%"),
         ("Allocations run between 100 and 125 hours.", "allocations run 100-125 hours"),
         ("Rows dated before 2020-01-01 are placeholders.", "rows dated before 2020-01-01 are placeholders"),

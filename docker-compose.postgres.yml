@@ -19,7 +19,7 @@
 #      app state lives on the same data disk already covered by the daily
 #      snapshot policy (the startup-script pre-chowns /data/postgres to uid 70
 #      — the Alpine postgres uid — before the side-car boots).
-#   2. A one-shot ``migrate`` service that runs ``alembic upgrade head`` against
+#   2. A one-shot ``migrate`` service on
 #      the Postgres above, then exits. ``app`` depends on it completing
 #      successfully so the schema is always present before uvicorn boots.
 #   3. A one-shot ``data-migrate`` service that runs
@@ -37,7 +37,7 @@
 # Production guidance — operators NOT using self-hosted Postgres (e.g. Cloud SQL,
 # RDS) should NOT include this overlay. Instead, set ``DATABASE_URL`` in ``.env``
 # pointing at the managed instance, and run the migration step in your deploy
-# pipeline (``alembic upgrade head`` against the same URL). See
+# pipeline against the same URL. See
 # docs/migrations.md § "Production wiring" for the Cloud SQL Unix-socket form.
 
 services:
@@ -80,7 +80,7 @@ services:
     # of building.
     build: .
     image: ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
-    command: alembic upgrade head
+    command: python -m app.db_migrate
     depends_on:
       postgres:
         condition: service_healthy
@@ -157,6 +157,17 @@ services:
   # materialized refresh runs, etc.) — gate it on the same migration chain so
   # it can't fire a tick against a half-migrated PG.
   scheduler:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      data-migrate:
+        condition: service_completed_successfully
+    environment:
+      - DATABASE_URL=postgresql+psycopg://agnes:${POSTGRES_PASSWORD}@postgres:5432/agnes
+
+  telegram-bot:
     depends_on:
       postgres:
         condition: service_healthy

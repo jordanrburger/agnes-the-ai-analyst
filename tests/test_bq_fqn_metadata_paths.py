@@ -36,19 +36,17 @@ Every site keeps the legacy configured-project + ``bucket`` +
 ``source_table`` behaviour when ``bq_fqn`` is absent (pre-v51 rows).
 """
 
-import importlib
 from unittest.mock import MagicMock
 
 import pytest
 
 
 @pytest.fixture
-def reload_db(tmp_path, monkeypatch):
+def db_at_tmp(tmp_path, monkeypatch):
     """A system DB rooted in ``tmp_path`` — same shape as the one in
     ``tests/test_v2_schema.py``, which these tests sit alongside."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
-    importlib.reload(db_module)
     yield db_module
 
 
@@ -153,7 +151,7 @@ class TestBqRowTarget:
 
 
 class TestSchemaResolvesBqFqn:
-    def test_schema_reads_columns_from_the_bq_fqn_project(self, reload_db, bq_access):
+    def test_schema_reads_columns_from_the_bq_fqn_project(self, db_at_tmp, bq_access):
         """The reported bug: a cross-project row's schema was read from
         ``<configured-project>.<bucket>``."""
         from app.api import v2_schema
@@ -162,7 +160,7 @@ class TestSchemaResolvesBqFqn:
         conn, captured = _capture_conn()
         bq = bq_access(duckdb_conn=conn, billing="billing-proj", data="configured-project")
 
-        db = reload_db.get_system_db()
+        db = db_at_tmp.get_system_db()
         try:
             TableRegistryRepository(db).register(
                 id="events", name="events", source_type="bigquery",
@@ -177,14 +175,14 @@ class TestSchemaResolvesBqFqn:
         assert all("configured-project" not in sql for sql in captured), captured
         assert any("`data-project.events_ds.INFORMATION_SCHEMA.COLUMNS`" in sql for sql in captured)
 
-    def test_legacy_row_still_reads_the_configured_project(self, reload_db, bq_access):
+    def test_legacy_row_still_reads_the_configured_project(self, db_at_tmp, bq_access):
         from app.api import v2_schema
         from src.repositories.table_registry import TableRegistryRepository
 
         conn, captured = _capture_conn()
         bq = bq_access(duckdb_conn=conn, billing="billing-proj", data="configured-project")
 
-        db = reload_db.get_system_db()
+        db = db_at_tmp.get_system_db()
         try:
             TableRegistryRepository(db).register(
                 id="legacy", name="legacy", source_type="bigquery",
@@ -259,7 +257,7 @@ class TestMetadataRequestCarriesProject:
 
 
 class TestRefreshOneFillsProjectFromRow:
-    def test_refresh_one_passes_the_row_bq_fqn_project(self, reload_db, monkeypatch):
+    def test_refresh_one_passes_the_row_bq_fqn_project(self, db_at_tmp, monkeypatch):
         """``refresh_one`` is what populates the catalog's entity/row-count
         cache, so a cross-project row stayed blank there."""
         from app.api import bq_metadata_refresh

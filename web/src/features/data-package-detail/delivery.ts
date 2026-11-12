@@ -1,4 +1,5 @@
 import type { OverviewDelivery, OverviewShare } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type DeliveryLineKind = 'none' | 'auto' | 'ok' | 'stale'
 
@@ -7,8 +8,6 @@ export interface DeliveryLine {
   text: string
   href?: string
 }
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 export function deliveryLines(
   sharing: OverviewShare[],
@@ -50,23 +49,23 @@ export function deliveryLines(
     if (would) {
       lines.push({
         kind: 'none',
-        text: `${plural(would, 'person is', 'people are')} already granted it, and will receive it as soon as the status changes.`,
+        text: `${pluralize(would, 'person is', 'people are')} already granted it, and will receive it as soon as the status changes.`,
       })
     }
   } else {
     if (delivery.auto_people) {
       lines.push({
         kind: 'auto',
-        text: `${plural(delivery.auto_people, 'person gets', 'people get')} this automatically.`,
+        text: `${pluralize(delivery.auto_people, 'person gets', 'people get')} this automatically.`,
       })
       lines.push({
         kind: 'ok',
-        text: `${plural(delivery.pulled, 'has', 'have')} it on their machine (pulled in the last ${delivery.cutoff_days} days).`,
+        text: `${pluralize(delivery.pulled, 'has', 'have')} it on their machine (pulled in the last ${delivery.cutoff_days} days).`,
       })
       if (delivery.stale) {
         lines.push({
           kind: 'stale',
-          text: `${plural(delivery.stale, 'has', 'have')} not pulled since — shared, not yet delivered.`,
+          text: `${pluralize(delivery.stale, 'has', 'have')} not pulled since — shared, not yet delivered.`,
         })
       }
     } else {

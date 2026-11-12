@@ -4,17 +4,27 @@ Uses asyncio.run() per the project convention (no pytest-asyncio required).
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import sys
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
+
+from app.chat.frames import ServerFrame
+from app.chat.types import RELAY_PROTOCOL_VERSION
+from tests.chat_fakes import _wait_until
 
 # Project root as seen from this worktree — needed so the subprocess can
 # import app.chat.runner when the editable install points at a different
 # checkout (e.g. running tests from a git worktree).
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
+
+
+server_frames = TypeAdapter(ServerFrame)
+_MANAGER_ONLY_FRAMES = {"run_progress", "run_end"}
 
 
 def test_runner_emits_ready_then_echoes_with_fake_agent(tmp_path: Path):
@@ -46,7 +56,7 @@ def test_runner_emits_ready_then_echoes_with_fake_agent(tmp_path: Path):
 
         line = await proc.stdout.readline()
         frame = json.loads(line)
-        assert frame == {"type": "runner_ready"}
+        assert frame == {"type": "runner_ready", "relay_protocol_version": RELAY_PROTOCOL_VERSION, "harness": "fake"}
 
         proc.stdin.write((json.dumps({"type": "user_msg", "text": "hi"}) + "\n").encode())
         await proc.stdin.drain()
@@ -99,7 +109,11 @@ def test_tool_call_budget_emits_confirmation_required(tmp_path: Path):
         assert proc.stdin and proc.stdout
 
         line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
-        assert json.loads(line) == {"type": "runner_ready"}
+        assert json.loads(line) == {
+            "type": "runner_ready",
+            "relay_protocol_version": RELAY_PROTOCOL_VERSION,
+            "harness": "fake",
+        }
 
         proc.stdin.write((json.dumps({"type": "user_msg", "text": "__many_tools__:5"}) + "\n").encode())
         await proc.stdin.drain()
@@ -109,6 +123,7 @@ def test_tool_call_budget_emits_confirmation_required(tmp_path: Path):
         for _ in range(20):
             line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
             frame = json.loads(line)
+            server_frames.validate_python(frame)
             if frame.get("type") == "tool_call":
                 tool_calls_seen += 1
             if frame.get("type") == "confirmation_required":
@@ -126,8 +141,8 @@ def test_tool_call_budget_emits_confirmation_required(tmp_path: Path):
     asyncio.run(_run())
 
 
-def test_install_agnes_cli_noop_without_wheel(tmp_path: Path, monkeypatch):
-    """Empty staging dir → install is a silent no-op (no pip invocation)."""
+@pytest.mark.parametrize("expected", [False, True])
+def test_install_agnes_cli_noop_without_wheel(tmp_path: Path, monkeypatch, expected):
     from app.chat import runner
 
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(tmp_path / "empty"))
@@ -135,26 +150,43 @@ def test_install_agnes_cli_noop_without_wheel(tmp_path: Path, monkeypatch):
     called = []
     monkeypatch.setattr(runner.subprocess, "run", lambda *a, **k: called.append(a))
 
-    runner._install_agnes_cli()
+    if expected:
+        with pytest.raises(RuntimeError, match="not staged"):
+            runner._install_agnes_cli(expected_wheel_sha256="a" * 64)
+    else:
+        runner._install_agnes_cli()
     assert called == []
 
 
-def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatch):
-    """With a wheel staged, pip is invoked --no-deps --break-system-packages
-    (NO --user — the console script must land in /usr/local/bin, on the agent
-    Bash tool's PATH) against the PEP 427 wheel filename."""
+@pytest.mark.parametrize("artifact", ["selected", "decoy", "mismatch", "duplicate", "symlink"])
+def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatch, artifact):
     from app.chat import runner
 
     staging = tmp_path / "agnes-cli"
     staging.mkdir()
     wheel = staging / "agnes_the_ai_analyst-0.55.25-py3-none-any.whl"
     wheel.write_bytes(b"PK\x03\x04")
+    expected = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    if artifact in {"decoy", "duplicate"}:
+        (staging / "agnes_the_ai_analyst-9.99-py3-none-any.whl").write_bytes(
+            b"different wheel" if artifact == "decoy" else wheel.read_bytes()
+        )
+    elif artifact == "mismatch":
+        wheel.write_bytes(b"same version, different content")
+    elif artifact == "symlink":
+        target = staging / "wheel-bytes"
+        target.write_bytes(wheel.read_bytes())
+        wheel.unlink()
+        wheel.symlink_to(target)
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
 
     captured = {}
+    clock_ns = [1_000_000]
+    monkeypatch.setattr(runner.time, "monotonic_ns", lambda: clock_ns[0])
 
     def _fake_run(argv, **kwargs):
+        clock_ns[0] += 7_000_000
         captured["argv"] = argv
         captured["kwargs"] = kwargs
 
@@ -165,24 +197,35 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(runner.subprocess, "run", _fake_run)
 
-    runner._install_agnes_cli()
+    diagnostics = {}
+    if artifact in {"mismatch", "duplicate", "symlink"}:
+        with pytest.raises(RuntimeError, match="staged CLI artifact"):
+            runner._install_agnes_cli(diagnostics, expected_wheel_sha256=expected)
+        assert captured == {}
+        assert diagnostics == {"wheel_wait_ms": 0}
+        return
+    runner._install_agnes_cli(diagnostics, expected_wheel_sha256=expected)
+    assert diagnostics == {"wheel_wait_ms": 0, "wheel_install_ms": 7}
 
     argv = captured["argv"]
     assert argv[:4] == [sys.executable, "-m", "pip", "install"]
     assert "--no-deps" in argv
+    assert "--force-reinstall" in argv
+    assert "--no-compile" in argv
     assert "--user" not in argv  # system install → /usr/local/bin (on Bash tool PATH)
     assert "--break-system-packages" in argv
     assert str(wheel) == argv[-1]
     assert argv[-1].endswith("agnes_the_ai_analyst-0.55.25-py3-none-any.whl")
 
 
-def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, capsys):
-    """A pip failure is non-fatal — logged to stderr, no exception raised."""
+@pytest.mark.parametrize("expected", [False, True])
+def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, capsys, expected):
     from app.chat import runner
 
     staging = tmp_path / "agnes-cli"
     staging.mkdir()
-    (staging / "agnes_the_ai_analyst-0.55.25-py3-none-any.whl").write_bytes(b"PK\x03\x04")
+    wheel = staging / "agnes_the_ai_analyst-0.55.25-py3-none-any.whl"
+    wheel.write_bytes(b"PK\x03\x04")
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
 
@@ -191,8 +234,37 @@ def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, cap
 
     monkeypatch.setattr(runner.subprocess, "run", _boom)
 
-    runner._install_agnes_cli()  # must not raise
+    if expected:
+        with pytest.raises(RuntimeError, match="could not be installed"):
+            runner._install_agnes_cli(expected_wheel_sha256=hashlib.sha256(wheel.read_bytes()).hexdigest())
+    else:
+        runner._install_agnes_cli()
     assert "agnes CLI install failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_preinstalled_cli_activation_preserves_interpreter_flags_and_prefix(monkeypatch, active):
+    from app.chat import runner
+
+    monkeypatch.setattr(runner.sys, "prefix", "/opt/agnes-cli/venv" if active else "/usr/local")
+    monkeypatch.setattr(runner.sys, "orig_argv", ["python3", "-u", "-I", "/work/runner.py", "--session-id", "c"])
+    monkeypatch.setenv("PATH", "/usr/local/bin:/usr/bin:/bin")
+    monkeypatch.setenv("VIRTUAL_ENV", "/original-prefix")
+    calls = []
+    monkeypatch.setattr(runner.os, "execv", lambda binary, argv: calls.append((binary, argv)))
+    runner._activate_preinstalled_cli()
+    assert runner.os.environ["VIRTUAL_ENV"] == "/opt/agnes-cli/venv"
+    assert runner.os.environ["PATH"] == "/opt/agnes-cli/venv/bin:/usr/local/bin:/usr/bin:/bin"
+    assert calls == (
+        []
+        if active
+        else [
+            (
+                "/opt/agnes-cli/venv/bin/python",
+                ["/opt/agnes-cli/venv/bin/python", "-u", "-I", "/work/runner.py", "--session-id", "c"],
+            )
+        ]
+    )
 
 
 def test_per_tool_call_timeout_emits_synthetic_result(tmp_path: Path):
@@ -223,7 +295,11 @@ def test_per_tool_call_timeout_emits_synthetic_result(tmp_path: Path):
         assert proc.stdin and proc.stdout
 
         line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
-        assert json.loads(line) == {"type": "runner_ready"}
+        assert json.loads(line) == {
+            "type": "runner_ready",
+            "relay_protocol_version": RELAY_PROTOCOL_VERSION,
+            "harness": "fake",
+        }
 
         proc.stdin.write((json.dumps({"type": "user_msg", "text": "__slow_tool__"}) + "\n").encode())
         await proc.stdin.drain()
@@ -233,6 +309,7 @@ def test_per_tool_call_timeout_emits_synthetic_result(tmp_path: Path):
         for _ in range(10):
             line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
             frame = json.loads(line)
+            server_frames.validate_python(frame)
             if frame.get("type") == "tool_call":
                 saw_call = True
             if frame.get("type") == "tool_result" and frame.get("result", {}).get("timeout"):
@@ -375,6 +452,20 @@ def test_ticket_push_frame_not_enqueued(monkeypatch):
         assert enqueued["text"] == "hi"
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("harness", "expected", "version"),
+    [("copilot", 4, 4), ("copilot", None, 3), ("claude-code", None, 2), ("claude-code", 4, None)],
+)
+def test_runner_ready_protocol_uses_server_selected_fast_contract(harness, expected, version):
+    from app.chat import runner
+
+    if version is None:
+        with pytest.raises(ValueError, match="Copilot"):
+            runner._relay_protocol_version(harness, expected)
+    else:
+        assert runner._relay_protocol_version(harness, expected) == version
 
 
 def test_mcp_server_rides_mcp_scope_url(monkeypatch):
@@ -556,6 +647,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         content: list
         model: str = "fake-model"
         usage: dict | None = None
+        parent_tool_use_id: str | None = None
 
     @dataclasses.dataclass
     class UserMessage:
@@ -577,6 +669,9 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         ("cwd", str, dataclasses.field(default="")),
         ("setting_sources", object, dataclasses.field(default=None)),
         ("mcp_servers", object, dataclasses.field(default=None)),
+        ("env", object, dataclasses.field(default=None)),
+        ("settings", object, dataclasses.field(default=None)),
+        ("hooks", object, dataclasses.field(default=None)),
     ]
     if with_stream_event:
         option_fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
@@ -605,6 +700,12 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         async def query(self, text):
             self.calls.append(("query", text))
 
+        async def set_model(self, model):
+            self.calls.append(("set_model", model))
+
+        async def stop_task(self, task_id):
+            self.calls.append(("stop_task", task_id))
+
         async def interrupt(self):
             self.calls.append(("interrupt", None))
 
@@ -613,6 +714,8 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
 
             async def _gen():
                 for m in script:
+                    if isinstance(m, BaseException):
+                        raise m
                     yield m
 
             return _gen()
@@ -624,6 +727,9 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
     mod.UserMessage = UserMessage
     mod.ResultMessage = ResultMessage
     mod.SystemMessage = SystemMessage
+    mod.HookMatcher = dataclasses.make_dataclass(
+        "HookMatcher", [(name, object, dataclasses.field(default=None)) for name in ("matcher", "hooks", "timeout")]
+    )
     mod.ClaudeAgentOptions = ClaudeAgentOptions
     mod.ClaudeSDKClient = ClaudeSDKClient
 
@@ -642,7 +748,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
     return mod
 
 
-def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
+def _run_real_agent_turn(monkeypatch, mod, script, frames_in, *, tool_calls_per_turn=50):
     """Drive one _real_agent_loop pass against the fake SDK; returns
     (emitted frames, client)."""
     from app.chat import runner
@@ -655,7 +761,7 @@ def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
         for f in frames_in:
             queue.put_nowait(f)
         queue.put_nowait({"type": "_eof"})
-        await runner._real_agent_loop(queue, Path("/tmp"))
+        await runner._real_agent_loop(queue, Path("/tmp"), tool_calls_per_turn=tool_calls_per_turn)
 
     mod.ClaudeSDKClient.instances.clear()
 
@@ -669,6 +775,9 @@ def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
 
     monkeypatch.setattr(mod.ClaudeSDKClient, "__init__", _init)
     asyncio.run(_run())
+    for frame in emitted:
+        if frame["type"] not in _MANAGER_ONLY_FRAMES:
+            server_frames.validate_python(frame)
     return emitted, mod.ClaudeSDKClient.instances[0]
 
 
@@ -725,12 +834,82 @@ def test_real_agent_loop_uses_query_not_connect_for_messages(monkeypatch):
     assert client.calls.count(("connect", None)) == 1
 
 
+@pytest.mark.parametrize("tail", ["result", "raises", "raises_without_text", "dead_client"])
+def test_real_agent_loop_budget_stop_interrupts_and_drains_the_turn(monkeypatch, tail):
+    """At the tool-call budget the turn is interrupted and read to its end,
+    whether the interrupted stream closes with a result or raises; the partial
+    answer is kept, the budget notice follows it, and a subagent's calls do
+    not spend the budget. A stream that fails because the CLI died is still a
+    crash, so the runner restarts instead of reusing a dead client."""
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    mod.ProcessError = type("ProcessError", (Exception,), {})
+    ending = {
+        "result": mod.ResultMessage(),
+        "raises": RuntimeError("interrupted by user"),
+        "raises_without_text": RuntimeError("interrupted by user"),
+        "dead_client": mod.ProcessError("CLI exited"),
+    }[tail]
+
+    def _call(n, parent=None):
+        return mod.AssistantMessage(
+            content=[mod.ToolUseBlock(id=f"t{n}", name="Read", input={})], parent_tool_use_id=parent
+        )
+
+    script = [
+        _call(1),
+        _call(2, parent="t1"),
+        _call(3, parent="t1"),
+        _call(4),
+        _call(5),
+        mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t4", content="ok")]),
+        *([] if tail == "raises_without_text" else [mod.AssistantMessage(content=[mod.TextBlock(text="partial")])]),
+        ending,
+    ]
+    if tail == "dead_client":
+        with pytest.raises(mod.ProcessError):
+            _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2)
+        return
+    emitted, client = _run_real_agent_turn(
+        monkeypatch, mod, script, [{"type": "user_msg", "text": "go"}], tool_calls_per_turn=2
+    )
+
+    assert ("interrupt", None) in client.calls
+    assert [f["tool_use_id"] for f in emitted if f["type"] == "tool_call"] == ["t1", "t2", "t3", "t4"]
+    assert any(f["type"] == "tool_result" and f.get("tool_use_id") == "t4" for f in emitted)
+    types = [f["type"] for f in emitted]
+    if tail == "raises_without_text":
+        assert "assistant_message" not in types
+    else:
+        assert types.index("assistant_message") < types.index("confirmation_required")
+        assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "partial"
+    assert types.index("confirmation_required") < types.index("done")
+    assert next(f for f in emitted if f["type"] == "confirmation_required")["budget"] == 2
+
+
 def test_real_agent_loop_awaits_interrupt_on_cancel(monkeypatch):
     """cancel frames must actually reach the SDK — interrupt() is a
     coroutine, and the historical un-awaited call never ran its body."""
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
     emitted, client = _run_real_agent_turn(monkeypatch, mod, [], [{"type": "cancel"}])
     assert ("interrupt", None) in client.calls
+
+
+def test_real_agent_loop_applies_server_model_before_each_turn(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    frames = [
+        {"type": "user_msg", "text": "one", "model": "pinned-one"},
+        {"type": "user_msg", "text": "two", "model": "pinned-two"},
+        {"type": "user_msg", "text": "three"},
+    ]
+    _, client = _run_real_agent_turn(monkeypatch, mod, [], frames)
+    assert [call for call in client.calls if call[0] in {"set_model", "query"}] == [
+        ("set_model", "pinned-one"),
+        ("query", "one"),
+        ("set_model", "pinned-two"),
+        ("query", "two"),
+        ("set_model", None),
+        ("query", "three"),
+    ]
 
 
 def test_real_agent_loop_falls_back_to_block_tokens_without_stream_event(monkeypatch):
@@ -851,6 +1030,232 @@ def test_real_agent_loop_buffers_user_msg_arriving_mid_turn(monkeypatch):
     finals = [f["content"] for f in emitted if f["type"] == "assistant_message"]
     assert finals == ["first", "second"]
     assert [f for f in emitted if f == {"type": "done"}] == [{"type": "done"}] * 2
+
+
+def _install_merge_client(monkeypatch, mod, first_turn):
+    interrupted = asyncio.Event()
+    orig_init = mod.ClaudeSDKClient.__init__
+
+    def _init(self, options):
+        orig_init(self, options)
+        self.turn = 0
+
+        async def _interrupt():
+            self.calls.append(("interrupt", None))
+            interrupted.set()
+
+        self.interrupt = _interrupt
+
+        def _receive():
+            self.turn += 1
+            if self.turn == 1:
+                return first_turn(self, interrupted)
+
+            async def _gen_answer():
+                yield mod.AssistantMessage(content=[mod.TextBlock(text="both answered")])
+                yield mod.ResultMessage(usage={"input_tokens": 5, "output_tokens": 7})
+
+            return _gen_answer()
+
+        self.receive_response = _receive
+
+    monkeypatch.setattr(mod.ClaudeSDKClient, "__init__", _init)
+
+
+def _run_frames(runner, frames, *, later=None):
+    async def _run():
+        queue: asyncio.Queue = asyncio.Queue()
+        for frame in frames:
+            queue.put_nowait(frame)
+        if later is not None:
+            later["queue"] = queue
+        else:
+            queue.put_nowait({"type": "_eof"})
+        await asyncio.wait_for(runner._real_agent_loop(queue, Path("/tmp")), timeout=5)
+
+    asyncio.run(_run())
+
+
+def test_real_agent_loop_merges_a_follow_up_into_one_answer(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    def _first(client, interrupted):
+        async def _gen():
+            yield mod.StreamEvent(
+                uuid="u1",
+                session_id="s1",
+                event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": "half an answer"}},
+            )
+            await interrupted.wait()
+            yield mod.ResultMessage(usage={"input_tokens": 3, "output_tokens": 2})
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(
+        runner,
+        [
+            {"type": "user_msg", "text": "can you watch my chat?", "turn_id": "a", "mergeable": True},
+            {"type": "user_msg", "text": "with a hook?", "turn_id": "b", "mergeable": True},
+        ],
+    )
+
+    client = mod.ClaudeSDKClient.instances[-1]
+    queries = [c[1] for c in client.calls if c[0] == "query"]
+    assert queries == [
+        "can you watch my chat?",
+        f"{runner.FOLLOW_UP_CUT_SHORT_NOTE}\n\nwith a hook?",
+    ]
+    answers = [f for f in emitted if f["type"] == "assistant_message"]
+    assert [a["content"] for a in answers] == ["both answered"]
+    assert answers[0]["tokens_in"] == 8 and answers[0]["tokens_out"] == 9
+    ends = [f["type"] for f in emitted if f["type"] in ("turn_merged", "done")]
+    assert ends == ["turn_merged", "done", "done"]
+    run_ends = [f for f in emitted if f["type"] == "run_end"]
+    assert run_ends[0]["facts"]["local_cause"] == "follow_up_merged"
+
+
+def test_real_agent_loop_lets_a_running_tool_finish_before_merging(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    later: dict = {}
+
+    def _first(client, interrupted):
+        async def _gen():
+            yield mod.AssistantMessage(content=[mod.ToolUseBlock(id="t1", name="Bash", input={})])
+            later["queue"].put_nowait({"type": "user_msg", "text": "two", "turn_id": "b", "mergeable": True})
+            later["queue"].put_nowait({"type": "_eof"})
+            for _ in range(1000):
+                if later["queue"].empty():
+                    break
+                await asyncio.sleep(0)
+            for _ in range(50):
+                await asyncio.sleep(0)
+            client.calls.append(("tool_result_sent", None))
+            yield mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t1", content="ok")])
+            await interrupted.wait()
+            yield mod.ResultMessage()
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(runner, [{"type": "user_msg", "text": "one", "turn_id": "a", "mergeable": True}], later=later)
+
+    calls = [c[0] for c in mod.ClaudeSDKClient.instances[-1].calls]
+    assert calls.index("tool_result_sent") < calls.index("interrupt")
+    assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["both answered"]
+
+
+def test_real_agent_loop_keeps_the_answer_when_the_queued_follow_up_is_cancelled(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    later: dict = {}
+
+    def _first(client, interrupted):
+        async def _gen():
+            yield mod.AssistantMessage(content=[mod.ToolUseBlock(id="t1", name="Bash", input={})])
+            later["queue"].put_nowait({"type": "user_msg", "text": "two", "turn_id": "b", "mergeable": True})
+            later["queue"].put_nowait({"type": "cancel", "turn_id": "b"})
+            later["queue"].put_nowait({"type": "_eof"})
+            for _ in range(1000):
+                if later["queue"].empty():
+                    break
+                await asyncio.sleep(0)
+            for _ in range(50):
+                await asyncio.sleep(0)
+            yield mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t1", content="ok")])
+            yield mod.AssistantMessage(content=[mod.TextBlock(text="answer to one")])
+            yield mod.ResultMessage(usage={"input_tokens": 1, "output_tokens": 1})
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(runner, [{"type": "user_msg", "text": "one", "turn_id": "a", "mergeable": True}], later=later)
+
+    calls = [c[0] for c in mod.ClaudeSDKClient.instances[-1].calls]
+    assert "interrupt" not in calls
+    assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["answer to one"]
+    assert not [f for f in emitted if f["type"] == "turn_merged"]
+    assert [f["type"] for f in emitted if f["type"] == "done"] == ["done", "done"]
+
+
+def test_real_agent_loop_delivers_the_interrupted_answer_when_the_follow_up_is_cancelled_late(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    later: dict = {}
+
+    def _first(client, interrupted):
+        async def _gen():
+            yield mod.AssistantMessage(content=[mod.ToolUseBlock(id="t1", name="Bash", input={})])
+            later["queue"].put_nowait({"type": "user_msg", "text": "two", "turn_id": "b", "mergeable": True})
+            for _ in range(50):
+                await asyncio.sleep(0)
+            yield mod.UserMessage(content=[mod.ToolResultBlock(tool_use_id="t1", content="ok")])
+            await interrupted.wait()
+            later["queue"].put_nowait({"type": "cancel", "turn_id": "b"})
+            later["queue"].put_nowait({"type": "_eof"})
+            for _ in range(50):
+                await asyncio.sleep(0)
+            yield mod.AssistantMessage(content=[mod.TextBlock(text="answer so far")])
+            yield mod.ResultMessage(usage={"input_tokens": 1, "output_tokens": 1})
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(runner, [{"type": "user_msg", "text": "one", "turn_id": "a", "mergeable": True}], later=later)
+
+    assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["answer so far"]
+    assert not [f for f in emitted if f["type"] == "turn_merged"]
+    assert [f["type"] for f in emitted if f["type"] == "done"] == ["done", "done"]
+    queries = [c for c in mod.ClaudeSDKClient.instances[-1].calls if c[0] == "query"]
+    assert len(queries) == 1
+
+
+def test_real_agent_loop_answers_queued_follow_ups_together(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    emitted: list = []
+    monkeypatch.setattr(runner, "_emit", emitted.append)
+
+    def _first(client, interrupted):
+        async def _gen():
+            await interrupted.wait()
+            yield mod.ResultMessage()
+
+        return _gen()
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(
+        runner,
+        [
+            {"type": "user_msg", "text": "one", "turn_id": "a", "mergeable": True},
+            {"type": "user_msg", "text": "two", "turn_id": "b", "mergeable": True},
+            {"type": "user_msg", "text": "three", "turn_id": "c", "mergeable": True},
+        ],
+    )
+
+    queries = [c[1] for c in mod.ClaudeSDKClient.instances[-1].calls if c[0] == "query"]
+    assert queries == ["one", f"{runner.FOLLOW_UP_CUT_SHORT_NOTE}\n\ntwo\n\nthree"]
+    assert [f["content"] for f in emitted if f["type"] == "assistant_message"] == ["both answered"]
+    ends = [f["type"] for f in emitted if f["type"] in ("turn_merged", "done")]
+    assert ends == ["turn_merged", "done", "done", "turn_merged", "done"]
 
 
 def test_real_agent_loop_survives_interrupt_induced_turn_exception(monkeypatch):
@@ -1098,6 +1503,7 @@ def test_idle_watchdog_interrupts_a_wedged_turn(monkeypatch):
 
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
     monkeypatch.setenv("AGNES_TURN_IDLE_SECONDS", "0.2")
+    monkeypatch.setattr(runner, "_WEDGE_DRAIN_SECONDS", 0.2)
 
     emitted: list = []
     monkeypatch.setattr(runner, "_emit", emitted.append)
@@ -1121,7 +1527,7 @@ def test_idle_watchdog_interrupts_a_wedged_turn(monkeypatch):
                             "delta": {"type": "text_delta", "text": "querying…"},
                         },
                     )
-                    await asyncio.sleep(3600)  # tool never returns
+                    await asyncio.Event().wait()
 
                 return _gen_wedged()
 
@@ -1184,6 +1590,9 @@ def test_restore_context_appended_to_system_prompt(monkeypatch, tmp_path):
             "cwd",
             "setting_sources",
             "mcp_servers",
+            "env",
+            "settings",
+            "hooks",
             "system_prompt",
         )
     ]
@@ -1558,3 +1967,235 @@ def test_an_abandoned_stream_leaves_the_compaction_count_incomplete(monkeypatch)
     facts.begin_turn("t2")
     facts.emit_end()
     assert emitted[1]["facts"]["compactions_complete"] is True
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.timeout(150)
+@pytest.mark.parametrize(("background", "stop_fails"), [(False, False), (True, False), (False, True)])
+def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, background, stop_fails):
+    import shlex
+    import signal
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    work = tmp_path / "work"
+    work.mkdir()
+    settings = work / ".claude"
+    settings.mkdir()
+    (settings / "settings.json").write_text(
+        json.dumps({"env": {"BASH_DEFAULT_TIMEOUT_MS": "60000", "BASH_MAX_TIMEOUT_MS": "60000"}})
+    )
+    hook = settings / "pre_tool_use.py"
+    hook.write_text('import json; print(json.dumps({"permissionDecision":"ask"}))')
+    child_script = work / "child.py"
+    child_script.write_text(
+        "import os, pathlib, time\n"
+        "try:\n"
+        " os.setsid()\n"
+        "except PermissionError:\n"
+        " pass\n"
+        "pathlib.Path('child.pid.tmp').write_text(str(os.getpid()))\n"
+        "os.replace('child.pid.tmp', 'child.pid')\n"
+        "while not pathlib.Path('release').exists():\n"
+        " time.sleep(0.01)\n"
+        "pathlib.Path('effect').write_text('finished')\n"
+    )
+    command = shlex.join([sys.executable, str(child_script)])
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            usage = {"input_tokens": 20, "output_tokens": 1}
+            message = {
+                "id": "msg_probe",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "finished"}],
+                "model": payload.get("model"),
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": usage,
+            }
+            if "count_tokens" in self.path:
+                body = json.dumps({"input_tokens": 20}).encode()
+                content_type = "application/json"
+            elif not payload.get("stream"):
+                body = json.dumps(message).encode()
+                content_type = "application/json"
+            else:
+                has_result = any(
+                    isinstance(item.get("content"), list)
+                    and any(block.get("type") == "tool_result" for block in item["content"])
+                    for item in payload.get("messages", [])
+                )
+                args = {"command": command, "timeout": 60000, "run_in_background": background}
+                block = (
+                    {"type": "text", "text": ""}
+                    if has_result
+                    else {"type": "tool_use", "id": "deadline_tool", "name": "Bash", "input": {}}
+                )
+                delta = (
+                    {"type": "text_delta", "text": "finished"}
+                    if has_result
+                    else {"type": "input_json_delta", "partial_json": json.dumps(args)}
+                )
+                events = [
+                    ("message_start", {"message": {**message, "content": [], "stop_reason": None}}),
+                    ("content_block_start", {"index": 0, "content_block": block}),
+                    ("content_block_delta", {"index": 0, "delta": delta}),
+                    ("content_block_stop", {"index": 0}),
+                    (
+                        "message_delta",
+                        {"delta": {"stop_reason": "end_turn" if has_result else "tool_use"}, "usage": usage},
+                    ),
+                    ("message_stop", {}),
+                ]
+                body = "".join(
+                    f"event: {kind}\ndata: {json.dumps({'type': kind, **value})}\n\n" for kind, value in events
+                ).encode()
+                content_type = "text/event-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    async def run():
+        env = {
+            "PATH": os.environ["PATH"],
+            "PYTHONPATH": _PROJECT_ROOT,
+            "ANTHROPIC_API_KEY": "sk-local-scripted-provider",
+            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+            "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-config"),
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            "AGNES_PER_TOOL_CALL_SECONDS": "1",
+            "AGNES_TURN_IDLE_SECONDS": "30",
+        }
+        code = (
+            "import asyncio\nfrom pathlib import Path\nfrom app.chat import runner\n"
+            "async def main():\n"
+            " queue = await runner._stdin_lines()\n"
+            " gate = runner.ApprovalGate(runner._emit, Path('.claude/pre_tool_use.py'), timeout_seconds=20)\n"
+            " await runner._real_agent_loop(queue, Path.cwd(), gate=gate)\n"
+            "asyncio.run(main())\n"
+        )
+        if stop_fails:
+            code = (
+                "import claude_agent_sdk\n"
+                "async def fail_stop(self, task_id):\n"
+                " raise ConnectionError('scripted control failure')\n"
+                "claude_agent_sdk.ClaudeSDKClient.stop_task = fail_stop\n"
+            ) + code
+        stderr_path = work / "runner.stderr"
+        stderr_file = stderr_path.open("wb")
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            code,
+            cwd=work,
+            env=env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=stderr_file,
+        )
+        stderr_file.close()
+        frames = []
+        child_pid = None
+
+        async def read_turn():
+            async with asyncio.timeout(40):
+                while True:
+                    line = await proc.stdout.readline()
+                    if not line and stop_fails:
+                        return
+                    assert line, stderr_path.read_text()
+                    frame = json.loads(line)
+                    frames.append(frame)
+                    if frame["type"] == "approval_request":
+                        assert not (work / "child.pid").exists()
+                        proc.stdin.write(
+                            (
+                                json.dumps(
+                                    {
+                                        "type": "approval_decision",
+                                        "request_id": frame["request_id"],
+                                        "decision": "allow",
+                                    }
+                                )
+                                + "\n"
+                            ).encode()
+                        )
+                        await proc.stdin.drain()
+                    if frame["type"] == "done":
+                        return
+
+        try:
+            proc.stdin.write(
+                (
+                    json.dumps({"type": "user_msg", "text": "Run the probe", "model": "claude-sonnet-4-6"}) + "\n"
+                ).encode()
+            )
+            await proc.stdin.drain()
+            await read_turn()
+            if stop_fails:
+                exited = await _wait_until(lambda: proc.returncode is not None, timeout=20)
+                assert exited, f"runner still alive after the failed stop: {frames}\n{stderr_path.read_text()}"
+                assert await proc.wait() != 0
+                assert not any(frame["type"] in ("done", "tool_result") for frame in frames), frames
+                return
+            assert await _wait_until(lambda: (work / "child.pid").exists(), timeout=3), (
+                f"{frames}\n{stderr_path.read_text()}"
+            )
+            child_pid = int((work / "child.pid").read_text())
+            result = next(frame for frame in frames if frame["type"] == "tool_result")
+            assert bool(result.get("is_error")) is not background
+            assert any(frame["type"] == "approval_resolved" for frame in frames)
+            if background:
+                os.kill(child_pid, 0)
+                (work / "release").touch()
+                assert await _wait_until(lambda: (work / "effect").exists(), timeout=3)
+            else:
+                assert await _wait_until(lambda: not _pid_alive(child_pid), timeout=3)
+                (work / "release").touch()
+                assert not (work / "effect").exists()
+            frames.clear()
+            proc.stdin.write((json.dumps({"type": "user_msg", "text": "Continue"}) + "\n").encode())
+            await proc.stdin.drain()
+            await read_turn()
+            assert any(frame["type"] == "assistant_message" for frame in frames)
+        finally:
+            if child_pid is None and (work / "child.pid").exists():
+                child_pid = int((work / "child.pid").read_text())
+            if child_pid is not None:
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            proc.stdin.close()
+            try:
+                await asyncio.wait_for(proc.wait(), 5)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+
+    try:
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

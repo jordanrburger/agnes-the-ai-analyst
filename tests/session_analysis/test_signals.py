@@ -61,3 +61,16 @@ def test_long_subjects_are_truncated():
 def test_to_dict_is_json_shaped():
     ref = KnowledgeSignalRef("source_gap", "where bench is recorded", (4, 5))
     assert ref.to_dict() == {"kind": "source_gap", "subject": "where bench is recorded", "turn_ids": [4, 5]}
+
+
+def test_personal_entries_have_their_own_cap_and_never_take_an_organisation_slot():
+    from src.session_analysis.signals import MAX_KNOWLEDGE_SIGNALS, MAX_PERSONAL_SIGNALS, PERSONAL_KIND
+
+    value = [{"kind": PERSONAL_KIND, "subject": f"personal {i}", "turn_ids": [0]} for i in range(5)] + [
+        {"kind": "user_taught", "subject": f"org {i}", "turn_ids": [0]} for i in range(6)
+    ]
+    parsed = parse_knowledge_signals(value, message_count=2)
+    personal = [ref for ref in parsed if ref.kind == PERSONAL_KIND]
+    organisation = [ref for ref in parsed if ref.kind != PERSONAL_KIND]
+    assert len(personal) == MAX_PERSONAL_SIGNALS == 3
+    assert len(organisation) == MAX_KNOWLEDGE_SIGNALS == 5

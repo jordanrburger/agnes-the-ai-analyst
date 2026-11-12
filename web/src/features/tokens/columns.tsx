@@ -1,12 +1,12 @@
-import type { Column } from '../../patterns'
-import { computeStatus, fmtAbs, initialsFor, relTime, statusTooltip, SEVEN_DAYS_MS } from './status'
+import { StatusMark, type Column } from '../../patterns'
+import { TOKEN_STATUS, computeStatus, fmtAbs, initialsFor, relTime, statusTooltip } from './status'
 import {
   AVATAR,
   CARD_BODY,
+  CARD_STATUS,
   CHIP_MONO,
   NOWRAP,
-  pillDotStyle,
-  pillStyle,
+  OWNER_EMAIL,
   REVOKE_BUTTON,
   REVOKE_BUTTON_DISABLED,
   STRUCK,
@@ -21,36 +21,32 @@ import {
   USAGE_SUB,
 } from './styles'
 import type { AdminToken, TokenStatus } from './types'
+import { initialsAvatarsOn, PersonAvatar } from '../../patterns/PersonAvatar'
 
-const STATUS_INFO: Record<TokenStatus, { cls: string; label: string; aria: string }> = {
-  active: { cls: 'status-active', label: 'active', aria: 'active token' },
-  expiring: { cls: 'status-expiring', label: 'expiring', aria: 'token expiring soon' },
-  expired: { cls: 'status-expired', label: 'expired', aria: 'expired token' },
-  revoked: { cls: 'status-revoked', label: 'revoked', aria: 'revoked token' },
-}
-
-function ownerEmailOf(t: AdminToken): string {
-  return t.user_email || t.user_id || '—'
+export function ownerEmailOf(t: AdminToken): string {
+  return t.user_email || 'Deleted user'
 }
 
 function StatusPill({ status }: { status: TokenStatus }) {
-  const info = STATUS_INFO[status]
-  return (
-    <span className={'status-pill ' + info.cls} style={pillStyle(status)} aria-label={info.aria}>
-      <span className="pill-dot" style={pillDotStyle(status)} aria-hidden="true" />
-      {info.label}
-    </span>
-  )
+  return <StatusMark {...TOKEN_STATUS[status]} />
 }
 
 function Owner({ t }: { t: AdminToken }) {
   const email = ownerEmailOf(t)
   return (
     <span className="token-main" style={TOKEN_MAIN}>
-      <span className="avatar-sm" style={AVATAR} aria-hidden="true">
-        {initialsFor(email)}
-      </span>
-      <span className="owner-email" style={t.revoked_at ? STRUCK : undefined}>
+      {initialsAvatarsOn() ? (
+        <PersonAvatar aria-hidden user={{ email: t.user_email }} size={32} />
+      ) : (
+        <span className="avatar-sm" style={AVATAR} aria-hidden="true">
+          {initialsFor(t.user_email)}
+        </span>
+      )}
+      <span
+        className="owner-email"
+        style={t.revoked_at ? { ...OWNER_EMAIL, ...STRUCK } : OWNER_EMAIL}
+        title={t.user_email ? undefined : t.user_id}
+      >
         {email}
       </span>
     </span>
@@ -64,21 +60,7 @@ function ExpiryPart({ t, now }: { t: AdminToken; now: number }) {
   if (t.expires_at) {
     const exp = new Date(t.expires_at.replace(' ', 'T'))
     if (!isNaN(exp.getTime())) {
-      const delta = exp.getTime() - now
-      if (delta < 0) {
-        return (
-          <span style={{ color: 'var(--ds-accent-danger-ink)', fontWeight: 500 }}>
-            Expired {relTime(t.expires_at)}
-          </span>
-        )
-      }
-      if (delta < SEVEN_DAYS_MS) {
-        return (
-          <span style={{ color: 'var(--ds-accent-warn-ink)', fontWeight: 500 }}>
-            Expires {relTime(t.expires_at)}
-          </span>
-        )
-      }
+      if (exp.getTime() < now) return <>Expired {relTime(t.expires_at)}</>
       return <>Expires {relTime(t.expires_at)}</>
     }
   }
@@ -171,7 +153,7 @@ export function tokenCard(t: AdminToken) {
       <Owner t={t} />
       <TokenName t={t} wrap />
       <Usage t={t} />
-      <span title={statusTooltip(t, status)}>
+      <span title={statusTooltip(t, status)} style={CARD_STATUS}>
         <StatusPill status={status} />
       </span>
     </div>
@@ -201,17 +183,17 @@ const TRASH_SVG = (
 export function tokenRowActions(
   t: AdminToken,
   onRevoke: (t: AdminToken) => void,
-  disabled: boolean,
+  pending: boolean,
 ) {
   const email = ownerEmailOf(t)
   return (
     <button
       type="button"
       className="revoke-btn"
-      style={disabled || t.revoked_at ? REVOKE_BUTTON_DISABLED : REVOKE_BUTTON}
-      disabled={disabled || Boolean(t.revoked_at)}
+      style={pending || t.revoked_at ? REVOKE_BUTTON_DISABLED : REVOKE_BUTTON}
+      disabled={pending || Boolean(t.revoked_at)}
       aria-label={`Revoke token ${t.name} owned by ${email}`}
-      title="Revoke token"
+      title={t.revoked_at ? 'Already revoked' : 'Revoke token'}
       onClick={() => onRevoke(t)}
     >
       {TRASH_SVG}

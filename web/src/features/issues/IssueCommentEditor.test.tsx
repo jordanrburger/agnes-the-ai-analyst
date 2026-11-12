@@ -281,3 +281,21 @@ describe('IssueCommentEditor', () => {
     await waitFor(() => expect(exported()).toBe('one **two**\n\nthree'))
   })
 })
+
+describe('IssueCommentEditor images', () => {
+  it('shows an image on another host as its alt text instead of loading it', async () => {
+    render(
+      <Harness
+        initial={'![p](https://evil.example.com/px.png) ![own](/api/issues/i1/attachments/a1)'}
+        max={8000}
+      />,
+    )
+    const box = await screen.findByLabelText('Reply')
+    await waitFor(() => expect(box.querySelector('img')).not.toBeNull())
+    expect(box.textContent).toContain('p')
+    expect(box.querySelector('a')).toBeNull()
+    expect([...box.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toEqual([
+      '/api/issues/i1/attachments/a1',
+    ])
+  })
+})

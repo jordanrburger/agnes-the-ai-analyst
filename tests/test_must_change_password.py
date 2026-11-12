@@ -25,6 +25,9 @@ from datetime import datetime, timezone
 import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
+
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
 
 # ---------------------------------------------------------------------------
@@ -131,7 +134,6 @@ def _seed_admin_token() -> str:
 
 
 class TestSchema:
-
     def test_column_defaults_false(self, fresh_db):
         import duckdb
         import os
@@ -344,6 +346,26 @@ class TestJsonLogin:
         assert resp.status_code == 403
         assert resp.json()["detail"] == "password_change_required"
 
+    def test_must_change_password_blocks_token_endpoint(self, app_client, fresh_db):
+        pw = "seeded-pass-xyz"
+        _seed_user(
+            "forced-token@test.com",
+            password_hash=_ph().hash(pw),
+            must_change_password=True,
+        )
+        resp = app_client.post(
+            "/auth/token",
+            json={"email": "forced-token@test.com", "password": pw},
+        )
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "password_change_required"
+
+        wrong = app_client.post(
+            "/auth/token",
+            json={"email": "forced-token@test.com", "password": "wrong-pass"},
+        )
+        assert wrong.status_code == 401
+
     def test_wrong_password_still_401(self, app_client, fresh_db):
         _seed_user("wrong@test.com", password_hash=_ph().hash("correct-pass"))
         resp = app_client.post(
@@ -378,7 +400,8 @@ class TestWebLogin:
         _seed_user("web-ok@test.com", password_hash=_ph().hash(pw))
         resp = app_client.post(
             "/auth/password/login/web",
-            data={"email": "web-ok@test.com", "password": pw},
+            data={"email": "web-ok@test.com", "password": pw, "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
         )
         assert resp.status_code == 302
         assert "access_token" in resp.cookies or "access_token" in resp.headers.get("set-cookie", "")
@@ -392,7 +415,8 @@ class TestWebLogin:
         )
         resp = app_client.post(
             "/auth/password/login/web",
-            data={"email": "web-forced@test.com", "password": pw},
+            data={"email": "web-forced@test.com", "password": pw, "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
         )
         assert resp.status_code == 303
         loc = resp.headers["location"]
@@ -409,27 +433,6 @@ class TestWebLogin:
         user = _get_user("web-forced@test.com")
         assert user["reset_token"] is not None
 
-    def test_forced_rotation_reset_page_explains_itself(self, app_client, fresh_db):
-        """`reason=must_change` renders the forced-rotation copy; a plain
-        reset link keeps the generic 'you asked for this' wording."""
-        pw = "seeded-web-pass-2"
-        _seed_user(
-            "web-forced2@test.com",
-            password_hash=_ph().hash(pw),
-            must_change_password=True,
-        )
-        resp = app_client.post(
-            "/auth/password/login/web",
-            data={"email": "web-forced2@test.com", "password": pw},
-        )
-        forced = app_client.get(resp.headers["location"])
-        assert forced.status_code == 200
-        assert "one-time password" in forced.text
-
-        plain = app_client.get("/auth/password/reset?email=web-forced2@test.com&token=whatever")
-        assert plain.status_code == 200
-        assert "one-time password" not in plain.text
-
     def test_must_change_wrong_password_no_redirect(self, app_client, fresh_db):
         """Wrong password must still 302 to error page, not 303 to reset."""
         _seed_user(
@@ -439,7 +442,8 @@ class TestWebLogin:
         )
         resp = app_client.post(
             "/auth/password/login/web",
-            data={"email": "web-bad@test.com", "password": "wrong-pass"},
+            data={"email": "web-bad@test.com", "password": "wrong-pass", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
         )
         # Should be 302 to login page error, not 303 to reset.
         assert resp.status_code == 302
@@ -468,6 +472,7 @@ class TestFlagClearedOnReset:
                 "password": "new-pass-after-reset",
                 "confirm_password": "new-pass-after-reset",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 302
         user = _get_user("rc@test.com")
@@ -489,6 +494,7 @@ class TestFlagClearedOnReset:
                 "password": "new-setup-pass-123",
                 "confirm_password": "new-setup-pass-123",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 302
         user = _get_user("sc@test.com")
@@ -511,6 +517,7 @@ class TestFlagClearedOnReset:
                 "password": "rotated-pass-456",
                 "confirm_password": "rotated-pass-456",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         resp = app_client.post(
             "/auth/password/login",
@@ -547,9 +554,10 @@ class TestForcedRotationSurvivesFormErrors:
                 "password": "new-pass-123",
                 "confirm_password": "new-pass-124",  # typo — does not match
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
-        assert "one-time password" in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] == "must_change"
         assert "Passwords do not match." in resp.text
         # The account must still be flagged — the mismatched attempt never
         # touched the database.
@@ -580,9 +588,10 @@ class TestForcedRotationSurvivesFormErrors:
                 "password": "short",
                 "confirm_password": "short",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
-        assert "one-time password" in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] == "must_change"
         assert "at least 8 characters" in resp.text
         user = _get_user("short@test.com")
         assert user["must_change_password"] is True
@@ -616,9 +625,10 @@ class TestResetConfirmAntiEnumeration:
                 "password": "new-pass-123",
                 "confirm_password": "new-pass-124",  # also mismatched — the oracle vector
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
-        assert "one-time password" not in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] != "must_change"
         assert "Invalid or expired reset link." in resp.text
 
     def test_invalid_token_gets_generic_copy_for_nonexistent_account(self, app_client, fresh_db):
@@ -633,9 +643,10 @@ class TestResetConfirmAntiEnumeration:
                 "password": "new-pass-123",
                 "confirm_password": "new-pass-124",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
-        assert "one-time password" not in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] != "must_change"
         assert "Invalid or expired reset link." in resp.text
 
     def test_expired_token_gets_generic_copy_regardless_of_flag(self, app_client, fresh_db):
@@ -659,9 +670,10 @@ class TestResetConfirmAntiEnumeration:
                 "password": "new-pass-123",
                 "confirm_password": "new-pass-124",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
-        assert resp.status_code == 200
-        assert "one-time password" not in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] != "must_change"
         assert "Invalid or expired reset link." in resp.text
 
 

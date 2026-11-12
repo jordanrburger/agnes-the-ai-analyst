@@ -451,10 +451,7 @@ class ExtractionRunsPgRepository:
         ``running_only`` narrows to ``status = 'running'`` rows only — the
         fleet view's default "what is on pace right now" scope, as opposed
         to its ``?all=1`` mode which wants the last run regardless of
-        outcome. One query for the whole fleet (``DISTINCT ON``, Postgres-
-        specific — this table has no DuckDB sibling) rather than one round
-        trip per connection, so an operator's 8-connection dashboard costs
-        the same as a 1-connection one.
+        outcome.
 
         ``report`` comes back with ``failed_items``/``skipped_items``
         stripped (see :data:`_RUN_LIST_COLUMNS`) — this is a LIST view, and
@@ -462,15 +459,16 @@ class ExtractionRunsPgRepository:
         """
         if not connection_ids:
             return {}
+        status_filter = " AND e.status = :running" if running_only else ""
         sql = (
-            f"SELECT DISTINCT ON (connection_id) {_RUN_LIST_COLUMNS} FROM extraction_runs "
-            "WHERE connection_id = ANY(:ids) AND parent_run_id IS NULL"
+            f"SELECT {_RUN_LIST_COLUMNS} FROM unnest(CAST(:ids AS text[])) AS wanted(cid) "
+            "CROSS JOIN LATERAL (SELECT * FROM extraction_runs e "
+            f"WHERE e.connection_id = wanted.cid AND e.parent_run_id IS NULL{status_filter} "
+            "ORDER BY e.started_at DESC LIMIT 1) AS latest"
         )
-        params: Dict[str, Any] = {"ids": list(connection_ids)}
+        params: Dict[str, Any] = {"ids": sorted({str(c) for c in connection_ids})}
         if running_only:
-            sql += " AND status = :running"
             params["running"] = RUNNING
-        sql += " ORDER BY connection_id, started_at DESC"
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return {str(r["connection_id"]): _decode_row(dict(r)) for r in rows}

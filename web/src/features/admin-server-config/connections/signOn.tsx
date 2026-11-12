@@ -1,4 +1,5 @@
-import { Button } from '@keboola/design'
+import { AppLink } from '../../../patterns/AppLink'
+import { Button, FileUpload } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -6,17 +7,23 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
-import { timeAgo, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { TrackedConnectionCard, WriteControls, type ConnectionModule } from './shared'
 import { StateView } from '../../../patterns/StateView'
+import { copyText } from '../../../patterns/useCopy'
+import { Timestamp } from '../../../patterns'
+import { pluralWord, pluralize } from '../../../patterns/pluralize'
 
 type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
 type OktaTest = components['schemas']['OktaTestResult']
+type OktaBinding = components['schemas']['OktaBinding']
 type EntraStatus = components['schemas']['EntraSourceStatus']
 type EntraTest = components['schemas']['EntraTestResult']
+type GoogleStatus = components['schemas']['GoogleSourceStatus']
+type GoogleTest = components['schemas']['GoogleTestResult']
+type AdminGroupReport = components['schemas']['AdminGroupReport']
 
 const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
-const CLASSIC = '/admin/server-config/classic'
 const NO_VAULT =
   "The server can't store secrets yet. Ask whoever runs it to set up the secrets vault."
 
@@ -242,7 +249,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
       about={SSO_ABOUT}
       status={status}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
@@ -282,7 +289,8 @@ function SsoConnection({ api }: { api: ApiClient }) {
                     <Button
                       size="small"
                       variant="secondary"
-                      disabled={busy || !secretSet}
+                      disabled={busy}
+                      disabledReason={secretSet ? undefined : 'Save the client secret first.'}
                       onClick={() => void setOffered(true)}
                     >
                       Offer sign-in on the login page
@@ -290,9 +298,9 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   )}
                   {ready && (
                     <Button size="small" variant="secondary" asChild>
-                      <a href="/auth/sso/login?mode=test" target="_blank" rel="noopener">
-                        Try a real sign-in ↗
-                      </a>
+                      <AppLink href="/auth/sso/login?mode=test" external>
+                        Try a real sign-in
+                      </AppLink>
                     </Button>
                   )}
                   <Button
@@ -335,7 +343,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
               })
             }
           />
-        </>
+        </WriteControls>
       }
       facts={
         registration
@@ -440,13 +448,129 @@ const OKTA_ABOUT =
   "Copy each person's groups from Okta into Agnes, so access follows the groups you already manage. Groups are refreshed every 15 minutes. Sign-in doesn't change."
 const OKTA_KEY = ['server-config', 'okta-group-source']
 
+function withAdminGroup(
+  text: string,
+  login: string,
+  admin: AdminGroupReport | null | undefined,
+): { ok: boolean; text: string } {
+  if (!admin) return { ok: true, text }
+  if (admin.readable === false)
+    return {
+      ok: false,
+      text: `${text} The admin group ${admin.id} cannot be read, so nobody gets Admin from it. ${admin.hint}`,
+    }
+  const who = admin.login_is_member ? `${login} is in it.` : `${login} is not in it.`
+  return { ok: true, text: `${text} Admin group ${admin.name || admin.id}: ${who}` }
+}
+
 function describeOktaTest(t: OktaTest): { ok: boolean; text: string } {
   if (!t.ok)
     return { ok: false, text: t.hint || 'Okta did not accept the test. Check the settings.' }
   const n = t.groups.length
-  const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
+  const base = `${t.login} is in ${pluralize(n, 'group')}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
-  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+  return withAdminGroup(
+    skipped ? `${base} ${skipped} would be skipped.` : base,
+    t.login,
+    t.admin_group,
+  )
+}
+
+function OktaConflicts({
+  api,
+  count,
+  onChange,
+}: {
+  api: ApiClient
+  count: number
+  onChange: () => Promise<void>
+}) {
+  const queryClient = useQueryClient()
+  const [unlinking, setUnlinking] = useState<OktaBinding | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<Msg>(null)
+  const query = useQuery({
+    queryKey: ['server-config', 'okta-conflicts', count],
+    queryFn: async () =>
+      (
+        await unwrap(
+          api.GET('/api/admin/group-sources/okta/bindings', {
+            params: { query: { only_conflicts: true } },
+          }),
+        )
+      ).bindings,
+  })
+
+  const unlink = async (binding: OktaBinding) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await unwrap(
+        api.DELETE('/api/admin/group-sources/okta/bindings/{user_id}', {
+          params: { path: { user_id: binding.user_id } },
+        }),
+      )
+      await Promise.all([
+        onChange(),
+        queryClient.invalidateQueries({ queryKey: ['server-config', 'okta-conflicts'] }),
+      ])
+      setMsg({
+        ok: true,
+        text: `Unlinked ${binding.email}. Its Okta groups return at the next refresh.`,
+      })
+    } catch (err) {
+      setMsg({ ok: false, text: plain(err) })
+    } finally {
+      setBusy(false)
+      setUnlinking(null)
+    }
+  }
+
+  return (
+    <>
+      <p className="settings__error">
+        {count} identity {pluralWord(count, 'conflict')}: an Okta user is linked to a different
+        account. Unlink the account so it is matched again at the next refresh.
+      </p>
+      {query.isPending ? (
+        <StateView state="loading" message="Loading identity conflicts…" />
+      ) : query.isError ? (
+        <p className="settings__error">
+          Couldn't load the conflicts. Reload the page to try again.
+        </p>
+      ) : (
+        <ul>
+          {query.data.map((b) => (
+            <li key={b.user_id}>
+              {b.email}
+              {b.last_outcome ? ` (${b.last_outcome})` : ''}{' '}
+              {b.external_id && (
+                <Button
+                  size="small"
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => setUnlinking(b)}
+                >
+                  Unlink
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Message msg={msg} />
+      <ConfirmAction
+        open={unlinking !== null}
+        title="Unlink this account from Okta?"
+        body="Its Okta memberships are removed until the next refresh."
+        confirmLabel="Unlink"
+        busyLabel="Unlinking…"
+        busy={busy}
+        onCancel={() => setUnlinking(null)}
+        onConfirm={() => unlinking && void unlink(unlinking)}
+      />
+    </>
+  )
 }
 
 function OktaConnection({ api }: { api: ApiClient }) {
@@ -483,6 +607,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
     group_prefix?: string
     groups?: string[]
     membership_mode?: string
+    admin_group?: string
   }): Promise<string> => {
     const body = {
       domain: s.domain,
@@ -535,7 +660,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
         api.PUT('/api/admin/group-sources/okta/state', { body: { enabled: false } }),
       )
       await refresh()
-      return `Switched off. ${r.removed_memberships} group membership${r.removed_memberships === 1 ? '' : 's'} that came from Okta removed.`
+      return `Switched off. ${r.removed_memberships} group ${pluralWord(r.removed_memberships, 'membership')} that came from Okta removed.`
     })
 
   const newKey = () =>
@@ -547,11 +672,8 @@ function OktaConnection({ api }: { api: ApiClient }) {
 
   const copyRequest = () =>
     run(async () => {
-      try {
-        await navigator.clipboard.writeText(s.it_request)
-      } catch {
+      if (!(await copyText(s.it_request, { copied: null, failed: null })))
         throw new Error('The request could not be copied.')
-      }
       return 'Request copied. Send it to your Okta admin.'
     })
 
@@ -593,12 +715,16 @@ function OktaConnection({ api }: { api: ApiClient }) {
   if (s.last_failure_outcome)
     facts.push({
       label: 'Last failure',
-      value: s.last_failure_at
-        ? `${timeAgo(String(s.last_failure_at))} (${s.last_failure_outcome})`
-        : s.last_failure_outcome,
+      value: s.last_failure_at ? (
+        <>
+          <Timestamp value={String(s.last_failure_at)} /> ({s.last_failure_outcome})
+        </>
+      ) : (
+        s.last_failure_outcome
+      ),
     })
   else if (s.last_success_at)
-    facts.push({ label: 'Last refresh', value: timeAgo(String(s.last_success_at)) })
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
 
   return (
     <TrackedConnectionCard
@@ -609,19 +735,11 @@ function OktaConnection({ api }: { api: ApiClient }) {
       status={status}
       facts={facts}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
-          {s.conflicts > 0 && (
-            <p className="settings__error">
-              {s.conflicts} identity conflict{s.conflicts === 1 ? '' : 's'}: an Okta user is linked
-              to a different account.{' '}
-              <a href={`${CLASSIC}#group-sources-section`} target="_blank" rel="noopener">
-                Review them in classic settings ↗
-              </a>
-            </p>
-          )}
+          {s.conflicts > 0 && <OktaConflicts api={api} count={s.conflicts} onChange={refresh} />}
           <p className="settings__label tw:mt-3">What to read from Okta</p>
           <Actions>
             {[
@@ -633,7 +751,8 @@ function OktaConnection({ api }: { api: ApiClient }) {
                 size="small"
                 variant={s.membership_mode === m.id ? 'primary' : 'secondary'}
                 aria-pressed={s.membership_mode === m.id}
-                disabled={busy || !s.domain}
+                disabled={busy}
+                disabledReason={s.domain ? undefined : 'Enter the Okta domain first.'}
                 onClick={() => {
                   if (s.membership_mode !== m.id)
                     void run(() => saveConfig({ membership_mode: m.id }))
@@ -653,7 +772,14 @@ function OktaConnection({ api }: { api: ApiClient }) {
             <Button
               size="small"
               variant="secondary"
-              disabled={busy || !s.domain || !s.vault_ready}
+              disabled={busy}
+              disabledReason={
+                !s.domain
+                  ? 'Enter the Okta domain first.'
+                  : !s.vault_ready
+                    ? 'The secret store is not ready.'
+                    : undefined
+              }
               onClick={() => (s.key_present ? setAsking('key') : void newKey())}
             >
               {s.key_present ? 'Create a new signing key…' : 'Create signing key'}
@@ -661,7 +787,8 @@ function OktaConnection({ api }: { api: ApiClient }) {
             <Button
               size="small"
               variant="secondary"
-              disabled={busy || !s.key_present}
+              disabled={busy}
+              disabledReason={s.key_present ? undefined : 'Create a signing key first.'}
               onClick={() => void copyRequest()}
             >
               Copy request for your Okta admin
@@ -680,7 +807,10 @@ function OktaConnection({ api }: { api: ApiClient }) {
                 <Button
                   size="small"
                   variant="secondary"
-                  disabled={busy || !ready}
+                  disabled={busy}
+                  disabledReason={
+                    ready ? undefined : 'Enter the domain and client ID, and create a signing key.'
+                  }
                   onClick={() => void turnOn()}
                 >
                   Switch group sync on
@@ -719,7 +849,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
             onCancel={() => setAsking(null)}
             onConfirm={() => void turnOff()}
           />
-        </>
+        </WriteControls>
       }
       fields={[
         {
@@ -756,6 +886,14 @@ function OktaConnection({ api }: { api: ApiClient }) {
                 .filter(Boolean),
             }),
         },
+        {
+          label: 'Admin group',
+          value: s.admin_group,
+          placeholder: '00g1abc',
+          hint: 'Optional. Members of this Okta group (by group ID) get the Admin role; removing them in Okta removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
+        },
       ]}
       test={{
         label: 'Test with my login',
@@ -786,9 +924,13 @@ function describeEntraTest(t: EntraTest): { ok: boolean; text: string } {
   if (!t.ok)
     return { ok: false, text: t.hint || 'Entra did not accept the test. Check the settings.' }
   const n = t.groups.length
-  const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
+  const base = `${t.login} is in ${pluralize(n, 'group')}.`
   const skipped = t.groups.filter((g) => !g.mirrored).length
-  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+  return withAdminGroup(
+    skipped ? `${base} ${skipped} would be skipped.` : base,
+    t.login,
+    t.admin_group,
+  )
 }
 
 function EntraConnection({ api }: { api: ApiClient }) {
@@ -822,6 +964,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
     tenant_id?: string
     client_id?: string
     group_prefix?: string
+    admin_group?: string
   }): Promise<string> => {
     const body = {
       tenant_id: s.tenant_id,
@@ -874,16 +1017,13 @@ function EntraConnection({ api }: { api: ApiClient }) {
         api.PUT('/api/admin/group-sources/entra/state', { body: { enabled: false } }),
       )
       await refresh()
-      return `Switched off. ${r.removed_memberships} group membership${r.removed_memberships === 1 ? '' : 's'} that came from Entra removed.`
+      return `Switched off. ${r.removed_memberships} group ${pluralWord(r.removed_memberships, 'membership')} that came from Entra removed.`
     })
 
   const copyRequest = () =>
     run(async () => {
-      try {
-        await navigator.clipboard.writeText(s.it_request)
-      } catch {
+      if (!(await copyText(s.it_request, { copied: null, failed: null })))
         throw new Error('The request could not be copied.')
-      }
       return 'Request copied. Send it to your Entra admin.'
     })
 
@@ -912,7 +1052,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
     s.not_eligible_users > 0 &&
       `${s.not_eligible_users} accounts get no Entra groups because no Microsoft, Google or company sign-on has been recorded for them.`,
     s.conflicts > 0 &&
-      `${s.conflicts} identity conflict${s.conflicts === 1 ? '' : 's'}: an Entra user is linked to a different account. Review them with "agnes admin group-source entra bindings --conflicts".`,
+      `${s.conflicts} identity ${pluralWord(s.conflicts, 'conflict')}: an Entra user is linked to a different account. Review them with "agnes admin group-source entra bindings --conflicts".`,
   ].filter(Boolean) as string[]
 
   const facts: { label: string; value: ReactNode }[] = [
@@ -922,12 +1062,16 @@ function EntraConnection({ api }: { api: ApiClient }) {
   if (s.last_failure_outcome)
     facts.push({
       label: 'Last failure',
-      value: s.last_failure_at
-        ? `${timeAgo(String(s.last_failure_at))} (${s.last_failure_outcome})`
-        : s.last_failure_outcome,
+      value: s.last_failure_at ? (
+        <>
+          <Timestamp value={String(s.last_failure_at)} /> ({s.last_failure_outcome})
+        </>
+      ) : (
+        s.last_failure_outcome
+      ),
     })
   else if (s.last_success_at)
-    facts.push({ label: 'Last refresh', value: timeAgo(String(s.last_success_at)) })
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
 
   return (
     <TrackedConnectionCard
@@ -938,7 +1082,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
       status={status}
       facts={facts}
       note={
-        <>
+        <WriteControls>
           {noteLines.map((n) => (
             <p key={n}>{n}</p>
           ))}
@@ -965,7 +1109,10 @@ function EntraConnection({ api }: { api: ApiClient }) {
                 <Button
                   size="small"
                   variant="secondary"
-                  disabled={busy || !ready}
+                  disabled={busy}
+                  disabledReason={
+                    ready ? undefined : 'Enter the tenant ID, client ID and client secret.'
+                  }
                   onClick={() => void turnOn()}
                 >
                   Switch group sync on
@@ -994,7 +1141,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
             onCancel={() => setAsking(null)}
             onConfirm={() => void turnOff()}
           />
-        </>
+        </WriteControls>
       }
       fields={[
         {
@@ -1017,6 +1164,14 @@ function EntraConnection({ api }: { api: ApiClient }) {
           hint: 'Optional. Only groups whose mail (or name, for a group without mail) starts with this are copied.',
           allowEmpty: true,
           onSave: (v) => saveConfig({ group_prefix: v }),
+        },
+        {
+          label: 'Admin group',
+          value: s.admin_group,
+          placeholder: '11111111-2222-3333-4444-555555555555',
+          hint: 'Optional. Members of this Entra group (by group object ID, nested groups included) get the Admin role; removing them in Entra removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
         },
       ]}
       keyField={
@@ -1071,6 +1226,361 @@ function EntraConnection({ api }: { api: ApiClient }) {
   )
 }
 
+const GOOGLE_ID = 'card-google-group-source-section'
+const GOOGLE_TITLE = 'Google group sync'
+const GOOGLE_ABOUT =
+  "Read each person's Google Workspace groups in the background, so someone removed from a group loses the access it gave within 15 minutes. Works with a service account key or, on Google Cloud, without one."
+const GOOGLE_KEY = ['server-config', 'google-group-source']
+const GOOGLE_KEY_ACCEPT = { 'application/json': ['.json'] }
+
+function describeGoogleTest(t: GoogleTest): { ok: boolean; text: string } {
+  if (!t.ok)
+    return { ok: false, text: t.hint || 'Google did not accept the test. Check the settings.' }
+  const n = t.groups.length
+  let text = `${t.login} is in ${pluralize(n, 'group')}.`
+  const skipped = t.groups.filter((g) => !g.matches_prefix).length
+  if (skipped) text += ` ${skipped} would be skipped by the prefix.`
+  if (t.would_deny_sign_in)
+    text += ' No group matches the prefix, so this person would be refused at sign-in.'
+  const admin = t.admin_group
+  if (admin) {
+    if (admin.error_code) text += ` The admin group ${admin.email} cannot be read: ${admin.hint}`
+    else {
+      const who = admin.in_groups ? `${t.login} is in it` : `${t.login} is not in it`
+      text += ` Admin group ${admin.email}: ${who}${admin.in_groups && !admin.matches_prefix ? ', but its name does not match the prefix' : ''}.`
+    }
+  }
+  return { ok: !(admin && admin.error_code), text }
+}
+
+function GoogleConnection({ api }: { api: ApiClient }) {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: GOOGLE_KEY,
+    queryFn: () => unwrap(api.GET('/api/admin/group-sources/google')),
+    retry: false,
+  })
+  const [msg, setMsg] = useState<Msg>(null)
+  const [asking, setAsking] = useState<'off' | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (query.isError && query.error instanceof ApiError && query.error.status === 404) return null
+  if (query.isError && isPostgresOnly(query.error))
+    return <CalmCard id={GOOGLE_ID} title={GOOGLE_TITLE} about={GOOGLE_ABOUT} />
+  const s: GoogleStatus | undefined = query.data
+  if (!s) {
+    return query.isError ? (
+      <p className="settings__error" role="alert">
+        Couldn't load Google group sync. Reload the page to try again.
+      </p>
+    ) : (
+      <StateView state="loading" message="Loading Google group sync…" />
+    )
+  }
+
+  const env = s.environment
+  const shown = {
+    subject: s.subject || (env.active ? env.subject : ''),
+    sa_email: s.sa_email || (env.active ? env.sa_email : ''),
+    group_prefix: s.group_prefix || (env.active ? env.group_prefix : ''),
+    admin_group: s.admin_group || (env.active ? env.admin_group : ''),
+  }
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const ready = !!shown.subject
+
+  const saveConfig = async (patch: Partial<typeof shown>): Promise<string> => {
+    const body = { ...shown, ...patch }
+    if (!body.subject.trim()) throw new Error('Enter the Workspace admin email first.')
+    try {
+      await unwrap(api.PUT('/api/admin/group-sources/google/config', { body }))
+    } catch (err) {
+      throw new Error(plain(err), { cause: err })
+    }
+    await refresh()
+    return 'Saved.'
+  }
+
+  const run = async (action: () => Promise<string>) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      setMsg({ ok: true, text: await action() })
+    } catch (err) {
+      setMsg({ ok: false, text: plain(err) })
+    } finally {
+      setBusy(false)
+      setAsking(null)
+    }
+  }
+
+  const turnOn = () =>
+    run(async () => {
+      const r = await unwrap(
+        api.PUT('/api/admin/group-sources/google/state', { body: { enabled: true } }),
+      )
+      await refresh()
+      if (!r.enabled) {
+        throw new Error(
+          r.test
+            ? `Not switched on: ${describeGoogleTest(r.test).text}`
+            : 'Not switched on. Run the test to see why.',
+        )
+      }
+      return 'Switched on. Groups are read from Google every 15 minutes.'
+    })
+
+  const turnOff = () =>
+    run(async () => {
+      const r = await unwrap(
+        api.PUT('/api/admin/group-sources/google/state', { body: { enabled: false } }),
+      )
+      await refresh()
+      return `Switched off. ${r.removed_memberships} group ${pluralWord(r.removed_memberships, 'membership')} that came from Google removed.`
+    })
+
+  const uploadKey = (file: File) =>
+    run(async () => {
+      const value = await file.text()
+      try {
+        await unwrap(
+          api.PUT('/api/admin/group-sources/google/service-account-key', { body: { value } }),
+        )
+      } catch (err) {
+        throw new Error(plain(err), { cause: err })
+      }
+      await refresh()
+      return 'Key saved. Run the test to check it.'
+    })
+
+  const copyRequest = () =>
+    run(async () => {
+      if (!(await copyText(s.it_request, { copied: null, failed: null })))
+        throw new Error('The request could not be copied.')
+      return 'Request copied. Send it to your Google Workspace admin.'
+    })
+
+  const failedLast =
+    !!s.last_failure_outcome &&
+    (!s.last_success_at ||
+      !s.last_failure_at ||
+      new Date(String(s.last_failure_at)).getTime() > new Date(String(s.last_success_at)).getTime())
+  let status: { tone: ConnectionTone; text: string }
+  if (s.enabled && failedLast) status = { tone: 'bad', text: 'Last group refresh failed' }
+  else if (s.enabled) status = { tone: 'ok', text: s.managed ? 'On' : 'On (environment variables)' }
+  else if (shown.subject || s.key_present) status = { tone: 'off', text: 'Ready, switched off' }
+  else status = { tone: 'off', text: 'Not set up' }
+
+  const noteLines = [
+    !s.vault_ready && 'No service account key can be stored: ' + NO_VAULT,
+    !s.managed &&
+      env.active &&
+      'These settings come from environment variables on the server. Saving here changes nothing until you switch group sync on here; then these settings replace the environment variables.',
+    !shown.subject &&
+      'Start by sending the request to your Google Workspace admin, then enter the admin email they send back.',
+    ready && !s.enabled && 'Next: run the test, then switch group sync on.',
+    !s.enabled &&
+      s.google_memberships > 0 &&
+      `${s.google_memberships} memberships that came from Google remain. Removing them clears them out.`,
+    !s.key_present &&
+      s.vault_ready &&
+      'No key is stored. On Google Cloud, group sync can run without one; elsewhere upload the service account key file.',
+  ].filter(Boolean) as string[]
+
+  const facts: { label: string; value: ReactNode }[] = [
+    {
+      label: 'Service account key',
+      value: s.key_present ? (s.key_client_email ?? 'Stored') : 'None (keyless)',
+    },
+    { label: 'Synced people', value: String(s.synced_users) },
+  ]
+  if (s.last_success_at)
+    facts.push({ label: 'Last refresh', value: <Timestamp value={String(s.last_success_at)} /> })
+  if (s.last_failure_outcome)
+    facts.push({
+      label: 'Last failure',
+      value: s.last_failure_at ? (
+        <>
+          <Timestamp value={String(s.last_failure_at)} /> ({s.last_failure_outcome})
+        </>
+      ) : (
+        s.last_failure_outcome
+      ),
+    })
+
+  const offBody = `${pluralize(s.google_memberships, 'group membership')} that came from Google ${pluralWord(s.google_memberships, 'is', 'are')} removed. The groups and the access they grant stay. The group name prefix no longer limits who can sign in with Google.`
+
+  return (
+    <TrackedConnectionCard
+      id={GOOGLE_ID}
+      ready={ready}
+      title={GOOGLE_TITLE}
+      about={GOOGLE_ABOUT}
+      status={status}
+      facts={facts}
+      note={
+        <WriteControls>
+          {noteLines.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+          {s.vault_ready && (
+            <FileUpload
+              accept={GOOGLE_KEY_ACCEPT}
+              maxFiles={1}
+              multiple={false}
+              disabled={busy}
+              onFilesChange={(files) => {
+                const file = files[0]
+                if (file) void uploadKey(file)
+              }}
+            >
+              <FileUpload.DropZone inputId="google-key-file" />
+            </FileUpload>
+          )}
+          <Actions>
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void copyRequest()}
+            >
+              Copy request for your Google Workspace admin
+            </Button>
+            {!(s.managed && s.enabled) && (
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={busy}
+                disabledReason={ready ? undefined : 'Enter the Workspace admin email.'}
+                onClick={() => void turnOn()}
+              >
+                {s.enabled
+                  ? 'Use these settings instead of the environment'
+                  : 'Switch group sync on'}
+              </Button>
+            )}
+            {s.enabled && (
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setAsking('off')}
+              >
+                Switch group sync off…
+              </Button>
+            )}
+            {!s.enabled && s.google_memberships > 0 && (
+              <Button
+                size="small"
+                variant="inline"
+                disabled={busy}
+                onClick={() => setAsking('off')}
+              >
+                Remove Google memberships…
+              </Button>
+            )}
+          </Actions>
+          <Message msg={msg} />
+          <ConfirmAction
+            open={asking === 'off'}
+            title="Switch group sync off?"
+            body={offBody}
+            confirmLabel="Switch off"
+            busyLabel="Switching off…"
+            busy={busy}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => void turnOff()}
+          />
+        </WriteControls>
+      }
+      fields={[
+        {
+          label: 'Workspace admin email',
+          value: shown.subject,
+          placeholder: 'admin@example.com',
+          hint: 'A Workspace admin who may read directory groups; the service account acts as this person. Changing it switches group sync off.',
+          onSave: (v) => saveConfig({ subject: v }),
+        },
+        {
+          label: 'Service account email',
+          value: shown.sa_email,
+          placeholder: 'agnes@project.iam.gserviceaccount.com',
+          hint: 'Optional. Only used without a key, on Google Cloud.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ sa_email: v }),
+        },
+        {
+          label: 'Group name prefix',
+          value: shown.group_prefix,
+          placeholder: 'agnes-',
+          hint: 'Optional. Only groups whose email starts with this are copied, and only people in at least one such group can sign in with Google.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ group_prefix: v }),
+        },
+        {
+          label: 'Admin group',
+          value: shown.admin_group,
+          placeholder: 'agnes-admins@example.com',
+          hint: 'Optional. Members of this Google group (by its email) get the Admin role; removing them from it removes it. Admins added by hand are never removed.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ admin_group: v }),
+        },
+      ]}
+      keyField={
+        !s.vault_ready
+          ? undefined
+          : {
+              label: 'Service account key (JSON)',
+              stored: s.key_present,
+              statusText: s.key_present
+                ? `Stored for ${s.key_client_email ?? 'a service account'}`
+                : undefined,
+              multiline: true,
+              placeholder: s.key_present
+                ? 'Paste a new key file to replace it'
+                : 'Or paste the key file contents',
+              onSave: async (value) => {
+                try {
+                  await unwrap(
+                    api.PUT('/api/admin/group-sources/google/service-account-key', {
+                      body: { value },
+                    }),
+                  )
+                } catch (err) {
+                  throw new Error(plain(err), { cause: err })
+                }
+                await refresh()
+                return 'Saved. Testing it now…'
+              },
+              onRemove: async () => {
+                try {
+                  await unwrap(api.DELETE('/api/admin/group-sources/google/service-account-key'))
+                } catch (err) {
+                  throw new Error(plain(err), { cause: err })
+                }
+                await refresh()
+                return 'Key removed. Group sync now runs without a key, which only works on Google Cloud.'
+              },
+              removeNote:
+                'Group sync falls back to running without a key, which only works on Google Cloud. It stays switched on.',
+            }
+      }
+      test={{
+        label: 'Test with my login',
+        blockedReason: ready ? undefined : 'Enter the Workspace admin email first.',
+        run: async () => {
+          try {
+            return describeGoogleTest(
+              await unwrap(api.POST('/api/admin/group-sources/google/test', { body: {} })),
+            )
+          } catch (err) {
+            return { ok: false, text: plain(err) }
+          }
+        },
+      }}
+    />
+  )
+}
+
 export const signOnModules: ConnectionModule[] = [
   {
     area: 'access',
@@ -1086,5 +1596,10 @@ export const signOnModules: ConnectionModule[] = [
     area: 'access',
     replaces: ['entra-group-source-section'],
     render: ({ api }) => <EntraConnection api={api} />,
+  },
+  {
+    area: 'access',
+    replaces: ['google-group-source-section'],
+    render: ({ api }) => <GoogleConnection api={api} />,
   },
 ]

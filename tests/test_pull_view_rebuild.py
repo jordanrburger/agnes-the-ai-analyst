@@ -460,7 +460,6 @@ def test_update_run_report_carries_withheld_snapshot_names(monkeypatch, tmp_path
     `.claude/agnes/update.log`, so it is the only durable channel."""
     import cli.commands.update as upd
 
-    monkeypatch.setattr(upd, "run_pull", lambda *a, **k: _FakeResult(), raising=False)
     monkeypatch.setattr("cli.lib.pull.run_pull", lambda *a, **k: _FakeResult(), raising=False)
 
     report: list = []

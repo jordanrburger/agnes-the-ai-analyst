@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._page_refusal import closed_guard
+
 
 @pytest.fixture(autouse=True)
 def digests_page_on(monkeypatch):
@@ -38,17 +40,15 @@ class TestKnowledgeDigestsPageAuth:
 
     def test_page_is_hidden_when_the_feature_is_off(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_KNOWLEDGE_DIGESTS_ENABLED", "0")
-        resp = seeded_app["client"].get(
-            "/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]), follow_redirects=False
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/"
+        guard = closed_guard(seeded_app["client"], "/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]))
+        assert guard == "knowledge_digests"
 
 
 class TestKnowledgeDigestsNav:
     def test_nav_link_absent_for_non_admin(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/me/profile", headers=_auth(token))
+        resp = c.get("/skills", headers=_auth(token))
         assert resp.status_code == 200
-        assert "/admin/knowledge-digests" not in resp.text
+        rail = resp.text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        assert "/admin/knowledge-digests" not in rail

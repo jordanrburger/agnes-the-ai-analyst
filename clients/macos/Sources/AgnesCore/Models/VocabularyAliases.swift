@@ -1,0 +1,54 @@
+import Foundation
+
+extension Vocabulary {
+  public static let accountSignOut = desktopSignOut
+  public static let accountSignOutConfirmation = desktopSignOutConfirmation
+  public static let accountSignIn = desktopSignIn
+  public static let accountSignedInTitle = desktopSignedInTitle
+  public static let accountSignedOutLede = desktopSignedOutLede
+  public static let accountSignedOutShort = desktopSignedOutShort
+  public static let accountAdminTag = railAdminTag
+  public static let chatSuggestionsFailed = desktopSuggestionsFailed
+  public static let chatGeneratedFilesUnavailable = desktopGeneratedFilesUnavailable
+  public static let chatCopying = desktopCopying
+  public static let chatOfflineNotice = desktopOfflineNotice
+  public static let chatAnsweringElsewhere = desktopAnsweringElsewhere
+  public static let chatSendRejected = desktopSendRejected
+  public static let chatDeletedOnTheWeb = desktopDeletedOnTheWeb
+  public static let libraryMoreFiltersOnTheWeb = desktopLibraryMoreFiltersOnTheWeb
+  public static let libraryOpenOnTheWeb = desktopLibraryOpenOnTheWeb
+  public static let libraryAccessLocked = desktopLibraryAccessLocked
+  public static let libraryDetailVersion = desktopLibraryDetailVersion
+  public static let libraryDetailTagline = desktopLibraryDetailTagline
+  public static let libraryDetailState = desktopLibraryDetailState
+  public static let libraryDetailUrl = desktopLibraryDetailUrl
+  public static let libraryViewTable = desktopLibraryViewTable
+  public static let libraryViewGrid = desktopLibraryViewGrid
+  public static let libraryLoadFailed = desktopLibraryLoadFailed
+  public static let agentsLoadFailed = desktopAgentsLoadFailed
+  public static let retryButton = desktopRetry
+
+  public static func libraryAgentsUseItWithCount(count: CustomStringConvertible) -> String {
+    desktopLibraryAgentsUseItWithCount(count: count)
+  }
+  public static let opensInYourBrowser = desktopOpensInYourBrowser
+  public static let agentsManage = desktopManageAgent
+  public static let desktopUpdateCLI = desktopUpdateCli
+  public static let developerMenu = desktopDeveloper
+  public static let developerShowTools = desktopDeveloperShowTools
+  public static let developerShowChatInspector = desktopDeveloperShowChatInspector
+  public static let developerCommandSurface = desktopDeveloperCommandSurface
+  public static let developerOneShotRun = desktopOneShotRun
+  public static let developerOneShotRunLede = desktopOneShotRunLede
+  public static let cliNotFound = desktopCliNotFound
+  public static let commonLoading = desktopLoading
+  public static let chatStartNewConversation = desktopChatStartNewConversation
+  public static let chatNewConversation = desktopChatNewConversation
+  public static let chatRefreshHistory = desktopChatRefreshHistory
+  public static let chatContinueAnyway = desktopChatContinueAnyway
+  public static let chatReconnect = desktopChatReconnect
+  public static let chatMessageTruncated = desktopChatMessageTruncated
+  public static let chatHistoryTruncatedNotice = desktopChatHistoryTruncatedNotice
+  public static let chatReadOnlyNotice = desktopChatReadOnlyNotice
+  public static let chatSend = desktopChatSend
+}

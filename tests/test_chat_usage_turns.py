@@ -313,6 +313,37 @@ def test_frame_without_usage_records_nothing(manager: ChatManager, monkeypatch):
 _ENGINE_FRAME = {"type": "assistant_message", "content": "Hi"}  # engine provider: no usage fields at all
 
 
+def test_scoped_usage_discards_unattributed_counters_before_next_turn(manager: ChatManager):
+    from datetime import UTC
+
+    from app.chat.turn_usage import add_turn_timing
+
+    now = datetime.now(UTC)
+    live = LiveSession("mixed-usage", "u@x", SessionState.ACTIVE, None, now, now)
+    live.turn_id = "current-turn"
+    add_turn_usage(live.chat_id, {"model": "unknown", "input_tokens": 20})
+    add_turn_timing(live.chat_id, duration_ms=200, ttfb_ms=20)
+    add_turn_usage(live.chat_id, {"model": "scoped", "input_tokens": 10}, turn_id=live.turn_id)
+    add_turn_timing(live.chat_id, duration_ms=100, ttfb_ms=10, turn_id=live.turn_id)
+    current = dict(_ENGINE_FRAME)
+    manager._hydrate_frame_usage(live, current)
+    assert current == {
+        **_ENGINE_FRAME,
+        "model": "scoped",
+        "tokens_in": 10,
+        "tokens_out": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "llm_calls": 1,
+        "llm_duration_ms": 100,
+        "llm_ttfb_ms": 10,
+    }
+    live.turn_id = "next-turn"
+    following = dict(_ENGINE_FRAME)
+    manager._hydrate_frame_usage(live, following)
+    assert following == _ENGINE_FRAME
+
+
 def test_engine_frame_is_hydrated_from_broker_counters(manager: ChatManager, monkeypatch):
     """The whole feature, end to end at the manager seam: a usage-less frame
     + broker-fed counters → one fully-populated usage_turns row, tokens on

@@ -1,4 +1,6 @@
-import { Badge, Button, Combobox, FormGroup, Label } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
+import { StatusMark } from '../../patterns/StatusMark'
+import { Button, Combobox, FormGroup, Label } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
@@ -9,6 +11,7 @@ import {
   ResultDialog,
   RowActions,
   StateView,
+  Timestamp,
   type Column,
   type Fact,
 } from '../../patterns'
@@ -38,10 +41,6 @@ export interface RepositoryTabProps {
 
 type Confirm = { kind: 'delete' } | { kind: 'unbind'; agent: AgentBinding }
 
-function when(value: string | null | undefined): string {
-  return value ? new Date(value).toLocaleString() : 'Never'
-}
-
 function scheduleText(repo: Repository): string {
   if (repo.sync_schedule === '') return 'Disabled'
   return repo.sync_schedule || `${repo.sync_schedule_default} (default)`
@@ -62,16 +61,8 @@ const AGENT_COLUMNS: Column<AgentBinding>[] = [
       a.git_path ? (
         <span className="tw:flex tw:items-center tw:gap-2">
           <code>{a.git_path}</code>
-          {a.drifted && (
-            <Badge variant="pill" color="amber-inverse">
-              Drifted
-            </Badge>
-          )}
-          {!a.resolvable && (
-            <Badge variant="pill" color="red">
-              Missing
-            </Badge>
-          )}
+          {a.drifted && <StatusMark tone="needs-you" label="Drifted" />}
+          {!a.resolvable && <StatusMark tone="failed" label="Missing" />}
         </span>
       ) : (
         'Not bound'
@@ -165,7 +156,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
         { label: 'URL', value: repo.url ?? '' },
         { label: 'Branch', value: repo.branch || 'Default branch' },
         { label: 'Auto-sync', value: scheduleText(repo) },
-        { label: 'Last synced', value: when(repo.last_synced_at) },
+        { label: 'Last synced', value: <Timestamp value={repo.last_synced_at} empty="Never" /> },
         {
           label: 'Last commit',
           value: repo.last_commit_sha ? <code>{repo.last_commit_sha.slice(0, 12)}</code> : 'None',
@@ -206,12 +197,16 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
               </Button>
               {repo?.last_commit_sha ? (
                 <Button asChild variant="secondary" size="small">
-                  <a href={ZIP_URL} download>
+                  <AppLink href={ZIP_URL} download>
                     Download zip
-                  </a>
+                  </AppLink>
                 </Button>
               ) : (
-                <Button variant="secondary" size="small" disabled>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabledReason="Sync the repository first; there is no commit to download yet."
+                >
                   Download zip
                 </Button>
               )}
@@ -286,6 +281,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
                   {
                     label: a.git_path ? 'Change file' : 'Bind',
                     disabled: !configured || busy,
+                    disabledReason: configured ? undefined : 'Link a template repository first.',
                     onClick: () => openBind(a),
                   },
                   ...(a.git_path
@@ -340,7 +336,11 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
             <Button variant="invisible" onClick={() => setBinding(null)} disabled={busy}>
               Cancel
             </Button>
-            <Button onClick={bind} disabled={busy || !chosenFile}>
+            <Button
+              onClick={bind}
+              disabled={busy}
+              disabledReason={chosenFile ? undefined : 'Pick a file to bind.'}
+            >
               {busy ? 'Binding…' : 'Bind'}
             </Button>
           </>
@@ -378,7 +378,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
                 value: synced.commit_sha ? <code>{synced.commit_sha.slice(0, 12)}</code> : 'None',
               },
               { label: 'Files', value: String(synced.file_count) },
-              { label: 'Synced at', value: when(synced.synced_at) },
+              { label: 'Synced at', value: <Timestamp value={synced.synced_at} empty="Never" /> },
               {
                 label: 'Template check',
                 value: synced.render_dry_run.ok ? (

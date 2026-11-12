@@ -432,4 +432,8 @@ def test_delete_noop_on_missing_file(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from src.file_storage import delete_corpus_file
 
-    delete_corpus_file(str(tmp_path / "nonexistent.txt"))  # must not raise
+    neighbour = tmp_path / "kept.txt"
+    neighbour.write_text("x")
+
+    assert delete_corpus_file(str(tmp_path / "nonexistent.txt")) is None
+    assert neighbour.read_text() == "x"

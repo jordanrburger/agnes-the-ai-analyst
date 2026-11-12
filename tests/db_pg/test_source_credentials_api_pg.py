@@ -72,8 +72,6 @@ def env(seeded_app_both, monkeypatch):
 
 @pytest.fixture
 def pg(env, state_backend):
-    if state_backend != "pg":
-        pytest.skip("the connect flow is Postgres-only (A3)")
     return env
 
 
@@ -107,7 +105,7 @@ def _callback(e, params, headers=None):
 def _err(resp):
     assert resp.status_code == 303, resp.text
     loc = resp.headers["location"]
-    assert loc.startswith("/me/connections?")
+    assert loc.startswith("/settings/connections?")
     return parse_qs(urlparse(loc).query).get("connect_error", [None])[0]
 
 
@@ -136,6 +134,7 @@ def _stored(user_id="analyst1"):
     return source_user_credentials_repo().get(CONN, user_id)
 
 
+@pytest.mark.pg_only
 def test_connect_redirects_to_google_consent(pg):
     loc = _start(pg)
     parsed = urlparse(loc)
@@ -153,6 +152,7 @@ def test_connect_redirects_to_google_consent(pg):
     assert _flows_count() == 1
 
 
+@pytest.mark.pg_only
 def test_connect_path_matches_refusal_connect_url(pg, monkeypatch):
     monkeypatch.setenv("AGNES_BASE_URL", BASE)
     from src.source_access.refusals import connect_url
@@ -164,6 +164,7 @@ def _connect(e):
     return e["client"].get(f"/api/source-credentials/{CONN}/connect", headers=_analyst(e), follow_redirects=False)
 
 
+@pytest.mark.pg_only
 def test_connect_on_an_instance_without_passthrough_parks_nothing(pg):
     r = _connect(pg)
     assert _err(r) == "passthrough_not_enabled"
@@ -171,6 +172,7 @@ def test_connect_on_an_instance_without_passthrough_parks_nothing(pg):
     assert pg["google"].exchanges == []
 
 
+@pytest.mark.pg_only
 def test_connect_while_the_modes_are_unresolvable_parks_nothing(pg, monkeypatch):
     from app.api import source_credentials as api
     from src.source_access.refusals import EnforcementUnresolvable
@@ -183,9 +185,14 @@ def test_connect_while_the_modes_are_unresolvable_parks_nothing(pg, monkeypatch)
     assert _flows_count() == 0
 
 
-def test_the_connect_rate_limit_is_shared_across_replicas(pg):
+@pytest.mark.pg_only
+def test_the_connect_rate_limit_is_shared_across_replicas(pg, monkeypatch):
+    from types import SimpleNamespace
+
+    import app.api.source_credentials as api
     from app.api.mcp_policy import reset_rate_buckets_for_tests
 
+    monkeypatch.setattr(api, "time", SimpleNamespace(time=lambda: 1_800_000_030.0))
     set_bigquery_connection_mode("passthrough")
     for _ in range(6):
         assert _connect(pg).status_code == 302
@@ -194,17 +201,20 @@ def test_the_connect_rate_limit_is_shared_across_replicas(pg):
     assert _flows_count() == 6
 
 
+@pytest.mark.pg_only
 def test_connect_unauthenticated_bounces_through_login(pg):
     r = pg["client"].get(f"/api/source-credentials/{CONN}/connect", follow_redirects=False)
     assert r.status_code == 303
     assert r.headers["location"] == "/login?next=%2Fapi%2Fsource-credentials%2Fbigquery%2Fconnect"
 
 
+@pytest.mark.pg_only
 def test_connect_unknown_connection_is_404(pg):
     r = pg["client"].get("/api/source-credentials/snowflake/connect", headers=_analyst(pg), follow_redirects=False)
     assert r.status_code == 404
 
 
+@pytest.mark.pg_only
 def test_connect_without_public_url_lands_on_banner(pg, monkeypatch):
     monkeypatch.delenv("PUBLIC_URL", raising=False)
     monkeypatch.delenv("AGNES_BASE_URL", raising=False)
@@ -215,6 +225,7 @@ def test_connect_without_public_url_lands_on_banner(pg, monkeypatch):
     assert _flows_count() == 0
 
 
+@pytest.mark.pg_only
 def test_connect_refuses_service_account(pg):
     from app.api.tokens import CreateTokenRequest, mint_pat
     from src.repositories import users_repo
@@ -226,11 +237,12 @@ def test_connect_refuses_service_account(pg):
     assert _flows_count() == 0
 
 
+@pytest.mark.pg_only
 def test_callback_happy_path_stores_encrypted_credential(pg):
     state = _state_of(_start(pg))
     r = _callback(pg, {"code": "auth-code", "state": state})
     assert r.status_code == 303
-    assert r.headers["location"] == "/me/connections?connected=bigquery"
+    assert r.headers["location"] == "/settings/connections?connected=bigquery"
 
     ex = pg["google"].exchanges[0]
     assert ex["code"] == "auth-code"
@@ -257,6 +269,7 @@ def test_callback_happy_path_stores_encrypted_credential(pg):
     assert connects[0]["params"]["source"] == "connect"
 
 
+@pytest.mark.pg_only
 def test_google_sign_in_stores_the_encrypted_credential_in_passthrough(pg, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -301,6 +314,7 @@ def test_google_sign_in_stores_the_encrypted_credential_in_passthrough(pg, monke
     assert connects[0]["params"]["source"] == "google_sign_in"
 
 
+@pytest.mark.pg_only
 @pytest.mark.parametrize("scopes", ["openid email", None])
 def test_a_callback_without_the_bigquery_scope_stores_nothing(pg, scopes):
     pg["google"].scopes = scopes
@@ -312,6 +326,7 @@ def test_a_callback_without_the_bigquery_scope_stores_nothing(pg, scopes):
     assert not _actions(pg, "source_access.connect")
 
 
+@pytest.mark.pg_only
 def test_a_callback_without_the_scope_leaves_an_existing_credential_untouched(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     pg["google"].scopes = "openid email"
@@ -319,6 +334,7 @@ def test_a_callback_without_the_scope_leaves_an_existing_credential_untouched(pg
     assert _stored()["status"] == "active"
 
 
+@pytest.mark.pg_only
 def test_the_scope_banner_tells_the_person_to_tick_the_box(pg):
     from app.api.source_credentials import SOURCE_CONNECT_ERROR_MESSAGES
 
@@ -326,12 +342,14 @@ def test_the_scope_banner_tells_the_person_to_tick_the_box(pg):
     assert "again" in SOURCE_CONNECT_ERROR_MESSAGES["scope_not_granted"]
 
 
+@pytest.mark.pg_only
 def test_callback_accepts_email_case_insensitively(pg):
     pg["google"].claims["email"] = "Analyst@TEST.com"
     r = _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
-    assert r.headers["location"] == "/me/connections?connected=bigquery"
+    assert r.headers["location"] == "/settings/connections?connected=bigquery"
 
 
+@pytest.mark.pg_only
 def test_tampered_state_is_refused_and_flow_survives(pg):
     state = _state_of(_start(pg))
     tampered = state[:-3] + ("xyz" if not state.endswith("xyz") else "abc")
@@ -340,14 +358,16 @@ def test_tampered_state_is_refused_and_flow_survives(pg):
     assert pg["google"].exchanges == []
 
 
+@pytest.mark.pg_only
 def test_replayed_state_is_refused(pg):
     state = _state_of(_start(pg))
-    assert _callback(pg, {"code": "c", "state": state}).headers["location"] == "/me/connections?connected=bigquery"
+    assert _callback(pg, {"code": "c", "state": state}).headers["location"] == "/settings/connections?connected=bigquery"
     assert _err(_callback(pg, {"code": "c2", "state": state})) == "flow_consumed"
     assert len(pg["google"].exchanges) == 1
     _assert_one_refusal(pg, "flow_consumed", "analyst1")
 
 
+@pytest.mark.pg_only
 def test_state_of_another_user_does_not_complete_in_this_session(pg):
     state = _state_of(_start(pg))
     r = _callback(pg, {"code": "c", "state": state}, headers=_hdr(pg["admin_token"]))
@@ -359,6 +379,7 @@ def test_state_of_another_user_does_not_complete_in_this_session(pg):
     assert not _actions(pg, "source_access.connect")
 
 
+@pytest.mark.pg_only
 @pytest.mark.parametrize(
     "claims",
     [
@@ -377,6 +398,7 @@ def test_identity_mismatch_stores_nothing(pg, claims):
     _assert_one_refusal(pg, "identity_mismatch", "analyst1")
 
 
+@pytest.mark.pg_only
 def test_unverifiable_id_token_is_refused_and_audited(pg):
     from src.source_access.refusals import SourceAccessRefusal
 
@@ -387,6 +409,7 @@ def test_unverifiable_id_token_is_refused_and_audited(pg):
     _assert_one_refusal(pg, "identity_unverified", "analyst1")
 
 
+@pytest.mark.pg_only
 def test_craftable_failures_are_not_audited(pg):
     state = _state_of(_start(pg))
     _callback(pg, {"code": "c", "state": state + "x"})
@@ -394,6 +417,7 @@ def test_craftable_failures_are_not_audited(pg):
     assert not _actions(pg, "source_access.connect_refused")
 
 
+@pytest.mark.pg_only
 def test_identity_mismatch_leaves_existing_credential_untouched(pg):
     assert _callback(pg, {"code": "c", "state": _state_of(_start(pg))}).status_code == 303
     before = _stored()
@@ -403,6 +427,7 @@ def test_identity_mismatch_leaves_existing_credential_untouched(pg):
     assert after["subject"] == before["subject"] and after["generation"] == before["generation"]
 
 
+@pytest.mark.pg_only
 def test_upstream_error_is_mapped_never_echoed(pg):
     state = _state_of(_start(pg))
     r = _callback(pg, {"error": "access_denied", "error_description": "<script>alert(1)</script>", "state": state})
@@ -412,22 +437,26 @@ def test_upstream_error_is_mapped_never_echoed(pg):
     assert _err(r) == "as_error"
 
 
+@pytest.mark.pg_only
 def test_missing_code_is_refused(pg):
     assert _err(_callback(pg, {"state": _state_of(_start(pg))})) == "missing_code_or_state"
 
 
+@pytest.mark.pg_only
 def test_token_exchange_failure_lands_on_banner(pg):
     pg["google"].exchange_error = OAuthTokenError("token exchange failed (HTTP 400): invalid_grant")
     assert _err(_callback(pg, {"code": "c", "state": _state_of(_start(pg))})) == "token_exchange_failed"
     assert _stored() is None
 
 
+@pytest.mark.pg_only
 def test_callback_unauthenticated_bounces_through_login(pg):
     r = pg["client"].get("/api/source-credentials/callback?code=c&state=s", follow_redirects=False)
     assert r.status_code == 303
     assert r.headers["location"].startswith("/login")
 
 
+@pytest.mark.pg_only
 def test_status_reports_connection_without_secrets(pg):
     r = pg["client"].get("/api/source-credentials", headers=_analyst(pg))
     assert r.status_code == 200
@@ -451,6 +480,7 @@ def test_status_reports_connection_without_secrets(pg):
     assert set(item) == {"connection", "connected", "status", "display_key", "updated_at", "required"}
 
 
+@pytest.mark.pg_only
 def test_status_required_follows_enforcement_mode(pg, monkeypatch):
 
     set_bigquery_connection_mode("passthrough")
@@ -468,6 +498,7 @@ def _modes_unresolvable(monkeypatch):
     monkeypatch.setattr(api, "any_bigquery_passthrough", _unreadable)
 
 
+@pytest.mark.pg_only
 def test_status_while_the_modes_are_unresolvable_still_answers(pg, monkeypatch):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     _modes_unresolvable(monkeypatch)
@@ -477,6 +508,7 @@ def test_status_while_the_modes_are_unresolvable_still_answers(pg, monkeypatch):
     assert item["connected"] is True and item["required"] is False
 
 
+@pytest.mark.pg_only
 def test_page_while_the_modes_are_unresolvable_still_renders_the_stored_card(pg, monkeypatch):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     _modes_unresolvable(monkeypatch)
@@ -485,11 +517,13 @@ def test_page_while_the_modes_are_unresolvable_still_renders_the_stored_card(pg,
     assert card["display_key"] == "analyst@test.com"
 
 
+@pytest.mark.pg_only
 def test_page_while_the_modes_are_unresolvable_without_a_credential(pg, monkeypatch):
     _modes_unresolvable(monkeypatch)
     assert _page_api(pg)["source_credentials"] == []
 
 
+@pytest.mark.pg_only
 def test_status_expired_credential_is_not_connected(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     from src.repositories import source_user_credentials_repo
@@ -499,6 +533,7 @@ def test_status_expired_credential_is_not_connected(pg):
     assert item["connected"] is False and item["status"] == "expired"
 
 
+@pytest.mark.pg_only
 def test_disconnect_revokes_and_deletes(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     r = pg["client"].delete(f"/api/source-credentials/{CONN}", headers=_analyst(pg))
@@ -510,6 +545,7 @@ def test_disconnect_revokes_and_deletes(pg):
     assert "secret" not in repr(disc[0])
 
 
+@pytest.mark.pg_only
 def test_disconnect_deletes_even_when_revoke_fails(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     pg["google"].revoke_error = RuntimeError("google down")
@@ -518,6 +554,7 @@ def test_disconnect_deletes_even_when_revoke_fails(pg):
     assert _stored() is None
 
 
+@pytest.mark.pg_only
 def test_reconnect_does_not_revoke_the_grant_it_just_stored(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     pg["google"].refresh_token = "rt-secret-2"
@@ -526,21 +563,24 @@ def test_reconnect_does_not_revoke_the_grant_it_just_stored(pg):
     assert pg["google"].revoked == []
 
 
+@pytest.mark.pg_only
 def test_reconnect_with_same_refresh_token_does_not_revoke(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     assert pg["google"].revoked == []
 
 
+@pytest.mark.pg_only
 def test_reconnect_succeeds_when_revoking_the_old_token_fails(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     pg["google"].refresh_token = "rt-secret-2"
     pg["google"].revoke_error = RuntimeError("google down")
     r = _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
-    assert r.headers["location"] == "/me/connections?connected=bigquery"
+    assert r.headers["location"] == "/settings/connections?connected=bigquery"
     assert _stored()["refresh_token"] == "rt-secret-2"
 
 
+@pytest.mark.pg_only
 def test_disconnect_deletes_when_the_stored_credential_cannot_be_read(pg, monkeypatch):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     from app.api import source_credentials as api
@@ -566,16 +606,19 @@ def test_disconnect_deletes_when_the_stored_credential_cannot_be_read(pg, monkey
     assert pg["google"].revoked == []
 
 
+@pytest.mark.pg_only
 def test_disconnect_when_not_connected_is_204_without_revoke(pg):
     r = pg["client"].delete(f"/api/source-credentials/{CONN}", headers=_analyst(pg))
     assert r.status_code == 204
     assert pg["google"].revoked == []
 
 
+@pytest.mark.pg_only
 def test_disconnect_unknown_connection_is_404(pg):
     assert pg["client"].delete("/api/source-credentials/snowflake", headers=_analyst(pg)).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_disconnect_only_touches_own_row(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     r = pg["client"].delete(f"/api/source-credentials/{CONN}", headers=_hdr(pg["admin_token"]))
@@ -602,6 +645,7 @@ def _page_api(e, query=""):
     return r.json()
 
 
+@pytest.mark.pg_only
 def test_page_api_lists_the_required_card_when_passthrough_requires_it(pg):
     set_bigquery_connection_mode("passthrough")
     (card,) = _page_api(pg)["source_credentials"]
@@ -611,10 +655,12 @@ def test_page_api_lists_the_required_card_when_passthrough_requires_it(pg):
     assert card["connected"] is False and card["stored"] is False
 
 
+@pytest.mark.pg_only
 def test_page_api_hides_the_card_in_service_mode_without_a_credential(pg):
     assert _page_api(pg)["source_credentials"] == []
 
 
+@pytest.mark.pg_only
 def test_page_api_shows_connected_card_and_banner(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     body = _page_api(pg, "?connected=bigquery")
@@ -626,10 +672,12 @@ def test_page_api_shows_connected_card_and_banner(pg):
     assert "at-secret-1" not in str(body) and "rt-secret-1" not in str(body)
 
 
+@pytest.mark.pg_only
 def test_page_api_connected_banner_needs_a_stored_credential(pg):
     assert _page_api(pg, "?connected=bigquery")["banner"]["connected_source"] == ""
 
 
+@pytest.mark.pg_only
 def test_page_api_maps_error_code_to_fixed_message(pg):
     from app.api.source_credentials import SOURCE_CONNECT_ERROR_MESSAGES
 
@@ -639,6 +687,7 @@ def test_page_api_maps_error_code_to_fixed_message(pg):
     assert "<script>" not in banner["connect_error"]
 
 
+@pytest.mark.pg_only
 def test_page_api_reports_an_expired_card(pg):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     from src.repositories import source_user_credentials_repo
@@ -706,6 +755,7 @@ def _assert_all_refused(e):
     assert r.json()["detail"]["reason"] == "principal_unresolvable"
 
 
+@pytest.mark.pg_only
 @pytest.mark.parametrize("kind", sorted(_NON_PERSON_USERS))
 def test_non_person_credentials_are_refused_everywhere(pg, kind):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
@@ -714,6 +764,7 @@ def test_non_person_credentials_are_refused_everywhere(pg, kind):
     _assert_all_refused_after_connect(pg)
 
 
+@pytest.mark.pg_only
 def test_view_as_is_refused_everywhere(pg, monkeypatch):
     _callback(pg, {"code": "c", "state": _state_of(_start(pg))})
     pg["google"].exchanges.clear()
@@ -743,6 +794,7 @@ def _start_with_next(e, next_path):
     return r.headers["location"]
 
 
+@pytest.mark.pg_only
 def test_connect_after_sign_in_returns_to_the_original_target(pg):
     state = _state_of(_start_with_next(pg, "/catalog?q=1"))
     r = _callback(pg, {"code": "auth-code", "state": state})
@@ -751,6 +803,7 @@ def test_connect_after_sign_in_returns_to_the_original_target(pg):
     assert _stored()["status"] == "active"
 
 
+@pytest.mark.pg_only
 def test_declined_consent_after_sign_in_lands_on_the_target(pg):
     state = _state_of(_start_with_next(pg, "/catalog"))
     r = _callback(pg, {"error": "access_denied", "state": state})
@@ -759,6 +812,7 @@ def test_declined_consent_after_sign_in_lands_on_the_target(pg):
     assert _stored() is None
 
 
+@pytest.mark.pg_only
 def test_a_refused_identity_after_sign_in_lands_on_the_target_and_is_audited(pg):
     pg["google"].claims = {"sub": "s", "email": "someone-else@test.com", "email_verified": True}
     state = _state_of(_start_with_next(pg, "/catalog"))
@@ -767,12 +821,14 @@ def test_a_refused_identity_after_sign_in_lands_on_the_target_and_is_audited(pg)
     _assert_one_refusal(pg, "identity_mismatch", "analyst1")
 
 
+@pytest.mark.pg_only
 def test_an_offsite_next_is_dropped(pg):
     state = _state_of(_start_with_next(pg, "https://evil.example/x"))
     r = _callback(pg, {"code": "auth-code", "state": state})
-    assert r.headers["location"] == "/me/connections?connected=bigquery"
+    assert r.headers["location"] == "/settings/connections?connected=bigquery"
 
 
+@pytest.mark.pg_only
 def test_connect_without_passthrough_after_sign_in_lands_on_the_target(pg):
     r = pg["client"].get(
         f"/api/source-credentials/{CONN}/connect",
@@ -785,6 +841,7 @@ def test_connect_without_passthrough_after_sign_in_lands_on_the_target(pg):
     assert _flows_count() == 0
 
 
+@pytest.mark.pg_only
 def test_an_unauthenticated_connect_keeps_its_target_through_login(pg):
     r = pg["client"].get(f"/api/source-credentials/{CONN}/connect", params={"next": "/catalog"}, follow_redirects=False)
     login_next = parse_qs(urlparse(r.headers["location"]).query)["next"][0]

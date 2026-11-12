@@ -52,7 +52,10 @@
   if (!share || (!hasData && !formResponses)) { return; }
 
   var base = "/p/" + encodeURIComponent(share) + "/data";
+  var progressUrl = "/p/" + encodeURIComponent(share) + "/fetch-progress";
   var listeners = [];
+  var progressListeners = [];
+  var PROGRESS_POLL_MS = 1000;
   var manifest = null;           /* the last /data answer */
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
@@ -190,7 +193,7 @@
     return { "Authorization": "Bearer " + token, "Accept": "application/json" };
   }
 
-  function send(path, method, payload) {
+  function send(url, method, payload) {
     var init = {
       method: method,
       headers: headers(),
@@ -201,7 +204,7 @@
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(payload);
     }
-    return fetch(base + path, init).then(function (response) {
+    return fetch(url, init).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
           var error = new Error((body && body.error) || ("http_" + response.status));
@@ -224,14 +227,15 @@
     if (disconnected) { return Promise.reject(disconnectedError()); }
     var method = (options && options.method) || "GET";
     var payload = options && options.body;
+    var url = (options && options.url) || (base + path);
     var ready = (token && renewAt && Date.now() >= renewAt && !disconnected)
       ? renew().catch(function () { /* the call below reports it */ })
       : Promise.resolve();
     return ready.then(function () {
       if (disconnected) { throw disconnectedError(); }
-      return send(path, method, payload).catch(function (error) {
+      return send(url, method, payload).catch(function (error) {
         if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { throw error; }
-        return renew().then(function () { return send(path, method, payload); }, function () { throw error; });
+        return renew().then(function () { return send(url, method, payload); }, function () { throw error; });
       });
     });
   }
@@ -247,9 +251,37 @@
     }
   }
 
+  var cadenceTimer = null;
+  var CADENCE_SKEW_RETRY_MS = 30000;
+  var MAX_TIMEOUT_MS = 2147483647;
+  var CADENCE_MAX_RETRIES = 10;
+  var cadenceRetries = 0;
+
+  function watchCadence() {
+    if (cadenceTimer) { window.clearTimeout(cadenceTimer); cadenceTimer = null; }
+    if (!token || disconnected || !manifest || manifest.can_refresh || !manifest.next_allowed_at) { return; }
+    var due = Date.parse(manifest.next_allowed_at);
+    if (isNaN(due)) { return; }
+    cadenceRetries = 0;
+    scheduleCadenceCheck(due > Date.now() ? due - Date.now() + 1000 : CADENCE_SKEW_RETRY_MS);
+  }
+
+  function scheduleCadenceCheck(wait) {
+    cadenceTimer = window.setTimeout(function () {
+      cadenceTimer = null;
+      if (disconnected) { return; }
+      loadManifest().then(announce, function () {
+        if (disconnected || cadenceTimer || cadenceRetries >= CADENCE_MAX_RETRIES) { return; }
+        cadenceRetries += 1;
+        scheduleCadenceCheck(CADENCE_SKEW_RETRY_MS);
+      });
+    }, Math.min(wait, MAX_TIMEOUT_MS));
+  }
+
   function loadManifest() {
     return call("", { method: "GET" }).then(function (body) {
       manifest = body;
+      watchCadence();
       return body;
     });
   }
@@ -270,9 +302,17 @@
   var JOB_WAIT_MS = 60000;
   var JOB_FOLLOW_DEFAULT_S = 3600;
 
+  function followCeilingMs(maxWaitS) {
+    return (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
+  }
+
+  function refusedError(error) {
+    return disconnected || !!(error && error.status >= 400 && error.status < 500 && error.status !== 429);
+  }
+
   function waitForJob(jobId, maxWaitS) {
     var started = Date.now();
-    var ceilingMs = (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
+    var ceilingMs = followCeilingMs(maxWaitS);
     var delay = 1000;
     var settled = false;
     return new Promise(function (resolve) {
@@ -308,8 +348,7 @@
           }
           next();
         }, function (error) {
-          var refused = disconnected || (error && error.status >= 400 && error.status < 500 && error.status !== 429);
-          if (refused) {
+          if (refusedError(error)) {
             finish({ job_id: jobId, status: "unknown", error: (error && error.code) || "job_status_unavailable" });
             return;
           }
@@ -320,7 +359,8 @@
     });
   }
 
-  var RUN_WAIT_MS = 120000;
+  var RUN_FAST_POLL_MS = 120000;
+  var following = {};
 
   function runResult(body) {
     return {
@@ -335,10 +375,28 @@
     };
   }
 
-  function followRun(name, runKey) {
+  function followRun(name, runKey, maxWaitS) {
+    var key = name + "\u0000" + runKey;
+    if (!following[key]) {
+      var done = function () { delete following[key]; };
+      following[key] = pollRun(name, runKey, maxWaitS);
+      following[key].then(done, done);
+    }
+    return following[key];
+  }
+
+  function pollRun(name, runKey, maxWaitS) {
     var started = Date.now();
+    var ceilingMs = followCeilingMs(maxWaitS);
     var delay = 500;
     return new Promise(function (resolve, reject) {
+      function timedOut() { reject(helperError("run_timeout", "the filtered run took too long")); }
+      function next() {
+        var elapsed = Date.now() - started;
+        if (elapsed >= ceilingMs) { timedOut(); return; }
+        window.setTimeout(poll, Math.min(delay, ceilingMs - elapsed));
+        delay = Math.min(Math.round(delay * 1.5), elapsed < RUN_FAST_POLL_MS ? 5000 : 15000);
+      }
       function poll() {
         call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
           if (body.status === "ready") { resolve(runResult(body)); return; }
@@ -348,10 +406,15 @@
             reject(failed);
             return;
           }
-          if (Date.now() - started + delay > RUN_WAIT_MS) { reject(helperError("run_timeout", "the filtered run took too long")); return; }
-          window.setTimeout(poll, delay);
-          delay = Math.min(Math.round(delay * 1.5), 5000);
-        }, reject);
+          next();
+        }, function (error) {
+          if (error && error.code === "run_not_found") { timedOut(); return; }
+          if (refusedError(error)) {
+            reject(error);
+            return;
+          }
+          next();
+        });
       }
       window.setTimeout(poll, delay);
     });
@@ -425,6 +488,58 @@
     window.setTimeout(poll, delay);
   }
 
+  function fetchesExpected() {
+    if (!token) { return false; }
+    if (!manifest) { return true; }
+    if (manifest.mode && manifest.mode !== "viewer") { return false; }
+    var queries = manifest.queries || [];
+    for (var i = 0; i < queries.length; i++) {
+      if (queries[i] && queries[i].over === "fetches") { return true; }
+    }
+    return false;
+  }
+
+  function emitProgress(progress) {
+    for (var i = 0; i < progressListeners.length; i++) {
+      try { progressListeners[i](progress); } catch (ignored) { continue; }
+    }
+    if (typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("agnes:data-progress", { detail: progress }));
+    }
+  }
+
+  function watchProgress(pending) {
+    if (!fetchesExpected()) { return; }
+    var settled = false;
+    var shown = false;
+    var waiting = null;
+    function schedule() {
+      if (!settled && !disconnected) { waiting = window.setTimeout(poll, PROGRESS_POLL_MS); }
+    }
+    function poll() {
+      waiting = null;
+      if (settled || disconnected) { return; }
+      if (document.hidden) { schedule(); return; }
+      call("", { method: "GET", url: progressUrl }).then(function (body) {
+        if (settled) { return; }
+        if (body && body.state === "running") {
+          shown = true;
+          emitProgress(body);
+        }
+        schedule();
+      }, function (error) {
+        if (!settled && !refusedError(error)) { schedule(); }
+      });
+    }
+    function stop() {
+      settled = true;
+      if (waiting) { window.clearTimeout(waiting); waiting = null; }
+      if (shown) { emitProgress({ state: "idle" }); }
+    }
+    pending.then(stop, stop);
+    schedule();
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -460,6 +575,7 @@
       var payload = {};
       if (options && options.filters) { payload.filters = options.filters; }
       if (options && options.time_range) { payload.time_range = options.time_range; }
+      if (options && options.params) { payload.params = options.params; }
       return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
         if (body.status === "ready") { return runResult(body); }
         if (body.status === "failed") {
@@ -467,7 +583,7 @@
           failed.detail = body;
           throw failed;
         }
-        return followRun(name, body.run_key);
+        return followRun(name, body.run_key, body.max_wait_s);
       });
     },
 
@@ -526,6 +642,7 @@
       });
       var settle = function () { refreshing = null; };
       refreshing.then(settle, settle);
+      watchProgress(refreshing);
       return refreshing;
     },
 
@@ -538,8 +655,22 @@
       var stalest = null;
       var error = null;
       var truncated = false;
+      var incomplete = false;
+      var staleRows = false;
+      var refusals = [];
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
+        if (q.complete === false && !q.refusal) { incomplete = true; }
+        if (q.stale) { staleRows = true; }
+        if (q.refusal && q.refusal.kind) {
+          refusals.push({
+            query: q.name,
+            kind: q.refusal.kind,
+            source: q.refusal.source || null,
+            connect_url: q.refusal.connect_url || null,
+            refreshed_at: q.refreshed_at || null
+          });
+        }
         if (q.refreshed_at && (newest === null || q.refreshed_at > newest)) { newest = q.refreshed_at; }
         if (typeof q.stale_seconds === "number" && (stale === null || q.stale_seconds > stale)) {
           stale = q.stale_seconds;
@@ -560,10 +691,14 @@
         next_allowed_at: (manifest && manifest.next_allowed_at) || null,
         last_error: error,
         truncated: truncated,
+        incomplete: incomplete,
+        stale: staleRows,
+        refusals: refusals,
         /* `viewer` data held for this page: `{state, error, message}` —
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,
         numbers: !!(manifest && manifest.numbers),
+        reader_parameters: !!(manifest && manifest.reader_parameters),
         /* The token could not be renewed (access changed, or the page slept
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,
@@ -577,6 +712,10 @@
       if (typeof fn !== "function") { return; }
       listeners.push(fn);
       if (manifest) { try { fn(Agnes.freshness()); } catch (err) { /* see announce() */ } }
+    },
+
+    onProgress: function (fn) {
+      if (typeof fn === "function") { progressListeners.push(fn); }
     },
 
     /* Poll for a FRESHER snapshot — `/data`, never `/refresh`: a document
@@ -634,8 +773,10 @@
         }
         var url = respondUrl(input);
         if (url.length > MAX_RESPOND_URL) { throw helperError("too_large", "the answer is too long to send"); }
+        var activation = typeof navigator !== "undefined" && navigator.userActivation;
+        var gesture = !!(activation && activation.isActive);
         var opened = window.open(url, "_blank");
-        if (!opened) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
+        if (!opened && !gesture) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
         resolve({ opened: true });
       });
     },
@@ -654,6 +795,78 @@
        fight over the global; the first one wins and this one stays inert. */
     return;
   }
+
+  var ENTER_SUBMITS_TYPES = /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number|checkbox|radio)$/;
+
+  function isSubmitControl(el) {
+    if (!el || !el.form) { return false; }
+    if (typeof el.matches === "function" && el.matches(":disabled")) { return false; }
+    var tag = el.tagName;
+    if (tag === "BUTTON") { return el.type === "submit"; }
+    return tag === "INPUT" && (el.type === "submit" || el.type === "image");
+  }
+
+  function submitEvent(submitter) {
+    try {
+      return new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: submitter });
+    } catch (unsupported) {
+      var event = new Event("submit", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "submitter", { value: submitter });
+      return event;
+    }
+  }
+
+  var submitting = [];
+
+  function dispatchSubmit(form, submitter) {
+    if (submitting.indexOf(form) !== -1) { return; }
+    submitting.push(form);
+    try {
+      var novalidate = Element.prototype.hasAttribute.call(form, "novalidate") || submitter.formNoValidate;
+      if (!novalidate && !HTMLFormElement.prototype.reportValidity.call(form)) { return; }
+      EventTarget.prototype.dispatchEvent.call(form, submitEvent(submitter));
+    } finally {
+      submitting.splice(submitting.indexOf(form), 1);
+    }
+  }
+
+  function originalTarget(e) {
+    var path = typeof e.composedPath === "function" ? e.composedPath() : null;
+    var node = path && path.length ? path[0] : e.target;
+    if (node && node.nodeType !== 1) { node = node.parentElement; }
+    return node || null;
+  }
+
+  function clickedControl(e) {
+    var path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    for (var i = 0; i < path.length; i++) {
+      var tag = path[i] && path[i].nodeType === 1 ? path[i].tagName : "";
+      if (tag === "BUTTON" || tag === "INPUT") { return path[i]; }
+    }
+    var target = originalTarget(e);
+    return target && typeof target.closest === "function" ? target.closest("button, input") : null;
+  }
+
+  function bridgeFormSubmission() {
+    window.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || e.isComposing) { return; }
+      var field = originalTarget(e);
+      if (field && field.form && field.tagName === "INPUT" && ENTER_SUBMITS_TYPES.test(field.type)) {
+        e.preventDefault();
+      }
+    }, true);
+
+    window.addEventListener("click", function (e) {
+      var control = clickedControl(e);
+      if (!isSubmitControl(control) || submitting.indexOf(control.form) !== -1) { return; }
+      window.setTimeout(function () {
+        if (e.defaultPrevented || !control.isConnected || !isSubmitControl(control)) { return; }
+        dispatchSubmit(control.form, control);
+      }, 0);
+    }, true);
+  }
+
+  if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
 
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));

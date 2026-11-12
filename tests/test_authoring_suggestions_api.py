@@ -121,6 +121,34 @@ def test_approve_data_package_auto_creates_resource(seeded_app):
     pkgs = c.get("/api/admin/data-packages", headers=_auth(seeded_app["admin_token"])).json()
     assert any(p.get("slug") == "auto-dp" for p in pkgs)
 
+    dup = _submit(
+        c,
+        seeded_app["analyst_token"],
+        domain="data-package",
+        payload={"name": "Again", "slug": "auto-dp"},
+    ).json()["id"]
+    refused = c.post(
+        f"/api/admin/authoring-suggestions/{dup}/approve",
+        headers=_auth(seeded_app["admin_token"]),
+        json={},
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {"kind": "create_failed", "hint": "already_exists"}
+
+    odd = _submit(
+        c,
+        seeded_app["analyst_token"],
+        domain="data-package",
+        payload={"name": "Odd", "slug": "odd", "description": 10**40},
+    )
+    failed = c.post(
+        f"/api/admin/authoring-suggestions/{odd.json()['id']}/approve",
+        headers=_auth(seeded_app["admin_token"]),
+        json={},
+    )
+    assert failed.status_code == 409, failed.text
+    assert failed.json()["detail"] == {"kind": "create_failed", "hint": "database_error"}
+
 
 def test_approve_mcp_auto_creates_via_revalidation(seeded_app):
     """mcp approval replays through CreateMCPSourceRequest re-validation; the
@@ -259,6 +287,19 @@ def test_list_domains_returns_summaries(seeded_app):
     slugs = {d["slug"] for d in body}
     assert "data-package" in slugs
     assert not any("endpoint" in d or "fields" in d for d in body)
+
+
+def test_get_domain_returns_builder_spec(seeded_app):
+    c = seeded_app["client"]
+    r = c.get("/api/studio/domains/mcp", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["profile"] == "mcp-connect"
+    assert body["endpoint"] == "/api/admin/mcp-sources"
+    transport = next(f for f in body["fields"] if f["key"] == "transport")
+    assert transport["type"] == "select" and transport["options"] == ["http", "sse", "stdio"]
+    missing = c.get("/api/studio/domains/nope", headers=_auth(seeded_app["analyst_token"]))
+    assert missing.status_code == 404
 
 
 def test_list_domains_requires_auth(seeded_app):

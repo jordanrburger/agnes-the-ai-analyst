@@ -34,8 +34,8 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Callable, Iterable
 
 # Denied unconditionally — an allowlist entry cannot reopen these.
 ALWAYS_BLOCKED_HOSTS = frozenset(
@@ -44,6 +44,7 @@ ALWAYS_BLOCKED_HOSTS = frozenset(
         "metadata.goog",
         "169.254.169.254",
         "fd00:ec2::254",
+        "fd20:ce::254",
     }
 )
 _ALWAYS_BLOCKED_SUFFIXES = (".metadata.google.internal", ".metadata.goog")
@@ -53,6 +54,7 @@ _HARD_BLOCKED_NETS = (
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("fe80::/10"),
     ipaddress.ip_network("fd00:ec2::254/128"),
+    ipaddress.ip_network("fd20:ce::254/128"),
 )
 
 # Denied by default (``block_private=True``): the sandbox must not reach

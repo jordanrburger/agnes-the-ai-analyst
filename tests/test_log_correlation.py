@@ -106,9 +106,12 @@ def worker_db(tmp_path, monkeypatch):
     close_system_db()
 
 
-async def _run_and_cancel(coro, duration_s: float) -> None:
+async def _run_until_done(coro, repo, job_id: str, timeout_s: float = 15.0) -> None:
     task = asyncio.create_task(coro)
-    await asyncio.sleep(duration_s)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    while repo.get(job_id)["status"] != "done" and loop.time() < deadline:
+        await asyncio.sleep(0.02)
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
@@ -130,9 +133,9 @@ class TestWorkerBindsRequestId:
         register_kind(JobKind(name="rid_test", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
 
         repo = jobs_repo()
-        repo.enqueue("rid_test", {"_enqueued_by_request": "req-worker-42"})
+        job = repo.enqueue("rid_test", {"_enqueued_by_request": "req-worker-42"})
 
-        asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+        asyncio.run(_run_until_done(worker_loop(worker_id="test-worker", poll_interval_s=0.05), repo, job["id"]))
 
         assert observed == ["req-worker-42"]
         # Must not leak into this test's own context after the run.
@@ -154,7 +157,7 @@ class TestWorkerBindsRequestId:
         repo = jobs_repo()
         job = repo.enqueue("no_rid_test", {})  # no _enqueued_by_request key at all
 
-        asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+        asyncio.run(_run_until_done(worker_loop(worker_id="test-worker", poll_interval_s=0.05), repo, job["id"]))
 
         assert observed == [None]
         row = repo.get(job["id"])
@@ -176,7 +179,7 @@ class TestWorkerBindsRequestId:
         repo = jobs_repo()
         job = repo.enqueue("bad_rid_test", {"_enqueued_by_request": 999})  # malformed: not a string
 
-        asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+        asyncio.run(_run_until_done(worker_loop(worker_id="test-worker", poll_interval_s=0.05), repo, job["id"]))
 
         assert observed == [None]
         row = repo.get(job["id"])

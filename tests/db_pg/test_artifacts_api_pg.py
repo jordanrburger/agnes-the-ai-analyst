@@ -53,8 +53,8 @@ def _other_user(state_backend):
     return create_access_token("other1", "other@test.com")
 
 
+@pytest.mark.pg_only
 def test_create_and_read_roundtrip(state_backend, seeded_app_both, fake_store):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
     r = c.post("/api/artifacts", json={"markdown": "# Q3\n\nbody text"}, headers=tok)
@@ -70,8 +70,8 @@ def test_create_and_read_roundtrip(state_backend, seeded_app_both, fake_store):
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
 
 
+@pytest.mark.pg_only
 def test_non_visible_artifact_is_404_not_403(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     other_tok = _auth(_other_user(state_backend))
 
@@ -85,8 +85,8 @@ def test_non_visible_artifact_is_404_not_403(state_backend, seeded_app_both):
     assert unknown.status_code == 404 and unknown.json()["detail"]["error"] == "artifact_not_found"
 
 
+@pytest.mark.pg_only
 def test_visibility_public_refused_when_external_access_denied(state_backend, seeded_app_both, monkeypatch):
-    _skip_unless_pg(state_backend)
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
@@ -95,8 +95,55 @@ def test_visibility_public_refused_when_external_access_denied(state_backend, se
     assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
 
 
+@pytest.mark.pg_only
+def test_going_public_with_a_password_never_leaves_the_link_open(state_backend, seeded_app_both):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Locked"}, headers=tok).json()
+    url = f"/api/artifacts/{pub['id']}/visibility"
+
+    refused = c.put(url, json={"visibility": "public", "password": "   "}, headers=tok)
+    assert refused.status_code == 400
+    unchanged = c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()
+    assert unchanged["visibility"] == "instance" and unchanged["has_password"] is False
+
+    wrong_reach = c.put(url, json={"visibility": "instance", "password": "hunter22"}, headers=tok)
+    assert wrong_reach.status_code == 409
+    assert wrong_reach.json()["detail"]["error"] == "password_requires_public_link"
+
+    locked = c.put(url, json={"visibility": "public", "password": "hunter22"}, headers=tok)
+    assert locked.status_code == 200, locked.text
+    body = locked.json()
+    assert body["visibility"] == "public" and body["has_password"] is True and body["password_active"] is True
+
+
+@pytest.mark.pg_only
+def test_a_saved_daily_version_limit_is_used_by_the_next_publish(state_backend, seeded_app_both, monkeypatch):
+    monkeypatch.delenv("STATE_DIR", raising=False)
+    monkeypatch.setattr(
+        "src.artifacts.code_review.probe_model",
+        lambda model: {"ok": True, "provider": "anthropic", "model": model, "latency_ms": 1, "detail": "ok"},
+    )
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    admin = _auth(seeded_app_both["admin_token"])
+
+    def save(cap):
+        patch = {"sections": {"artifacts": {"limits": {"max_versions_per_day": cap}}}}
+        r = c.post("/api/admin/server-config", json=patch, headers=admin)
+        assert r.status_code == 200, r.text
+
+    save(1)
+    pub = c.post("/api/artifacts", json={"markdown": "# v1\n\nhello"}, headers=tok).json()
+    body = {"markdown": "# v1\n\nhello world", "base_version": 1}
+    refused = c.post(f"/api/artifacts/{pub['id']}/versions", json=body, headers=tok)
+    assert refused.status_code == 429, refused.text
+    assert refused.json()["detail"]["error"] == "quota_exceeded"
+    save(5)
+    accepted = c.post(f"/api/artifacts/{pub['id']}/versions", json=body, headers=tok)
+    assert accepted.status_code == 201, accepted.text
+
+
+@pytest.mark.pg_only
 def test_version_submit_promote_and_diff(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# v1\n\nhello"}, headers=tok).json()
 
@@ -118,8 +165,8 @@ def test_version_submit_promote_and_diff(state_backend, seeded_app_both):
     assert bad_spec.status_code == 400
 
 
+@pytest.mark.pg_only
 def test_comment_lifecycle(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"html": "<p>Revenue grew 12%</p>"}, headers=tok).json()
 
@@ -163,15 +210,8 @@ def test_comment_lifecycle(state_backend, seeded_app_both):
     assert deleted.status_code == 204
 
 
-def test_invitations_are_gone(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
-    assert c.post(f"/api/artifacts/{pub['id']}/invitations", json={"name": "A"}, headers=tok).status_code in (404, 405)
-
-
+@pytest.mark.pg_only
 def test_trash_restore_purge_cycle(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
 
@@ -193,9 +233,9 @@ def test_trash_restore_purge_cycle(state_backend, seeded_app_both):
     assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_api_null_clears_omitted_keeps(state_backend, seeded_app_both):
     """Task 10: PATCH ``expires_at: null`` clears it, an omitted key keeps it."""
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
@@ -215,11 +255,11 @@ def test_api_null_clears_omitted_keeps(state_backend, seeded_app_both):
     assert cleared.json()["expires_at"] is None and cleared.json()["status"] == "final"
 
 
+@pytest.mark.pg_only
 def test_api_unparseable_expiry_is_422_not_500(state_backend, seeded_app_both):
     """An expiry string ``parse_expiry`` cannot parse (e.g. ``2026/12/31``,
     ``tomorrow``) must be a typed 422, not an unhandled 500 from a bare
     ``ValueError`` (final-review finding B3)."""
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
@@ -233,10 +273,10 @@ def test_api_unparseable_expiry_is_422_not_500(state_backend, seeded_app_both):
         assert r.json()["detail"]["error"] == "invalid_expiry"
 
 
+@pytest.mark.pg_only
 def test_api_presentation_defaults_and_set_each_value(state_backend, seeded_app_both):
     """Fix round 2: ``presentation`` defaults to ``available`` (today's
     behaviour), an Editor can set each value, and it persists."""
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
@@ -250,8 +290,8 @@ def test_api_presentation_defaults_and_set_each_value(state_backend, seeded_app_
         assert fetched.json()["presentation"] == mode
 
 
+@pytest.mark.pg_only
 def test_api_invalid_presentation_is_422(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
@@ -264,11 +304,11 @@ def test_api_invalid_presentation_is_422(state_backend, seeded_app_both):
 # -- Task 2: expiry-reminder settings (migration 0168, spec §1 Settings) --
 
 
+@pytest.mark.pg_only
 def test_api_expiry_reminder_settings_round_trip(state_backend, seeded_app_both):
     """``expiry_reminder_days``/``expiry_remind_editors``/
     ``expiry_reminder_agent_id`` write, read back, and the two computed
     fields track the instance config."""
-    _skip_unless_pg(state_backend)
     from src.repositories import agents_repo
 
     agents_repo().create(id="agt_reminder", owner_user_id="analyst1", name="Reminder Bot", slug="reminder-bot")
@@ -310,10 +350,10 @@ def test_api_expiry_reminder_settings_round_trip(state_backend, seeded_app_both)
     assert cleared_agent.json()["expiry_reminder_agent_id"] is None
 
 
+@pytest.mark.pg_only
 def test_api_expiry_reminder_recipients_are_manager_only(state_backend, seeded_app_both):
     """The reminder agent and the "remind editors" flag are the managers'
     business: a Reader sees neither, on the detail or in the list."""
-    _skip_unless_pg(state_backend)
     from src.repositories import agents_repo
 
     agents_repo().create(id="agt_reminder2", owner_user_id="analyst1", name="Reminder Bot", slug="reminder-bot2")
@@ -350,12 +390,12 @@ def test_api_expiry_reminder_recipients_are_manager_only(state_backend, seeded_a
     assert own_row["expiry_reminder_agent_id"] == "agt_reminder2"
 
 
+@pytest.mark.pg_only
 def test_api_expiry_reminder_recipients_same_on_list_and_detail_for_every_role(state_backend, seeded_app_both):
     """Devin 4113353046: list and detail agree for every role — owner, a
     direct Editor and an Admin see both manager-only fields; a Reader sees
     neither. (Restricted principals are pinned in
     ``tests/test_artifacts_principal_gate.py``.)"""
-    _skip_unless_pg(state_backend)
     from app.auth.jwt import create_access_token
     from src.repositories import agents_repo, users_repo
 
@@ -397,12 +437,12 @@ def test_api_expiry_reminder_recipients_same_on_list_and_detail_for_every_role(s
                 assert body["expiry_remind_editors"] is True, who
 
 
+@pytest.mark.pg_only
 def test_api_expiry_reminder_agent_is_owner_only(state_backend, seeded_app_both):
     """Devin 4112546592: the reminder agent runs as the OWNER, so only the
     owner (or an admin) may choose or change it — an Editor gets
     ``403 agent_owner_only``, while re-sending the current value and every
     other field stay open to them."""
-    _skip_unless_pg(state_backend)
     from src.repositories import agents_repo
 
     agents_repo().create(id="agt_reminder3", owner_user_id="analyst1", name="Reminder Bot", slug="reminder-bot3")
@@ -437,8 +477,8 @@ def test_api_expiry_reminder_agent_is_owner_only(state_backend, seeded_app_both)
     assert admin.json()["expiry_reminder_agent_id"] is None
 
 
+@pytest.mark.pg_only
 def test_api_expiry_reminder_days_out_of_range_is_422(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
@@ -449,10 +489,10 @@ def test_api_expiry_reminder_days_out_of_range_is_422(state_backend, seeded_app_
         assert r.json()["detail"]["error"] == "invalid_reminder_days"
 
 
+@pytest.mark.pg_only
 def test_api_expiry_reminder_days_fraction_is_422(state_backend, seeded_app_both):
     """Devin 4113437190: a fractional day count (e.g. from a client that
     forgot to validate) is rejected outright rather than silently truncated."""
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
@@ -461,10 +501,10 @@ def test_api_expiry_reminder_days_fraction_is_422(state_backend, seeded_app_both
     assert r.status_code == 422, r.text
 
 
+@pytest.mark.pg_only
 def test_api_expiry_reminder_agent_must_be_runnable_by_the_owner(state_backend, seeded_app_both):
     """``422 invalid_reminder_agent`` for a slug the owner does not own and
     was not granted (spec §1: "an agent the owner may run")."""
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
@@ -474,11 +514,11 @@ def test_api_expiry_reminder_agent_must_be_runnable_by_the_owner(state_backend, 
     assert r.json()["detail"]["error"] == "invalid_reminder_agent"
 
 
+@pytest.mark.pg_only
 def test_api_expiry_reminder_days_locked_when_enforced(state_backend, seeded_app_both, monkeypatch):
     """With ``artifacts.expiry_reminders.enforce`` on, a day-count write
     (including a reset to null) answers ``409 expiry_reminder_enforced``;
     the editor checkbox and agent stay editable."""
-    _skip_unless_pg(state_backend)
     from src.repositories import agents_repo
 
     agents_repo().create(id="agt_enforced", owner_user_id="analyst1", name="Bot", slug="enforced-bot")
@@ -505,8 +545,8 @@ def test_api_expiry_reminder_days_locked_when_enforced(state_backend, seeded_app
     assert still_open.json()["expiry_reminder_agent_id"] == "agt_enforced"
 
 
+@pytest.mark.pg_only
 def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]
     tok, admin_tok = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
     other_tok = _auth(_other_user(state_backend))
@@ -539,8 +579,8 @@ def test_admin_usage_and_transfer_ownership(state_backend, seeded_app_both):
     assert c.get(f"/api/artifacts/{pub['id']}", headers=other_tok).status_code == 200
 
 
+@pytest.mark.pg_only
 def test_design_system_lifecycle(state_backend, seeded_app_both, fake_store):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
     created = c.post("/api/design-systems", json={"slug": "house", "name": "House style"}, headers=tok)
@@ -571,13 +611,21 @@ def test_design_system_lifecycle(state_backend, seeded_app_both, fake_store):
     forbidden_update = c.put(f"/api/design-systems/{ds['slug']}", json={"name": "Nope"}, headers=other_tok)
     assert forbidden_update.status_code == 403
 
+    for taken in (
+        c.post("/api/design-systems", json={"slug": "house", "name": "Again"}, headers=other_tok),
+        c.post("/api/design-systems/house/fork", json={"slug": "house", "name": "Dup"}, headers=other_tok),
+    ):
+        assert taken.status_code == 409, taken.text
+        assert taken.json()["detail"]["error"] == "slug_taken"
+        assert "design_systems" not in taken.json()["detail"]["message"]
+
     deleted = c.delete(f"/api/design-systems/{ds['slug']}", headers=tok)
     assert deleted.status_code == 204
     assert c.get(f"/api/design-systems/{ds['slug']}", headers=tok).status_code == 404
 
 
+@pytest.mark.pg_only
 def test_list_design_systems_includes_owner_email_and_guide_url(state_backend, seeded_app_both, fake_store):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
     for slug in ("with-guide", "unpublished"):
@@ -603,8 +651,8 @@ def test_list_design_systems_includes_owner_email_and_guide_url(state_backend, s
     assert rows["unpublished"]["guide_url"] is None
 
 
+@pytest.mark.pg_only
 def test_list_design_systems_guide_url_is_null_without_a_reader_host(state_backend, seeded_app_both, monkeypatch):
-    _skip_unless_pg(state_backend)
     import app.instance_config as ic
 
     original = ic.artifacts_config
@@ -622,12 +670,12 @@ def test_list_design_systems_guide_url_is_null_without_a_reader_host(state_backe
     assert row["guide_url"] is None
 
 
+@pytest.mark.pg_only
 def test_routes_no_other_test_reaches_answer_through_their_response_models(state_backend, seeded_app_both):
     """Every artifact route declares a response model (the typing ratchet),
     and a model that disagrees with the payload is a 500 at runtime, not a
     lint error. These routes had no API test of their own, so each is hit
     once here against real Postgres rows."""
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
     pub = c.post("/api/artifacts", json={"markdown": "# Typed"}, headers=tok).json()
@@ -667,6 +715,9 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
     assert body["summary"]["total"] == 1 and body["summary"]["by_version"] == {"1": 1}
     assert body["recent"][0]["user_id"] == "analyst1" and body["recent"][0]["source"] == "page"
     assert body["readers"][0]["kind"] == "user" and body["readers"][0]["opens"] == 1
+    visits = c.get(f"{base}/visits", headers=tok)
+    assert visits.status_code == 200, visits.text
+    assert visits.json() == {"visits": [], "total": 0, "limit": 50, "offset": 0}
 
     ds = c.post("/api/design-systems", json={"slug": "typed", "name": "Typed"}, headers=tok).json()
     renamed = c.put(f"/api/design-systems/{ds['slug']}", json={"name": "Renamed"}, headers=tok)
@@ -687,6 +738,7 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
 # -- Ask Agnes phase 2 groundwork: chat settings (migration 0170, spec §5.2) --
 
 
+@pytest.mark.pg_only
 def test_api_chat_settings_round_trip_with_the_agent_name_and_manager_only_pin(
     state_backend, seeded_app_both, monkeypatch
 ):
@@ -694,7 +746,6 @@ def test_api_chat_settings_round_trip_with_the_agent_name_and_manager_only_pin(
     response resolves the pinned agent's name server-side, ``chat_available``
     joins the switch and the opt-in, and a plain Reader sees the opt-in and
     availability but never whose agent is pinned."""
-    _skip_unless_pg(state_backend)
     from src.repositories import agents_repo, artifacts_repo
 
     monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
@@ -740,6 +791,7 @@ def test_api_chat_settings_round_trip_with_the_agent_name_and_manager_only_pin(
     assert artifacts_repo().get(pub["id"])["chat_agent_id"] is None
 
 
+@pytest.mark.pg_only
 @pytest.mark.parametrize(
     ("body", "status", "error"),
     [
@@ -748,7 +800,6 @@ def test_api_chat_settings_round_trip_with_the_agent_name_and_manager_only_pin(
     ],
 )
 def test_api_chat_agent_errors_are_typed(state_backend, seeded_app_both, monkeypatch, body, status, error):
-    _skip_unless_pg(state_backend)
     from src.repositories import agents_repo
 
     monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
@@ -760,8 +811,8 @@ def test_api_chat_agent_errors_are_typed(state_backend, seeded_app_both, monkeyp
     assert r.json()["detail"]["error"] == error
 
 
+@pytest.mark.pg_only
 def test_api_chat_settings_are_refused_while_the_switch_is_off(state_backend, seeded_app_both, monkeypatch):
-    _skip_unless_pg(state_backend)
     monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
@@ -772,10 +823,10 @@ def test_api_chat_settings_are_refused_while_the_switch_is_off(state_backend, se
     assert body["chat_enabled"] is False and body["chat_available"] is False
 
 
+@pytest.mark.pg_only
 def test_deleting_an_agent_clears_every_artifact_pinned_to_it(state_backend, seeded_app_both, monkeypatch):
     """Spec §5.2: "cleared automatically if the agent is deleted". The pin is
     FK-less (agents are soft-deleted), so the agent-delete cascade does it."""
-    _skip_unless_pg(state_backend)
     from src.artifacts.service import service
     from src.repositories import agents_repo, artifacts_repo
 
@@ -798,10 +849,10 @@ def test_deleting_an_agent_clears_every_artifact_pinned_to_it(state_backend, see
     assert artifacts_repo().get(other["id"])["chat_agent_id"] == "agt_stays"
 
 
+@pytest.mark.pg_only
 def test_a_failing_pin_cleanup_never_blocks_the_agent_delete(state_backend, seeded_app_both, monkeypatch):
     """Best-effort like the grant cleanup: the delete has already committed
     when the pin is cleared, so a failure here is logged, not surfaced."""
-    _skip_unless_pg(state_backend)
     from src.repositories import agents_repo
 
     agents_repo().create(id="agt_flaky", owner_user_id="analyst1", name="Flaky", slug="flaky")
@@ -830,10 +881,10 @@ def test_agent_delete_still_answers_204_on_duckdb_where_artifacts_are_pg_only(st
     assert r.status_code == 204, r.text
 
 
+@pytest.mark.pg_only
 def test_design_system_ref_is_canonical_inherited_cleared_and_refused_when_gone(
     state_backend, seeded_app_both, fake_store
 ):
-    _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     bundle = {"tokens": {"color": {"$type": "color", "bg": {"$value": "#ffffff"}}}, "roles": {}, "guidance": "# G"}
     ds = c.post("/api/design-systems", json={"slug": "house", "name": "House"}, headers=tok).json()
@@ -861,10 +912,129 @@ def test_design_system_ref_is_canonical_inherited_cleared_and_refused_when_gone(
     assert artifact_ref() is None
     assert publish(3).status_code == 201
     assert artifact_ref() is None
-    assert publish(1).status_code == 201
+    assert publish(1, require_head=False).status_code == 201
     assert artifact_ref() == canonical
 
     assert c.delete("/api/design-systems/house", headers=tok).status_code == 204
     gone = publish(5)
     assert gone.status_code == 409 and gone.json()["detail"]["error"] == "design_system_unavailable"
     assert publish(5, design_system=None).status_code == 201
+
+
+def _knowledge_on(monkeypatch, on: bool = True) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: on if name == "artifact_knowledge_spaces" else real(name)
+    )
+
+
+def _shared_with_reader(c, owner: dict, markdown: str) -> tuple[dict, dict]:
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="reader1", email="reader1@test.com", name="Reader")
+    pub = c.post("/api/artifacts", json={"markdown": markdown}, headers=owner).json()
+    shared = c.put(
+        f"/api/sharing/artifact/{pub['id']}",
+        json={"users": [{"email": "reader1@test.com", "level": "read"}]},
+        headers=owner,
+    )
+    assert shared.status_code == 200, shared.text
+    return pub, _auth(create_access_token("reader1", "reader1@test.com"))
+
+
+@pytest.mark.pg_only
+def test_knowledge_bundle_is_refused_while_its_switch_is_off(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch, False)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3"}, headers=tok).json()
+
+    r = c.get(f"/api/artifacts/{pub['id']}/knowledge", headers=tok)
+    assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+
+
+@pytest.mark.pg_only
+def test_knowledge_bundle_keeps_hidden_comments_from_a_reader(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub, reader = _shared_with_reader(c, owner, "# Q3\n\nIntro.\n\n## Revenue\n\nUp.\n\n```\n# not a heading\n```\n")
+    aid = pub["id"]
+    assert c.post(f"/api/artifacts/{aid}/comments", json={"body": "owner only note"}, headers=owner).status_code == 201
+    assert c.patch(f"/api/artifacts/{aid}", json={"comments_visible": False}, headers=owner).status_code == 200
+
+    owner_view = c.get(f"/api/artifacts/{aid}/knowledge", headers=owner).json()
+    assert [t["body"] for t in owner_view["comments"]["open"]] == ["owner only note"]
+
+    r = c.get(f"/api/artifacts/{aid}/knowledge", headers=reader)
+    assert r.status_code == 200, r.text
+    bundle = r.json()
+    assert bundle["comments"]["scope"] == "own"
+    assert bundle["comments"]["open"] == [] and bundle["comments"]["recent"] == []
+    assert "owner only note" not in r.text
+    text = c.get(f"/api/artifacts/{aid}/content", headers=reader).json()["content"]
+    headings = bundle["outline"]["headings"]
+    assert [(h["level"], h["text"]) for h in headings] == [(1, "Q3"), (2, "Revenue")]
+    assert all(text[h["offset"] :].startswith("#" * h["level"] + " " + h["text"]) for h in headings)
+    assert bundle["artifact"]["latest_version"] == 1 and bundle["as_of"]["head_version"] == 1
+
+
+@pytest.mark.pg_only
+def test_knowledge_bundle_lists_what_the_budget_cut(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
+    aid = pub["id"]
+    for n in range(4):
+        r = c.post(f"/api/artifacts/{aid}/comments", json={"body": f"point {n} " + "x" * 900}, headers=tok)
+        assert r.status_code == 201, r.text
+
+    bundle = c.get(f"/api/artifacts/{aid}/knowledge", params={"max_chars": 5000}, headers=tok).json()
+    assert len(bundle["comments"]["open"]) < 4
+    cut = {o["section"]: o for o in bundle["omitted"]}
+    assert cut["comments.open"]["reason"] == "budget"
+    assert cut["comments.open"]["count"] == 4 - len(bundle["comments"]["open"])
+    assert cut["comments.open"]["mcp"] == f'artifact_comments(artifact_id="{aid}", status="open", all_pages=True)'
+    assert len(c.get(f"/api/artifacts/{aid}/knowledge", headers=tok).json()["comments"]["open"]) == 4
+
+
+@pytest.mark.pg_only
+def test_knowledge_pages_carry_the_canonical_id_and_kind(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
+    page = c.post(f"/api/artifacts/{pub['id']}/pages", json={"title": "Notes", "markdown": "More"}, headers=tok).json()
+    body = c.get(f"/api/artifacts/{pub['id']}/knowledge", headers=tok)
+    assert body.status_code == 200, body.text
+    items = body.json()["pages"]["data"]
+    assert [(p["id"], p["kind"]) for p in items] == [("home", "home"), (page["id"], "page")]
+    assert items[0]["canonical_id"].startswith("ap_") and items[1]["canonical_id"] == page["id"]
+
+
+@pytest.mark.pg_only
+def test_a_markdown_page_with_a_google_embed_on_a_form_artifact_gets_the_notice(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from app import switches
+
+    real = switches.switch_value
+    on = {"artifact_knowledge_spaces", "artifact_space_reader", "artifact_embeds"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"form_responses": True}, headers=tok).status_code == 200
+    sheet = "https://docs.google.com/spreadsheets/d/" + "1" * 44 + "/edit"
+    page = {"title": "Page", "markdown": f"# Page\n\n[Budget]({sheet}){{embed}}\n"}
+    created = c.post(f"/api/artifacts/{pub['id']}/pages", json=page, headers=tok)
+    assert created.status_code == 201, created.text
+    assert [notice["code"] for notice in created.json()["notices"]] == ["embeds_google_hidden"]
+    on.discard("artifact_embeds")
+    quiet = c.post(f"/api/artifacts/{pub['id']}/pages", json=page, headers=tok)
+    assert quiet.status_code == 201, quiet.text
+    assert quiet.json()["notices"] == []

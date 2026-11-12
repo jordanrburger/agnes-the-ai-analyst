@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
 import { DetailPage } from './DetailPage'
-import { ProseBlock, ProseView, type ProseNav } from './ProseView'
+import { ProseBlock, ProseView, type ProseDocBlock, type ProseNav } from './ProseView'
 
 interface Doc {
   title: string
@@ -12,7 +12,7 @@ interface Doc {
 
 function view(
   markdown: string,
-  extra: Omit<Partial<React.ComponentProps<typeof ProseView<Doc>>>, 'html'> = {},
+  extra: Omit<Partial<React.ComponentProps<typeof ProseView<Doc>>>, 'html' | 'blocks'> = {},
   query?: QueryLike<Doc>,
 ) {
   return render(
@@ -63,14 +63,25 @@ describe('ProseView — document', () => {
   })
 
   it('gives every heading a stable id and a permalink to it', () => {
-    view('## Set up\n\n### Install\n\n## Set up\n')
+    view(
+      '## Set up\n\n### Install\n\n## Set up\n\n## [Docs](/docs)\n\n## {table_id}\n\n## ![Chart](/images/chart.png)\n',
+    )
     const first = screen.getAllByRole('heading', { level: 2, name: 'Set up' })
     expect(first.map((h) => h.id)).toEqual(['set-up', 'set-up-1'])
-    expect(within(first[0]!).getByRole('link', { name: 'Set up' })).toHaveAttribute(
+    expect(within(first[0]!).getByRole('link', { name: 'Link to Set up' })).toHaveAttribute(
       'href',
       '#set-up',
     )
     expect(screen.getByRole('heading', { level: 3, name: 'Install' }).id).toBe('install')
+    const linked = screen.getByRole('heading', { level: 2, name: 'Docs' })
+    expect(within(linked).getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs')
+    expect(within(linked).getByRole('link', { name: 'Link to Docs' })).toHaveAttribute(
+      'href',
+      '#docs',
+    )
+    expect(linked.querySelector('a a')).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: '{table_id}' }).id).toBe('table-id')
+    expect(screen.getByRole('link', { name: 'Link to Chart' })).toHaveAttribute('href', '#chart')
   })
 
   it('does not make a heading out of a # line inside a code fence', () => {
@@ -326,5 +337,107 @@ describe('ProseBlock', () => {
     const section = document.getElementById('readme')!
     expect(within(section).getByRole('heading', { name: 'Usage' })).toHaveAttribute('id', 'usage')
     expect(within(section).getByText('agnes pull')).toBeInTheDocument()
+  })
+})
+
+describe('ProseView — typed blocks', () => {
+  const blocks = (): ProseDocBlock[] => [
+    { kind: 'prose', id: 'overview', source: '## What it does\n\nText.' },
+    {
+      kind: 'capabilities',
+      title: 'Capabilities',
+      id: 'caps',
+      items: [
+        {
+          title: 'Query',
+          text: 'Ask questions.',
+          requires: 'Requires a data source',
+          status: { label: 'Available', tone: 'ready' },
+        },
+      ],
+    },
+    { kind: 'divider', label: 'Below: for builders' },
+    { kind: 'screenshot', src: '/shot.png', alt: 'Shot', width: 800, height: 400, caption: 'Cap' },
+    { kind: 'prose', source: '## Overview\n\nMore.' },
+  ]
+
+  function blocksView() {
+    return render(
+      <ProseView<Doc>
+        query={{ data: { title: 'Features', markdown: '' }, isPending: false, isError: false }}
+        header={(doc) => ({ title: doc.title })}
+        blocks={blocks}
+        toc
+        loading={<p>Loading</p>}
+        notFound={<p>Missing</p>}
+      />,
+    )
+  }
+
+  it('uses caller-given section ids for headings and the table of contents', () => {
+    blocksView()
+    expect(screen.getByRole('heading', { name: 'What it does' })).toHaveAttribute('id', 'overview')
+    expect(screen.getByRole('heading', { name: 'Capabilities' })).toHaveAttribute('id', 'caps')
+    const toc = screen.getByRole('navigation', { name: 'On this page' })
+    expect(within(toc).getByRole('link', { name: 'What it does' })).toHaveAttribute(
+      'href',
+      '#overview',
+    )
+    expect(within(toc).getByRole('link', { name: 'Capabilities' })).toHaveAttribute('href', '#caps')
+  })
+
+  it('keeps an auto id from colliding with a later explicit one', () => {
+    blocksView()
+    expect(screen.getByRole('heading', { name: 'Overview' })).toHaveAttribute('id', 'overview-1')
+  })
+
+  it('links every same-named heading across blocks to its own heading', () => {
+    render(
+      <ProseView<Doc>
+        query={{ data: { title: 'Features', markdown: '' }, isPending: false, isError: false }}
+        header={(doc) => ({ title: doc.title })}
+        blocks={() => [
+          { kind: 'prose', source: 'Intro\r\n---\r\n\r\nText.' },
+          { kind: 'prose', source: '> Intro\n> ---\n\nQuoted.' },
+          { kind: 'prose', source: '## Intro\n\nMore.' },
+          { kind: 'prose', source: 'Plain\n- item\n---\n\nAfter.' },
+        ]}
+        toc
+        loading={<p>Loading</p>}
+        notFound={<p>Missing</p>}
+      />,
+    )
+    const toc = screen.getByRole('navigation', { name: 'On this page' })
+    const links = within(toc).getAllByRole('link', { name: 'Intro' })
+    expect(links).toHaveLength(3)
+    const targets = links.map((link) =>
+      document.getElementById(link.getAttribute('href')!.slice(1)),
+    )
+    expect(new Set(targets).size).toBe(3)
+    targets.forEach((target) => expect(target).toHaveTextContent('Intro'))
+    expect(screen.queryByRole('heading', { name: /Plain/ })).toBeNull()
+    expect(within(toc).queryByRole('link', { name: /Plain/ })).toBeNull()
+  })
+
+  it('renders capability cards, the divider band and a lazy framed screenshot', () => {
+    blocksView()
+    expect(screen.getByText('Requires a data source')).toBeInTheDocument()
+    expect(screen.getByText('Available')).toBeInTheDocument()
+    expect(screen.getByRole('separator', { name: 'Below: for builders' })).toBeInTheDocument()
+    const image = screen.getByAltText('Shot')
+    expect(image).toHaveAttribute('loading', 'lazy')
+    expect(image).toHaveAttribute('width', '800')
+    expect(screen.getByText('Cap')).toBeInTheDocument()
+  })
+})
+
+describe('ProseBlock images', () => {
+  it('shows an off-host image in a heading as text inside the heading anchor', () => {
+    const { container } = render(
+      <ProseBlock source={'## ![Chart](https://images.example.com/c.png)\n\ntext'} />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelectorAll('a a')).toHaveLength(0)
+    expect(screen.getByRole('heading', { name: 'Chart' })).toBeInTheDocument()
   })
 })

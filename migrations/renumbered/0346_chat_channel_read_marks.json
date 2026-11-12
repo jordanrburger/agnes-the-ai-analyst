@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0346_session_taxonomy",
+    "0347_memory_signals_personal",
+    "0348_memory_signals_agent"
+  ],
+  "stamp": "0349_chat_channel_read_marks"
+}

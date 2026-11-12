@@ -92,10 +92,12 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 from app import support_config
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
+    IGNORED_CHANGE_REASONS,
     ISSUE_STATUSES,
     TRACKER_ATTACHMENT_ID_RE,
     WIRE_AUTHOR_KINDS,
@@ -155,11 +157,6 @@ _MAX_ATTACHMENT_SIZE = 1024 * 1024 * 1024
 #: a worker tick.
 _REQUEST_FETCH_BUDGET_SECONDS = 60.0
 
-#: The one constraint whose violation means "a concurrent push won the race",
-#: which is retryable. Matched by name against the driver's error text so any
-#: OTHER integrity failure stays a 500 rather than being mislabelled as a
-#: conflict the sender should retry for ever. Defined in migration
-#: ``0124_issue_reports_external``.
 _DEDUP_INDEX = "uq_issue_comments_external_id"
 
 
@@ -414,6 +411,46 @@ def _comment(raw: Any) -> dict[str, Any]:
     }
 
 
+_MAX_EMAIL = 254
+
+
+def _participants(raw: Any) -> list[dict[str, Any]] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise _Invalid("participants must be a list")
+    people = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise _Invalid("each participant must be an object")
+        people.append(
+            {
+                "id": _text(item.get("id"), "participant id", max_length=_MAX_ID),
+                "email": _text(item.get("email"), "participant email", required=False, max_length=_MAX_EMAIL),
+                "display_name": _text(
+                    item.get("display_name"), "participant display_name", required=False, max_length=_MAX_NAME
+                ),
+            }
+        )
+    return people
+
+
+def _declined(raw: Any, status: str, external_key: str | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise _Invalid("declined must be an object or null")
+    if status != "resolved":
+        raise _Invalid("declined must come with status resolved")
+    if external_key is None:
+        raise _Invalid("declined must come with issue_key")
+    return {
+        "reason": _text(raw.get("reason"), "declined reason", required=False, max_length=_MAX_COMMENT_BODY),
+        "by": _text(raw.get("by"), "declined by", max_length=_MAX_NAME),
+        "at": _timestamp(raw.get("at"), "declined at"),
+    }
+
+
 def _change(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise _Invalid("each change must be an object")
@@ -426,15 +463,25 @@ def _change(raw: Any) -> dict[str, Any]:
     replies_closed = raw.get("replies_closed", False)
     if not isinstance(replies_closed, bool):
         raise _Invalid("replies_closed must be a boolean")
+    external_key = _canonical_key(_text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID))
+    resolver = raw.get("resolved_by") if status == "resolved" else None
     return {
         "issue_id": _text(raw.get("issue_id"), "issue_id", max_length=_MAX_ID),
-        "external_key": _canonical_key(_text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID)),
+        "external_key": external_key,
         "status": status,
         "external_category": _text(raw.get("category"), "category", required=False, max_length=_MAX_NAME),
         "external_updated_at": _timestamp(raw.get("updated_at"), "updated_at"),
         "external_replies_closed": replies_closed,
         "comments": [_comment(c) for c in comments],
         "removed_attachments": _removed_attachments(raw.get("removed_attachments")),
+        "declined": _declined(raw.get("declined"), status, external_key),
+        "participants": _participants(raw.get("participants")),
+        "resolved_by": _text(
+            resolver.strip() if isinstance(resolver, str) else resolver,
+            "resolved_by",
+            required=False,
+            max_length=_MAX_NAME,
+        ),
     }
 
 
@@ -455,7 +502,7 @@ def _rejection(index: int, raw: Any, exc: _Invalid) -> dict[str, Any]:
     }
 
 
-def _parse(body: bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+def _parse(body: bytes) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str, Any]], bool]:
     try:
         payload = json.loads(body)
     except (ValueError, UnicodeDecodeError) as exc:
@@ -476,11 +523,11 @@ def _parse(body: bytes) -> tuple[list[dict[str, Any]], list[dict[str, Any]], boo
     per_change = payload.get("per_change_results", False)
     if not isinstance(per_change, bool):
         raise _Invalid("per_change_results must be a boolean")
-    valid: list[dict[str, Any]] = []
+    valid: list[tuple[int, dict[str, Any]]] = []
     rejected: list[dict[str, Any]] = []
     for index, raw in enumerate(changes):
         try:
-            valid.append(_change(raw))
+            valid.append((index, _change(raw)))
         except _Invalid as exc:
             if not per_change:
                 raise
@@ -519,14 +566,22 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         code = "unsupported_version" if exc.code == "unsupported_version" else "invalid_payload"
         return _error(400, code, str(exc))
 
+    from app.services.issue_reply_notify import notify_report_updates, record_report_update
+    from src.issue_triage import decline_plan, decline_responder
     from src.repositories import issue_reports_repo
 
     repo = issue_reports_repo()
-    applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
-    support_replies: dict[str, str] = {}
-    for change in changes:
+    applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = declined = 0
+    report_updates: dict[str, dict[str, Any]] = {}
+    ignored: list[dict[str, Any]] = []
+    skipped_participants: list[dict[str, Any]] = []
+    joined: list[tuple[str, str]] = []
+    responder = decline_responder() if any(change["declined"] for _, change in changes) else None
+    for index, change in changes:
         try:
-            result = repo.apply_external_change(**change)
+            declined_change = change.pop("declined")
+            decline = decline_plan(declined_change, responder) if declined_change and responder else None
+            result = repo.apply_external_change(**change, decline=decline)
         except IntegrityError as exc:
             # ONLY the deduplication index is a conflict worth retrying. Any
             # other constraint failure is a defect in the payload or the
@@ -536,11 +591,6 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             # surfaces as a real 500 with a stack trace somebody can read.
             if _DEDUP_INDEX not in str(getattr(exc, "orig", exc)):
                 raise
-            # The partial unique index on (issue_id, external_comment_id)
-            # fired, which means a CONCURRENT push inserted one of these
-            # comments between this call's deduplication read and its
-            # insert. That change's transaction is already rolled back.
-            #
             # Caught per change rather than left to propagate, for three
             # reasons: an unhandled error would answer a bare 500 that is
             # indistinguishable from a crash, it would abandon every later
@@ -551,20 +601,44 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             logger.warning("support change for %s lost a concurrent insert; will be re-pushed", change["issue_id"])
             conflicts += 1
             continue
-        # Counted whatever the snapshot's fate: a removal applies even to a
-        # stale one (see `apply_external_change`).
         attachments_removed += result["attachments_removed"]
+        for user_id in result.get("participants_added") or ():
+            joined.append((change["issue_id"], user_id))
+        if change["participants"]:
+            skipped = result.get("skipped_participants")
+            if skipped is None:
+                strangers = set(repo.tracker_participants_not_users(change["participants"]))
+                skipped = [
+                    {"email": person["email"], "reason": "not_a_user"}
+                    for person in change["participants"]
+                    if person["email"] and person["email"].lower() in strangers
+                ]
+            skipped_participants.extend({"index": index, **entry} for entry in skipped)
         if result["applied"]:
             applied += 1
+            declined += result["declined"]
             comments_added += result["comments_added"]
             attachments_added += result["attachments_added"]
-            if result["last_new_support_comment_id"]:
-                support_replies[change["issue_id"]] = result["last_new_support_comment_id"]
+            record_report_update(report_updates, change["issue_id"], result)
         elif result["reason"] == "unknown_issue":
             unknown += 1
         else:
             stale += 1
+            if result["reason"] in IGNORED_CHANGE_REASONS:
+                ignored.append(
+                    {
+                        "index": index,
+                        "issue_id": change["issue_id"],
+                        "issue_key": change["external_key"],
+                        "reason": result["reason"],
+                        "linked_key": result["linked_key"],
+                    }
+                )
 
+    if applied:
+        from app.services.admin_queue_notify import request_linked_report_refresh
+
+        await run_in_threadpool(request_linked_report_refresh)
     if rejected:
         logger.warning(
             "support change push: %d change(s) rejected: %s",
@@ -592,13 +666,17 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             "attachments_added": attachments_added,
             "attachments_removed": attachments_removed,
             "rejected": len(rejected),
+            "ignored": len(ignored),
+            "declined": declined,
         },
     )
 
-    if support_replies:
-        from app.services.issue_reply_notify import notify_support_replies
+    if report_updates:
+        background.add_task(notify_report_updates, report_updates)
+    if joined:
+        from app.services.issue_reply_notify import notify_participants_joined
 
-        background.add_task(notify_support_replies, support_replies)
+        background.add_task(notify_participants_joined, joined)
 
     if attachments_added:
         # **After the response, never inside it.** The push is 200 once the
@@ -628,6 +706,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             fetch_pending_attachments,
             limit=min(attachments_added, 3),
             deadline=time.monotonic() + _REQUEST_FETCH_BUDGET_SECONDS,
+            first_row_always=False,
         )
     summary: dict[str, Any] = {
         "ok": not conflicts and not rejected,
@@ -639,9 +718,12 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         "attachments_added": attachments_added,
         "attachments_removed": attachments_removed,
     }
+    if skipped_participants:
+        summary["skipped_participants"] = skipped_participants
     if per_change:
         summary["rejected"] = len(rejected)
         summary["rejected_changes"] = rejected
+        summary["ignored_changes"] = ignored
     if conflicts:
         # Non-2xx on purpose, and the counts still ride along so an operator
         # reading the sender's log can see what DID land. A 200 here would

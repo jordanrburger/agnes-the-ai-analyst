@@ -28,8 +28,8 @@
   border-bottom: 1px solid var(--ds-accent-warn-line);
   box-shadow: var(--ds-shadow-sm);
   font-family: var(--ds-font);
-  font-size: 13px;
-  line-height: 1.4;
+  font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13, 1.4);
 }
 
 .view-as-banner__inner,
@@ -75,7 +75,7 @@
   background: var(--ds-surface);
   color: var(--ds-accent-warn-ink);
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
   padding: 4px 12px;
   cursor: pointer;
   transition: background var(--ds-motion-fast) var(--ds-ease-standard);
@@ -93,6 +93,7 @@
    there is no body class to set and no page to update. */
 body:has(.view-as-banner) {
   padding-top: 45px;
+  --view-as-offset: 45px;
 }
 
 .identity-watch {
@@ -106,8 +107,8 @@ body:has(.view-as-banner) {
   border-bottom: 1px solid var(--ds-accent-warn-line);
   box-shadow: var(--ds-shadow-sm);
   font-family: var(--ds-font);
-  font-size: 13px;
-  line-height: 1.4;
+  font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13, 1.4);
 }
 
 .identity-watch[hidden] {

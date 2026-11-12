@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// One search result's `open` field — spec 5.9: "so the desktop opens

@@ -1,0 +1,92 @@
+import { useEffect, useRef } from 'react'
+import { takeHomeAsk, takeHomeFiles, takeHomeTool, type HomeTool } from '../../patterns/askHandoff'
+import { toast } from '../../patterns/toast'
+import type { HomeAbout } from './composerContext'
+import { startsWithQuestion, withLinkedQuestion } from './linkedQuestion'
+
+export const HOME_FILES_MISSING_COPY = 'The files from Home did not arrive. Attach them again here.'
+export const HOME_FILES_PARTIAL_COPY =
+  'Some files from Home could not be attached. Attach the rest here.'
+
+export type HomeFilesShortfall = 'none' | 'missing' | 'partial'
+
+export const homeFilesShortfall = (added: number, expected: number): HomeFilesShortfall => {
+  if (added >= expected) return 'none'
+  return added === 0 ? 'missing' : 'partial'
+}
+
+const SHORTFALL_COPY = {
+  missing: HOME_FILES_MISSING_COPY,
+  partial: HOME_FILES_PARTIAL_COPY,
+} as const
+
+export const seededDraft = (question: string, draft: string) =>
+  startsWithQuestion(draft, question) ? null : withLinkedQuestion(question, draft)
+
+export interface BootHandoffsOptions {
+  chatId: string | null
+  ready: boolean
+  question: string | undefined
+  holdQuestion: boolean
+  value: string
+  setValue: (text: string) => void
+  setAbout: (about: HomeAbout | null) => void
+  addFiles: (files: readonly File[]) => number
+  submit: (text: string) => void
+  openTool: (tool: HomeTool['tool']) => void
+  clearQuestion: () => void
+  focus: () => void
+}
+
+export const useBootHandoffs = (options: BootHandoffsOptions) => {
+  const latest = useRef(options)
+  const done = useRef(false)
+
+  useEffect(() => {
+    latest.current = options
+  })
+
+  const { ready } = options
+  useEffect(() => {
+    if (!ready || done.current) return
+    done.current = true
+    const { chatId, question, holdQuestion, value, setValue, setAbout, clearQuestion, focus } =
+      latest.current
+    const newChat = chatId === null
+    if (question && holdQuestion) return
+    if (question) {
+      const next = value ? seededDraft(question, value) : question
+      if (next !== null) setValue(next)
+      focus()
+      clearQuestion()
+      return
+    }
+    const ask = takeHomeAsk()
+    const autoSend = newChat && (value === '' || ask?.send === true)
+    if (ask) {
+      if (ask.about) setAbout({ about: ask.about, text: ask.text })
+      if (ask.text && !autoSend) setValue(withLinkedQuestion(ask.text, value))
+      if (ask.files > 0) {
+        void takeHomeFiles().then((files) => {
+          const { addFiles, submit } = latest.current
+          const added = files.length > 0 ? addFiles(files) : 0
+          const shortfall = homeFilesShortfall(added, ask.files)
+          if (shortfall !== 'none') toast.warning(SHORTFALL_COPY[shortfall], { timeout: 6000 })
+          if (!autoSend) return
+          if (ask.text) setValue(ask.text)
+          if (added > 0 || ask.text) {
+            submit(ask.text)
+            setValue('')
+          }
+        })
+      } else if (ask.text && autoSend) {
+        latest.current.submit(ask.text)
+      }
+    }
+    if (!newChat) return
+    const tool = takeHomeTool()
+    if (!tool) return
+    if (tool.draft && !value && !ask?.text) setValue(tool.draft)
+    latest.current.openTool(tool.tool)
+  }, [ready])
+}

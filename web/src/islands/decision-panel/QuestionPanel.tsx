@@ -123,7 +123,6 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
 
   const otherInput = (
     <TextInput
-      sizing="small"
       value={others[step] ?? ''}
       onValueChange={setOther}
       onKeyDown={onOtherKey}

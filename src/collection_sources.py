@@ -31,7 +31,7 @@ This module is the ONE interpreter of that pointer. Two readers share it:
         "connection_id": "conn-1",           # the FIRST feeding connection
         "connection_name": "Corp SharePoint",
         "connections": [{"id": "conn-1", "name": "Corp SharePoint"}],
-        "paths": ["Shared Documents/00_Customers"],   # scope display paths, all connections
+        "paths": ["Shared Documents/00_Customers"],
         "label": "SharePoint · Corp SharePoint · Shared Documents/00_Customers",
     }
 
@@ -57,7 +57,10 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +214,11 @@ def _connection_display(names: list[str]) -> str:
     return ", ".join(shown) + (f" (+{more} more)" if more else "")
 
 
-def _describe(collection_id: str, members: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any]:
+def _describe(
+    collection_id: str,
+    members: list[tuple[dict[str, Any], dict[str, Any]]],
+    hidden: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     connections: list[dict[str, Any]] = []
     seen: set[Any] = set()
     paths: set[str] = set()
@@ -221,7 +228,7 @@ def _describe(collection_id: str, members: list[tuple[dict[str, Any], dict[str, 
             seen.add(key)
             connections.append(connection)
         path = (scope.get("display_path") or "").strip().strip("/")
-        if path:
+        if path and str(scope.get("source_scope_id") or "") not in hidden:
             paths.add(path)
 
     first = connections[0]
@@ -285,15 +292,32 @@ def collection_sources_from_connections(connections: Iterable[Any]) -> dict[str,
     return {cid: _describe(cid, members) for cid, members in scope_index(connections).items()}
 
 
-def collection_sources() -> dict[str, dict[str, Any]]:
-    """Every sourced collection on this instance, one repository read;
-    ``{}`` when the connections table cannot be read (DISPLAY read — a
-    missing label, never a broken page; see :func:`_read_connections`)."""
-    return collection_sources_from_connections(_read_connections(fail_soft=True))
+def _hidden_scope_ids(
+    reader: ReadScope | None, collection_id: str, members: list[tuple[dict[str, Any], dict[str, Any]]]
+) -> frozenset[str]:
+    if reader is None or not reader.sp_active:
+        return frozenset()
+    from src.sharepoint_access.source_scopes import hidden_scope_ids
+
+    try:
+        return hidden_scope_ids(reader, collection_id, members)
+    except Exception:
+        logger.warning("source scopes of %s hidden, the reader check failed", collection_id, exc_info=True)
+        return frozenset(str(scope.get("source_scope_id") or "") for _connection, scope in members)
 
 
-def collection_source(collection_id: str) -> dict[str, Any] | None:
+def collection_sources(reader: ReadScope | None) -> dict[str, dict[str, Any]]:
+    return {
+        cid: _describe(cid, members, _hidden_scope_ids(reader, cid, members))
+        for cid, members in scope_index(_read_connections(fail_soft=True)).items()
+    }
+
+
+def collection_source(collection_id: str, reader: ReadScope | None) -> dict[str, Any] | None:
     """The descriptor for one collection, or ``None`` for an ordinary one."""
     if not collection_id:
         return None
-    return collection_sources().get(collection_id)
+    members = scope_index(_read_connections(fail_soft=True)).get(collection_id)
+    if not members:
+        return None
+    return _describe(collection_id, members, _hidden_scope_ids(reader, collection_id, members))

@@ -17,20 +17,8 @@ def validate_chat_session_id(value: object) -> str:
     return value
 
 
-# Relay protocol version the in-sandbox loopback relay speaks (chat sandbox
-# secret broker, ticket_push stdin contract — see app.chat.manager). Bumped
-# whenever that stdin frame contract changes. Persisted on
-# ``ChatSession.relay_protocol_version`` (written by
-# ``ChatRepository.set_sandbox_ref`` / ``_push_ticket_frame``) so
-# ChatManager's resume-vs-respawn decision (``_resume_from_row`` /
-# ``_resume_live``) survives a process restart: NULL/absent or a value below
-# this constant means the session's last-known runner is unknown/legacy
-# (pre-migration row, or refs never reconnected), so resume is refused and a
-# fresh spawn is forced instead — that spawn always starts a current-protocol
-# runner and pushes its own ticket. Lives here (not app.chat.manager) so
-# lower-level modules (persistence, the PG repo) can reference it without an
-# import cycle back into manager.py.
-RELAY_PROTOCOL_VERSION = 1
+RELAY_PROTOCOL_VERSION = 2
+COPILOT_ROUTING_PROTOCOL_VERSION = 3
 
 
 class Surface(str, Enum):
@@ -38,7 +26,9 @@ class Surface(str, Enum):
     SLACK_DM = "slack_dm"
     SLACK_THREAD = "slack_thread"
     TEAMS_DM = "teams_dm"
+    TEAMS_THREAD = "teams_thread"
     API = "api"
+    CHANNEL = "channel"
 
 
 class SessionState(str, Enum):
@@ -73,9 +63,6 @@ class ChatSession:
     # co-session forks) have no agent_id. NOTE: never index this column —
     # same DuckDB 1.5.3 FK+index bug as the sandbox fields above.
     agent_id: Optional[str] = None
-    # Relay protocol version of the runner these sandbox refs point at (Tier
-    # 1 restart-invariant reuse). NULL means unknown/legacy — see
-    # RELAY_PROTOCOL_VERSION's docstring above.
     relay_protocol_version: Optional[int] = None
     # When the user pinned this conversation in the history panel; None = not
     # pinned. A timestamp rather than a bool so pins order most-recent-first.
@@ -109,7 +96,17 @@ class ChatSession:
     profile_context: Optional[dict] = None
     origin: Optional[str] = None
     private_since: datetime | None = None
+    knowledge_repository_touched_at: datetime | None = None
+    model: str | None = None
     delegated_from: str | None = None
+    agent_thread: str | None = None
+    thread_agent_post_seq: int = 0
+    thread_read_seq: int = 0
+    thread_segment_started_at: datetime | None = None
+    thread_segment_token_base: int = 0
+    thread_closed_at: datetime | None = None
+    thread_created_by: str | None = None
+    channel_thread_id: str | None = None
 
 
 @dataclass
@@ -161,6 +158,13 @@ class ChatMessage:
     llm_calls: Optional[int] = None
     llm_duration_ms: Optional[int] = None
     llm_ttfb_ms: Optional[int] = None
+
+
+@dataclass
+class ConversationHead:
+    first_question: str
+    questions: int
+    last_speaker: str | None
 
 
 @dataclass

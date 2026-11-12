@@ -6,10 +6,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from app.api.admin_group_sources import _repo, _write
+from app.api.admin_group_sources import ADMIN_GROUP_HINTS, AdminGroupReport, _repo, _write, admin_group_report
 from app.auth.access import require_admin
 from app.auth.group_sources import entra, entra_config
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.super_admin import require_super_admin
+from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/group-sources/entra", tags=["admin-group-sources"])
@@ -41,6 +43,7 @@ class EntraConfigBody(BaseModel):
     tenant_id: str
     client_id: str
     group_prefix: str = ""
+    admin_group: str | None = None
 
 
 class EntraSecretBody(BaseModel):
@@ -56,6 +59,7 @@ class EntraSourceStatus(BaseModel):
     tenant_id: str
     client_id: str
     group_prefix: str
+    admin_group: str
     secret_present: bool
     vault_ready: bool
     bound_users: int
@@ -83,6 +87,7 @@ class EntraTestResult(BaseModel):
     entra_user_id: str
     login: str
     groups: list[EntraTestGroup]
+    admin_group: AdminGroupReport | None = None
 
 
 class EntraStateBody(BaseModel):
@@ -133,6 +138,7 @@ def _status() -> EntraSourceStatus:
         tenant_id=cfg.tenant_id,
         client_id=cfg.client_id,
         group_prefix=cfg.group_prefix,
+        admin_group=cfg.admin_group,
         secret_present=entra_config.client_secret_present(),
         vault_ready=can_store_secrets(),
         it_request=_it_request(cfg),
@@ -154,6 +160,7 @@ def _probe_result(result: entra.ProbeResult, *, enabled: bool) -> EntraTestResul
         entra_user_id=result.entra_user_id,
         login=result.login,
         groups=[EntraTestGroup(id=g.id, name=g.name, mirrored=g.mirrored) for g in result.groups],
+        admin_group=admin_group_report(result.admin_group, ADMIN_GROUP_HINTS),
     )
 
 
@@ -166,8 +173,8 @@ def get_entra_source(user: dict = Depends(require_admin)) -> EntraSourceStatus:
 
 
 @router.put("/config", response_model=EntraSourceStatus)
-def put_entra_config(body: EntraConfigBody, user: dict = Depends(require_admin)) -> EntraSourceStatus:
-    """Save the directory (tenant) ID, application (client) ID and optional group prefix. Changing the tenant or client ID turns the source off."""
+def put_entra_config(body: EntraConfigBody, user: dict = Depends(require_super_admin)) -> EntraSourceStatus:
+    """Save the directory (tenant) ID, application (client) ID, optional group prefix and optional admin group. Changing the tenant or client ID turns the source off. `admin_group` is an Entra group object ID (a GUID): its members, nested groups included, get the Admin role (a membership the source writes and removes with the group's); changing it does not turn the source off and takes effect at each person's next refresh. An omitted `admin_group` stays as it is; an empty one clears it."""
     _repo()
     tenant_id = body.tenant_id.strip().lower()
     client_id = body.client_id.strip().lower()
@@ -181,6 +188,12 @@ def put_entra_config(body: EntraConfigBody, user: dict = Depends(require_admin))
             raise HTTPException(status_code=422, detail=f"{field}: {problem}")
     current = entra_config.load()
     values: dict[str, Any] = {"tenant_id": tenant_id, "client_id": client_id, "group_prefix": group_prefix}
+    if body.admin_group is not None:
+        admin_group = body.admin_group.strip().lower()
+        problem = entra_config.admin_group_error(admin_group)
+        if problem:
+            raise HTTPException(status_code=422, detail=f"admin_group: {problem}")
+        values["admin_group"] = admin_group
     if (tenant_id, client_id) != (current.tenant_id, current.client_id):
         values["enabled"] = False
         entra.reset_clients()
@@ -189,13 +202,18 @@ def put_entra_config(body: EntraConfigBody, user: dict = Depends(require_admin))
         user_id=user["id"],
         action="group_source.config_update",
         resource=RESOURCE,
-        params={"tenant_id": tenant_id, "client_id": client_id, "group_prefix": group_prefix},
+        params={
+            "tenant_id": tenant_id,
+            "client_id": client_id,
+            "group_prefix": group_prefix,
+            "admin_group": values.get("admin_group", current.admin_group),
+        },
     )
     return _status()
 
 
 @router.put("/client-secret", status_code=204)
-def set_entra_client_secret(body: EntraSecretBody, user: dict = Depends(require_admin)) -> None:
+def set_entra_client_secret(body: EntraSecretBody, user: dict = Depends(require_super_admin)) -> None:
     """Store or rotate the client secret of the app registration. Write-only; the value is never returned."""
     from app.secrets_vault import VaultKeyNotConfiguredError
     from src.repositories import system_secrets_repo
@@ -215,7 +233,7 @@ def set_entra_client_secret(body: EntraSecretBody, user: dict = Depends(require_
 
 
 @router.delete("/client-secret", status_code=204)
-def clear_entra_client_secret(user: dict = Depends(require_admin)) -> None:
+def clear_entra_client_secret(user: dict = Depends(require_super_admin)) -> None:
     """Remove the stored client secret and turn the source off. Memberships, groups and bindings stay until the source is turned off with `PUT /state`."""
     from src.repositories import system_secrets_repo
 
@@ -273,7 +291,7 @@ def _turn_off(user: dict) -> EntraStateResult:
 @router.put("/state", response_model=EntraStateResult)
 @_rate_limiter.limit("20/hour")
 def set_entra_source_state(
-    request: Request, body: EntraStateBody, user: dict = Depends(require_admin)
+    request: Request, body: EntraStateBody, user: dict = Depends(require_super_admin)
 ) -> EntraStateResult:
     """Turn the source on or off. On runs the test for the caller's own address and enables only if it passes; off removes every Entra membership, including those a Microsoft sign-in wrote, while groups and their grants stay."""
     _repo()
@@ -284,7 +302,7 @@ def set_entra_source_state(
 def list_entra_bindings(
     only_conflicts: bool = False,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     user: dict = Depends(require_admin),
 ) -> EntraBindings:
     """Accounts bound to an Entra user, or only those in conflict."""
@@ -299,7 +317,7 @@ def list_entra_bindings(
 
 
 @router.delete("/bindings/{user_id}", status_code=204)
-def unlink_entra_binding(user_id: str, user: dict = Depends(require_admin)) -> None:
+def unlink_entra_binding(user_id: str, user: dict = Depends(require_super_admin)) -> None:
     """Forget an account's Entra binding and remove its Entra memberships; the next refresh or Microsoft sign-in binds it again."""
     if not _repo().unlink(user_id, entra.SOURCE):
         raise HTTPException(status_code=404, detail="binding_not_found")

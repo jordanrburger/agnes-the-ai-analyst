@@ -38,7 +38,7 @@ snapshot — never written to again. Analytics keep using their own
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 from sqlalchemy.engine import Engine
@@ -72,40 +72,114 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "data_app_jobs": ["app_id", "name"],
+    "agent_channels": ["channel_id"],
+    "agent_exchange_policies": ["owner_user_id"],
+    "agent_handoff_permissions": ["owner_user_id", "from_agent_id", "to_agent_id"],
+    "workflow_event_webhooks": ["workflow_artifact_id"],
+    "workflow_triggers": ["workflow_artifact_id"],
+    "workflow_job_grants": ["workflow_artifact_id"],
+    "workflow_run_inputs": ["run_id"],
+    "workflow_run_event_sequences": ["root_run_id"],
+    "product_events": ["event_id"],
+    "mcp_client_names": ["credential_key"],
     "admin_queue_notification_state": ["queue_key"],
+    "personal_agents": ["user_id"],
+    "knowledge_repositories": ["user_id"],
+    "knowledge_repository_files": ["user_id", "path"],
+    "knowledge_repository_links": ["user_id", "from_path", "to_path", "link_text"],
+    "knowledge_repository_leases": ["user_id"],
+    "agent_notify_outbox": ["key"],
+    "agent_thread_post_receipts": ["producer_key"],
+    "user_memory_settings": ["user_id"],
+    "chat_channel_members": ["channel_id", "user_id"],
+    "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],
+    "chat_channel_read_marks": ["thread_id", "user_id"],
+    "personal_agent_spend": ["attempt_id"],
+    "artifact_editor_assist_spend": ["attempt_id"],
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
     "chat_owner": ["chat_id"],
+    "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
+    "artifact_page_aliases": ["artifact_id", "alias"],
+    "artifact_revision_link_scans": ["page_id", "revision"],
+    "artifact_revision_links": ["page_id", "revision", "ordinal"],
+    "artifact_assets": ["artifact_id", "sha256"],
+    "artifact_asset_refs": ["artifact_id", "sha256", "holder_kind", "holder_id", "revision"],
+    "artifact_asset_leases": ["artifact_id", "sha256", "holder"],
+    "artifact_revision_outlines": ["page_id", "revision"],
+    "artifact_media_conversions": ["page_id", "publish_token"],
     "chat_turns": ["chat_id", "turn_id"],
+    "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
+    "client_session_projections": ["session_id"],
     "telemetry_batches": ["received_on", "id"],
+    "otlp_outcome_minutes": ["minute", "replica", "signal", "outcome"],
+    "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason", "scheme", "user_agent"],
+    "otlp_lock_wait_minutes": ["minute", "replica"],
+    "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
+    "artifact_access_ends": ["artifact_id", "target_kind", "target_id"],
+    "artifact_agent_content_grants": ["artifact_id", "agent_id"],
+    "artifact_page_versions": ["page_id", "number"],
+    "artifact_spaces": ["artifact_id"],
+    "artifact_space_members": ["space_artifact_id", "member_artifact_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
     "spending_mandate_spenders": ["mandate_id", "principal_type", "principal_id"],
     "voice_call_transcript_chunks": ["call_id", "seq"],
     "agent_voice_settings": ["agent_id"],
     "user_preferences": ["user_id"],
+    "user_agent_approval_levels": ["user_id", "agent_id"],
     "agent_voice_extensions": ["extension"],
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
+    "teams_identities": ["user_id"],
+    "google_chat_bindings": ["user_id"],
+    "teams_binding_codes": ["tenant_id", "aad_object_id"],
+    "teams_threads": ["chat_id"],
     "agent_instruction_artifacts": ["agent_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
+    "workflows": ["artifact_id"],
+    "workflow_versions": ["artifact_id", "version_number"],
+    "workflow_deputies": ["artifact_id", "deputy_user_id"],
+    "workflow_receipt_events": ["receipt_id", "seq"],
+    "workflow_event_keys": ["artifact_id", "source", "event_key"],
+    "workflow_event_revisions": ["artifact_id", "source", "event_key", "revision"],
+    "workflow_cursors": ["artifact_id", "source", "scope"],
+    "workflow_watch_items": ["run_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
+    "agent_pauses": ["agent_id"],
+    "agent_priorities": ["agent_id"],
+    "agent_avatars": ["agent_id"],
+    "home_layouts": ["user_id"],
+    "agent_contacts": ["agent_id", "user_id"],
+    "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],
+    "chat_turn_outputs": ["session_id", "turn_id", "path"],
     "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
     "certified_query_checks": ["certification_id"],
     "metric_reference_links": ["metric_id"],
     "semantic_feedback_votes": ["feedback_id", "user_id"],
     "mcp_source_status": ["source_id"],
+    "mcp_source_instructions": ["source_id"],
+    "issue_triage": ["issue_id"],
+    "issue_released_keys": ["issue_id", "external_key"],
+    "issue_relinks": ["issue_id", "from_key"],
+    "issue_participants": ["issue_id", "user_id"],
+    "issue_duplicates": ["issue_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
+    "data_app_files": ["app_id", "path"],
+    "data_app_collaborators": ["app_id", "principal_type", "principal_id"],
+    "data_app_usage_days": ["app_id", "day", "user_id"],
+    "data_app_path_usage_days": ["app_id", "day", "user_id", "path"],
     "sync_state": ["table_id"],
     "instance_templates": ["key"],
     "view_ownership": ["view_name"],
@@ -120,9 +194,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_extraction_state": ["session_file"],
     "usage_session_summary": ["session_file"],
     "usage_tool_daily": ["day", "tool_name", "source"],
+    "usage_turn_days": ["session_file", "user_id", "day", "model"],
     "usage_marketplace_item_daily": ["day", "source", "type", "parent_plugin", "name"],
     "usage_marketplace_item_window": ["period_label", "source", "type", "parent_plugin", "name"],
     "marketplace_plugins": ["marketplace_id", "name"],
+    "marketplace_plugin_history": ["marketplace_id", "name"],
     "user_store_installs": ["user_id", "entity_id"],
     "store_entity_votes": ["entity_id", "user_id"],
     "store_lint_dismissals": ["entity_id", "rule_id"],
@@ -166,6 +242,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # fact-graph alias provenance (0084) — per-corpus join table over
     # node_aliases, likewise PG-only with no DuckDB source.
     "node_alias_sources": ["type", "natural_key", "corpus_id"],
+    "node_alias_file_sources": ["type", "natural_key", "corpus_file_id"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -186,11 +263,14 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # per-type companion to graph_collection_stats (0110) — PG-only with no
     # DuckDB source; keyed by (collection, type), not "id".
     "node_collection_type_counts": ["corpus_id", "type"],
+    "node_collection_acl_membership": ["corpus_id", "acl_set_id", "fact_id"],
     # conversation-corpus push sink resume point (0118) — PG-only with no
     # DuckDB source; keyed by the sink's name, not "id".
     "export_watermarks": ["name"],
     # Per-user Google group sync clock (PG-only, migration 0175)
     "google_group_sync_state": ["user_id"],
+    "org_sources": ["source"],
+    "user_org_attributes": ["email"],
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
@@ -219,6 +299,12 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],
+    "data_app_alert_settings": ["app_id"],
+    "data_app_alert_slack_channels": ["id"],
+    "data_app_alert_webhooks": ["id"],
+    "data_app_alert_events": ["id"],
+    "data_app_alert_deliveries": ["id"],
+    "data_app_user_tags": ["user_id", "app_id", "tag"],
     # session facet extraction (0122) — PG-only with no DuckDB source; keyed
     # by (source, thread_id) so a chat thread and an analyst session id
     # never collide, not "id".
@@ -231,15 +317,23 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_facet_embeddings": ["source", "thread_id"],
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
+    "session_failure_issues": ["cluster_key"],
+    "session_failure_issue_conversations": ["issue_id", "source", "thread_id"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
     "memory_item_domains": ["item_id", "domain_id"],
     "memory_item_dismissals": ["user_id", "item_id"],
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
+    "company_decision_usage": ["source", "thread_id", "decision_id", "kind", "user_id"],
+    "decision_request_votes": ["request_id", "user_id"],
+    "rolling_notification_counts": ["user_id", "event_key"],
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
+    "memory_open_question_groups": ["question_key"],
     "agent_job_bindings": ["job_id"],
+    "copilot_background_runs": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
     "sp_drives": ["connection_id", "drive_id"],
+    "sp_drive_folders": ["connection_id", "drive_id", "item_id"],
     "sp_acl_set_principals": ["acl_set_id", "version", "principal_kind", "principal_ref"],
     "sp_acl_entry_exclusions": ["acl_set_id", "version", "permission_id"],
     "sp_file_bindings": ["corpus_file_id"],
@@ -256,8 +350,18 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_site_policy_principals": ["connection_id", "site_id", "list", "principal_kind", "principal_ref"],
     "sp_membership_snapshots": ["user_id"],
     "sp_membership_snapshot_members": ["user_id", "generation", "principal_kind", "principal_ref"],
+    "sp_directory_sync": ["connection_id", "resource"],
     "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
+    "artifact_follows": ["user_id", "artifact_id"],
+    "artifact_recent_opens": ["user_id", "artifact_id"],
+    "personal_agent_settings": ["user_id"],
+    "chat_channel_context_blocks": ["channel_id", "kind", "ref_id"],
+    "chat_channel_context_policy": ["channel_id"],
+    "chat_channel_member_guard_rails": ["channel_id", "user_id"],
+    "chat_channel_contribution_guard_rails": ["contribution_id", "position"],
+    "chat_channel_contribution_uses": ["contribution_id", "turn_id"],
+    "chat_channel_artifact_grants": ["channel_id", "user_id", "artifact_id"],
 }
 
 
@@ -502,6 +606,16 @@ def run_all(
                 halted = True
         else:
             reports.append({"table": task.target_table, "ok": True})
+    notes_report = next((r for r in reports if r.get("table") == "agent_memories"), None)
+    if not halted and not dry_run and notes_report is not None:
+        from scripts.migrate_duckdb_to_pg.notes import move_notes
+
+        try:
+            notes_report["notes_moved"] = move_notes(pg_engine)
+        except Exception as exc:
+            log.exception("moving agent_memories into memory_items failed: %s", exc)
+            notes_report.clear()
+            notes_report.update({"table": "agent_memories", "error": str(exc)})
     # Final ping so callers see done==total at the end of the loop.
     if progress_callback is not None and selected:
         try:

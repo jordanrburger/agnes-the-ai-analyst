@@ -25,8 +25,3 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-class TestLibrarySortDropdown:
-    def test_dropdown_js_module_is_loaded(self, seeded_app):
-        resp = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        assert "js/components/ds_dropdown.js" in resp.text

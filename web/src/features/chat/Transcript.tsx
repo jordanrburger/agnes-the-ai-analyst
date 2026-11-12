@@ -1,0 +1,359 @@
+import { ChatThinking, chatColumn } from '../../patterns'
+import { JumpToLatest } from '@keboola/design'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { activityLabel, activityMoment } from './activityLabel'
+import type { SendFeedback } from './AnswerFooter'
+import type { SendBadAnswer } from './badAnswer'
+import {
+  AssistantMessage,
+  type ArtifactCards,
+  type AssistantIdentity,
+  type Suggest,
+} from './AssistantMessage'
+import type { Citations } from './citation'
+import { ContextClearedDivider } from './ContextClearedDivider'
+import type { DecisionHandlers } from './DecisionView'
+import type { FileChipsContext } from './FileChips'
+import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
+import { questionBefore } from './answerHandoff'
+import type { PinToHome } from './pinHome'
+import { NoticeRow } from './NoticeRow'
+import type { NotesContext } from './notesContext'
+import { END, placeRuns, postedRunId } from './runCards'
+import { RunCardSlot } from './RunCardSlot'
+import type { RunCardView } from './useRunCards'
+import { standingByMessage } from './standing'
+import { StandingLine } from './StandingLine'
+import { useProgressive } from './useProgressive'
+import { useStickToBottom } from './useStickToBottom'
+import { waitingOn } from './waitingOn'
+import type { ScheduleProposalsClient } from '../schedule-proposals/api'
+import type { SettingsChangesClient } from '../settings-changes/api'
+import type { ChatConnectionsClient } from '../chat-connections/api'
+import { UserMessage, type Viewer } from './UserMessage'
+
+const OLDER_TRIGGER_PX = 160
+const OVERFLOW_SLACK_PX = 40
+
+export interface TranscriptProps {
+  chatKey: string | null
+  state: TranscriptState
+  identity: AssistantIdentity
+  viewer: Viewer
+  topNotice: ChatNotice | null
+  revalidating: boolean
+  hasOlder: boolean
+  onOlder: () => void
+  onRetry: (clientMsgId: string) => void
+  onDiscard: (clientMsgId: string) => void
+  onContinue: (() => void) | null
+  onFeedback: SendFeedback
+  onAskAgain: (() => void) | null
+  decisionHandlers: DecisionHandlers
+  notes: NotesContext
+  suggest: Suggest | null
+  artifactCards: ArtifactCards | null
+  scheduleProposals?: ScheduleProposalsClient
+  settingsChanges?: SettingsChangesClient
+  chatConnections?: ChatConnectionsClient
+  fileChips: FileChipsContext | null
+  citations: Citations | null
+  paneErrored: ReadonlySet<string>
+  pinToHome?: PinToHome
+  runCards?: readonly RunCardView[]
+  onRunDetails?: (runId: string) => void
+  onBadAnswer?: SendBadAnswer
+  canFixAnswer?: boolean
+}
+
+const isAnswering = (state: TranscriptState) => {
+  const last = state.items[state.items.length - 1]
+  return (
+    last?.kind === 'message' &&
+    last.message.role === 'assistant' &&
+    last.message.streaming === true &&
+    last.message.parts.length > 0 &&
+    state.activity === null
+  )
+}
+
+const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item?.kind === 'message' && item.message.role === role) return i
+  }
+  return -1
+}
+
+const itemKey = (item: TranscriptItem | undefined) =>
+  item
+    ? item.kind === 'notice'
+      ? item.notice.id
+      : item.kind === 'cleared'
+        ? `cleared-${item.cleared.id}`
+        : item.message.id
+    : ''
+
+const lastClearedIndex = (items: readonly TranscriptItem[]) => {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i]?.kind === 'cleared') return i
+  }
+  return -1
+}
+
+export const Transcript = ({
+  chatKey,
+  state,
+  identity,
+  viewer,
+  topNotice,
+  revalidating,
+  hasOlder,
+  onOlder,
+  onRetry,
+  onDiscard,
+  onContinue,
+  onFeedback,
+  onAskAgain,
+  decisionHandlers,
+  notes,
+  suggest,
+  artifactCards,
+  scheduleProposals,
+  settingsChanges,
+  chatConnections,
+  fileChips,
+  citations,
+  paneErrored,
+  pinToHome,
+  runCards = [],
+  onRunDetails,
+  onBadAnswer,
+  canFixAnswer = false,
+}: TranscriptProps) => {
+  const standing = useMemo(
+    () => standingByMessage(state.items, state.liveStanding),
+    [state.items, state.liveStanding],
+  )
+  const placedRuns = useMemo(
+    () =>
+      placeRuns(
+        runCards.map((view) => view.entry),
+        state.items,
+      ),
+    [runCards, state.items],
+  )
+  const viewByKey = useMemo(
+    () => new Map(runCards.map((view) => [view.entry.key, view])),
+    [runCards],
+  )
+  const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
+  const { ref, atBottom, onScroll, jump, reveal } = useStickToBottom(state, sent)
+  const { hidden, flush } = useProgressive(state.items.length, chatKey)
+  const clearedAt = lastClearedIndex(state.items)
+  const lastCleared = state.items[clearedAt]
+  const clearedId = lastCleared?.kind === 'cleared' ? lastCleared.cleared.id : null
+  const [expandedFor, setExpandedFor] = useState<string | null>(null)
+  const expanded = clearedId !== null && expandedFor === clearedId
+  const hideAbove = clearedId !== null && !expanded
+  const from = hideAbove ? Math.max(hidden, clearedAt) : hidden
+  const hasEarlier = clearedAt > 0 || hasOlder
+  const toggleEarlier =
+    clearedId !== null && hasEarlier ? () => setExpandedFor(expanded ? null : clearedId) : null
+  const cardsAt = (slot: number | typeof END) =>
+    [...placedRuns]
+      .filter(([at]) =>
+        slot === END || at === END
+          ? at === slot
+          : slot === from
+            ? at <= from && (!hideAbove || at > clearedAt)
+            : at === slot,
+      )
+      .flatMap(([, entries]) => entries)
+      .flatMap((entry) => {
+        const view = viewByKey.get(entry.key)
+        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
+      })
+  const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
+  const shown = state.items.slice(from)
+  const lastUser = lastIndexOf(state.items, 'user')
+  const lastAnswer = lastIndexOf(state.items, 'assistant')
+  const anchor = useRef({ first: '', height: 0 })
+  const wasAnswering = useRef(false)
+  const answerLive = isAnswering(state)
+
+  useLayoutEffect(() => {
+    if (answerLive) {
+      wasAnswering.current = true
+      return
+    }
+    if (!wasAnswering.current || state.turnInFlight) return
+    wasAnswering.current = false
+    const el = ref.current
+    const last = state.items[state.items.length - 1]
+    const endsOnAnswer = last?.kind === 'message' && last.message.role === 'assistant'
+    if (!atBottom || !el || !endsOnAnswer) return
+    const answers = el.querySelectorAll<HTMLElement>('[data-answer]')
+    const answer = answers[answers.length - 1]
+    reveal(answer?.querySelector<HTMLElement>('[data-answer-text]') ?? answer ?? null)
+  })
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const first = itemKey(shown[0])
+    const before = anchor.current
+    if (before.first && first !== before.first && !atBottom) {
+      el.scrollTop += el.scrollHeight - before.height
+    }
+    anchor.current = { first, height: el.scrollHeight }
+  })
+
+  const nearTop = () => {
+    const el = ref.current
+    if (!el) return false
+    return el.scrollTop < OLDER_TRIGGER_PX || el.scrollHeight <= el.clientHeight + OVERFLOW_SLACK_PX
+  }
+
+  useLayoutEffect(() => {
+    if (hidden === 0 && hasOlder && !hideAbove && nearTop()) onOlder()
+  })
+
+  const renderItem = (item: TranscriptItem, index: number) => {
+    if (item.kind === 'cleared') {
+      return (
+        <ContextClearedDivider
+          key={itemKey(item)}
+          expanded={expanded}
+          onToggle={index === clearedAt ? toggleEarlier : null}
+        />
+      )
+    }
+    if (item.kind === 'notice') {
+      return (
+        <NoticeRow
+          key={item.notice.id}
+          inline
+          notice={item.notice}
+          onContinue={index > lastUser ? onContinue : null}
+          onRetry={
+            index <= lastUser
+              ? null
+              : item.notice.resendId
+                ? () => onRetry(item.notice.resendId ?? '')
+                : onAskAgain
+          }
+        />
+      )
+    }
+    const { message } = item
+    if (message.role === 'user')
+      return (
+        <Fragment key={message.id}>
+          <UserMessage
+            message={message}
+            viewer={viewer}
+            onRetry={onRetry}
+            onDiscard={onDiscard}
+            client={notes.client}
+            chatId={notes.chatId}
+          />
+          {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
+            <StandingLine key={event.revisionId} event={event} context={notes} />
+          ))}
+        </Fragment>
+      )
+    const answer = (
+      <div key={message.id} data-answer className="tw:empty:hidden">
+        <AssistantMessage
+          key={message.id}
+          message={message}
+          onRunDetails={
+            message.producerRunId && onRunDetails
+              ? () => onRunDetails(message.producerRunId!)
+              : undefined
+          }
+          identity={identity}
+          onFeedback={onFeedback}
+          onAskAgain={
+            !message.producerRunId && index === lastAnswer && onAskAgain ? onAskAgain : undefined
+          }
+          latest={index === lastAnswer}
+          failed={
+            message.status === 'failed' ||
+            (() => {
+              const next = state.items[index + 1]
+              return next?.kind === 'notice' && next.notice.retry === true
+            })()
+          }
+          question={message.producerRunId ? '' : questionBefore(state.items, index)}
+          decisions={state.decisions}
+          decisionHandlers={decisionHandlers}
+          suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+          artifactCards={artifactCards ?? undefined}
+          scheduleProposals={scheduleProposals}
+          settingsChanges={settingsChanges}
+          chatConnections={chatConnections}
+          fileChips={fileChips ?? undefined}
+          citations={citations ?? undefined}
+          paneErrored={paneErrored}
+          pinToHome={pinToHome}
+          onBadAnswer={onBadAnswer}
+          canFix={canFixAnswer && index === lastAnswer && !message.producerRunId}
+        />
+      </div>
+    )
+    const runId = postedRunId(message)
+    return runId ? (
+      <div key={message.id} data-run-ids={runId}>
+        {answer}
+      </div>
+    ) : (
+      answer
+    )
+  }
+
+  return (
+    <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
+      <div
+        ref={ref}
+        onScroll={() => {
+          onScroll()
+          if (!nearTop()) return
+          if (hidden > (hideAbove ? clearedAt : 0)) flush()
+          else if (hasOlder && !hideAbove) onOlder()
+        }}
+        className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
+        role="log"
+        aria-live="polite"
+        aria-label="Messages"
+        aria-busy={revalidating || hidden > 0}
+        inert={revalidating}
+      >
+        <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatColumn}>
+          {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
+          {shown.map((item, offset) => (
+            <Fragment key={itemKey(item)}>
+              {cardsAt(offset + from)}
+              {renderItem(item, offset + from)}
+            </Fragment>
+          ))}
+          {cardsAt(END)}
+          {thinking && (
+            <ChatThinking
+              label={activityLabel(state.activity)}
+              moment={activityMoment(state.activity)}
+            />
+          )}
+        </div>
+      </div>
+      <JumpToLatest
+        visible={!atBottom}
+        working={state.turnInFlight}
+        onClick={jump}
+        label="Latest"
+        className="tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
+      />
+    </div>
+  )
+}

@@ -15,6 +15,11 @@
 set -euo pipefail
 cd /opt/agnes
 
+if [ -f runtime-control/chat-runtime-host.json ] || [ -f runtime-control/chat-runtime-host.pending.json ]; then
+  logger -t agnes-auto-upgrade "managed chat runtime requires an explicit maintenance reconciliation"
+  exit 0
+fi
+
 # Single-instance guard. GCE live migration / clock-jump events make
 # cron deliver several catch-up ticks in a single second (saw 4 ticks
 # in ≤2s on a freshly-migrated VM), and parallel runs of this script
@@ -79,11 +84,6 @@ COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"
 # flag below (NOT via COMPOSE_PROFILES: compose ignores that env var whenever any
 # --profile flag — e.g. `--profile tls` — is present; the two are not merged).
 DATA_APPS_ENABLED="$(_env_get AGNES_DATA_APPS_ENABLED)"
-# Web chat with chat.provider=docker spawns its sessions through that SAME
-# apps-runner sidecar, so it needs the `apps` profile below even on a VM that
-# runs no data apps. Env pin > instance.yaml (app/chat/config.py), and only
-# the pin is visible from a host script — an instance.yaml-only `docker`
-# provider keeps the sidecar through COMPOSE_PROFILES=apps in .env instead.
 CHAT_PROVIDER="$(_env_get AGNES_CHAT_PROVIDER)"
 # The runtime image data apps actually run. Pre-pulled below so the first
 # deploy on this host isn't a 1.3 GB fetch inside the runner's request.
@@ -145,6 +145,17 @@ fi
 # Used below when a role-split rolling recreate has to abort mid-rollout.
 [ -f /etc/agnes-watchdog.env ] && . /etc/agnes-watchdog.env
 WEBHOOK_URL="${WEBHOOK_URL:-}"
+
+send_rollout_alert() {
+    local msg="$1"
+    logger -t agnes-auto-upgrade "$msg"
+    [ -n "$WEBHOOK_URL" ] || return 0
+    local esc
+    esc=$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}')
+    curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
+        -d "{\"text\": \"$esc\"}" "$WEBHOOK_URL" >/dev/null 2>&1 \
+        || logger -t agnes-auto-upgrade "webhook send failed"
+}
 
 # Fail-fast guard: if the VM has a config disk attached, it MUST be
 # mounted at $STATE_DIR before any container action. Otherwise the
@@ -245,6 +256,117 @@ fi
 docker image prune -f >/dev/null 2>&1 || true
 docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 
+_image_repo() {
+    local ref="${1%@*}"
+    case "${ref##*/}" in
+        *:*) ref="${ref%:*}" ;;
+    esac
+    printf '%s' "$ref"
+}
+
+_normalize_image_ref() {
+    local ref="${1#index.docker.io/}"
+    ref="${ref#docker.io/}"
+    ref="${ref#library/}"
+    case "$ref" in
+        *@*) printf '%s@%s' "$(_image_repo "$ref")" "${ref##*@}" ;;
+        *)
+            case "${ref##*/}" in
+                *:*) printf '%s' "$ref" ;;
+                *) printf '%s:latest' "$ref" ;;
+            esac
+            ;;
+    esac
+}
+
+_local_image_id() {
+    local ref="$1"
+    case "$ref" in
+        *@*)
+            docker image ls --digests --no-trunc --format '{{.Repository}}@{{.Digest}} {{.ID}}' "$(_image_repo "$ref")" \
+              | awk -v r="$ref" '$1 == r {print $2}'
+            ;;
+        *)
+            docker image ls -q --no-trunc "$ref"
+            ;;
+    esac
+}
+
+_env_snapshot_values() {
+    sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?($1)[[:space:]]*=[[:space:]]*//p" \
+      | sed -E -e 's/[[:space:]]+$//' -e 's/^"(.*)"$/\1/' -e "s/^'(.*)'\$/\1/"
+}
+
+_snapshot_app_images() {
+    local snapshot repos tags repo tag
+    snapshot="$(cat)" || return 1
+    repos="$(_env_snapshot_values 'AGNES_IMAGE_REPO' <<< "$snapshot" | sed 's|^$|ghcr.io/keboola/agnes-the-ai-analyst|')" || return 1
+    tags="$(_env_snapshot_values 'AGNES_TAG' <<< "$snapshot" | sed 's|^$|stable|')" || return 1
+    [ -n "$repos" ] || repos="ghcr.io/keboola/agnes-the-ai-analyst"
+    [ -n "$tags" ] || tags="stable"
+    while IFS= read -r repo; do
+        while IFS= read -r tag; do
+            printf '%s:%s\n' "$repo" "$tag"
+        done <<< "$tags"
+    done <<< "$repos"
+}
+
+_mentions_image_ref() {
+    local escaped
+    escaped="$(printf '%s' "$1" | sed 's/[][\.*^$(){}?+|/]/\\&/g')"
+    grep -qE "(^|[^A-Za-z0-9._/:@-])${escaped}([^A-Za-z0-9._-]|$)"
+}
+
+remove_superseded_images() {
+    local env_snapshot active_env configured gc_targets in_use keep_ids protected ref id repo line img_ref img_id
+    local -a configured_refs gc_refs
+    env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
+    active_env="$(grep -v '^[[:space:]]*#' <<< "$env_snapshot" || true)"
+    [ -z "$(_env_snapshot_values 'KAI_SANDBOX_IMAGES' <<< "$active_env" | tr -d '{}[:space:]')" ] || return 0
+    grep -qE '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+_IMAGES?[[:space:]]*:' <<< "$env_snapshot" && return 0
+    configured="$(_env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot" \
+      && _snapshot_app_images <<< "$env_snapshot")" || return 0
+    gc_targets="$(_env_snapshot_values 'KAI_AGENT_IMAGE|DISPATCHER_IMAGE' <<< "$env_snapshot")" || return 0
+    mapfile -t configured_refs <<< "$IMAGE"$'\n'"$configured"
+    mapfile -t gc_refs <<< "$IMAGE"$'\n'"$gc_targets"
+    in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
+    keep_ids=""
+    protected=""
+    for ref in "${configured_refs[@]}" "${gc_refs[@]}"; do
+        case "$ref" in *'$'* | *'#'* | *[[:space:]]*) return 0 ;; esac
+    done
+    for ref in "${configured_refs[@]}"; do
+        [ -n "$ref" ] || continue
+        if id="$(docker image inspect -f '{{.Id}}' "$ref" 2>&1)"; then
+            keep_ids+="$id"$'\n'
+        else
+            case "$id" in *"No such image"*) ;; *) return 0 ;; esac
+        fi
+        ref="$(_normalize_image_ref "$ref")"
+        protected+="$ref"$'\n'
+        id="$(_local_image_id "$ref")" || return 0
+        keep_ids+="$id"$'\n'
+    done
+    for ref in "${gc_refs[@]}"; do
+        [ -n "$ref" ] || continue
+        repo="$(_image_repo "$ref")"
+        while IFS= read -r line; do
+            img_ref="${line% *}"
+            img_id="${line##* }"
+            case "$img_ref" in *"<none>"*) continue ;; esac
+            grep -qxF "$img_ref" <<< "$protected" && continue
+            _mentions_image_ref "$img_ref" <<< "$active_env" && continue
+            grep -qxF "$img_id" <<< "$in_use" && continue
+            grep -qxF "$img_id" <<< "$keep_ids" && continue
+            [ "$(docker image inspect -f '{{len .RepoTags}}' "$img_id" 2>/dev/null)" = 1 ] || continue
+            docker image rm "$img_id" >/dev/null 2>&1 \
+              && logger -t agnes-auto-upgrade "removed superseded image $img_ref"
+        done < <(docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' "$repo")
+    done
+}
+
+remove_superseded_images || true
+
 # Refresh the bind-mounted config files (compose overlays + Caddyfile) on
 # every tick. Without this, an image-only change is fine, but a change to
 # the Caddyfile or any compose overlay (e.g. a new bind mount, a route,
@@ -272,18 +394,9 @@ docker builder prune -f --filter until=168h >/dev/null 2>&1 || true
 #
 # Hash the refreshed tree to detect content drift; treat it as "trigger
 # recreate" alongside an image digest change.
-CONFIG_FILES=(
-  docker-compose.yml docker-compose.prod.yml docker-compose.host-mount.yml
-  docker-compose.postgres.yml docker-compose.postgres-host-mount.yml
-  docker-compose.tls.yml Caddyfile static/maintenance.html
-  scripts/ops/agnes-compose-file.sh
-)
 hash_config_files() {
-  # Sort to keep hash stable across operator add/remove, missing files
-  # contribute the empty string (sha256 of "" is well-defined). Run
-  # from /opt/agnes to keep relative paths terse in the hash input.
   # docker-compose.gcp-logging.yml is hashed here too (even though it is NOT
-  # in CONFIG_FILES, which are fetched unconditionally) so an overlay-only
+  # in agnes_release_config_files, which are fetched unconditionally) so an overlay-only
   # refresh triggers a recreate and actually lands on running containers.
   # Absent on non-GCE hosts it contributes a stable "missing" line, so it
   # never causes spurious drift there. The .gcp-logging-ok probe marker is
@@ -292,9 +405,7 @@ hash_config_files() {
   # moves containers between log drivers would wait for some unrelated
   # change. The marker only transitions when a probe runs, and a probe only
   # runs when the marker is absent — so this cannot flap.
-  ( cd /opt/agnes && for f in "${CONFIG_FILES[@]}" docker-compose.gcp-logging.yml .gcp-logging-ok; do
-      sha256sum "$f" 2>/dev/null || printf 'missing %s\n' "$f"
-    done ) | sort | sha256sum | awk '{print $1}'
+  agnes_config_hash /opt/agnes docker-compose.gcp-logging.yml .gcp-logging-ok
 }
 
 # Pull the pinned tag BEFORE creating the extract container, so the
@@ -304,6 +415,75 @@ hash_config_files() {
 # the tick-level equivalent of the old fetch's network-blip fallback.
 docker pull "$IMAGE" >/dev/null 2>&1 \
   || logger -t agnes-auto-upgrade "WARN: docker pull $IMAGE failed — refreshing host artifacts from the locally available image"
+CHAT_PROVIDER=$(printf '%s' "$CHAT_PROVIDER" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+PROVIDER_ERROR=""
+if [ -z "$CHAT_PROVIDER" ]; then
+    if ! CHAT_PROVIDER=$(docker run --rm --network none -i \
+        --mount "type=bind,src=$STATE_DIR,dst=$STATE_DIR,readonly" \
+        --entrypoint python "$IMAGE" - "$STATE_DIR/instance.yaml" 2>/dev/null <<'PY'
+import sys
+from pathlib import Path
+
+def refuse(reason):
+    print(reason)
+    sys.exit(1)
+
+try:
+    import yaml
+except ImportError:
+    refuse("dependency")
+
+path = Path(sys.argv[1])
+try:
+    document = yaml.safe_load(path.read_text())
+except FileNotFoundError:
+    if path.is_symlink():
+        refuse("unreadable")
+    document = None
+except OSError:
+    refuse("unreadable")
+except (yaml.YAMLError, UnicodeError):
+    refuse("invalid")
+
+if document is None:
+    document = {}
+if not isinstance(document, dict):
+    refuse("invalid")
+chat = document.get("chat")
+if chat is None:
+    chat = {}
+if not isinstance(chat, dict):
+    refuse("invalid")
+provider = chat.get("provider")
+if provider is None:
+    provider = ""
+if not isinstance(provider, str):
+    refuse("invalid")
+provider = provider.strip()
+if provider and provider not in {"docker", "kai-agent"}:
+    refuse("unsupported")
+print(provider or "kai-agent")
+PY
+    ); then
+        PROVIDER_ERROR="$CHAT_PROVIDER"
+        [ -n "$PROVIDER_ERROR" ] || PROVIDER_ERROR=runtime
+    fi
+fi
+if [ -z "$PROVIDER_ERROR" ]; then
+    case "$CHAT_PROVIDER" in docker|kai-agent) ;; *) PROVIDER_ERROR=unsupported ;; esac
+fi
+if [ -n "$PROVIDER_ERROR" ]; then
+    case "$PROVIDER_ERROR" in
+        dependency) PROVIDER_ERROR="application image is missing the PyYAML dependency; restore the supported application image" ;;
+        unreadable) PROVIDER_ERROR="writable instance.yaml is unreadable; verify the state mount and application-user read permissions" ;;
+        invalid) PROVIDER_ERROR="writable instance.yaml is invalid; correct its YAML mapping and chat.provider string" ;;
+        unsupported) PROVIDER_ERROR="chat provider is unsupported; set the deployment pin or writable chat.provider to docker or kai-agent" ;;
+        *) PROVIDER_ERROR="provider runtime could not start; verify the pinned application image, Docker daemon and read-only state mount" ;;
+    esac
+    send_rollout_alert "agnes-auto-upgrade: $PROVIDER_ERROR; keeping the running release"
+    exit 1
+fi
+
 EXTRACT_CID=$(docker create "$IMAGE" 2>/dev/null || true)
 if [ -n "$EXTRACT_CID" ]; then
   # The container lives until the end of the tick — the self-update at
@@ -327,13 +507,50 @@ extract_host_artifact() {
   return 1
 }
 
+prepare_native_sidecar() {
+    local probe_service=app
+    [ "$ROLE_SPLIT" = "1" ] && probe_service=gateway
+    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps --wait --wait-timeout "$READYZ_POLL_TIMEOUT" apps-runner; then
+        send_rollout_alert "agnes-auto-upgrade: apps-runner did not become ready; serving gateway and api replicas were not replaced"
+        return 1
+    fi
+    if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T "$probe_service" python -c 'import asyncio, os, sys; from dataclasses import replace; from app.chat.config import load_chat_config; from app.secrets import _state_dir; from app.main import _chat_docker_sandbox_ok; os.environ.pop("TESTING", None); config = replace(load_chat_config(_state_dir() / "instance.yaml"), enabled=True); sys.exit(0 if asyncio.run(_chat_docker_sandbox_ok(config)) else 1)'; then
+        send_rollout_alert "agnes-auto-upgrade: configured sandbox or apps-runner is not ready; verify its image, Docker socket access and immutable identity support before adopting the gateway"
+        return 1
+    fi
+}
+
+RESOLVER="/opt/agnes/scripts/ops/agnes-compose-file.sh"
 if [ -n "$EXTRACT_CID" ]; then
-  for f in "${CONFIG_FILES[@]}"; do
+    mkdir -p "$(dirname "$RESOLVER")"
+  extract_host_artifact scripts/ops/agnes-compose-file.sh "$RESOLVER" \
+    || logger -t agnes-auto-upgrade "WARN: failed to extract scripts/ops/agnes-compose-file.sh from $IMAGE — keeping existing $RESOLVER"
+fi
+if [ ! -f "$RESOLVER" ]; then
+  logger -t agnes-auto-upgrade "ERROR: $RESOLVER missing (fetch failed?) — skipping this tick; the stack is left exactly as it is"
+  exit 0
+fi
+# shellcheck source=./agnes-compose-file.sh
+. "$RESOLVER"
+if ! command -v agnes_release_config_files >/dev/null 2>&1; then
+  logger -t agnes-auto-upgrade "ERROR: $RESOLVER predates agnes_release_config_files and could not be refreshed from $IMAGE — skipping this tick; the stack is left exactly as it is"
+  exit 0
+fi
+if [ -n "$EXTRACT_CID" ]; then
+  for f in $(agnes_release_config_files); do
     mkdir -p "/opt/agnes/$(dirname "$f")"
     extract_host_artifact "$f" "/opt/agnes/$f" \
       || logger -t agnes-auto-upgrade "WARN: failed to extract $f from $IMAGE — keeping existing /opt/agnes/$f"
   done
 fi
+RELEASE_CONFIG_HASH=$(agnes_config_hash /opt/agnes)
+CONFIG_HASH_FILE="${STATE_DIR}/config-hash"
+publish_config_hash() {
+  { printf '%s\n' "$RELEASE_CONFIG_HASH" > "$CONFIG_HASH_FILE.new"; } 2>/dev/null \
+    && chmod 0644 "$CONFIG_HASH_FILE.new" \
+    && mv -f "$CONFIG_HASH_FILE.new" "$CONFIG_HASH_FILE" \
+    || logger -t agnes-auto-upgrade "WARN: could not write $CONFIG_HASH_FILE — /api/version keeps reporting the previous config_hash"
+}
 
 KAI_E2B_KEY_SYNC=/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh
 if [ -n "$EXTRACT_CID" ]; then
@@ -707,6 +924,17 @@ if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; 
       || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
 fi
 
+METADATA_HARDEN=/opt/agnes/scripts/ops/agnes-metadata-harden.sh
+if [ -n "$EXTRACT_CID" ]; then
+    mkdir -p "$(dirname "$METADATA_HARDEN")"
+    if extract_host_artifact scripts/ops/agnes-metadata-harden.sh "$METADATA_HARDEN"; then
+        chmod 0755 "$METADATA_HARDEN"
+    else
+        logger -t agnes-auto-upgrade "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE — keeping existing $METADATA_HARDEN" \
+          || echo "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE" >&2
+    fi
+fi
+
 # Keep the kai sandbox bridge cut off from the cloud metadata server. The
 # startup script installs the DOCKER-USER rule at boot; the rule is bound to
 # the network's subnet, so a network recreated since (prune + compose up)
@@ -715,6 +943,27 @@ fi
 if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/agnes-metadata-harden.sh ]; then
     /opt/agnes/scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox" >/dev/null 2>&1 \
       || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
+fi
+
+SANDBOX_NETWORKS="agnes-apps"
+CHAT_SANDBOX_NETWORK=agnes-apps
+if declare -F agnes_chat_docker_network >/dev/null; then
+    CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$STATE_DIR")" || CHAT_SANDBOX_NETWORK=agnes-apps
+else
+    logger -t agnes-auto-upgrade "WARN: $RESOLVER predates agnes_chat_docker_network; hardening agnes-apps only" \
+      || echo "WARN: $RESOLVER predates agnes_chat_docker_network; hardening agnes-apps only" >&2
+fi
+[ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || SANDBOX_NETWORKS="$SANDBOX_NETWORKS $CHAT_SANDBOX_NETWORK"
+if [ -x "$METADATA_HARDEN" ]; then
+    for sandbox_network in $SANDBOX_NETWORKS; do
+        METADATA_HARDEN_OUTPUT="$("$METADATA_HARDEN" "$sandbox_network" "chat sandbox" 2>&1 >/dev/null)" \
+          || METADATA_HARDEN_OUTPUT="${METADATA_HARDEN_OUTPUT}${METADATA_HARDEN_OUTPUT:+
+}WARN: chat-sandbox metadata hardening helper failed for $sandbox_network"
+        if [ -n "$METADATA_HARDEN_OUTPUT" ]; then
+            printf '%s\n' "$METADATA_HARDEN_OUTPUT" | logger -t agnes-auto-upgrade \
+              || printf '%s\n' "$METADATA_HARDEN_OUTPUT" >&2
+        fi
+    done
 fi
 
 # Retry the optional kai-agent engine on EVERY tick it is found down, not
@@ -818,20 +1067,6 @@ wait_for_readyz() {
     done
 }
 
-# send_rollout_alert: same shared webhook config + JSON-escaping as
-# agnes-watchdog.sh / agnes-db-backup.sh (Slack/Google-Chat compatible
-# `{"text": "..."}` POST). Always logs; only POSTs when WEBHOOK_URL is set.
-send_rollout_alert() {
-    local msg="$1"
-    logger -t agnes-auto-upgrade "$msg"
-    [ -n "$WEBHOOK_URL" ] || return 0
-    local esc
-    esc=$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}')
-    curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
-        -d "{\"text\": \"$esc\"}" "$WEBHOOK_URL" >/dev/null 2>&1 \
-        || logger -t agnes-auto-upgrade "webhook send failed"
-}
-
 # recreate_role_split: worker + gateway recreate together first (they sit
 # behind no load balancer, so no readyz gate buys anything for them); the
 # api replicas passed as args then recreate ONE AT A TIME, each gated on
@@ -871,6 +1106,28 @@ recreate_role_split() {
 # container. Fails OPEN on an unreachable app or a missing token, exactly
 # like the original probe: being stuck on a wedged previous version is
 # worse than interrupting a hypothetical sync.
+premigrate_new_image() {
+    [ -n "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q 2>/dev/null | head -1)" ] || return 0
+    local services
+    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    grep -qx migrate <<<"$services" || return 0
+    if [ "$(cat "$PREMIGRATE_FAILED_MARKER" 2>/dev/null || true)" = "$TAG_ID" ]; then
+        echo "$(date): pre-migration of $IMAGE ($TAG_ID) failed on an earlier tick - holding the running stack until a new image arrives"
+        return 1
+    fi
+    if grep -qx postgres <<<"$services"; then
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-recreate --wait postgres >/dev/null 2>&1 || true
+    fi
+    if (umask 077 && docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T migrate >"$PREMIGRATE_LOG" 2>&1); then
+        rm -f "$PREMIGRATE_FAILED_MARKER" "$PREMIGRATE_LOG"
+        return 0
+    fi
+    printf '%s\n' "$TAG_ID" > "$PREMIGRATE_FAILED_MARKER"
+    echo "$(date): pre-migration of $IMAGE ($TAG_ID) failed - containers not recreated; output in $PREMIGRATE_LOG"
+    send_rollout_alert "agnes-auto-upgrade: pre-migration of $IMAGE failed - containers NOT recreated, the stack keeps serving the previous image. Migration output: $PREMIGRATE_LOG on the VM."
+    return 1
+}
+
 sync_or_refresh_busy() {
     DEFER_REASON=()
     local lock_json jobs_json
@@ -916,23 +1173,35 @@ if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
     # them is a valid drift reference; `worker` is never gated behind the
     # tls/gcplogs profile logic above, unlike `app` itself under mtier
     # (profiles: ["standalone"], never started there).
-    DRIFT_REF_SERVICE=worker
+    DRIFT_REF_SERVICES=(worker)
 else
     ROLE_SPLIT=0
-    DRIFT_REF_SERVICE=app
+    DRIFT_REF_SERVICES=(app)
+    _services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    if ! grep -qx app <<<"$_services" && grep -qx worker <<<"$_services"; then
+        DRIFT_REF_SERVICES=()
+        while IFS= read -r _ref_svc; do
+            [ -n "$_ref_svc" ] && DRIFT_REF_SERVICES+=("$_ref_svc")
+        done < <(grep -xE 'api|gateway|worker|worker-[a-z0-9-]+' <<<"$_services" || true)
+    fi
 fi
 
 TAG_ID=$(docker images --no-trunc --format '{{.ID}}' "$IMAGE" | head -1)
-RUNNING_CID=$(docker compose ps -q "$DRIFT_REF_SERVICE" 2>/dev/null | head -1)
-RUNNING_ID=""
-if [ -n "$RUNNING_CID" ]; then
-    RUNNING_ID=$(docker inspect --format '{{.Image}}' "$RUNNING_CID" 2>/dev/null || true)
-fi
 # No local tag image (pull failed on a fresh host) → nothing to compare,
 # skip. No running reference container → recreate (compose up starts it).
 IMAGE_DRIFT=0
-if [ -n "$TAG_ID" ] && [ "$RUNNING_ID" != "$TAG_ID" ]; then
-    IMAGE_DRIFT=1
+if [ -n "$TAG_ID" ]; then
+    for _ref_svc in "${DRIFT_REF_SERVICES[@]}"; do
+        RUNNING_CID=$(docker compose ps -q "$_ref_svc" 2>/dev/null | head -1)
+        RUNNING_ID=""
+        if [ -n "$RUNNING_CID" ]; then
+            RUNNING_ID=$(docker inspect --format '{{.Image}}' "$RUNNING_CID" 2>/dev/null || true)
+        fi
+        if [ "$RUNNING_ID" != "$TAG_ID" ]; then
+            IMAGE_DRIFT=1
+            break
+        fi
+    done
 fi
 
 # Config drift had the same lost-defer hole — the re-fetch above already
@@ -945,6 +1214,8 @@ CONFIG_MARKER=/opt/agnes/.agnes-config-applied
 # First-deferred-tick timestamp for the drift now pending (see the defer
 # guard below). Absent = nothing has been deferred since the last recreate.
 DEFER_MARKER=/opt/agnes/.agnes-upgrade-deferred-since
+PREMIGRATE_FAILED_MARKER=/opt/agnes/.agnes-premigrate-failed
+PREMIGRATE_LOG=/opt/agnes/.agnes-premigrate-failed.log
 if [ ! -f "$CONFIG_MARKER" ]; then
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
 fi
@@ -952,6 +1223,8 @@ CONFIG_APPLIED=$(cat "$CONFIG_MARKER" 2>/dev/null || true)
 CONFIG_DRIFT=0
 if [ "$CONFIG_AFTER" != "$CONFIG_APPLIED" ]; then
     CONFIG_DRIFT=1
+else
+    publish_config_hash
 fi
 
 if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
@@ -998,6 +1271,20 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
         fi
     fi
 
+    if [ "$CHAT_PROVIDER" = "docker" ]; then
+        if [ ! -x /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh ] || ! /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE"; then
+            send_rollout_alert "agnes-auto-upgrade: sandbox preparation failed; serving containers were not replaced"
+            exit 1
+        fi
+        if ! prepare_native_sidecar; then
+            exit 1
+        fi
+    fi
+
+    if [ "$IMAGE_DRIFT" = "1" ] && ! premigrate_new_image; then
+        exit 1
+    fi
+
     echo "$(date): change detected (${REASON[*]}) — recreating containers"
 
     # Re-align ownership of mounted state to the image's runtime user
@@ -1031,16 +1318,6 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
                 done
             fi
         fi
-    fi
-    # chat.provider=docker: refresh the sandbox image BEFORE the recreate.
-    # Its build context ships inside the app image, so an app upgrade can
-    # change it — and the app probes the image during boot, refusing the
-    # ChatManager when it is missing or unbuildable. The helper is a no-op
-    # unless the context hash actually moved, and best-effort: a failed
-    # build must not abort the tick and leave the config marker unwritten.
-    if [ "$CHAT_PROVIDER" = "docker" ] && [ -x /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh ]; then
-        /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh "$IMAGE" \
-            || logger -t agnes-auto-upgrade "WARN: chat sandbox image refresh failed — chat may refuse to start after this recreate"
     fi
     # ${arr[@]+"${arr[@]}"} pattern: expands to nothing when array is
     # empty (vs. plain "${arr[@]}" which trips `set -u` on bash <4.4).
@@ -1090,6 +1367,7 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # Record the config hash that is now in effect — config drift is
     # declared against this marker on subsequent ticks.
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
+    publish_config_hash
     # This drift is applied — the next deferral starts its own clock.
     rm -f "$DEFER_MARKER"
     # (The image this recreate just superseded is collected by the GC at the
@@ -1105,5 +1383,18 @@ else
     # have deferred. Clearing it here is the only other way out besides a
     # successful recreate.
     rm -f "$DEFER_MARKER"
+fi
+
+CADDY_CID=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q caddy 2>/dev/null | head -n1 || true)
+if [ -n "$CADDY_CID" ] && [ -s "$APP_DIR/Caddyfile" ]; then
+    CADDY_SEEN=$(docker exec "$CADDY_CID" cat /etc/caddy/Caddyfile 2>/dev/null) || CADDY_SEEN=""
+    if [ -n "$CADDY_SEEN" ] && [ "$CADDY_SEEN" != "$(cat "$APP_DIR/Caddyfile")" ]; then
+        echo "$(date): caddy serves a Caddyfile that differs from $APP_DIR/Caddyfile — recreating caddy"
+        if docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps --force-recreate caddy; then
+            logger -t agnes-auto-upgrade "recreated caddy to load the current Caddyfile"
+        else
+            logger -t agnes-auto-upgrade "WARN: recreating caddy to load the current Caddyfile failed — next tick retries"
+        fi
+    fi
 fi
 

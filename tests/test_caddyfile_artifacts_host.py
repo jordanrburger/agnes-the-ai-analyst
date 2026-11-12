@@ -99,7 +99,7 @@ def test_hsts_is_only_a_default_the_app_can_override():
 
 def test_proxies_to_the_app_like_the_primary_block():
     block = _artifacts_block(_CADDYFILE.read_text())
-    assert "reverse_proxy app:8000" in block
+    assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in block
     assert "header_up X-Forwarded-Proto https" in block
     assert "header_up X-Forwarded-For {remote_host}" in block
     assert "flush_interval -1" in block, "live-data SSE on the reader host must not be buffered"
@@ -169,6 +169,11 @@ def _render(**overrides) -> str:
         "datadog_api_key_secret": "",
         "datadog_agent_version": "",
         "datadog_files_b64": {},
+        "otel_collector_enabled": False,
+        "otel_collector_config_b64": "",
+        "otel_collector_version": "",
+        "otel_collector_deb_sha256": "",
+        "otel_collector_token_secret": "",
         **overrides,
     }
     return render_template(_TPL.read_text(), variables)

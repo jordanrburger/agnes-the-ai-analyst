@@ -18,7 +18,7 @@ once in your browser, and you're done.
 
 ## Where the setup guides live
 
-Open [How it works](/how-it-works#connect) and go to **Set up your tools**.
+Open [Home](/home#connect) and go to **Set up your tools**.
 The **Connect your AI tool** tab has everything you need:
 
 1. **Copy your connector URL.** It looks like
@@ -37,15 +37,15 @@ If you get a list back, the connection works.
 
 | Tool | How you add {{ brand }} | How you sign in |
 |---|---|---|
-| Claude Desktop | Settings → Connectors → **Add custom connector**, paste the URL | A browser window opens; sign in and click **Allow** |
-| Claude.ai | Settings → Connectors → **Add custom connector**, paste the URL | Browser sign-in, then turn the connector on in a chat |
+| Claude Desktop | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | A browser window opens; sign in and click **Allow** |
+| Claude.ai | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | Browser sign-in, then turn the connector on in a chat |
 | Claude Code | Run one `claude mcp add` command (copy it from the guide) | Restart Claude Code, run `/mcp`, choose **agnes** → **Authenticate** |
 | Cursor | Add the URL to `.cursor/mcp.json` or `~/.cursor/mcp.json` | Settings → MCP, then the sign-in action next to the server |
 | VS Code (Copilot) | **MCP: Add Server** from the Command Palette, or `.vscode/mcp.json` | Browser sign-in; then enable the tools in Copilot Agent mode |
 | ChatGPT | Add a remote MCP server in the connector settings | Browser sign-in and consent |
 
 These steps happen inside the other tool, so its menus may move between
-versions. The guide on [How it works](/how-it-works#connect) always has the
+versions. The guide on [Home](/home#connect) always has the
 current wording.
 
 **Claude.ai and Claude Desktop on Team or Enterprise plans:** only a workspace
@@ -71,7 +71,7 @@ ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
   the old one stops working until you paste the new config.
 
 You can also reach this page from the **Client can't complete the browser
-sign-in?** link under the tool guides on [How it works](/how-it-works#connect).
+sign-in?** link under the tool guides on [Home](/home#connect).
 
 ## What your assistant can do once connected
 
@@ -86,9 +86,12 @@ turned on. The main groups:
   [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
 - **Knowledge:** search corporate memory and the files in your Library.
 - **Skills:** the skills and plugins available to you, including the full
-  instructions for each one.
+  instructions for each one. When skill reading is turned on, your assistant
+  can read one skill's full instructions, in parts, and is told to load the
+  matching skill before it starts a task. Only a skill's instructions come
+  through, not its other files.
 - **Your stack:** browse and add items to your stack, the same as in the
-  [Library](/library).
+  [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
   "how do I…" questions about {{ brand }} itself.
 - **Optional features:** artifacts, data apps, agents and issue reports, on
@@ -97,14 +100,19 @@ turned on. The main groups:
 Your admin may also have connected outside services to {{ brand }}. Their
 tools show up as extra tools, but only if you've been granted access. If an outside tool returns a short summary and separate structured records, your assistant receives both, including in chat and through the local CLI connector. When personal-data redaction is configured and the tool returns structured records, the assistant receives those redacted records in both channels instead of the original prose summary.
 
-To see exactly what your account can reach, open
-[How it works](/how-it-works#reference) and expand **Advanced & reference**.
-It lists the {{ brand }} tools, any extra tools from outside services, and the
-marketplace skills you have.
+A cloud agent that your admin connects through an identity-aware edge proxy
+(for example Cloudflare Access) works as you, but with a smaller toolset: only
+the read-only tools your admin allows for that connection, and none of the
+outside services' tools. For Grok Bot, see
+[Connect Grok Bot with your company sign-in](/documentation/grok-bot-company-sign-in).
 
-**Claude Desktop Cowork users:** the same **Advanced & reference** section
-has **Plugin packages**. These are downloadable zip files of the plugins you
-have access to, which you can upload as personal plugins in Cowork. For live
+To see exactly what your account can reach, ask your assistant to list its
+{{ brand }} tools once it is connected. The skills you have are in your
+[Library](/library).
+
+**Claude Desktop Cowork users:** each plugin's page has **Download for Cowork**.
+It gives you a zip file of that plugin, which you can upload as a personal
+plugin in Cowork. For live
 data, use the connector.
 
 ## Reading BigQuery with your own Google account
@@ -120,20 +128,49 @@ Google account, connect yours once. See
 - **Never share a token.** A token lets anyone act as you, with all your
   access. Don't paste it into a chat, a ticket or a shared document. If
   someone needs access, an admin can give them their own account.
-- **Manage your tokens on your profile.** Open [Profile](/me/profile#tokens)
-  (it's also in the account menu) and look under **Personal Authentication
-  Tokens**. You can see every token you've created, when each was last used
+- **Manage your tokens in your settings.** Open [API & CLI](/settings/api)
+  (it's also in the account menu) and look under **Personal access
+  tokens**. You can see every token you've created, when each was last used
   and when it expires. You can also revoke any token you no longer need.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
-- **Removing a connector** from your AI tool disconnects that tool. To stop a
-  token-based connection completely, also revoke its token.
+- **A Cowork setup bundle** is exchanged for a token named
+  "Agnes Cowork (bundle a1b2c3d4)" when Cowork setup reaches {{ brand }},
+  where `a1b2c3d4` is the prefix of the bundle's "Agnes Cowork Setup
+  (auto-generated)" token. When setup cannot reach {{ brand }}, it uses the
+  "Agnes Cowork Setup (auto-generated)" token instead, and the bundle can
+  still be exchanged by anyone who holds it until it expires, 24 hours after
+  it was generated. Revoking the "Agnes Cowork Setup (auto-generated)" token
+  under **Personal access tokens** stops neither the exchange nor the
+  "Agnes Cowork (bundle a1b2c3d4)" token. If a bundle leaked:
+  1. Stop the bundle: with one of your tokens, call
+     `GET /api/user/setup-tokens`, take the `id` that starts with `a1b2c3d4`
+     once its dashes are removed, and call
+     `DELETE /api/user/setup-tokens/<id>`. This also revokes the "Agnes
+     Cowork Setup (auto-generated)" token. If the bundle is not in the list,
+     it was already exchanged or has expired, which does not mean its tokens
+     are revoked.
+  2. Under **Personal access tokens**, revoke the "Agnes Cowork Setup
+     (auto-generated)" token and the "Agnes Cowork (bundle a1b2c3d4)"
+     token, if there is one.
+  3. A minute later, check the list again and revoke an "Agnes Cowork
+     (bundle a1b2c3d4)" token that appeared since: an exchange that started
+     before you stopped the bundle, or before it expired, can still finish.
+
+  A bundle used before this naming was introduced created a token named
+  "Agnes Cowork (auto-generated)" instead; if such a bundle leaked, revoke
+  every token with that name, then set up Cowork again on your other
+  computers, because their tokens have the same name.
+- **Removing a connector** from your AI tool disconnects that tool. When the
+  tool signed in through Agnes and revokes its sign-in as it disconnects,
+  every credential Agnes gave that tool for your account stops working at
+  once. To stop a token-based connection completely, also revoke its token.
 
 ## Troubleshooting
 
 - **Sign-in refused: redirect not allowed.** Ask an admin to add the client's
   callback to `mcp.oauth_redirect_uri_allowlist` in
-  [Server config](/admin/server-config). This setting replaces the built-in
+  [Instance settings](/admin/server-config). This setting replaces the built-in
   list, so the admin should keep every callback the instance still needs.
   Loopback callbacks are always allowed.
 - **The first question fails right after you sign in.** Wait a few seconds

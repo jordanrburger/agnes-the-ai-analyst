@@ -23,12 +23,13 @@ a DuckDB-backed instance answers the typed ``501``.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.api.artifacts import _actor, _service, _translate
+from app.api.artifacts import AuthHeaderIn, _actor, _service, _translate
 from app.api.artifacts_models import (
     ArtifactWatch,
     ArtifactWatchesResponse,
@@ -48,7 +49,7 @@ router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_e
 
 _require_read = require_artifact_level("read")
 
-_Event = Literal["version", "comment"]
+_Event = Literal["version", "comment", "read", "expiry"]
 
 
 class WatchChannelCreate(BaseModel):
@@ -76,15 +77,30 @@ class WatchChannelCreate(BaseModel):
         default=False,
         description="Make this the default channel a watch without a channel uses (your first channel always is).",
     )
+    auth_header: AuthHeaderIn | None = Field(
+        default=None,
+        description="url channels: one request header added to every delivery and test send "
+        "(e.g. Authorization). Needs the server's vault key; the value is never returned.",
+    )
 
 
 class WatchChannelUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=w.MAX_CHANNEL_NAME_CHARS)
+    url: str | None = Field(
+        default=None,
+        description="url channels: a new receiver, checked like a new channel's. The channel keeps its id, its "
+        "watches and its signing secret. A channel with an auth header needs auth_header (again, or null) "
+        "in the same request (409 auth_header_reentry_required).",
+    )
     instruction: str | None = Field(default=None, max_length=w.MAX_INSTRUCTION_CHARS)
     deliver_to: Literal["agnes", "telegram", "slack"] | None = None
     digest_minutes: int | None = Field(default=None, ge=0, le=w.MAX_DIGEST_MINUTES)
     active: bool | None = None
     is_default: bool | None = Field(default=None, description="true = make this your default channel.")
+    auth_header: AuthHeaderIn | None = Field(
+        default=None,
+        description="url channels: omit to keep the header, an object to replace it, null to remove it.",
+    )
 
 
 class WatchCreate(BaseModel):
@@ -95,8 +111,9 @@ class WatchCreate(BaseModel):
     )
     events: list[_Event] | None = Field(
         default=None,
-        description="Change kinds to deliver — version and/or comment; default new versions. A comment "
-        "change reaches you only for comments you may see. Reads go to the owner's webhooks only.",
+        description="Change kinds to deliver — version, comment, read, expiry; default new versions. A comment "
+        "change reaches you only for comments you may see. read and expiry only while you can manage the "
+        "artifact (owner or Editor).",
     )
 
 
@@ -151,6 +168,7 @@ def create_watch_channel(
             "deliver_to": row.get("deliver_to"),
             "digest": row["digest_minutes"],
             "is_default": bool(row.get("is_default")),
+            "auth_header_name": row.get("auth_header_name"),
         },
     )
     return row
@@ -162,15 +180,21 @@ def create_watch_channel(
 def update_watch_channel(
     channel_id: str, body: WatchChannelUpdate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)
 ) -> dict:
-    """Rename, retune, switch a channel on/off or make it your default
-    (``channel_id`` may be its name)."""
+    """Rename, retune, point a URL channel at a new receiver, switch a channel
+    on/off or make it your default (``channel_id`` may be its name). A new URL
+    starts a fresh delivery record (failure streak, last status) and is refused
+    with ``409 watch_channel_edit_disabled`` while the ``watch_channel_edit``
+    switch is off."""
     uid = _person(user)
     fields = body.model_dump(exclude_unset=True)
     try:
         row = w.update_channel(uid, channel_id, **fields)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=uid, action="artifact.watch_channel.update", resource=row["id"], params={"fields": sorted(fields)})
+    params: dict[str, Any] = {"fields": sorted(fields), "auth_header_name": row.get("auth_header_name")}
+    if "url" in fields:
+        params["url_sha256"] = hashlib.sha256(str(row.get("url") or "").encode()).hexdigest()
+    log_safe(user_id=uid, action="artifact.watch_channel.update", resource=row["id"], params=params)
     return row
 
 
@@ -218,6 +242,10 @@ _require_manage = require_artifact_level("manage")
 
 class WebhookTestUrl(BaseModel):
     url: str = Field(max_length=2048, description="The receiver to try — it need not be a saved webhook yet.")
+    auth_header: AuthHeaderIn | None = Field(
+        default=None,
+        description="One request header added to the test send. Nothing is stored.",
+    )
 
 
 @router.post(
@@ -234,7 +262,12 @@ def send_webhook_test_url(
     rules refuse; ``429`` past ``max_webhook_tests_per_hour``."""
     user, pub, level = ctx
     try:
-        result = svc.send_test_url(actor=_actor(user, level=level), artifact_id=pub["id"], url=body.url)
+        result = svc.send_test_url(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            url=body.url,
+            auth_header=body.auth_header.model_dump() if body.auth_header is not None else None,
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     # The URL is the caller's content, not ours to keep: only the outcome.
@@ -287,11 +320,11 @@ def list_watches(
 ) -> dict:
     """Your watches on this artifact. ``?all=true``: every user's — admin only,
     for support; an owner or manager never sees who watches their artifact."""
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
 
     user, pub, level = ctx
     if all_users:
-        if isinstance(user, PRINCIPAL_TYPES) or not is_user_admin(human_id(user)):
+        if not admin_reach(user, rolling_out=True):
             raise HTTPException(status_code=403, detail={"error": "admin_only", "message": "?all=true is for admins"})
         rows = svc.list_all_watches(pub["id"])
         log_safe(

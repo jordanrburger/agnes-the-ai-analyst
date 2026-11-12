@@ -65,54 +65,27 @@ def _write_session(root, dir_name: str, filename: str = "session-001.jsonl") -> 
 
 
 class TestDisplayEmailReachesTheFile:
-    def test_download_by_email_resolves_uuid_dir(self, seeded_app, sessions_root):
-        """Upload-API / chat-export layout: directory is ``users.id``."""
-        email = "first.last@example.com"
+    @pytest.mark.parametrize(
+        ("email", "segment", "layout"),
+        [
+            pytest.param("first.last@example.com", "email", "uuid_dir", id="email-resolves-uuid-dir"),
+            pytest.param("second.user@example.com", "email", "localpart_dir", id="email-resolves-localpart-dir"),
+            pytest.param("third.user+agnes@example.com", "email", "uuid_dir", id="plus-addressed-email"),
+            pytest.param("fourth.user@example.com", "id", "uuid_dir", id="on-disk-dir-name"),
+        ],
+    )
+    def test_download_reaches_the_file(self, seeded_app, sessions_root, email, segment, layout):
         uid = _mkuser(email)
-        fname = _write_session(sessions_root, uid)
+        dir_name = uid if layout == "uuid_dir" else email.split("@", 1)[0]
+        fname = _write_session(sessions_root, dir_name)
+        username = uid if segment == "id" else email
 
         resp = seeded_app["client"].get(
-            f"/api/admin/sessions/{email}/{fname}/download",
+            f"/api/admin/sessions/{username}/{fname}/download",
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200, resp.text
-        assert b'"role":"user"' in resp.content
-
-    def test_download_by_email_resolves_localpart_dir(self, seeded_app, sessions_root):
-        """Legacy collector layout: directory is the e-mail local-part."""
-        email = "second.user@example.com"
-        _mkuser(email)
-        fname = _write_session(sessions_root, "second.user")
-
-        resp = seeded_app["client"].get(
-            f"/api/admin/sessions/{email}/{fname}/download",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200, resp.text
-
-    def test_download_by_plus_addressed_email(self, seeded_app, sessions_root):
-        """Plus-addressed e-mails are ordinary user identities; the segment
-        must not 400 on `+` either."""
-        email = "third.user+agnes@example.com"
-        uid = _mkuser(email)
-        fname = _write_session(sessions_root, uid)
-
-        resp = seeded_app["client"].get(
-            f"/api/admin/sessions/{email}/{fname}/download",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200, resp.text
-
-    def test_download_by_on_disk_dir_still_works(self, seeded_app, sessions_root):
-        """The web UI sends `session_dir` (the directory name). Unchanged."""
-        uid = _mkuser("fourth.user@example.com")
-        fname = _write_session(sessions_root, uid)
-
-        resp = seeded_app["client"].get(
-            f"/api/admin/sessions/{uid}/{fname}/download",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200, resp.text
+        assert resp.content == (sessions_root / dir_name / fname).read_bytes()
 
     def test_transcript_by_email_finds_the_summary_row(self, seeded_app, sessions_root):
         """The summary is keyed on `<on-disk dir>/<file>`, so the endpoint

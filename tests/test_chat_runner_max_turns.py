@@ -33,7 +33,7 @@ def test_max_turns_is_read_from_the_environment(monkeypatch, raw, expected):
 def _options_with(mod, extra: tuple[str, ...]):
     fields = [
         (f, object, dataclasses.field(default=None))
-        for f in ("permission_mode", "cwd", "setting_sources", "mcp_servers", *extra)
+        for f in ("permission_mode", "cwd", "setting_sources", "mcp_servers", "env", "settings", "hooks", *extra)
     ]
     fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
     mod.ClaudeAgentOptions = dataclasses.make_dataclass("ClaudeAgentOptions", fields)

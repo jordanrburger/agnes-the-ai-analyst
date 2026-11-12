@@ -32,10 +32,15 @@
 set -eu
 
 NO_DEV=""
-if [ "${1:-}" = "--no-dev" ]; then
-    NO_DEV="--no-dev"
+INSTALL_PROJECT=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-dev) NO_DEV="--no-dev" ;;
+        --no-project) INSTALL_PROJECT="" ;;
+        *) break ;;
+    esac
     shift
-fi
+done
 
 EXTRA_FLAGS=""
 for extra in "$@"; do
@@ -43,10 +48,15 @@ for extra in "$@"; do
 done
 
 REQ="$(mktemp)"
-trap 'rm -f "$REQ"' EXIT
+TORCH_REQ="$(mktemp)"
+trap 'rm -f "$REQ" "$TORCH_REQ" "$TORCH_REQ.all"' EXIT
 
 # shellcheck disable=SC2086  # NO_DEV / EXTRA_FLAGS are deliberately word-split
-uv export --frozen --no-emit-project $NO_DEV $EXTRA_FLAGS --format requirements-txt --output-file "$REQ"
+uv export --frozen --no-emit-project --no-emit-package torch --no-emit-package torchvision $NO_DEV $EXTRA_FLAGS --format requirements-txt --output-file "$REQ"
+# shellcheck disable=SC2086
+uv export --frozen --no-emit-project --emit-index-url $NO_DEV $EXTRA_FLAGS --format requirements-txt --output-file "$TORCH_REQ.all"
+TORCH_INDEX="$(sed -n 's/^--extra-index-url //p' "$TORCH_REQ.all" | head -n 1)"
+awk '/^[^ #-]/ { keep = ($0 ~ /^(torch|torchvision)==/) } /^--/ { keep = 0 } keep' "$TORCH_REQ.all" > "$TORCH_REQ"
 uv_pip_install() {
     if [ -n "${INSTALL_PYTHON:-}" ]; then
         uv pip install --python "$INSTALL_PYTHON" "$@"
@@ -54,5 +64,14 @@ uv_pip_install() {
         uv pip install --system "$@"
     fi
 }
-uv_pip_install --no-cache -r "$REQ"
-uv_pip_install --no-cache --no-deps .
+if grep -q '^torch' "$TORCH_REQ"; then
+    if [ "$(uname -s)" = "Linux" ] && [ -n "$TORCH_INDEX" ]; then
+        uv_pip_install --no-cache --no-deps --index-url "$TORCH_INDEX" -r "$TORCH_REQ"
+    else
+        uv_pip_install --no-cache --no-deps -r "$TORCH_REQ"
+    fi
+fi
+uv_pip_install --no-cache --no-deps -r "$REQ"
+if [ -n "$INSTALL_PROJECT" ]; then
+    uv_pip_install --no-cache --no-deps .
+fi

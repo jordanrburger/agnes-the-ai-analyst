@@ -120,20 +120,20 @@ def test_a_timeout_is_reported_and_the_session_still_closed(executor, fake_manag
     assert fake_manager.killed == ["s-1"] and fake_manager.archived == ["s-1"]
 
 
-def test_a_chat_spend_cap_reads_as_budget_exhausted(executor, fake_manager, monkeypatch):
+def test_a_chat_spend_cap_reads_as_a_chat_limit(executor, fake_manager, monkeypatch):
     async def capped(*_, **__):
         raise RuntimeError("daily_budget_exhausted")
 
     monkeypatch.setattr("app.chat.check_executor.run_one_shot", capped)
     outcome = executor.run(question="q", on_session_created=lambda _sid: None, timeout_s=5)
-    assert outcome.error == "budget_exhausted"
+    assert outcome.error == "chat_limit:daily_budget_exhausted"
 
 
-def test_a_budget_error_frame_reads_as_budget_exhausted(executor, fake_manager, monkeypatch):
-    error = {"kind": "daily_budget_exhausted", "message": "daily budget spent"}
+def test_a_spend_cap_error_frame_reads_as_a_chat_limit(executor, fake_manager, monkeypatch):
+    error = {"kind": "daily_budget", "message": "Daily spend cap of $1.00 reached. Try again tomorrow."}
     monkeypatch.setattr("app.chat.check_executor.run_one_shot", _one_shot(answer="", error=error))
     outcome = executor.run(question="q", on_session_created=lambda _sid: None, timeout_s=5)
-    assert outcome.error == "budget_exhausted"
+    assert outcome.error == "chat_limit:daily_budget"
     assert fake_manager.killed == ["s-1"]
 
 
@@ -141,7 +141,7 @@ def test_an_engine_error_frame_reads_as_turn_failed(executor, fake_manager, monk
     error = {"kind": "engine_error", "message": "boom"}
     monkeypatch.setattr("app.chat.check_executor.run_one_shot", _one_shot(answer="", error=error))
     outcome = executor.run(question="q", on_session_created=lambda _sid: None, timeout_s=5)
-    assert outcome.error == "turn_failed"
+    assert outcome.error == "turn_failed:engine_error"
 
 
 def test_a_concurrency_cap_is_its_own_error(executor, fake_manager, monkeypatch):
@@ -179,23 +179,49 @@ def test_a_cancelled_wait_still_closes_the_sandbox(executor, fake_manager, monke
     assert "s-stuck" in fake_manager.archived
 
 
+def test_a_check_turn_keeps_its_database_calls_off_the_event_loop(fake_manager, loop, monkeypatch):
+    from app.chat.check_executor import ChatTurnExecutor
+
+    async def turn_of_the_loop() -> None:
+        return None
+
+    def needs_the_loop() -> None:
+        asyncio.run_coroutine_threadsafe(turn_of_the_loop(), loop).result(timeout=5)
+
+    calls: list[str] = []
+
+    def reads(name, value):
+        def call(*_args, **_kwargs):
+            needs_the_loop()
+            calls.append(name)
+            return value
+
+        return call
+
+    async def create_session(**_kwargs):
+        return SimpleNamespace(id="s-1")
+
+    def archive(chat_id):
+        needs_the_loop()
+        fake_manager.archived.append(chat_id)
+
+    def register(session_id):
+        needs_the_loop()
+        calls.append("add_attempt")
+        raise RuntimeError("the attempt row was taken")
+
+    fake_manager.create_session = create_session
+    fake_manager.archive_abandoned_session = archive
+    fake_manager._repo = SimpleNamespace(list_messages=reads("list_messages", [_message("user", "q")]))
+    monkeypatch.setattr("app.chat.check_executor._session_cost", reads("session_cost", 0.25))
+    outcome = ChatTurnExecutor(fake_manager, loop).run(question="q", on_session_created=register, timeout_s=10)
+    assert set(calls) == {"add_attempt", "list_messages", "session_cost"}
+    assert (outcome.session_id, outcome.error, outcome.cost_usd) == ("s-1", "turn_failed", 0.25)
+    assert [m["role"] for m in outcome.messages] == ["user"]
+    assert set(fake_manager.archived) == {"s-1"}
+
+
 def test_the_error_codes_are_the_closed_vocabulary():
     from app.chat.check_executor import EXECUTOR_ERRORS
 
-    assert EXECUTOR_ERRORS == ("budget_exhausted", "concurrency_cap", "turn_failed", "timeout")
-
-
-@pytest.mark.parametrize(("cap", "spent", "reached"), [(1.0, 1.0, True), (1.0, 0.99, False), (0.0, 50.0, False)])
-def test_the_chat_cap_is_read_for_the_runner(executor, fake_manager, monkeypatch, cap, spent, reached):
-    from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
-
-    senders = []
-    fake_manager.config = SimpleNamespace(daily_anthropic_spend_usd=cap)
-
-    def spend(repo, sender):
-        senders.append((repo, sender))
-        return spent
-
-    monkeypatch.setattr("app.chat.manager.daily_spend_usd", spend)
-    assert executor.chat_cap_reached() is reached
-    assert senders == ([] if cap == 0 else [(fake_manager._repo, MEMORY_CHECK_RUNNER_USER_EMAIL)])
+    assert EXECUTOR_ERRORS == ("chat_limit", "concurrency_cap", "turn_failed", "timeout", "sandbox_full")

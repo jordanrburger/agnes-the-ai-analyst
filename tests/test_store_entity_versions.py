@@ -27,7 +27,7 @@ from app.utils import get_store_dir
 from src.db import close_system_db, get_system_db
 from src.repositories.store_entities import StoreEntitiesRepository
 from src.repositories.users import UserRepository
-
+from tests._page_refusal import refused_with
 
 # Strong default description that clears the content guardrail's
 # per-component bar (30 chars + 4 distinct words, no placeholder
@@ -93,37 +93,6 @@ def _upload_clean(client, cookies, name="ed1"):
         "/api/store/entities",
         files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
         data={"type": "skill", "description": _OK_DESC},
-        cookies=cookies,
-    )
-    assert r.status_code == 201, r.text
-    return r.json()["id"]
-
-
-def _make_plugin_zip(plugin_name: str, inner_skill: str = "dummy") -> bytes:
-    """Minimal flea plugin bundle — mirrors test_marketplace_api's helper.
-
-    A ``type='plugin'`` entity renders marketplace_plugin_detail.html, a
-    different template from the skill page, so ordering guards need this
-    to reach it (see router.marketplace_flea_detail).
-    """
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(
-            ".claude-plugin/plugin.json",
-            json.dumps({"name": plugin_name, "description": _OK_DESC, "version": "0.1"}),
-        )
-        zf.writestr(
-            f"skills/{inner_skill}/SKILL.md",
-            f"---\nname: {inner_skill}\ndescription: {_OK_DESC}\n---\n\n" + ("Body line explaining the skill. " * 12),
-        )
-    return buf.getvalue()
-
-
-def _upload_clean_plugin(client, cookies, name="pl1"):
-    r = client.post(
-        "/api/store/entities",
-        files={"file": ("p.zip", _make_plugin_zip(name), "application/zip")},
-        data={"type": "plugin", "description": _OK_DESC},
         cookies=cookies,
     )
     assert r.status_code == 201, r.text
@@ -241,6 +210,66 @@ class TestEditFeature:
 
 
 class TestRestoreVersion:
+    @pytest.mark.parametrize("baked_name_length", [65, 64])
+    def test_restore_checks_historical_plugin_name(self, web_client, baked_name_length):
+        from src.repositories import store_entities_repo, store_submissions_repo
+
+        _, cookies = _create_user(web_client, "legacyowner@x.com")
+        bundles = []
+        for body in ("Original plugin instructions. " * 20, "Updated plugin instructions. " * 20):
+            buf = io.BytesIO(_make_skill_zip("dummy", body=body))
+            with zipfile.ZipFile(buf, "a") as zf:
+                zf.writestr(
+                    ".claude-plugin/plugin.json",
+                    json.dumps({"name": "short", "description": _OK_DESC, "version": "0.1"}),
+                )
+            bundles.append(buf.getvalue())
+        response = web_client.post(
+            "/api/store/entities",
+            files={"file": ("plugin.zip", bundles[0], "application/zip")},
+            data={"type": "plugin", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert response.status_code == 201, response.text
+        eid = response.json()["id"]
+        response = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": ("plugin.zip", bundles[1], "application/zip")},
+            cookies=cookies,
+        )
+        assert response.status_code == 200, response.text
+
+        root = Path(get_store_dir()) / eid
+        source = root / "versions" / "v1" / "plugin"
+        manifest = source / ".claude-plugin" / "plugin.json"
+        data = json.loads(manifest.read_text())
+        baked_name = "x" * (baked_name_length - len("-by-legacyowner")) + "-by-legacyowner"
+        data["name"] = baked_name
+        manifest.write_text(json.dumps(data))
+        before_tree = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        before_entity = store_entities_repo().get(eid)
+        before_submission = store_submissions_repo().latest_for_entity(eid)
+        assert before_entity["synthetic_name"] == "short-by-legacyowner"
+
+        response = web_client.post(f"/api/store/entities/{eid}/versions/1/restore", cookies=cookies)
+        after_entity = store_entities_repo().get(eid)
+        after_submission = store_submissions_repo().latest_for_entity(eid)
+        if baked_name_length > 64:
+            assert response.status_code == 400, response.text
+            assert response.json()["detail"]["code"] == "plugin_name_too_long"
+            assert response.json()["detail"]["message"]
+            assert after_entity == before_entity
+            assert after_submission == before_submission
+            assert not (root / "versions" / "v3").exists()
+            assert {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before_tree
+        else:
+            assert response.status_code == 200, response.text
+            assert after_entity["version_no"] == 3
+            source_tree = {str(p.relative_to(source)): p.read_bytes() for p in source.rglob("*") if p.is_file()}
+            for restored in (root / "plugin", root / "versions" / "v3" / "plugin"):
+                assert {str(p.relative_to(restored)): p.read_bytes() for p in restored.rglob("*") if p.is_file()} == source_tree
+                assert json.loads((restored / ".claude-plugin" / "plugin.json").read_text())["name"] == baked_name
+
     def test_restore_creates_new_version_with_old_bundle(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "restoreowner@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="restoreme")
@@ -477,51 +506,42 @@ class TestRestoreVersion:
 
 
 class TestEditPage:
-    def test_edit_page_renders_for_owner(self, web_client):
+    def test_edit_page_serves_shell_and_prefill_for_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "editpage@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="editrender")
-        r = web_client.get(
-            f"/marketplace/flea/{eid}/edit",
-            cookies=owner_cookies,
-        )
+        r = web_client.get(f"/marketplace/flea/{eid}/edit", cookies=owner_cookies)
         assert r.status_code == 200
-        assert "edit-form" in r.text
-        assert "editrender" in r.text
+        assert 'id="agnes-spa"' in r.text
+        r = web_client.get(f"/api/marketplace/flea/{eid}/edit", cookies=owner_cookies)
+        assert r.status_code == 200
+        body = r.json()
+        assert (body["name"], body["version_no"], body["pending"]) == ("editrender", 1, None)
 
     def test_edit_page_404_for_non_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "owneredit@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="snoopedit")
         _, snoop_cookies = _create_user(web_client, "snoopedit@x.com")
-        r = web_client.get(
-            f"/marketplace/flea/{eid}/edit",
-            cookies=snoop_cookies,
-        )
-        assert r.status_code == 404
+        assert refused_with(web_client, f"/marketplace/flea/{eid}/edit", cookies=snoop_cookies) == 404
+        assert web_client.get(f"/api/marketplace/flea/{eid}/edit", cookies=snoop_cookies).status_code == 404
+
+    def test_edit_page_404_for_missing_entity(self, web_client):
+        _, cookies = _create_user(web_client, "missingedit@x.com")
+        assert refused_with(web_client, "/marketplace/flea/does-not-exist/edit", cookies=cookies) == 404
 
     def test_versions_card_renders_for_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "vowner@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="vcard")
-        r = web_client.get(
-            f"/marketplace/flea/{eid}",
-            cookies=owner_cookies,
-        )
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies)
         assert r.status_code == 200
-        # Version history renders through `detail.version_timeline` under the
-        # default paper look (`.versions-card` was the blue-theme card), so the
-        # marker is the timeline plus the version label itself.
-        assert "detail-timeline" in r.text
-        assert "v1 · current" in r.text
+        assert [v["n"] for v in r.json()["versions"]] == [1]
 
     def test_versions_card_hidden_for_non_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "vowner2@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="vhide")
         _, other_cookies = _create_user(web_client, "vother@x.com")
-        r = web_client.get(
-            f"/marketplace/flea/{eid}",
-            cookies=other_cookies,
-        )
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=other_cookies)
         assert r.status_code == 200
-        assert "versions-card" not in r.text
+        assert r.json()["versions"] == []
 
 
 class TestInstallerAlwaysGetsLatestApproved:
@@ -667,9 +687,9 @@ class TestInstallerAlwaysGetsLatestApproved:
         assert r.status_code == 200, r.text
 
         # Find the just-created submission + run runner against it.
+        from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         conn = get_system_db()
         sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
@@ -889,22 +909,13 @@ class TestEditPageBanner:
         assert sub["status"] == "review_error"
         assert ent["visibility_status"] == "approved", "entity must remain approved — prior version still serving"
 
-        # Detail page MUST surface the failure.
-        r = web_client.get(
-            f"/marketplace/flea/{eid}",
-            cookies=owner_cookies,
-        )
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies)
         assert r.status_code == 200
-        body = r.text
-        # The widened v2+ review_error copy mentions the prior version
-        # still serving — that's the user-visible signal we just added.
-        assert "Latest edit failed review" in body, (
-            "banner partial must render review_error H3 for v2+ edit when prior version still serves"
-        )
-        assert "previously approved version (v1)" in body, "banner copy must explain why the entity still appears live"
-        # The model's error string must reach the page so the owner
-        # can see what went wrong.
-        assert "LLMFormatError" in body
+        viewer = r.json()
+        assert viewer["visibility_status"] == "approved"
+        assert viewer["version_no"] == 1
+        assert viewer["submission"]["status"] == "review_error"
+        assert "LLMFormatError" in str(viewer["submission"]["llm_findings"])
 
     def test_banner_shows_version_n_under_review(self, web_client, monkeypatch):
         from src.repositories.store_submissions import StoreSubmissionsRepository
@@ -945,15 +956,9 @@ class TestEditPageBanner:
         # banner — that's correct UX (consumers see the entity as
         # approved and operational). Owner-facing review status
         # surfaces via the Edit button being disabled.
-        r = web_client.get(
-            f"/marketplace/flea/{eid}",
-            cookies=owner_cookies,
-        )
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies)
         assert r.status_code == 200
-        # Edit must reflect the in-flight review (locked). The blue theme spells
-        # it in the button label; the default paper look disables the store-menu
-        # row and puts the reason in its title.
-        assert "review in flight" in r.text or "Wait for the in-flight review to finish before editing." in r.text
+        assert r.json()["edit_in_flight"] is True
 
 
 class TestAuditLogPerVersion:
@@ -1121,10 +1126,10 @@ class TestPRReviewFixes:
         the visibility-flip return value to gate the audit; under
         deferred promotion v2+ never flips visibility (already
         'approved'), so the wrong audit was emitted."""
+        from app.utils import get_store_dir
         from src.repositories.audit import AuditRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         owner_id, owner_cookies = _create_user(web_client, "auditv2@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="auditv2")
@@ -1193,11 +1198,11 @@ class TestPRReviewFixes:
     ):
         """Negative: when admin DOES archive mid-review, the runner
         correctly logs bg_verdict_skipped (not approved)."""
-        from src.repositories.audit import AuditRepository
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-        from src.repositories.store_entities import StoreEntitiesRepository
-        from src.store_guardrails.runner import run_llm_review
         from app.utils import get_store_dir
+        from src.repositories.audit import AuditRepository
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.store_guardrails.runner import run_llm_review
 
         owner_id, owner_cookies = _create_user(web_client, "archmid@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="archmid")
@@ -1281,24 +1286,6 @@ class TestPrivateItemPromotion:
         assert response.status_code == 201, response.text
         return response.json()["id"]
 
-    def _submit_v2_and_review(self, web_client, cookies, eid, name):
-        from src.repositories import store_submissions_repo
-        from src.store_guardrails.runner import run_llm_review
-
-        response = web_client.put(
-            f"/api/store/entities/{eid}",
-            files={"file": ("v2.zip", _make_skill_zip(name, body="v2 " * 80), "application/zip")},
-            cookies=cookies,
-        )
-        assert response.status_code == 200, response.text
-        sub_id = store_submissions_repo().latest_for_entity(eid)["id"]
-        run_llm_review(
-            sub_id,
-            plugin_dir=Path(get_store_dir()) / eid / "versions" / "v2" / "plugin",
-            api_key_loader=lambda: "sk-test",
-            model_loader=lambda: "claude-haiku-4-5-20251001",
-        )
-
     def _entity(self, eid):
         from src.repositories import store_entities_repo
 
@@ -1310,7 +1297,7 @@ class TestPrivateItemPromotion:
         eid = self._upload_private(web_client, cookies, "privv2")
         assert self._entity(eid)["visibility_status"] == "hidden"
 
-        self._submit_v2_and_review(web_client, cookies, eid, "privv2")
+        self._submit_and_review(web_client, cookies, eid, "privv2", 2, monkeypatch)
 
         entity = self._entity(eid)
         assert entity["version_no"] == 2
@@ -1319,7 +1306,7 @@ class TestPrivateItemPromotion:
         assert live.status_code == 200, live.text
         assert "v2 v2 v2" in live.json()["skill_md"]
 
-    def test_new_version_of_quarantined_private_item_is_not_promoted(self, web_client, monkeypatch):
+    def test_new_version_of_quarantined_private_item_replaces_the_blocked_bundle(self, web_client, monkeypatch):
         from src.repositories import store_submissions_repo
 
         self._enable_guardrails(monkeypatch)
@@ -1332,13 +1319,158 @@ class TestPrivateItemPromotion:
             allow_terminal_overwrite=True,
         )
 
-        self._submit_v2_and_review(web_client, cookies, eid, "privq")
+        self._submit_and_review(web_client, cookies, eid, "privq", 2, monkeypatch)
 
         entity = self._entity(eid)
-        assert entity["version_no"] == 1
+        assert entity["version_no"] == 2
         assert entity["visibility_status"] == "hidden"
         live = web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies)
-        assert "v2 v2 v2" not in live.json()["skill_md"]
+        assert "v2 v2 v2" in live.json()["skill_md"]
+
+    def _submit_and_review(self, web_client, cookies, eid, name, n, monkeypatch, risk_level="safe"):
+        from src.repositories import store_submissions_repo
+        from src.store_guardrails.runner import run_llm_review
+
+        monkeypatch.setattr(
+            "src.store_guardrails.llm_review.review_bundle",
+            lambda *a, **kw: {
+                "risk_level": risk_level,
+                "summary": "ok",
+                "findings": [],
+                "template_placeholders_found": 0,
+                "reviewed_by_model": "mock",
+                "error": None,
+            },
+        )
+        response = web_client.put(
+            f"/api/store/entities/{eid}",
+            files={"file": (f"v{n}.zip", _make_skill_zip(name, body=f"v{n} " * 80), "application/zip")},
+            cookies=cookies,
+        )
+        assert response.status_code == 200, response.text
+        sub_id = store_submissions_repo().latest_for_entity(eid)["id"]
+        run_llm_review(
+            sub_id,
+            plugin_dir=Path(get_store_dir()) / eid / "versions" / f"v{n}" / "plugin",
+            api_key_loader=lambda: "sk-test",
+            model_loader=lambda: "claude-haiku-4-5-20251001",
+        )
+        return sub_id
+
+    def test_a_blocked_version_does_not_freeze_a_private_item_for_its_owner(self, web_client, monkeypatch):
+        from src.repositories import user_store_installs_repo
+
+        self._enable_guardrails(monkeypatch)
+        owner_id, cookies = _create_user(web_client, "privheal@x.com")
+        eid = self._upload_private(web_client, cookies, "privheal")
+        self._submit_and_review(web_client, cookies, eid, "privheal", 2, monkeypatch)
+        self._submit_and_review(web_client, cookies, eid, "privheal", 3, monkeypatch, risk_level="high")
+        self._submit_and_review(web_client, cookies, eid, "privheal", 4, monkeypatch)
+
+        entity = self._entity(eid)
+        assert (entity["version_no"], entity["visibility_status"]) == (4, "hidden")
+        assert web_client.post(f"/api/store/entities/{eid}/install", cookies=cookies).status_code == 200
+        assert [r["id"] for r in user_store_installs_repo().list_for_user(owner_id)] == [eid]
+        detail = web_client.get(f"/api/marketplace/flea/{eid}/detail", cookies=cookies).json()
+        assert detail["installable"] is True
+        from app.api.store import _PRIVATE_LIVE_HINT
+
+        status = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies).json()
+        assert status["hint"] == _PRIVATE_LIVE_HINT.format(entity_id=eid)
+
+    def test_override_and_rescan_keep_a_private_item_private(self, web_client, monkeypatch):
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privovr@x.com")
+        eid = self._upload_private(web_client, cookies, "privovr")
+        blocked = self._submit_and_review(web_client, cookies, eid, "privovr", 2, monkeypatch, risk_level="high")
+        _, admin_cookies = _create_admin(web_client)
+
+        r = web_client.post(
+            f"/api/admin/store/submissions/{blocked}/override",
+            json={"reason": "false positive"},
+            cookies=admin_cookies,
+        )
+        assert r.status_code == 200, r.text
+        assert (self._entity(eid)["version_no"], self._entity(eid)["visibility_status"]) == (2, "hidden")
+
+        r = web_client.post(f"/api/admin/store/submissions/{blocked}/rescan", cookies=admin_cookies)
+        assert r.status_code == 200, r.text
+        assert self._entity(eid)["visibility_status"] == "hidden"
+
+    def test_rescan_refuses_to_reopen_a_blocked_private_bundle(self, web_client, monkeypatch):
+        from src.repositories import store_submissions_repo
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "privrsc@x.com")
+        eid = self._upload_private(web_client, cookies, "privrsc")
+        subs = store_submissions_repo()
+        live = subs.latest_for_entity(eid)["id"]
+        assert subs.update_status(live, status="blocked_llm", allow_terminal_overwrite=True)
+        _, admin_cookies = _create_admin(web_client)
+
+        for action in ("rescan", "retry"):
+            r = web_client.post(f"/api/admin/store/submissions/{live}/{action}", cookies=admin_cookies)
+            assert r.status_code == 409, r.text
+        assert subs.get(live)["status"] == "blocked_llm"
+
+    @pytest.mark.parametrize(("live_status", "after"), [("blocked_inline", "pending"), ("approved", "approved")])
+    def test_an_older_approval_republishes_only_a_clean_live_bundle(self, web_client, monkeypatch, live_status, after):
+        from src.repositories import store_entities_repo, store_submissions_repo
+        from src.store_guardrails.runner import run_llm_review
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "held@x.com")
+        eid = _upload_clean(web_client, cookies, name="held")
+        subs = store_submissions_repo()
+        v1 = subs.latest_for_entity(eid)["id"]
+        v1_dir = Path(get_store_dir()) / eid / "versions" / "v1" / "plugin"
+        run_llm_review(v1, plugin_dir=v1_dir, api_key_loader=lambda: "k", model_loader=lambda: "m")
+        v2 = self._submit_and_review(web_client, cookies, eid, "held", 2, monkeypatch)
+        assert self._entity(eid)["version_no"] == 2
+        assert subs.update_status(v2, status=live_status, allow_terminal_overwrite=True)
+        store_entities_repo().set_visibility(eid, "pending")
+        assert subs.update_status(v1, status="pending_llm", allow_terminal_overwrite=True)
+
+        run_llm_review(v1, plugin_dir=v1_dir, api_key_loader=lambda: "k", model_loader=lambda: "m")
+
+        assert self._entity(eid)["visibility_status"] == after
+
+    @pytest.mark.parametrize("path", ["review", "override"])
+    @pytest.mark.parametrize(("promotes", "after"), [(True, (3, "approved")), (False, (2, "pending"))])
+    def test_a_held_item_is_published_only_once_its_new_version_is_live(
+        self, web_client, monkeypatch, path, promotes, after
+    ):
+        from src.repositories import store_entities_repo, store_submissions_repo
+        from src.store_guardrails.runner import run_llm_review
+
+        self._enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "nopromo@x.com")
+        eid = _upload_clean(web_client, cookies, name="nopromo")
+        subs = store_submissions_repo()
+        v1 = subs.latest_for_entity(eid)["id"]
+        v1_dir = Path(get_store_dir()) / eid / "versions" / "v1" / "plugin"
+        run_llm_review(v1, plugin_dir=v1_dir, api_key_loader=lambda: "k", model_loader=lambda: "m")
+        v2 = self._submit_and_review(web_client, cookies, eid, "nopromo", 2, monkeypatch)
+        assert subs.update_status(v2, status="blocked_inline", allow_terminal_overwrite=True)
+        store_entities_repo().set_visibility(eid, "pending")
+
+        if path == "review":
+            if not promotes:
+                monkeypatch.setattr("app.api.store.promote_to_version", lambda *a, **kw: None)
+            self._submit_and_review(web_client, cookies, eid, "nopromo", 3, monkeypatch)
+        else:
+            v3 = self._submit_and_review(web_client, cookies, eid, "nopromo", 3, monkeypatch, risk_level="high")
+            if not promotes:
+                monkeypatch.setattr("app.api.store.promote_to_version", lambda *a, **kw: None)
+            _, admin_cookies = _create_admin(web_client)
+            r = web_client.post(
+                f"/api/admin/store/submissions/{v3}/override",
+                json={"reason": "false positive"},
+                cookies=admin_cookies,
+            )
+            assert r.status_code == 200, r.text
+
+        assert (self._entity(eid)["version_no"], self._entity(eid)["visibility_status"]) == after
 
 
 class TestAdminQueueShowsVersion:
@@ -1559,54 +1691,75 @@ class TestConcurrentPutSerialization:
 
     def test_per_entity_lock_serializes(self):
         import asyncio
+
         from app.api.store import _hold_entity_write_lock
 
         seq: list = []
 
-        async def task(label: str) -> None:
-            async with _hold_entity_write_lock("ent-shared"):
-                seq.append(f"{label}-in")
-                # Yield to the scheduler to give the other coroutine a
-                # chance to run if the lock isn't held.
-                await asyncio.sleep(0.01)
-                seq.append(f"{label}-out")
-
         async def driver() -> None:
-            await asyncio.gather(task("A"), task("B"))
+            a_in = asyncio.Event()
+            release_a = asyncio.Event()
+            b_waiting = asyncio.Event()
+
+            async def holder() -> None:
+                async with _hold_entity_write_lock("ent-shared"):
+                    seq.append("A-in")
+                    a_in.set()
+                    await release_a.wait()
+                    seq.append("A-out")
+
+            async def contender() -> None:
+                await a_in.wait()
+                b_waiting.set()
+                async with _hold_entity_write_lock("ent-shared"):
+                    seq.append("B-in")
+                    seq.append("B-out")
+
+            tasks = [asyncio.create_task(holder()), asyncio.create_task(contender())]
+            await b_waiting.wait()
+            assert seq == ["A-in"]
+            release_a.set()
+            await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
 
         asyncio.run(driver())
 
-        # Pairs must NOT interleave — one finishes entirely before
-        # the other starts.
-        assert seq in (
-            ["A-in", "A-out", "B-in", "B-out"],
-            ["B-in", "B-out", "A-in", "A-out"],
-        ), f"per-entity lock failed to serialize: seq={seq}"
+        assert seq == ["A-in", "A-out", "B-in", "B-out"]
 
     def test_per_entity_lock_does_not_serialize_across_entities(self):
         """Different entity_ids get independent locks so unrelated
         writes don't block each other."""
         import asyncio
+
         from app.api.store import _hold_entity_write_lock
 
         seq: list = []
 
-        async def task(label: str, entity: str) -> None:
-            async with _hold_entity_write_lock(entity):
-                seq.append(f"{label}-in")
-                await asyncio.sleep(0.01)
-                seq.append(f"{label}-out")
-
         async def driver() -> None:
-            await asyncio.gather(task("A", "ent-a"), task("B", "ent-b"))
+            a_in = asyncio.Event()
+            release_a = asyncio.Event()
+
+            async def holder() -> None:
+                async with _hold_entity_write_lock("ent-a"):
+                    seq.append("A-in")
+                    a_in.set()
+                    await release_a.wait()
+                    seq.append("A-out")
+
+            async def other_entity() -> None:
+                await a_in.wait()
+                async with _hold_entity_write_lock("ent-b"):
+                    seq.append("B-in")
+                    seq.append("B-out")
+
+            held = asyncio.create_task(holder())
+            await asyncio.wait_for(other_entity(), timeout=5)
+            assert seq == ["A-in", "B-in", "B-out"]
+            release_a.set()
+            await asyncio.wait_for(held, timeout=5)
 
         asyncio.run(driver())
 
-        # Interleaving expected: A-in, B-in, A-out, B-out (or B/A
-        # ordering depending on which coroutine the loop picks first).
-        assert seq[0] in {"A-in", "B-in"}
-        assert seq[1] in {"A-in", "B-in"}
-        assert seq[0] != seq[1], f"entities should have run in parallel — got serial: {seq}"
+        assert seq == ["A-in", "B-in", "B-out", "A-out"]
 
 
 class TestBgTaskIdempotency:
@@ -1701,10 +1854,10 @@ class TestBgTaskIdempotency:
              return value and ran the downstream cascade including
              the misleading audit write.
         """
+        from app.utils import get_store_dir
         from src.repositories.audit import AuditRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         owner_id, owner_cookies = _create_user(web_client, "lateverdict@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="lateverdict")
@@ -1886,6 +2039,7 @@ class TestPromoteLookupByByteIdenticalBundles:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -1984,6 +2138,7 @@ class TestPromoteLookupByByteIdenticalBundles:
         most-recent approved). With current=2 and target=3 the
         forward-only guard fires correctly only if target_n=3."""
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2091,6 +2246,7 @@ class TestRescanPromotesNonCurrent:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2189,6 +2345,7 @@ class TestRestoreReusesApprovedVerdict:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2313,6 +2470,7 @@ class TestRestoreReusesApprovedVerdict:
         NOT eligible for reuse. Restoring v1 must schedule a real
         LLM review under guardrails-on."""
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2461,6 +2619,7 @@ class TestFullLifecycleFromInstaller:
     @staticmethod
     def _drive_llm(monkeypatch, eid, sub_id, version_no, mock):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.store_guardrails.runner import run_llm_review
 
@@ -2783,15 +2942,12 @@ class TestFullLifecycleFromInstaller:
 
         # Third user (not owner, not admin) hits detail page.
         _, third_cookies = _create_user(web_client, "priv-third@x.com")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=third_cookies)
+        r = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=third_cookies)
         assert r.status_code == 200, r.text
-        body = r.text
-        assert "Latest edit failed review" not in body, "third user must NOT see the v2+-edit failure banner"
-        assert "blocked_llm" not in body, "third user must NOT see blocked-status detail"
-        # Sanity: owner DOES see the banner.
-        r_owner = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
+        assert r.json()["submission"] is None, "third user must NOT see the v2+-edit failure"
+        r_owner = web_client.get(f"/api/marketplace/flea/{eid}/viewer", cookies=owner_cookies)
         assert r_owner.status_code == 200
-        assert "Latest edit failed review" in r_owner.text, "owner must see the banner for the same in-flight failure"
+        assert r_owner.json()["submission"]["status"] == "blocked_llm", "owner must see the same in-flight failure"
 
     def test_second_restore_of_v1_triggers_reuse_path(
         self,
@@ -2934,179 +3090,27 @@ class TestFullLifecycleFromInstaller:
         assert eid not in ids, "archived entity must NOT appear in browse listing"
 
 
-class TestDetailBackLink:
-    """The detail-page back link is pinned to the top (above the review banner
-    + versions card, not mid-page) and honors ?from=skills → Skill builder."""
+@pytest.mark.parametrize("mode_on", [False, True])
+def test_a_paused_or_content_admin_reads_no_one_elses_private_markdown(web_client, super_admin_on, mode_on):
+    from app.auth import elevation
 
-    @pytest.fixture(autouse=True)
-    def _redesign_opt_in(self, monkeypatch):
-        """This class pins the REDESIGNED detail anatomy (#896's shared
-        scaffold), which a default instance no longer renders — topnav/blue
-        serves the frozen pre-redesign page via `_detail_template`
-        (tests/test_ui_layout_theme.py::TestDetailPageParity)."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-
-    def test_back_link_renders_above_versions_card(self, web_client):
-        _, owner_cookies = _create_user(web_client, "backpos@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="backpos")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200
-        # Owner sees the version history (the shared side timeline under the
-        # scaffold anatomy — the blue-era `versions-card` include renders on
-        # no surface any more); the back link must render BEFORE it (top of
-        # page) rather than after it (the mid-page regression).
-        assert 'class="detail-back"' in r.text and ">Versions<" in r.text
-        assert r.text.index('class="detail-back"') < r.text.index(">Versions<")
-
-
-class TestDetailTrustBadgeAndManageRegion:
-    """The hero states the trust claim; the owner/admin blocks are one region.
-
-    Both are paper-only. Blue keeps the badge and the four separate blocks it
-    has always rendered — the design system forbids changing the look of an
-    instance that has not opted in, so every assertion here comes in pairs.
-    """
-
-    @staticmethod
-    def _get(client, cookies, eid, theme, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", theme)
-        r = client.get(f"/marketplace/flea/{eid}", cookies=cookies)
-        assert r.status_code == 200
-        return r.text
-
-    def test_non_owner_gets_no_empty_region(self, web_client, monkeypatch):
-        """The wrapper repeats the owner/admin gate its contents self-guard on.
-
-        Without that, a stranger on an approved item would get a hairline and a
-        "Manage" heading introducing nothing.
-        """
-        _, owner_cookies = _create_user(web_client, "mgrowner@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="mgrstranger")
-        _, other_cookies = _create_user(web_client, "mgrother@x.com")
-
-        paper = self._get(web_client, other_cookies, eid, "paper", monkeypatch)
-        assert "manage-region" not in paper
-
-
-class TestDetailHeroOrdering:
-    """The kind-tinted hero IS the page header, so it renders first — the
-    owner/admin strip (actions + versions card) follows it. Previously the
-    strip rendered above the hero, pushing the header of a freshly published
-    skill below three other cards."""
-
-    @pytest.fixture(autouse=True)
-    def _redesign_opt_in(self, monkeypatch):
-        """This class pins the REDESIGNED detail anatomy (#896's shared
-        scaffold), which a default instance no longer renders — topnav/blue
-        serves the frozen pre-redesign page via `_detail_template`
-        (tests/test_ui_layout_theme.py::TestDetailPageParity)."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-
-    @staticmethod
-    def _assert_order(body: str) -> None:
-        # Anchor on the markup, not the class name — the same names also
-        # appear in the page's <style> blocks. The blue-era anchors
-        # (`detail-hero--paneled`, `owner-actions`, `versions-card`) belonged
-        # to the redesigned template's default-instance branch, which no
-        # surface renders any more (default serves the frozen pre-redesign
-        # page; see TestDetailPageParity) — the ordering contract lives on in
-        # the scaffold anatomy: back link, then the hero, then the owner's
-        # version history in the side rail.
-        back = '<a class="detail-back"'
-        hero = '<div class="detail-hero'
-        versions = ">Versions<"
-        for marker in (back, hero, versions):
-            assert marker in body, marker
-        assert body.index(back) < body.index(hero) < body.index(versions)
-
-    def test_hero_renders_above_owner_strip(self, web_client):
-        _, owner_cookies = _create_user(web_client, "heropos@x.com")
-        eid = _upload_clean(web_client, owner_cookies, name="heropos")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200
-        self._assert_order(r.text)
-
-    def test_hero_renders_above_owner_strip_on_the_plugin_page(self, web_client):
-        """Same contract, other template.
-
-        A ``type='plugin'`` entity renders marketplace_plugin_detail.html
-        instead of marketplace_item_detail.html, so the skill-entity test
-        above never covered it — and the plugin page shipped with the
-        Manage strip + Versions card stacked *above* its own title.
-        """
-        _, owner_cookies = _create_user(web_client, "heroplug@x.com")
-        eid = _upload_clean_plugin(web_client, owner_cookies, name="heroplug")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=owner_cookies)
-        assert r.status_code == 200
-        self._assert_order(r.text)
-
-
-class TestServerSideCoverHero:
-    """Perf: the detail-hero cover image renders in the initial HTML instead
-    of being injected by JS after the page's own detail XHR resolves it
-    (router.marketplace_flea_detail / _flea_skill_detail / _flea_agent_detail
-    computing ``cover_image_url`` via ``app.api.store.entity_cover_url``, the
-    same helper the JSON endpoint's ``cover_photo_url`` uses)."""
-
-    # Minimal 1x1 transparent PNG -- big enough to exercise the upload path,
-    # far under the pre-commit 500 KB fixture cap.
-    _TINY_PNG = (
-        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
-        b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    _, owner = _create_user(web_client, "markdown-owner@x.com")
+    response = web_client.post(
+        "/api/store/entities",
+        files={"file": ("s.zip", _make_skill_zip("privmd"), "application/zip")},
+        data={"type": "skill", "description": _OK_DESC, "access": "private"},
+        cookies=owner,
     )
+    assert response.status_code == 201, response.text
+    eid = response.json()["id"]
+    _, admin = _create_admin(web_client, "markdown-admin@x.com")
+    if mode_on:
+        super_admin_on(["someone-else@x.com"])
 
-    def _upload_with_photo(self, client, cookies, *, entity_type, name):
-        r = client.post(
-            "/api/store/entities",
-            files={
-                "file": (
-                    "s.zip",
-                    _make_plugin_zip(name) if entity_type == "plugin" else _make_skill_zip(name),
-                    "application/zip",
-                ),
-                "photo": ("cover.png", self._TINY_PNG, "image/png"),
-            },
-            data={"type": entity_type, "description": _OK_DESC},
-            cookies=cookies,
-        )
-        assert r.status_code == 201, r.text
-        return r.json()["id"]
+    def read(cookies):
+        return web_client.get(f"/api/store/entities/{eid}/markdown", cookies=cookies).status_code
 
-    def test_skill_hero_carries_cover_img_server_side(self, web_client):
-        _, cookies = _create_user(web_client, "coverskill@x.com")
-        eid = self._upload_with_photo(web_client, cookies, entity_type="skill", name="coverskill")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=cookies)
-        assert r.status_code == 200
-        # &w=480 is the responsive-srcset variant request (cover_w filter);
-        # a bare ?v=1 src would now be the pre-srcset shape.
-        assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
-        assert 'fetchpriority="high"' in r.text
-
-    def test_plugin_hero_carries_cover_img_server_side(self, web_client):
-        _, cookies = _create_user(web_client, "coverplugin@x.com")
-        eid = self._upload_with_photo(web_client, cookies, entity_type="plugin", name="coverplugin")
-        r = web_client.get(f"/marketplace/flea/{eid}", cookies=cookies)
-        assert r.status_code == 200
-        assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
-        # The hero <img> comes from the shared detail.hero() macro: eager
-        # (no ``loading``), fixed 480 variant with intrinsic size, and no
-        # srcset — the tile is a fixed CSS-px box, a 960 can't show a gain.
-        img_start = r.text.index(f'<img src="/api/store/entities/{eid}/photo')
-        hero_img = r.text[img_start : r.text.index(">", img_start) + 1]
-        assert 'fetchpriority="high"' in hero_img
-        assert "loading=" not in hero_img
-        assert "srcset=" not in hero_img
-        assert 'width="480"' in hero_img
-        assert 'height="240"' in hero_img
-
-    def test_inner_skill_hero_carries_cover_img_server_side(self, web_client):
-        """The nested flea skill page (marketplace_flea_skill_detail) resolves
-        the cover from the parent plugin entity — the handler that was missed
-        on the first pass, so it gets its own regression test."""
-        _, cookies = _create_user(web_client, "coverinner@x.com")
-        eid = self._upload_with_photo(web_client, cookies, entity_type="plugin", name="coverinner")
-        r = web_client.get(f"/marketplace/flea/{eid}/skill/dummy", cookies=cookies)
-        assert r.status_code == 200
-        assert f'src="/api/store/entities/{eid}/photo?v=1&amp;w=480"' in r.text
-        assert 'fetchpriority="high"' in r.text
+    missing = web_client.get("/api/store/entities/no-such-entity/markdown", cookies=admin).status_code
+    assert read(owner) == 200
+    assert read(admin) == (404 if mode_on else 200)
+    assert read({**admin, elevation.ELEVATION_COOKIE: elevation.PAUSED}) == missing == 404

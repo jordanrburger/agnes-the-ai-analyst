@@ -26,13 +26,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mountAt(path: string, routes: Bootstrap['routes']) {
+function mountAt(path: string, routes: Bootstrap['routes'], extra: Partial<Bootstrap> = {}) {
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'tok',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
     routes,
+    ...extra,
   }
   const router = createAppRouter(
     bootstrap,
@@ -46,6 +47,31 @@ function mountAt(path: string, routes: Bootstrap['routes']) {
     </QueryClientProvider>,
   )
 }
+
+describe('a feature switched off on the instance', () => {
+  it('shows the calm off page in place of the screen', async () => {
+    mountAt(PILOT, [{ path: PILOT, spa: true, guard: 'knowledge_digests' }], {
+      flags: {
+        guards: { knowledge_digests: false },
+        not_found: [],
+        access: {},
+        off: {
+          knowledge_digests: {
+            name: 'Knowledge digests',
+            what: 'Regular summaries.',
+            setting_href: '/admin/server-config/knowledge#setting-x',
+          },
+        },
+      },
+    })
+    expect(await screen.findByText('Knowledge digests isn’t turned on here')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Turn on' })).toHaveAttribute(
+      'href',
+      '/admin/server-config/knowledge#setting-x',
+    )
+    expect(screen.queryByRole('heading', { name: 'Knowledge digests' })).toBeNull()
+  })
+})
 
 describe('the server’s route list decides what the bundle renders', () => {
   it('hands a spa: false path to the server even though the bundle has the screen', async () => {
@@ -87,5 +113,48 @@ describe('the server’s route list decides what the bundle renders', () => {
     ])
 
     await waitFor(() => expect(go).toHaveBeenCalledWith('/admin/data-packages/new'))
+  })
+})
+
+describe('moving to another chrome', () => {
+  it('loads the page from the server so the shell around it is that chrome’s', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    const bootstrap: Bootstrap = {
+      user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
+      csrf_token: 'tok',
+      instance: { name: 'Agnes', brand: 'Agnes' },
+      route: '/login',
+      routes: [
+        { path: '/login', spa: true, chrome: 'bare' },
+        { path: PILOT, spa: true },
+      ],
+    }
+    const router = createAppRouter(
+      bootstrap,
+      createApiClient('tok', 'http://localhost'),
+      createMemoryHistory({ initialEntries: [PILOT] }),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(go).toHaveBeenCalledWith(PILOT))
+  })
+})
+
+describe('a path the server answered with its not-found page', () => {
+  it.each([
+    ['/%2F%2Fevil.example.com', '///evil.example.com'],
+    ['/%5Cevil.example.com', '/\\evil.example.com'],
+    ['/%FF', '/\uFFFD'],
+    ['/caf%C3%A9', '/café'],
+    ['/%EF%BB%BFa', '/\uFEFFa'],
+  ])('renders %s once instead of asking the server for it again', async (url, serverRoute) => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mountAt(url, [], { route: serverRoute, not_found: true })
+
+    expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
   })
 })

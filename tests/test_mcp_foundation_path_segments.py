@@ -105,7 +105,6 @@ class TestTraversalArgumentsStayOnTheirRoute:
         [
             ("schema", {"table_id": TRAVERSAL}, "/api/v2/schema/"),
             ("admin_job_get", {"job_id": TRAVERSAL}, "/api/jobs/"),
-            ("data_app_get", {"slug": TRAVERSAL}, "/api/data-apps/"),
         ],
     )
     def test_request_line_is_encoded_and_route_answers_not_found(self, harness, tool, kwargs, prefix):
@@ -116,6 +115,11 @@ class TestTraversalArgumentsStayOnTheirRoute:
         raw_path = harness["sent"][0].url.raw_path.decode()
         assert raw_path == f"{prefix}{_path_segment(self.TRAVERSAL)}"
         assert "/api/admin/server-config" not in raw_path
+
+    def test_data_app_tools_refuse_the_traversal_before_any_request(self, harness):
+        with pytest.raises(ValueError):
+            _run(harness["tools"]["data_app_get"](slug=self.TRAVERSAL))
+        assert harness["sent"] == []
 
     @pytest.mark.parametrize("tool,kwargs", [("schema", {"table_id": ".."}), ("admin_job_get", {"job_id": ".."})])
     def test_bare_dot_dot_is_spelled_out(self, harness, tool, kwargs):

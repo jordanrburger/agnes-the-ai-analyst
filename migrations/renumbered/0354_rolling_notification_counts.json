@@ -1,0 +1,12 @@
+{
+  "apply": [
+    "0354_agent_run_report",
+    "0355_agent_runs_stuck_dismissed",
+    "0356_agent_notify_outbox",
+    "0357_agent_pauses",
+    "0358_agent_tasks",
+    "0359_agent_contacts_questions",
+    "0360_product_events"
+  ],
+  "stamp": "0361_rolling_notification_counts"
+}

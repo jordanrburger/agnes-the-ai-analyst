@@ -25,7 +25,7 @@ from app.artifacts.reader_auth import (
     note_view_as_change,
 )
 from app.artifacts.reader_auth import unlock_cookie_name as _unlock_cookie_base
-from src.artifacts.secrets import hash_secret, mint_unlock_cookie, mint_viewer_cookie
+from src.artifacts.secrets import hash_secret, mint_engagement_token, mint_unlock_cookie, mint_viewer_cookie
 from tests.artifacts import reader_fixtures as _fx
 
 # The reader host is served over https in these tests, where every reader-host
@@ -83,6 +83,9 @@ def _reader_tokens(user_id: str) -> dict[str, str]:
         "pubview": mint_viewer_cookie(user_id, HOST),
         "pubview_view_as": mint_viewer_cookie(user_id, HOST, view_as=True, viewer_user_id=user_id),
         "pubunlock": mint_unlock_cookie(SHARE, 0),
+        "artengage": mint_engagement_token(
+            {"id": "pub_1", "share_id": SHARE}, visit_id="v", version_number=1, page_id=None, utm={}
+        ),
     }
 
 
@@ -99,7 +102,7 @@ def test_a_reader_token_is_refused_by_the_general_resolver(seeded_app, kind):
     assert reason == "wrong_token_type"
 
 
-@pytest.mark.parametrize("kind", ["artdata", "pubview", "pubview_view_as", "pubunlock"])
+@pytest.mark.parametrize("kind", ["artdata", "artengage", "pubview", "pubview_view_as", "pubunlock"])
 def test_a_reader_token_is_not_an_admin_bearer_on_the_main_origin(seeded_app, kind):
     client = seeded_app["client"]
     # Control: the admin's own session passes the same gate.
@@ -272,7 +275,6 @@ def live_reader(reader, reader_state, monkeypatch):
 def test_a_data_token_dies_with_a_view_as_change(live_reader):
     client = _session(live_reader, ANALYST, view_as=True, viewer_user_id=ADMIN)
     token = _data_token_from_page(client)
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     fresh = TestClient(live_reader.app, base_url=BASE_URL)
     response = fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"})
@@ -284,7 +286,6 @@ def test_an_admins_own_data_token_dies_when_they_start_view_as(live_reader, read
     reader_state["artifact"].update(owner_user_id=ADMIN)
     client = _session(live_reader, ADMIN)
     token = _data_token_from_page(client)
-    time.sleep(0.002)
     note_view_as_change(ADMIN)
     fresh = TestClient(live_reader.app, base_url=BASE_URL)
     assert fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"}).status_code == 403

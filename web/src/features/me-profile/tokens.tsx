@@ -1,8 +1,9 @@
-import { Button, FormGroup, Label, Link, Select, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import {
+  AppLink,
   ConfirmAction,
   CopyValue,
   DisplayMenu,
@@ -18,6 +19,7 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { computeStatus, parseDate, relTime } from '../tokens/status'
 import { profileKeys, type MeProfileApi, type TokenItem } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 const STATUS_LABEL = {
   active: 'Active',
@@ -73,14 +75,14 @@ function expiryText(token: TokenItem, now: number): string {
 
 export function tokensMeta(tokens: TokenItem[] | undefined): string | undefined {
   if (!tokens) return undefined
-  if (tokens.length === 0) return 'No tokens'
+  if (tokens.length === 0) return undefined
   const now = Date.now()
   const statuses = tokens.map((t) => computeStatus(t, now))
   const expiring = statuses.filter((s) => s === 'expiring').length
   if (expiring) return `${expiring} expiring`
   const expired = statuses.filter((s) => s === 'expired').length
   if (expired) return `${expired} expired`
-  return `${tokens.length} ${tokens.length === 1 ? 'token' : 'tokens'}`
+  return pluralize(tokens.length, 'token')
 }
 
 export function useTokensQuery(api: MeProfileApi) {
@@ -146,14 +148,13 @@ function CreateTokenDialog({
           maxLength={64}
           placeholder="e.g. laptop, github-ci"
           value={name}
-          onChange={(value) => setName(String(value))}
+          onValueChange={(value) => setName(String(value))}
         />
       </FormGroup>
       <FormGroup>
         <Label>Expires in</Label>
         <Select
           aria-label="Expires in"
-          sizing="medium"
           items={EXPIRY_ITEMS}
           value={days}
           onValueChange={(value) => setDays(String(value))}
@@ -220,11 +221,13 @@ export function TokensActions({ onCreate }: { onCreate: () => void }) {
 
 export function TokensBody({
   api,
+  brand,
   query,
   creating,
   onCreateClose,
 }: {
   api: MeProfileApi
+  brand: string
   query: TokensQuery
   creating: boolean
   onCreateClose: () => void
@@ -281,11 +284,12 @@ export function TokensBody({
   return (
     <div>
       <p>
-        LLM token counters live on <Link href="/me/activity">Activity</Link>.
+        How much you use {brand} is on <AppLink href="/me/activity">Your activity</AppLink>.
       </p>
       {revealed ? <RevealPanel token={revealed} onHide={() => setRevealed(null)} /> : null}
       <IndexSection
         title="Tokens"
+        headless
         query={{
           data: sorted,
           isPending: query.isPending,
@@ -322,7 +326,7 @@ export function TokensBody({
             message="No tokens yet — create one to use the API or the agnes CLI."
           />
         }
-        nothingFound={<StateView state="nothing_found" message="No tokens match these filters." />}
+        nothingFound="No tokens match these filters."
         body={{
           columns,
           rowKey: (t) => t.id,

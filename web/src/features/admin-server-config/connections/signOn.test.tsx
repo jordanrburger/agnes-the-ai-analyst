@@ -107,6 +107,7 @@ function okta(over: Record<string, unknown> = {}) {
     group_prefix: '',
     groups: [],
     membership_mode: 'user',
+    admin_group: '',
     key_present: true,
     public_jwk: null,
     vault_ready: true,
@@ -129,6 +130,7 @@ function entra(over: Record<string, unknown> = {}) {
     tenant_id: '11111111-2222-3333-4444-555555555555',
     client_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
     group_prefix: '',
+    admin_group: '',
     secret_present: true,
     vault_ready: true,
     bound_users: 1,
@@ -141,6 +143,36 @@ function entra(over: Record<string, unknown> = {}) {
     last_failure_outcome: null,
     it_request: 'request',
     ...over,
+  }
+}
+
+function google(over: Record<string, unknown> = {}) {
+  const env = {
+    active: false,
+    enabled: false,
+    subject: '',
+    sa_email: '',
+    group_prefix: '',
+    admin_group: '',
+  }
+  return {
+    managed: true,
+    enabled: false,
+    subject: 'admin@example.com',
+    sa_email: '',
+    group_prefix: '',
+    admin_group: '',
+    key_present: true,
+    key_client_email: 'agnes@project.iam.gserviceaccount.com',
+    vault_ready: true,
+    synced_users: 2,
+    google_memberships: 0,
+    last_success_at: null,
+    last_failure_at: null,
+    last_failure_outcome: null,
+    it_request: 'request',
+    ...over,
+    environment: { ...env, ...(over.environment as object) },
   }
 }
 
@@ -160,7 +192,17 @@ function apiWith(routes: Record<string, unknown>, extra: Record<string, unknown>
 const SSO = '/api/admin/sso/config'
 const OKTA = '/api/admin/group-sources/okta'
 const ENTRA = '/api/admin/group-sources/entra'
+const GOOGLE = '/api/admin/group-sources/google'
 const PG = fail(501, 'This feature requires the Postgres backend')
+
+function enabledSave(cardId: string): HTMLElement {
+  const saves = within(document.getElementById(cardId) as HTMLElement).getAllByRole('button', {
+    name: 'Save',
+  })
+  const enabled = saves.filter((button) => !(button as HTMLButtonElement).disabled)
+  expect(enabled).toHaveLength(1)
+  return enabled[0] as HTMLElement
+}
 
 async function open(cardId: string) {
   const toggle = await waitFor(() =>
@@ -298,6 +340,100 @@ describe('signOn connections', () => {
     expect(screen.getByText('Test failed')).toBeInTheDocument()
   })
 
+  it('saves the Okta admin group by ID without touching the other settings', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: ok(okta()),
+      [`PUT ${OKTA}/config`]: ok(okta({ admin_group: '00gADMIN' })),
+    })
+    renderIn(api)
+    await screen.findByText('Ready, switched off')
+    await open('card-group-sources-section')
+    await userEvent.type(screen.getByLabelText('Admin group'), '00gADMIN')
+    await userEvent.click(enabledSave('card-group-sources-section'))
+    await waitFor(() =>
+      expect(api.PUT).toHaveBeenCalledWith(
+        `${OKTA}/config`,
+        expect.objectContaining({
+          body: expect.objectContaining({ domain: 'acme.okta.com', admin_group: '00gADMIN' }),
+        }),
+      ),
+    )
+  })
+
+  it('warns in the Okta test when the admin group cannot be read', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: ok(okta({ admin_group: '00gADMIN' })),
+      [`POST ${OKTA}/test`]: ok({
+        ok: true,
+        enabled: false,
+        error_code: '',
+        hint: '',
+        okta_user_id: '00u1',
+        login: 'admin@example.com',
+        groups: [],
+        admin_group: {
+          id: '00gADMIN',
+          name: '',
+          member_count: null,
+          readable: false,
+          login_is_member: false,
+          error_code: 'admin_group_not_read',
+          hint: 'This group is not among the groups Agnes reads.',
+        },
+      }),
+    })
+    renderIn(api)
+    await screen.findByText('Ready, switched off')
+    await open('card-group-sources-section')
+    await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
+    expect(await screen.findByText('Test failed')).toBeInTheDocument()
+  })
+
+  it('saves the Entra admin group by object ID and warns when the test skips it', async () => {
+    const group = '99999999-8888-7777-6666-555555555555'
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: PG,
+      [`GET ${ENTRA}`]: ok(entra()),
+      [`PUT ${ENTRA}/config`]: ok(entra({ admin_group: group })),
+      [`POST ${ENTRA}/test`]: ok({
+        ok: true,
+        enabled: false,
+        error_code: '',
+        hint: '',
+        entra_user_id: 'oid-1',
+        login: 'admin@example.com',
+        groups: [],
+        admin_group: {
+          id: group,
+          name: 'Agnes admins',
+          member_count: null,
+          readable: false,
+          login_is_member: true,
+          error_code: 'admin_group_skipped',
+          hint: 'The group prefix skips this group.',
+        },
+      }),
+    })
+    renderIn(api)
+    await screen.findByText('Ready, switched off')
+    await open('card-entra-group-source-section')
+    await userEvent.type(screen.getByLabelText('Admin group'), group)
+    await userEvent.click(enabledSave('card-entra-group-source-section'))
+    await waitFor(() =>
+      expect(api.PUT).toHaveBeenCalledWith(
+        `${ENTRA}/config`,
+        expect.objectContaining({
+          body: expect.objectContaining({ tenant_id: entra().tenant_id, admin_group: group }),
+        }),
+      ),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
+    expect(await screen.findByText('Test failed')).toBeInTheDocument()
+  })
+
   it('reports Entra setup steps, keeps the secret write-only and shows a failed test in plain words', async () => {
     const api = apiWith({
       [`GET ${SSO}`]: PG,
@@ -320,6 +456,42 @@ describe('signOn connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
     expect(await screen.findByText(/Grant the application permissions/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Switch group sync on' })).toBeEnabled()
+  })
+
+  it('hides the Google card while its switch is off', async () => {
+    renderIn(apiWith({ [`GET ${SSO}`]: PG, [`GET ${OKTA}`]: PG }))
+    await waitFor(() => expect(screen.getAllByText('Not available on this server')).toHaveLength(3))
+    expect(document.getElementById('card-google-group-source-section')).toBeNull()
+  })
+
+  it('shows Google settings from the environment and states what switching off removes', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: PG,
+      [`GET ${GOOGLE}`]: ok(
+        google({
+          managed: false,
+          enabled: true,
+          subject: '',
+          key_present: false,
+          key_client_email: null,
+          google_memberships: 5,
+          environment: { active: true, enabled: true, subject: 'env-admin@example.com' },
+        }),
+      ),
+      [`PUT ${GOOGLE}/state`]: ok({ enabled: false, removed_memberships: 5, test: null }),
+    })
+    renderIn(api)
+    expect(await screen.findByText('On (environment variables)')).toBeInTheDocument()
+    await open('card-google-group-source-section')
+    expect(screen.getByDisplayValue('env-admin@example.com')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Switch group sync off…' }))
+    expect(screen.getByText(/5 group memberships/)).toBeInTheDocument()
+    expect(screen.getByText(/no longer limits who can sign in/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off' }))
+    expect(
+      await screen.findByText(/5 group memberships that came from Google removed/),
+    ).toBeInTheDocument()
   })
 
   it('asks for a key first and blocks the Okta test', async () => {

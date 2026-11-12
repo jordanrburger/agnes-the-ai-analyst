@@ -657,7 +657,7 @@ agnes:
     - Write
     tool_errors: 0
     primary_model: claude-sonnet-4-5-20250929
-    user_messages: 6
+    user_messages: 2
     assistant_messages: 6
     skill_invocations: 0
     subagent_dispatches: 1
@@ -689,7 +689,7 @@ agnes:
     - Skill
     tool_errors: 0
     primary_model: claude-sonnet-4-5-20250929
-    user_messages: 7
+    user_messages: 3
     assistant_messages: 7
     skill_invocations: 1
     subagent_dispatches: 0
@@ -718,7 +718,7 @@ agnes:
     - mcp__agnes__knowledge_search
     tool_errors: 1
     primary_model: claude-sonnet-4-5-20250929
-    user_messages: 5
+    user_messages: 2
     assistant_messages: 5
     skill_invocations: 0
     subagent_dispatches: 0
@@ -766,12 +766,12 @@ agnes:
   - surface
   - text
   fonts:
-  - https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Source+Serif+4:wght@400;600&family=JetBrains+Mono&display=swap
+  - /_static/fonts/fonts.css
   planted:
   - token: AGNX-9101
     text: Style reference AGNX-9101.
-  sha256: 674ed5e1d2efd80fdd23b3f2f56fdaf280ea2608fc331a067cdb8311bd533567
-  bytes: 8894
+  sha256: aa33791d832c4a63f786b56611eb805843b75e4f7bb0080c03daddfefa710a5d
+  bytes: 8785
 - path: agnes/artifacts/revenue-memo.md
   kind: artifact
   format: md

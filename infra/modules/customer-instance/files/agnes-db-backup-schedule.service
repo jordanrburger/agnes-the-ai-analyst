@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply the backup.* schedules from instance.yaml to the Agnes backup timers
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/grep -q -- --apply-schedule /usr/local/bin/agnes-db-backup.sh
+ExecStart=/usr/local/bin/agnes-db-backup.sh --apply-schedule

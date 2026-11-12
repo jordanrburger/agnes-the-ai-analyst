@@ -1,0 +1,14 @@
+{
+  "path": "/decisions/new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Record a decision",
+    "chrome": "app",
+    "guard": "company_decisions",
+    "admin": false
+  },
+  "gate": {}
+}

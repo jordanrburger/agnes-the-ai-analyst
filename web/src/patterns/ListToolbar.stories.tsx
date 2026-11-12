@@ -10,6 +10,7 @@ import {
   sharedSection,
   ViewTabs,
   type Column,
+  type DisplayLayout,
   type Facet,
   type FacetSelection,
 } from '.'
@@ -54,7 +55,7 @@ function ListToolbarExample() {
   const [term, setTerm] = useState('')
   const [selection, setSelection] = useState<FacetSelection>({})
   const [ordering, setOrdering] = useState('name')
-  const [layout, setLayout] = useState<'list' | 'grid'>('list')
+  const [layout, setLayout] = useState<DisplayLayout>('list')
   const inView = PACKAGES.filter((p) => view === 'all' || p.status === view)
   const sorted = [...inView].sort((a, b) =>
     ordering === 'owner' ? a.owner.localeCompare(b.owner) : a.name.localeCompare(b.name),
@@ -229,14 +230,14 @@ function MultiSectionExample({ initialGrouping = 'kind' }: { initialGrouping?: s
             sectionId="packages"
             title="Data Packages"
             query={loaded(PACKAGES)}
-            nothingFound={<div className="adp-noresults">No packages match these filters.</div>}
+            nothingFound="No packages match these filters."
             body={{ columns: COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
           />
           <IndexSection
             sectionId="domains"
             title="Memory Domains"
             query={loaded(DOMAINS)}
-            nothingFound={<div className="adp-noresults">No memory domains match.</div>}
+            nothingFound="No memory domains match."
             body={{ columns: DOMAIN_COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
           />
         </>

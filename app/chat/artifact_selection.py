@@ -369,11 +369,15 @@ def question_of(text: str) -> str:
     on a companion turn), or the text itself. What the session title is
     derived from: a title cut from the block read "Selection from the
     document — verified: …" on every companion."""
+    from app.chat import day_context
     from app.chat.artifact_attachments import split_attached
 
     attached = split_attached(text)
     if attached is not None:
         text = attached[1]
+    about = day_context.split(text)
+    if about is not None:
+        text = about[1]
     parsed = split_grounded(text)
     return parsed[1] if parsed is not None else text
 
@@ -400,12 +404,12 @@ def _docked_target(user: Any, ref: str, version: int) -> SelectionTarget:
     (``artifact_not_found`` — the non-leak, whether it exists or not), the
     instance switch on, the version live. Not the artifact's own
     ``chat_enabled`` (PM decision 2 on #2983)."""
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.artifacts.access import at_least, resolve_agent_artifact, sandbox_read_level
     from app.instance_config import artifact_chat_enabled
     from src.repositories import artifacts_repo
 
     pub = resolve_agent_artifact(ref)
-    level = agent_read_level(user, pub, ref) if pub else None
+    level = sandbox_read_level(user, pub, ref) if pub else None
     if pub is None or level is None or not at_least(level, "read"):
         raise SelectionRefused("artifact_not_found")
     if not artifact_chat_enabled():

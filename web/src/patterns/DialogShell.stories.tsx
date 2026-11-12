@@ -31,6 +31,14 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
 
+export const Large: Story = {
+  args: {
+    size: 'large',
+    title: 'New agent',
+    body: 'A large dialog holds a picker with a list beside the chosen item. On a phone it fills the screen.',
+  },
+}
+
 export const WithForm: Story = {
   args: {
     title: 'Grant package',

@@ -22,6 +22,9 @@ ANALYST_SOURCE = "analyst"
 CHAT_SOURCE = "chat"
 _SESSION_ID_PEEK_LINES = 50
 _BATCH_SIZE = 500
+_ROLLOUT_PREFIX = "rollout-"
+ORPHAN_SWEEP_PAGE = 500
+ORPHAN_SWEEP_PAGES = 20
 
 
 @dataclass
@@ -33,12 +36,18 @@ class PurgeReport:
     annotations: int = 0
     facets: int = 0
     memory_signals: int = 0
+    memory_notes: int = 0
+    memory_usage: int = 0
+    decision_usage: int = 0
+    schedule_proposals: int = 0
     proposal_evidence: int = 0
     agent_runs: int = 0
     llm_usage: int = 0
     llm_calls: int = 0
     agent_scope_snapshots: int = 0
+    agent_run_shadows: int = 0
     client_sessions: int = 0
+    knowledge_repositories: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
 
@@ -95,10 +104,14 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         return report
 
     from src.repositories import (
+        agent_run_shadows_repo,
         agent_runs_repo,
+        agent_schedule_proposals_repo,
         agents_repo,
+        company_decision_usage_repo,
         improvement_proposals_repo,
         llm_usage_repo,
+        memory_item_usage_repo,
         memory_signals_repo,
         session_facets_repo,
         usage_turns_repo,
@@ -117,6 +130,15 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(thread_keys)
     )
+    report.memory_usage += _attempt(
+        report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(thread_keys)
+    )
+    report.decision_usage += _attempt(
+        report, "company_decision_usage", lambda: company_decision_usage_repo().delete_threads(thread_keys)
+    )
+    report.schedule_proposals += _attempt(
+        report, "agent_schedule_proposals", lambda: agent_schedule_proposals_repo().purge_for_sessions(ids)
+    )
     report.proposal_evidence += _attempt(
         report,
         "improvement_proposal_evidence",
@@ -127,21 +149,33 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     report.agent_scope_snapshots += _attempt(
         report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_sessions(ids)
     )
+    report.agent_run_shadows += _attempt(
+        report, "agent_run_shadows", lambda: agent_run_shadows_repo().delete_for_sessions(ids)
+    )
     return report
 
 
 def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeReport:
     from src.repositories import (
         agent_runs_repo,
+        agent_schedule_proposals_repo,
         agents_repo,
         client_sessions_repo,
+        company_decision_usage_repo,
         llm_calls_repo,
         llm_usage_repo,
+        memory_notes_repo,
+        memory_signals_repo,
         usage_repo,
         usage_turns_repo,
     )
 
+    erased_lessons = PurgeReport()
+    erased_lessons.memory_signals += _attempt(
+        erased_lessons, "memory_signals", lambda: _erase_agent_lessons_from(user_id)
+    )
     report = purge_chat_sessions(chat_ids, owner_user_id=user_id)
+    report.add(erased_lessons)
     dir_names = _listing(report, "transcript_files", lambda: _dir_names_owned_by(report, user_id, user_email))
 
     on_disk = _listing(report, "transcript_files", lambda: _transcripts_in(dir_names))
@@ -161,10 +195,175 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.agent_scope_snapshots += _attempt(
         report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_caller(user_id)
     )
+    released: list[str] = []
     report.client_sessions += _attempt(
-        report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email)
+        report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email, removed=released)
+    )
+    report.add(purge_released_session_analysis(released))
+    report.memory_signals += _attempt(
+        report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
+    )
+    report.memory_signals += _attempt(report, "memory_signals", lambda: _erase_promotions_of(user_id))
+    report.memory_notes += _attempt(
+        report, "memory_items", lambda: memory_notes_repo().erase_user(user_id, forget_setting=True)["notes"]
+    )
+    report.decision_usage += _attempt(
+        report, "company_decision_usage", lambda: company_decision_usage_repo().delete_for_user(user_id)
+    )
+    report.schedule_proposals += _attempt(
+        report, "agent_schedule_proposals", lambda: agent_schedule_proposals_repo().purge_for_user(user_id)
+    )
+    report.knowledge_repositories += _attempt(
+        report, "knowledge_repositories", lambda: int(_erase_knowledge_repository(user_id))
     )
     return report
+
+
+def _erase_promotions_of(user_id: str) -> int:
+    from src.corporate_memory.promotion import erase_promotions_of
+
+    return erase_promotions_of(user_id)
+
+
+def _erase_knowledge_repository(user_id: str) -> bool:
+    from src.knowledge_repository.service import erase_knowledge_repository
+
+    return bool(erase_knowledge_repository(user_id)["erased"])
+
+
+def _erase_agent_lessons_from(user_id: str) -> int:
+    from src.corporate_memory.agent_capture import erase_agent_lessons_from
+
+    return erase_agent_lessons_from(user_id)
+
+
+def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
+    from src.repositories import improvement_proposals_repo, memory_signals_repo, session_facets_repo
+
+    report = PurgeReport()
+    keys = [(ANALYST_SOURCE, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
+    if not keys:
+        return report
+    report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(keys))
+    report.memory_signals += _attempt(report, "memory_signals", lambda: memory_signals_repo().delete_threads(keys))
+    report.proposal_evidence += _attempt(
+        report,
+        "improvement_proposal_evidence",
+        lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
+    )
+    return report
+
+
+def purge_released_session_analysis(client_session_ids: Sequence[str]) -> PurgeReport:
+    report = PurgeReport()
+    ids = [thread_id for thread_id in dict.fromkeys(client_session_ids) if thread_id]
+    if not ids:
+        return report
+    held = _sources_remaining(report, ids)
+    if held is None:
+        return report
+    return report.add(purge_session_analysis([thread_id for thread_id in ids if thread_id not in held]))
+
+
+def purge_orphaned_session_analysis(
+    older_than: datetime, *, page: int = ORPHAN_SWEEP_PAGE, pages: int = ORPHAN_SWEEP_PAGES
+) -> PurgeReport:
+    from src.repositories import session_facets_repo
+
+    report = PurgeReport()
+    try:
+        repo = session_facets_repo()
+    except RequiresPostgresBackend:
+        return report
+    held: set[str] | None = None
+    after = ""
+    for _ in range(pages):
+        orphans = _listing(
+            report,
+            "session_facets",
+            lambda after=after: repo.orphaned_analyst_threads(before=older_than, limit=page, after=after),
+        )
+        if not orphans:
+            break
+        if held is None:
+            held = _visible_disk_ids(report)
+            if held is None:
+                break
+        report.add(purge_session_analysis([thread_id for thread_id in orphans if thread_id not in held]))
+        if len(orphans) < page or report.failed:
+            break
+        after = orphans[-1]
+    return report
+
+
+def _sources_remaining(report: PurgeReport, thread_ids: list[str]) -> set[str] | None:
+    from src.repositories import client_sessions_repo, usage_repo
+
+    on_disk = _visible_disk_ids(report)
+    if on_disk is None:
+        return None
+    try:
+        stored = set(client_sessions_repo().owners_by_client_session_id(thread_ids))
+        summarised = usage_repo().session_ids_claimed_by_other_files(thread_ids, [])
+    except Exception:
+        logger.exception("session purge: could not tell which session ids another transcript still holds")
+        report.failed.append("session_facets")
+        return None
+    return stored | summarised | on_disk
+
+
+def _visible_disk_ids(report: PurgeReport) -> set[str] | None:
+    from src.repositories import session_facets_repo
+
+    try:
+        expected = session_facets_repo().transcript_files_recorded()
+    except Exception:
+        logger.exception("session purge: could not tell whether uploaded transcripts are recorded")
+        expected = True
+    unreadable = [root for root in _configured_roots() if not _readable(root)] if expected else []
+    found = [] if unreadable else _listing(report, "transcript_files", lambda: list(_ids_on_disk()))
+    if report.failed:
+        return None
+    if expected and (unreadable or not found):
+        logger.warning(
+            "session purge: uploaded transcripts are recorded but %s holds none this process can read; "
+            "deleting no analysis",
+            ", ".join(str(root) for root in unreadable or session_roots()),
+        )
+        report.failed.append("transcript_files")
+        return None
+    return set(found)
+
+
+def _configured_roots() -> list[Path]:
+    from src.db import _get_data_dir
+
+    roots = [_get_data_dir() / "user_sessions"]
+    if os.environ.get("SESSION_DATA_DIR"):
+        roots.append(Path(os.environ["SESSION_DATA_DIR"]))
+    return list(dict.fromkeys(root.resolve() for root in roots))
+
+
+def _readable(root: Path) -> bool:
+    try:
+        with os.scandir(root):
+            return True
+    except OSError:
+        return False
+
+
+def _ids_on_disk() -> set[str]:
+    ids: set[str] = set()
+    for root in session_roots():
+        for path in _transcripts_under(root):
+            stem = path.name[: -len(TRANSCRIPT_SUFFIX)]
+            ids.update((_key(path), stem))
+            if stem.startswith(_ROLLOUT_PREFIX):
+                ids.update(stem[i + 1 :] for i, c in enumerate(stem) if c == "-")
+            peeked = _peeked_session_id(path)
+            if peeked:
+                ids.add(peeked)
+    return ids
 
 
 def purge_expired_transcripts(retention_days: int, *, now: datetime | None = None) -> PurgeReport:
@@ -178,7 +377,9 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
 
 def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:
     from src.repositories import (
+        company_decision_usage_repo,
         improvement_proposals_repo,
+        memory_item_usage_repo,
         memory_signals_repo,
         session_annotations_repo,
         session_facets_repo,
@@ -193,6 +394,15 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(facet_keys))
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(facet_keys)
+    )
+    owners = _owner_user_ids(keys)
+    report.memory_usage += _attempt(
+        report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(facet_keys, user_ids=owners)
+    )
+    report.decision_usage += _attempt(
+        report,
+        "company_decision_usage",
+        lambda: company_decision_usage_repo().delete_threads(facet_keys, user_ids=owners),
     )
     report.proposal_evidence += _attempt(
         report,
@@ -251,11 +461,24 @@ def _unshared_thread_ids(report: PurgeReport, keys: list[str]) -> list[str]:
         return own
     try:
         claimed = usage_repo().session_ids_claimed_by_other_files(derived, keys)
+        held = _held_by_other_owners(derived, _owner_user_ids(keys))
     except Exception:
         logger.exception("session purge: could not tell which session ids other transcripts still use")
         report.failed.append("session_facets")
         return own
-    return list(dict.fromkeys([*own, *(thread_id for thread_id in derived if thread_id not in claimed)]))
+    spared = claimed | held
+    return list(dict.fromkeys([*own, *(thread_id for thread_id in derived if thread_id not in spared)]))
+
+
+def _held_by_other_owners(thread_ids: list[str], owners: list[str]) -> set[str]:
+    from src.repositories import client_sessions_repo
+
+    try:
+        stored = client_sessions_repo().owners_by_client_session_id(thread_ids)
+    except RequiresPostgresBackend:
+        return set()
+    allowed = set(owners)
+    return {thread_id for thread_id, users in stored.items() if not users <= allowed}
 
 
 def _content_thread_ids(session_file: str) -> list[str]:
@@ -354,6 +577,22 @@ def _key(path: Path) -> str:
     return f"{path.parent.name}/{path.name}"
 
 
+def _owner_user_ids(keys: list[str]) -> list[str]:
+    from services.session_pipeline.runner import resolve_user_identity
+
+    owners: set[str] = set()
+    for directory in {d for d in (_dir_of(key) for key in keys) if d}:
+        owners.add(directory)
+        try:
+            user_id, _email = resolve_user_identity(directory)
+        except Exception:
+            logger.warning("session purge: could not resolve the owner of %s", directory, exc_info=True)
+            continue
+        if user_id:
+            owners.add(user_id)
+    return sorted(owners)
+
+
 def _dir_of(session_file: str) -> str | None:
     parts = _split_key(session_file)
     return parts[0] if parts else None
@@ -384,14 +623,21 @@ def _unlink_transcript(session_file: str) -> int:
 
 def _peek_session_id(session_file: str) -> str | None:
     for transcript in _transcript_paths(session_file):
-        try:
-            with transcript.open(encoding="utf-8", errors="replace") as handle:
-                for _, line in zip(range(_SESSION_ID_PEEK_LINES), handle):
-                    session_id = _session_id_of(line)
-                    if session_id:
-                        return session_id
-        except OSError:
-            continue
+        session_id = _peeked_session_id(transcript)
+        if session_id:
+            return session_id
+    return None
+
+
+def _peeked_session_id(transcript: Path) -> str | None:
+    try:
+        with transcript.open(encoding="utf-8", errors="replace") as handle:
+            for _, line in zip(range(_SESSION_ID_PEEK_LINES), handle):
+                session_id = _session_id_of(line)
+                if session_id:
+                    return session_id
+    except OSError:
+        return None
     return None
 
 

@@ -30,6 +30,7 @@ from typing import Optional
 
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from src.observability.llm_context import COMPLETION_PURPOSE
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,6 @@ def workload_for_surface(surface: Optional[str]) -> str:
 
 
 CHECK_RUN_LABELS = ("corporate_memory", "memory_check_run")
-COMPLETION_PURPOSE = "completion"
 
 
 def turn_labels(surface: Optional[str], user_email: Optional[str]) -> tuple[str, str]:

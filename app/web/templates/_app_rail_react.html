@@ -1,0 +1,18 @@
+{% if session.user %}
+<div id="agnes-rail" class="agnes-rail-mount">
+    <nav class="rail{% if nav_style == 'topbar' %} rail-topbar{% endif %}" aria-hidden="true" data-rail-placeholder>
+        <script>
+          (function () {
+            var nav = document.currentScript.parentNode;
+            if (nav.classList.contains('rail-topbar')) return;
+            try { if (localStorage.getItem('agnes.rail.collapsed') === '1') nav.classList.add('rail-icon-mode'); } catch (e) {}
+          })();
+        </script>
+    </nav>
+</div>
+{% include "_app_rail_overlays.html" %}
+<script src="{{ static_url('app.js') }}" defer></script>
+<script src="{{ static_url('js/global_search.js') }}" defer></script>
+<script src="{{ static_url('js/goo_tabs.js') }}" defer></script>
+{% if can_chat %}{{ spa_island_tags('src/islands/ask-anywhere/main.ts') }}{% endif %}
+{% endif %}

@@ -1133,7 +1133,7 @@ def test_the_workspace_archive_carries_the_data_app_kit_under_a_template_overrid
     assert f"{skill_dir}/scaffolds/nodejs-dashboard/server/index.ts" in names
 
 
-def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
+def _mint_agent_session(seeded_app, agent_kwargs, memories=(), monkeypatch=None):
     """An engine credential for a session BOUND to an agent — the shape
     `ChatManager.create_session(agent_id=...)` produces on an engine instance
     (`POST /api/kai/sessions` itself never binds one)."""
@@ -1141,18 +1141,16 @@ def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
 
     from app.api.kai import mint_engine_session_token
     from app.chat.types import Surface
-    from src.repositories import agent_memories_repo, agents_repo, chat_session_repo
+    from types import SimpleNamespace
+
+    from src.repositories import agents_repo, chat_session_repo
 
     agent_id = str(_uuid.uuid4())
     agents_repo().create(id=agent_id, owner_user_id="analyst1", **agent_kwargs)
-    for content in memories:
-        agent_memories_repo().create(
-            id=str(_uuid.uuid4()),
-            agent_id=agent_id,
-            owner_user_id="analyst1",
-            content=content,
-            source_session_id=None,
-            status="active",
+    if memories:
+        rows = [{"id": str(_uuid.uuid4()), "content": content, "created_at": None} for content in memories]
+        monkeypatch.setattr(
+            "src.repositories.memory_notes_repo", lambda: SimpleNamespace(list_active=lambda *, reader: list(rows))
         )
     session = chat_session_repo().create_session(
         user_email="analyst@test.com",
@@ -1164,7 +1162,7 @@ def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
     return _claims(token)["downstream_credential"]
 
 
-def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_env):
+def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_env, monkeypatch):
     """The three artifacts the native workdir seam materializes for an agent
     session must ride the tarball — this provider spawns nothing, so the
     tarball IS the only channel a persona/memory can take to the turn.
@@ -1181,6 +1179,7 @@ def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_
         seeded_app,
         {"name": "Analyst Persona", "slug": "analyst-persona", "system_prompt": "You are the revenue analyst."},
         memories=("Analyst prefers charts over tables.",),
+        monkeypatch=monkeypatch,
     )
     resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
     assert resp.status_code == 200
@@ -1188,7 +1187,7 @@ def test_workspace_carries_the_agent_persona_skill_and_memories(seeded_app, kai_
     with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
         claude_md = tar.extractfile("CLAUDE.md").read().decode("utf-8")
         skill = tar.extractfile(".claude/skills/agnes-agent-context/SKILL.md").read().decode("utf-8")
-        memory = tar.extractfile(".claude/agent-memory.md").read().decode("utf-8")
+        memory = tar.extractfile(".claude/rules/agent_memory.md").read().decode("utf-8")
 
     assert claude_md.startswith("You are the revenue analyst.")
     assert "Data access (Agnes platform)" in claude_md, "the persona must carry the data-access rails"
@@ -1287,32 +1286,36 @@ def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_ap
     and churn the whole sandbox tree over a tie-break."""
     import datetime as _dt
 
-    import app.chat.memory_rules as memrules
+    import app.api.memory as memory_api
 
     seen = {}
     started = _dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=_dt.UTC)
 
-    def _spy(user_email, **kwargs):
-        seen.update({"user_email": user_email, **kwargs})
-        return {}
+    def _spy(subject, conn=None, **kwargs):
+        seen.update(kwargs)
+        return {"approved": []}
 
-    monkeypatch.setattr(memrules, "render_memory_rule_files", _spy)
+    monkeypatch.setattr(memory_api, "build_agent_bundle", _spy)
 
     class _Session:
         user_email = "analyst@test.com"
         is_co_session = False
         started_at = started
 
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
 
-    assert _memory_rule_members(_Session()) == {}
-    assert seen == {"user_email": "analyst@test.com", "principal": None, "conn": None, "now": started}
+    assert _session_memory_members(_Session()) == {}
+    assert seen["now"] == started
 
 
 def _stub_memory_render(monkeypatch) -> None:
-    import app.chat.memory_rules as memrules
+    import app.api.memory as memory_api
 
-    monkeypatch.setattr(memrules, "render_memory_rule_files", lambda *a, **k: {"km_rule.md": "rule"})
+    monkeypatch.setattr(
+        memory_api,
+        "build_agent_bundle",
+        lambda *a, **k: {"approved": [{"id": "rule", "revision": 1, "title": "Rule", "content": "rule"}]},
+    )
 
 
 def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, kai_env, monkeypatch):
@@ -1327,7 +1330,7 @@ def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, ka
     session = SimpleNamespace(
         id="s-x", agent_id="ag_x", user_email="analyst@test.com", is_co_session=False, started_at=None
     )
-    assert kai_mod._memory_rule_members(session, None, None) == {}
+    assert kai_mod._session_memory_members(session, None, None) == {}
 
 
 def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env, monkeypatch):
@@ -1335,7 +1338,7 @@ def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_
     caller's granted memory" has no single answer for a session several people
     drive — they reach the library through the intersection-gated
     `knowledge_search` instead."""
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
 
     _stub_memory_render(monkeypatch)
 
@@ -1347,8 +1350,8 @@ def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_
     class _Co(_Solo):
         is_co_session = True
 
-    assert _memory_rule_members(_Solo()), "a solo session is the case that must work"
-    assert _memory_rule_members(_Co()) == {}
+    assert _session_memory_members(_Solo()), "a solo session is the case that must work"
+    assert _session_memory_members(_Co()) == {}
 
 
 @pytest.fixture(autouse=True)
@@ -1519,12 +1522,12 @@ def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkey
         "connections_mode": "all",
         "memory_mode": "all",
     }
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: passthrough))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: passthrough))
     assert kai_mod._marketplace_identity(SimpleNamespace(id="s2", agent_id="ag_p"), owner) is owner
 
     # Scoped agent → an AgentPrincipal carrying the live intersection.
     scoped = dict(passthrough, id="ag_s", plugins_mode="selected")
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: scoped))
     monkeypatch.setattr(repos, "users_repo", lambda: SimpleNamespace(get_by_id=lambda _i: owner))
     monkeypatch.setattr(
         "src.agent_scope_intersection.resolve_agent_authority", lambda _a, *_args, **_kw: {"table": frozenset()}
@@ -1535,7 +1538,7 @@ def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkey
     assert principal.caller_user_id == "analyst1"
 
     # Deleted agent → nothing, never the un-narrowed caller.
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: None))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: None))
     assert kai_mod._marketplace_identity(SimpleNamespace(id="s4", agent_id="ag_gone"), owner) is None
 
 
@@ -1729,42 +1732,58 @@ def test_a_blank_render_leaves_the_templates_own_instructions_alone(seeded_app, 
 
 
 def test_the_rendered_prompt_follows_native_parity_for_restricted_sessions(monkeypatch):
-    """The rendered document is RBAC-filtered for the session's USER.
-
-    A co-session is driven by a guest, so it still degrades to the bundled
-    text (the live participant intersection cannot be expressed in a static
-    render; degrade rather than raise because the route's contract is
-    200-or-204). A scope-limited agent session, though, now GETS the render —
-    native parity: `WorkdirManager` seeds every agent session's workdir from
-    the session user's own rendered prompt regardless of agent scope, and the
-    agent's narrower authority is enforced live at the tool seams
-    (`_mint_mcp_access_token` mints the `AgentPrincipal`-resolved token). A
-    deleted agent still falls back, never up.
-    """
     from types import SimpleNamespace
 
+    import duckdb
+
     import app.api.kai as kai_mod
+    import app.chat.session_identity as identity
     import app.chat.workspace_prompt as wp
 
-    monkeypatch.setattr(wp, "render_sandbox_workspace_prompt", lambda *a, **k: "# owner-only\n")
+    readers = []
+
+    def _render(*a, access_reader=None, **k):
+        readers.append(access_reader)
+        return "# owner-only\n"
+
+    monkeypatch.setattr(wp, "render_sandbox_workspace_prompt", _render)
 
     solo = SimpleNamespace(user_email="owner@example.com", is_co_session=False, agent_id=None)
     assert kai_mod._workspace_prompt_for(solo) == "# owner-only\n"
+    assert readers == [None]
 
     guest = SimpleNamespace(user_email="owner@example.com", is_co_session=True, agent_id=None)
     assert kai_mod._workspace_prompt_for(guest) is None
 
     scoped = SimpleNamespace(user_email="owner@example.com", is_co_session=False, agent_id="a1")
+    owner = {"id": "u1", "email": "owner@example.com"}
+    agent = {"id": "a1", "deleted_at": None, "tables_mode": "selected"}
     monkeypatch.setattr(
         "src.repositories.agents_repo",
-        lambda: SimpleNamespace(get_by_id=lambda _id: {"id": "a1", "deleted_at": None, "tables_mode": "selected"}),
+        lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: agent),
     )
+    monkeypatch.setattr("src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda _email: owner))
+    narrowed = object()
+    monkeypatch.setattr(identity, "content_principal", lambda _session, _owner: narrowed)
     assert kai_mod._workspace_prompt_for(scoped) == "# owner-only\n"
+    assert readers[-1] is narrowed
 
-    # Deleted agent falls BACK, never up to the owner's view.
+    monkeypatch.setattr(identity, "content_principal", lambda _session, _owner: owner)
+    assert kai_mod._workspace_prompt_for(scoped) == "# owner-only\n"
+    assert readers[-1] is None
+
+    monkeypatch.setattr(identity, "content_principal", lambda _session, _owner: None)
+    assert kai_mod._workspace_prompt_for(scoped) is None
+
+    def _owner_lookup_down(_email):
+        raise duckdb.Error("lookup down")
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=_owner_lookup_down))
+    assert kai_mod._workspace_prompt_for(scoped) is None
+
     monkeypatch.setattr(
         "src.repositories.agents_repo",
-        lambda: SimpleNamespace(get_by_id=lambda _id: None),
+        lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: None),
     )
     assert kai_mod._workspace_prompt_for(scoped) is None
 

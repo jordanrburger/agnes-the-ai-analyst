@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 
 from app.web.spa import ENTITIES
+from tests._page_refusal import refused_with
 
 
 def _auth(token: str) -> dict:
@@ -41,11 +42,8 @@ def test_the_canonical_path_serves_the_spa_shell(seeded_app):
 
 
 def test_a_missing_tool_is_a_404(seeded_app):
-    resp = seeded_app["client"].get(
-        "/admin/mcp-tools/missing__tool/grants",
-        headers={**_auth(seeded_app["admin_token"]), "Accept": "text/html"},
-    )
-    assert resp.status_code == 404
+    client, admin = seeded_app["client"], _auth(seeded_app["admin_token"])
+    assert refused_with(client, "/admin/mcp-tools/missing__tool/grants", headers=admin) == 404
 
 
 def test_the_spa_shell_is_refused_to_a_non_admin(seeded_app):

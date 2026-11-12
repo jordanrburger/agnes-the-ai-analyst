@@ -11,6 +11,10 @@ An old id whose adding commit is on any remote branch may have been applied by
 that branch's dev image, so it gets a repair in migrations/renumbered/<old id>.json
 that the app applies at boot, and an existing repair that stamped a renumbered
 id is moved to the new one.
+
+With --merge it merges the base branch first, and refuses before touching the
+tree when that merge would conflict anywhere but migrations/HEAD; the
+migration-renumber workflow runs it that way on open pull requests.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ SHIPPED_DIR = "migrations/shipped"
 HEAD_FILE = "migrations/HEAD"
 REPAIRS_DIR = "migrations/renumbered"
 NUMBER_PREFIX = re.compile(r"^(\d+)_")
+OWN_REVISION_ID = re.compile(r"^\d+_[A-Za-z0-9_]+$")
 IDENTITY_NAMES = frozenset({"revision", "down_revision", "branch_labels", "depends_on"})
 
 
@@ -82,7 +87,9 @@ def parse_revision(source: str, path: str) -> Revision | None:
 def _is_identity(node: ast.stmt) -> bool:
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
         return True
-    target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if isinstance(node, ast.Assign) else None
+    target = (
+        node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if isinstance(node, ast.Assign) else None
+    )
     return isinstance(target, ast.Name) and target.id in IDENTITY_NAMES
 
 
@@ -140,6 +147,9 @@ def _number(revision_id: str) -> int:
 
 def own_chain(base: dict[str, Revision], working: dict[str, Revision]) -> list[Revision]:
     own = {rid: rev for rid, rev in working.items() if rid not in base}
+    malformed = sorted(rid for rid in own if not OWN_REVISION_ID.match(rid))
+    if malformed:
+        raise RenumberError(f"revision ids must look like 0123_name: {malformed}")
     roots = [rev for rev in own.values() if not any(parent in own for parent in rev.parents)]
     chain = roots[:1] if len(roots) == 1 else []
     while chain and len(chain) < len(own):
@@ -191,8 +201,10 @@ def _ancestors(revisions: dict[str, Revision], start: str) -> set[str]:
     return seen
 
 
-def skipped_base_revisions(base: dict[str, Revision], old_parent: str, base_head: str) -> list[str]:
-    remaining = _ancestors(base, base_head) - _ancestors(base, old_parent)
+def skipped_base_revisions(
+    base: dict[str, Revision], applied_head: str, base_head: str, applied: dict[str, Revision] | None = None
+) -> list[str]:
+    remaining = _ancestors(base, base_head) - _ancestors(base if applied is None else applied, applied_head)
     ordered: list[str] = []
     while remaining:
         ready = sorted(rid for rid in remaining if not set(base[rid].parents) & remaining)
@@ -217,13 +229,27 @@ def _own_remote_refs(repo: Path) -> list[str]:
 
 
 def _carries(repo: Path, ref: str, path: str) -> bool:
-    return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True).returncode == 0
+    return (
+        subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True, check=False
+        ).returncode
+        == 0
+    )
 
 
 def _remote_refs_carrying(repo: Path, move: Move, own_refs: list[str]) -> list[str]:
     refs = [ref for ref in own_refs if _carries(repo, ref, f"{SHIPPED_DIR}/{move.old.revision}")]
     log = _git(
-        repo, "log", "--no-renames", "--diff-merges=first-parent", "--diff-filter=A", "--format=%H", "-1", "HEAD", "--", move.old.path
+        repo,
+        "log",
+        "--no-renames",
+        "--diff-merges=first-parent",
+        "--diff-filter=A",
+        "--format=%H",
+        "-1",
+        "HEAD",
+        "--",
+        move.old.path,
     ).split()
     if log:
         refs += _git(repo, "for-each-ref", "--contains", log[0], "--format=%(refname)", "refs/remotes").split()
@@ -261,8 +287,7 @@ def pushed_repairs(
                 "is written; a dev database that applied it will refuse to boot and needs a reset"
             )
             continue
-        parent = rid
-        repairs[old] = skipped_base_revisions(base, parent, base_head)
+        repairs[old] = skipped_base_revisions(base, old, base_head, remote)
     return repairs, warnings
 
 
@@ -355,19 +380,50 @@ def apply(repo: Path, base: str, moves: list[Move], skipped: list[str], pushed: 
     return sorted(set(touched))
 
 
-def verify(repo: Path, base: dict[str, Revision]) -> str:
-    from alembic.script import ScriptDirectory
+def _cycle(revisions: dict[str, Revision]) -> list[str]:
+    done: set[str] = set()
+    for start in sorted(revisions):
+        path: list[str] = []
+        on_path: set[str] = set()
+        stack: list[tuple[str, int]] = [(start, 0)]
+        while stack:
+            rid, index = stack.pop()
+            if index == 0:
+                if rid in on_path:
+                    return [*path[path.index(rid) :], rid]
+                if rid in done or rid not in revisions:
+                    continue
+                path.append(rid)
+                on_path.add(rid)
+            parents = revisions[rid].parents
+            if index < len(parents):
+                stack.append((rid, index + 1))
+                stack.append((parents[index], 0))
+            else:
+                path.pop()
+                on_path.discard(rid)
+                done.add(rid)
+    return []
 
+
+def verify(repo: Path, base: dict[str, Revision]) -> str:
     working = working_revisions(repo)
     missing = sorted(set(base) - set(working))
     if missing:
         raise RenumberError(f"revisions of the base branch disappeared: {missing}")
-    heads = ScriptDirectory(str(repo / "migrations")).get_heads()
-    if len(heads) != 1:
-        raise RenumberError(f"alembic still sees {len(heads)} heads: {heads}")
+    unknown_parents = sorted({parent for rev in working.values() for parent in rev.parents} - set(working))
+    if unknown_parents:
+        raise RenumberError(f"revisions name parents this tree lacks: {unknown_parents}")
+    head = single_head(working, "this tree")
+    cycle = _cycle(working)
+    if cycle:
+        raise RenumberError(f"revisions form a cycle: {cycle}")
+    unreachable = sorted(set(working) - _ancestors(working, head))
+    if unreachable:
+        raise RenumberError(f"revisions not reachable from the head {head!r}: {unreachable}")
     recorded = (repo / HEAD_FILE).read_text(encoding="utf-8").strip()
-    if recorded != heads[0]:
-        raise RenumberError(f"{HEAD_FILE} says {recorded!r} but alembic's head is {heads[0]!r}")
+    if recorded != head:
+        raise RenumberError(f"{HEAD_FILE} says {recorded!r} but the chain's head is {head!r}")
     unmarked = sorted(rid for rid in working if not (repo / SHIPPED_DIR / rid).exists())
     if unmarked:
         raise RenumberError(f"revisions without a {SHIPPED_DIR}/ marker: {unmarked}")
@@ -376,10 +432,65 @@ def verify(repo: Path, base: dict[str, Revision]) -> str:
         unknown = [rid for rid in (*repair["apply"], repair["stamp"]) if rid not in working]
         if path.stem in working or unknown:
             raise RenumberError(f"{path.name} keys a live revision or names unknown ones: {unknown}")
-    return heads[0]
+    return head
 
 
-def run(repo: Path, base: str, dry_run: bool) -> int:
+@dataclass(frozen=True)
+class Renumbered:
+    base_head: str
+    moves: list[Move]
+    repairs: dict[str, list[str]]
+    warnings: list[str]
+    staged: list[str]
+
+
+def merge_conflicts(repo: Path, ours: str, theirs: str) -> list[str]:
+    result = subprocess.run(
+        ["git", "-C", str(repo), "merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise RenumberError(f"git merge-tree {ours} {theirs} failed: {result.stderr.strip()}")
+    return sorted(set(result.stdout.splitlines()[1:]))
+
+
+def conflicts_beyond_renumber(repo: Path, ours: str, theirs: str) -> list[str]:
+    return [path for path in merge_conflicts(repo, ours, theirs) if path != HEAD_FILE]
+
+
+def merge_base_branch(repo: Path, base: str) -> None:
+    blocking = conflicts_beyond_renumber(repo, "HEAD", base)
+    if blocking:
+        raise RenumberError(f"merging {base} conflicts outside {HEAD_FILE}, resolve these by hand: {blocking}")
+    merged = subprocess.run(
+        ["git", "-C", str(repo), "merge", "--no-ff", "--no-commit", "--no-edit", base],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    in_progress = (
+        subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "-q", "--verify", "MERGE_HEAD"], capture_output=True, check=False
+        ).returncode
+        == 0
+    )
+    already = (
+        subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, "HEAD"], check=False).returncode
+        == 0
+    )
+    if not (in_progress or already):
+        raise RenumberError(f"git merge {base} failed: {(merged.stderr or merged.stdout).strip()}")
+    if HEAD_FILE in _git(repo, "diff", "--name-only", "--diff-filter=U").split():
+        (repo / HEAD_FILE).write_text(_git(repo, "show", f"{base}:{HEAD_FILE}"), encoding="utf-8")
+        _git(repo, "add", "--", HEAD_FILE)
+    unresolved = _git(repo, "diff", "--name-only", "--diff-filter=U").split()
+    if unresolved:
+        raise RenumberError(f"merging {base} left conflicts: {unresolved}")
+
+
+def renumber(repo: Path, base: str, dry_run: bool) -> Renumbered:
     base_revs = base_revisions(repo, base)
     working = working_revisions(repo)
     unmerged = sorted(set(base_revs) - set(working))
@@ -388,23 +499,40 @@ def run(repo: Path, base: str, dry_run: bool) -> int:
     reserved = frozenset(path.stem for path in (repo / REPAIRS_DIR).glob("*.json"))
     base_head, moves = plan(base_revs, working, reserved)
     if not moves:
-        print(f"this branch adds no revision; {HEAD_FILE} is {base_head}")
         if not dry_run:
             (repo / HEAD_FILE).write_text(base_head + "\n", encoding="utf-8")
             _git(repo, "add", "--", HEAD_FILE)
-        return 0
+        return Renumbered(base_head, [], {}, [], [])
     skipped = skipped_base_revisions(base_revs, moves[0].old.parents[0], base_head)
     pushed, warnings = pushed_repairs(repo, base_revs, base_head, moves)
-    for warning in warnings:
+    if dry_run:
+        return Renumbered(base_head, moves, pushed, warnings, [])
+    staged = apply(repo, base, moves, skipped, pushed)
+    verify(repo, base_revs)
+    return Renumbered(base_head, moves, pushed, warnings, staged)
+
+
+def run(repo: Path, base: str, dry_run: bool, merge: bool = False) -> int:
+    if merge:
+        merge_base_branch(repo, base)
+    result = renumber(repo, base, dry_run)
+    if not result.moves:
+        print(f"this branch adds no revision; {HEAD_FILE} is {result.base_head}")
+        return 0
+    for warning in result.warnings:
         print(f"warning: {warning}")
-    for move in moves:
-        repair = f" (on a remote branch: {REPAIRS_DIR}/{move.old.revision}.json)" if move.old.revision in pushed else ""
+    for move in result.moves:
+        repair = (
+            f" (on a remote branch: {REPAIRS_DIR}/{move.old.revision}.json)"
+            if move.old.revision in result.repairs
+            else ""
+        )
         print(f"{move.old.revision} on {', '.join(move.old.parents)} -> {move.new_id} on {move.new_parent}{repair}")
     if dry_run:
         return 0
-    for path in apply(repo, base, moves, skipped, pushed):
+    for path in result.staged:
         print(f"  staged {path}")
-    print(f"single head {verify(repo, base_revs)}; review the staged diff, then commit")
+    print(f"single head {result.moves[-1].new_id}; review the staged diff, then commit")
     return 0
 
 
@@ -412,11 +540,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="origin/main", help="base branch ref (default: origin/main)")
     parser.add_argument("--dry-run", action="store_true", help="print the plan without changing any file")
+    parser.add_argument(
+        "--merge",
+        action="store_true",
+        help=f"merge the base branch first; refuses when a conflict lies outside {HEAD_FILE}",
+    )
     parser.add_argument("--repo", type=Path, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.merge and args.dry_run:
+        parser.error("--merge changes the tree; run --dry-run after merging instead")
     try:
         repo = args.repo or Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
-        return run(repo, args.base, args.dry_run)
+        return run(repo, args.base, args.dry_run, args.merge)
     except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
         print(f"renumber-migration: {exc}", file=sys.stderr)
         return 1

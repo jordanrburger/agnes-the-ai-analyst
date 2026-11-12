@@ -51,7 +51,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from app.chat.tool_approvals import AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER
+from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +172,7 @@ _MCP_PREFIX = "mcp__"
 #: PR E). A bare name has no proven producer — the engine emits the prefixed
 #: form — and a dotted name is a proxied universal-MCP source
 #: (``mcp__agnes__<source>.<tool>``), never a foundation tool.
-_ARTIFACT_TOOL_SERVERS = frozenset({AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER})
+_ARTIFACT_TOOL_SERVERS = frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER})
 
 #: The CLI's own header on ``agnes artifact read`` (``_echo_artifact_header``
 #: in ``cli/commands/artifact.py``): the one place the version a read
@@ -368,7 +368,7 @@ _CLI_VALUE_OPTIONS = frozenset(
 )
 
 
-def _cli_positionals(argv: list[str]) -> list[str]:
+def _cli_positionals(argv: list[str], flags: frozenset[str] = frozenset()) -> list[str]:
     """The positional arguments of ``argv`` (everything after the
     subcommand), walked by INDEX: a value-taking option consumes the token
     after it, any other ``-``-prefixed token is a flag. Never by text —
@@ -381,7 +381,7 @@ def _cli_positionals(argv: list[str]) -> list[str]:
         if skip:
             skip = False
             continue
-        if tok in _CLI_VALUE_OPTIONS:
+        if tok in _CLI_VALUE_OPTIONS and tok not in flags:
             skip = True
             continue
         if tok.startswith("-"):
@@ -464,7 +464,7 @@ def _uses_from_cli(command: str, result: Any) -> list[ArtifactUse]:
             continue
         sub = argv[0]
         role = _CLI_ROLES.get(sub)
-        positionals = _cli_positionals(argv[1:])
+        positionals = _cli_positionals(argv[1:], frozenset({"--html"}) if sub == "read" else frozenset())
         if role is None or not positionals:
             continue
         if sub == "query" and len(positionals) < 2:

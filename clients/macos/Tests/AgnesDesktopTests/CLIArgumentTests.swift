@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// Records every invocation so the adapter's argument arrays are asserted
@@ -255,6 +256,48 @@ final class CLIArgumentTests: XCTestCase {
   /// attempts to parse `stdout`, so a row's return type does not matter —
   /// a parse failure against the default `"{}"` stdout is swallowed with
   /// `try?`.
+  func testTheHelpProbeAnswersOnlyWhenTheCLIIsDefinite() async throws {
+    let runner = RecordingProcessRunner()
+    let client = AgnesCLIClient(runner: runner)
+    let path = ["notifications", "count"]
+
+    runner.stdout = " Usage: agnes notifications count [OPTIONS]"
+    let named = try await client.commandAvailable(executable: executable, path: path)
+    XCTAssertTrue(named)
+
+    runner.stdout = " Usage: agnes chat _repl [OPTIONS] [slug]"
+    let repl = try await client.commandAvailable(executable: executable, path: ["chat", "conversations"])
+    XCTAssertFalse(repl, "an older chat group routes the unknown word to its REPL")
+
+    runner.stdout = ""
+    runner.exitCode = 2
+    runner.stderr = "Error: No such command 'count'."
+    let missing = try await client.commandAvailable(executable: executable, path: path)
+    XCTAssertFalse(missing)
+
+    runner.stderr = "Error: Got unexpected extra argument (x)"
+    do {
+      _ = try await client.commandAvailable(executable: executable, path: path)
+      XCTFail("another exit 2 is not proof the command is missing")
+    } catch {
+      XCTAssertEqual(
+        error as? AgnesCLIError,
+        .commandFailed(exitCode: 2, standardError: "Error: Got unexpected extra argument (x)"))
+    }
+
+    runner.exitCode = 0
+    runner.stderr = ""
+    runner.stdout = "Traceback (most recent call last):"
+    do {
+      _ = try await client.commandAvailable(executable: executable, path: path)
+      XCTFail("help output without a usage line is not an answer")
+    } catch {
+      XCTAssertEqual(
+        error as? AgnesCLIError,
+        .typed(code: AgnesCLIClient.probeInconclusiveCode, message: "The help output named no command."))
+    }
+  }
+
   func testEveryArgumentArrayIsBuiltExactly() async throws {
     struct Case {
       let name: String
@@ -278,6 +321,18 @@ final class CLIArgumentTests: XCTestCase {
       },
       Case(name: "authLogin", expected: ["auth", "login"]) {
         try await $0.authLogin(executable: executable)
+      },
+      Case(
+        name: "authLogin with a target",
+        expected: [
+          "auth", "login", "--profile", "work", "--server", "https://agnes.example.com", "--replace",
+        ]
+      ) {
+        try await $0.authLogin(
+          executable: executable,
+          target: SignInTarget(
+            server: try InstanceOrigin.parse("https://agnes.example.com").get(),
+            profile: "work", replace: true))
       },
       Case(name: "authLogout", expected: ["auth", "logout", "--json"]) {
         _ = try await $0.authLogout(executable: executable)
@@ -369,6 +424,115 @@ final class CLIArgumentTests: XCTestCase {
       },
       Case(name: "search", expected: ["search", "--limit", "10", "--json", "--", "term"]) {
         _ = try await $0.search(executable: executable, term: "term", limit: 10)
+      },
+      Case(name: "commandAvailable", expected: ["chat", "conversations", "--help"]) {
+        _ = try await $0.commandAvailable(executable: executable, path: ["chat", "conversations"])
+      },
+      Case(name: "agentConversations", expected: ["chat", "conversations", "--json"]) {
+        _ = try await $0.agentConversations(executable: executable)
+      },
+      Case(
+        name: "agentThreads",
+        expected: ["chat", "topics", "--closed", "--cursor", "c1", "--json", "--", "bot"]
+      ) {
+        _ = try await $0.agentThreads(
+          executable: executable, agentSlug: "bot", closed: true, cursor: "c1")
+      },
+      Case(
+        name: "createTopic", expected: ["chat", "topic", "new", "--json", "--", "bot", "-Plans"]
+      ) {
+        _ = try await $0.createTopic(executable: executable, agentSlug: "bot", title: "-Plans")
+      },
+      Case(
+        name: "renameTopic", expected: ["chat", "topic", "rename", "--json", "--", "t1", "Q3"]
+      ) {
+        try await $0.renameTopic(executable: executable, topicID: "t1", title: "Q3")
+      },
+      Case(name: "setTopicClosed", expected: ["chat", "topic", "reopen", "--json", "--", "t1"]) {
+        try await $0.setTopicClosed(executable: executable, topicID: "t1", closed: false)
+      },
+      Case(
+        name: "markThreadRead(main)",
+        expected: ["chat", "conversation", "read", "--seq", "7", "--json", "--", "bot"]
+      ) {
+        try await $0.markThreadRead(executable: executable, target: .main(agentSlug: "bot"), seq: 7)
+      },
+      Case(
+        name: "markThreadRead(topic)",
+        expected: ["chat", "topic", "read", "--seq", "3", "--json", "--", "t1"]
+      ) {
+        try await $0.markThreadRead(executable: executable, target: .topic(topicID: "t1"), seq: 3)
+      },
+      Case(
+        name: "notifications",
+        expected: ["notifications", "list", "--updates", "--limit", "50", "--before", "c", "--json"]
+      ) {
+        _ = try await $0.notifications(
+          executable: executable, section: .updates, before: "c", limit: 50)
+      },
+      Case(name: "notificationCounts", expected: ["notifications", "count", "--json"]) {
+        _ = try await $0.notificationCounts(executable: executable)
+      },
+      Case(
+        name: "markAllNotificationsRead",
+        expected: ["notifications", "read", "--all", "--needs-you", "--json"]
+      ) {
+        try await $0.markAllNotificationsRead(executable: executable, section: .needsYou)
+      },
+      Case(name: "markNotificationsSeen", expected: ["notifications", "seen", "--json"]) {
+        try await $0.markNotificationsSeen(executable: executable)
+      },
+      Case(
+        name: "editStandingInstruction",
+        expected: ["agent", "instructions", "edit", "--json", "--", "bot", "i1", "Be brief"]
+      ) {
+        _ = try await $0.editStandingInstruction(
+          executable: executable, agentSlug: "bot", instructionID: "i1", text: "Be brief")
+      },
+      Case(
+        name: "undoStandingInstruction",
+        expected: ["agent", "instructions", "undo", "--json", "--", "bot", "r1"]
+      ) {
+        try await $0.undoStandingInstruction(executable: executable, agentSlug: "bot", revisionID: "r1")
+      },
+      Case(name: "channelRail", expected: ["channel", "rail", "--json"]) {
+        _ = try await $0.channelRail(executable: executable)
+      },
+      Case(
+        name: "channelThreads",
+        expected: ["channel", "thread", "list", "--closed", "--json", "--", "ch_1"]
+      ) {
+        _ = try await $0.channelThreads(executable: executable, channelID: "ch_1", includeClosed: true)
+      },
+      Case(
+        name: "createChannelThread",
+        expected: ["channel", "thread", "create", "--json", "--", "ch_1", "-Q4 pricing"]
+      ) {
+        _ = try await $0.createChannelThread(executable: executable, channelID: "ch_1", title: "-Q4 pricing")
+      },
+      Case(
+        name: "channelMessages",
+        expected: ["channel", "messages", "th_1", "--after-seq", "40", "--limit", "200", "--json"]
+      ) {
+        _ = try await $0.channelMessages(executable: executable, threadID: "th_1", afterSeq: 40, limit: 200)
+      },
+      Case(
+        name: "postChannelMessage(ask: false)",
+        expected: ["channel", "post", "--json", "--", "th_1", "-see above"]
+      ) {
+        _ = try await $0.postChannelMessage(executable: executable, threadID: "th_1", text: "-see above", ask: false, viaFile: false)
+      },
+      Case(
+        name: "postChannelMessage(ask: true)",
+        expected: ["channel", "post", "--json", "--ask", "--", "th_1", "Totals?"]
+      ) {
+        _ = try await $0.postChannelMessage(executable: executable, threadID: "th_1", text: "Totals?", ask: true, viaFile: false)
+      },
+      Case(name: "markChannelThreadRead", expected: ["channel", "read", "th_1", "--seq", "7", "--json"]) {
+        _ = try await $0.markChannelThreadRead(executable: executable, threadID: "th_1", seq: 7)
+      },
+      Case(name: "channelTurn(stop)", expected: ["channel", "turn", "--stop", "--json", "--", "turn_1"]) {
+        _ = try await $0.channelTurn(executable: executable, turnID: "turn_1", stop: true)
       },
     ]
 

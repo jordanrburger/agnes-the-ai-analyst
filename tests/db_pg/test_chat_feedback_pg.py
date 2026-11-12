@@ -69,7 +69,7 @@ def client(engine, monkeypatch) -> TestClient:
         provider=provider,
         workdir_mgr=workdirs,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=3),
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
     )
 
     async def _granted(user: dict = Depends(get_current_user)) -> dict:
@@ -180,7 +180,7 @@ def test_feedback_writes_an_audit_row_without_the_comment(client: TestClient):
 
     raw_params = rows[0]["params"]
     params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
-    assert params == {"session_id": chat_id, "turn_id": "t1", "verdict": "down"}
+    assert params == {"session_id": chat_id, "turn_id": "t1", "verdict": "down", "reasons": []}
     assert "the number is wrong" not in json.dumps(rows[0], default=str)
 
 

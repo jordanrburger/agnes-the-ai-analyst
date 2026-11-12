@@ -6,7 +6,7 @@ LOCAL_DEV_COMPOSE := -f docker-compose.yml -f docker-compose.dev.yml -f docker-c
 # generator targets below need the project's dependencies installed.
 PYTHON := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: help test lint dev docker local-dev local-dev-down local-dev-logs local-dev-status update-openapi-snapshot
+.PHONY: help test lint dev docker local-dev local-dev-down local-dev-logs local-dev-status update-openapi-snapshot update-chat-frames
 
 help:
 	@echo "Available targets:"
@@ -17,7 +17,7 @@ help:
 	@echo "  make local-dev-down    Stop and remove the local-dev stack"
 	@echo "  make local-dev-logs    Tail logs from the local-dev stack"
 	@echo "  make local-dev-status  Show container health + recent errors/warnings from the local-dev stack"
-	@echo "  make lint              Run ruff linter (if installed)"
+	@echo "  make lint              Run ruff check over the whole tree (the rules CI blocks on)"
 
 test:
 	pytest tests/ -v --tb=short
@@ -54,7 +54,7 @@ local-dev-status: .env
 	@docker compose $(LOCAL_DEV_COMPOSE) logs --tail=200 2>&1 | grep -iE "error|warn|traceback" || echo "  (none)"
 
 lint:
-	@ruff check . 2>/dev/null || echo "ruff not installed: pip install ruff"
+	@$(PYTHON) -m ruff check .
 
 update-openapi-snapshot:
 	@# The SPA's API types are generated FROM the snapshot and CI's web job
@@ -80,3 +80,9 @@ update-openapi-snapshot:
 	mv tests/snapshots/openapi.json.tmp tests/snapshots/openapi.json
 	pnpm --dir web install --frozen-lockfile --silent && pnpm --dir web gen:api
 	@echo "Snapshot and SPA API types updated. Review diff and commit BOTH."
+
+update-chat-frames:
+	@command -v pnpm >/dev/null 2>&1 || { echo "pnpm not found: it generates web/src/api/chatFrames.d.ts from the snapshot. Install pnpm (corepack enable)."; exit 1; }
+	$(PYTHON) scripts/generate_chat_frames_schema.py > tests/snapshots/chat_frames.json.tmp
+	mv tests/snapshots/chat_frames.json.tmp tests/snapshots/chat_frames.json
+	pnpm --dir web gen:frames

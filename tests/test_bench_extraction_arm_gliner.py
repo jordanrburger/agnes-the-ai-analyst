@@ -14,7 +14,7 @@ from scripts.bench_extraction.ontology import load_model, render_for_gliner
 from scripts.bench_extraction.score import slug
 
 _ROOT = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/planted_corpus_small"
-_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/ontology.yaml"
+_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/bench_extraction/ontology.yaml"
 
 
 def test_expand_to_sentence_returns_the_enclosing_sentence():
@@ -603,7 +603,8 @@ def test_device_is_a_no_op_for_a_model_without_to():
     schema = render_for_gliner(load_model(_YAML))
     docs, _ = load_corpus(_ROOT)
     doc = docs[0]
-    GlinerArm(schema=schema, model=_FakeModel(doc.chunk_texts[0]), device="cuda")
+    arm = GlinerArm(schema=schema, model=_FakeModel(doc.chunk_texts[0]), device="cuda")
+    assert arm.run(doc).nodes
 
 
 @pytest.mark.slow

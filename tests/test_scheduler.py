@@ -334,54 +334,51 @@ class TestRunLoopParallelism:
     PR #232 review fix replaces the `for-loop + synchronous _call_api` with
     a `ThreadPoolExecutor.submit` per due job."""
 
-    def test_in_flight_skip_prevents_duplicate_launches(self, monkeypatch):
+    def test_in_flight_skip_prevents_duplicate_launches(self, monkeypatch, tmp_path):
         """When a previous tick's job hasn't returned yet, the next tick
         must NOT submit it again — otherwise a 10-min run during which
         20 ticks fire would queue 20 duplicate POSTs against the same
         processor (the admin endpoint's per-processor lock would 409 most
         of them, but they'd still be wasted requests + audit-log noise)."""
         import threading
-        import time as _time
         from services.scheduler import __main__ as sched
 
-        # Single job that takes ~0.3s. Tick is 0.05s. Without in_flight
-        # protection we'd see >5 launches per the run loop's tick budget.
+        release = threading.Event()
         call_count = {"n": 0}
         call_count_lock = threading.Lock()
 
-        def slow_call(*a, **kw):
+        def blocked_call(*a, **kw):
             with call_count_lock:
                 call_count["n"] += 1
-            _time.sleep(0.3)
+            release.wait(5)
             return True
 
-        monkeypatch.setattr(sched, "_call_api", slow_call)
-        # Force a single short-cadence job + short tick.
+        ticks: list[int] = []
+
+        def due_until_sixth_tick(*a, **kw):
+            ticks.append(1)
+            if len(ticks) < 6:
+                return True
+            sched._running = False
+            release.set()
+            return False
+
+        monkeypatch.setattr(sched, "_call_api", blocked_call)
         monkeypatch.setattr(
             sched,
             "build_jobs",
             lambda: [("test-job", "every 1m", "/api/test", "POST", 60)],
         )
         monkeypatch.setattr(sched, "resolved_tick_seconds", lambda: 0)
-        # Always-due so the in_flight check is what gates the second launch.
-        monkeypatch.setattr(sched, "is_table_due", lambda *a, **kw: True)
+        monkeypatch.setattr(sched, "resolved_startup_grace_seconds", lambda: 0)
+        monkeypatch.setattr(sched, "_LAST_RUN_PATH", tmp_path / "scheduler_last_run.json")
+        monkeypatch.setattr(sched, "is_table_due", due_until_sixth_tick)
 
-        # Kill the run loop after 0.4s — long enough for ≥5 ticks under
-        # the 0s tick budget, short enough that the job (0.3s) hasn't
-        # finished its first invocation yet.
         sched._running = True
-
-        def _kill():
-            _time.sleep(0.4)
-            sched._running = False
-
-        threading.Thread(target=_kill, daemon=True).start()
         sched.run()
 
-        # Without in_flight: ≥5 launches. With: exactly 1 (or maybe 2 if
-        # the first one finished mid-tick — both are correct, the bug is
-        # ≥5).
-        assert call_count["n"] <= 2, f"in_flight protection failed; {call_count['n']} launches"
+        assert len(ticks) == 6
+        assert call_count["n"] == 1, f"in_flight protection failed; {call_count['n']} launches"
 
 
 # ---------------------------------------------------------------------------

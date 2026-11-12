@@ -188,6 +188,13 @@ The only observable signal is `data_app_logs(slug)`. Use it to explain
 failures in terms of row counts, redacted SQL, and which code path ran —
 never surface cell values or PII from the logs back to the user.
 
+A deploy that failed keeps its own log: `data_app_deployments_list(slug)` then
+`data_app_deployment_get(slug, id)` returns the log tail captured at that
+moment, even when the container is gone. After a bad prod deploy,
+`data_app_deployment_rollback(slug, id, confirm_sha)` redeploys an earlier
+succeeded deployment, but only on the owner's explicit request: it restarts the
+live app.
+
 ## 6. Context persistence
 
 The managed repo's root `CLAUDE.md` carries one maintained section:
@@ -226,6 +233,14 @@ section by `groups` (e.g. only render an admin panel when `groups` contains
 `"Admin"`) — it is the one trustworthy source of "who is looking at this
 right now" available to the app. See `references/agnes-query.md` for the
 full claim list and the Python equivalent for a Flask/Streamlit app.
+
+### Caching results
+
+`dataapp-development`'s DuckDB caching guide is written for Keboola Snowflake
+workspaces; in Agnes follow `references/caching.md` instead. It wraps
+`runQuery` in a TTL cache for owner data identity only (in `data_identity:
+viewer` nothing is cached, so a revoked grant takes effect at once), and says
+when a freshness probe is worth it.
 
 ## 8. What the app must never expose
 
@@ -316,6 +331,40 @@ normal, `server_only` catalog table named `app_<slug>_<table>` — query it
 with `agnes query`, ask the chat agent about it, or reach it over MCP,
 exactly like any other table the owner can see.
 
+## 10. Storing files: app-owned files
+
+If the app needs to keep **uploaded files** (the images of a CMS, an attached
+PDF), use `uploadFile()`/`listFiles()`/`fileRef()` in the scaffold's
+`server/agnesQuery.ts`, backed by `PUT`/`GET .../files` REST routes, and
+reference each file at `_files/<path>` under the app's own address. Never write
+to the container disk (it is recreated) and never put bytes in an app-owned
+table. Only images, PDFs, text, CSV, Markdown and JSON are accepted; HTML and
+JavaScript never are. The feature exists only when an admin configured a bucket:
+a `503 data_app_files_unavailable` is a message for the user, not a retry. See
+`references/app-files.md`.
+
+## 11. Secrets and settings
+
+Credentials the app needs for another system arrive in the container as
+**environment variables**, never in the repo: read `process.env.NAME` (or
+`os.environ["NAME"]`) at request time, and never log or return it (section 8).
+You cannot set a secret's value yourself, by design. Tell the user to run
+`agnes app secrets set <slug> NAME` (the CLI asks for the value with hidden
+input), and use `data_app_secrets_list(slug)` to see which names exist. A new or
+changed secret reaches the running app only after a redeploy. Plain,
+non-sensitive configuration can be changed with `data_app_set_settings(slug,
+env={...})` (visible to the owner and admins, so never a credential); names
+starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
+`env` needs a redeploy (`redeploy_required` in the answer).
+
+## 12. Scheduled jobs
+
+For work the app does on its own (a nightly import, rows appended to its
+tables), declare jobs in `agnes-config/jobs.json`; each run is a one-off
+container from the deployed code with the app's secrets and its own token.
+Read `references/jobs.md` before writing one, and print a short last line:
+it becomes the run's summary.
+
 ## References
 
 - `references/path-d.md` — how Agnes shows up as a deployment path in the
@@ -324,4 +373,10 @@ exactly like any other table the owner can see.
   data).
 - `references/app-tables.md` — the `declareTable`/`appendRows` helper
   contract, schema JSON shape, limits, and error codes (writing data).
+- `references/app-files.md` - the `uploadFile`/`listFiles` helper contract,
+  path and type rules, how a page references a stored file, and error codes.
+- `references/caching.md` — caching `runQuery` results (TTL, owner identity
+  only, refresh), replacing the Keboola-specific caching guide.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
+- `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
+  container gets, and how its runs are recorded.

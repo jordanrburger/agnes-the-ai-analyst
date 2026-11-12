@@ -7,6 +7,8 @@ reasoning as the /dashboard → /chat rail redirect.
 
 from __future__ import annotations
 
+from tests._page_refusal import closed_guard
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -23,107 +25,21 @@ def _seed_app_for(owner_id: str, slug: str = "rt-app"):
         conn.close()
 
 
-def _grant_required_domain_to(user_id: str, domain_id: str = "md_data"):
-    """Make the Library's Memory band show ``user_id`` a row: grant a
-    canonical seeded domain to Everyone as ``required`` (a required mandate
-    renders even at zero items) and join the user explicitly — seeded_app
-    creates users via the repo, which does NOT auto-join Everyone (that
-    happens at login)."""
-    import uuid
-
-    from src.db import get_system_db
-    from src.repositories.user_group_members import UserGroupMembersRepository
-
-    conn = get_system_db()
-    try:
-        group_id = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()[0]
-        UserGroupMembersRepository(conn).add_member(user_id, group_id, source="test")
-        conn.execute(
-            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
-            "requirement, assigned_at, assigned_by) "
-            "VALUES (?, ?, 'memory_domain', ?, 'required', CURRENT_TIMESTAMP, 'test')",
-            [str(uuid.uuid4()), group_id, domain_id],
-        )
-    finally:
-        conn.close()
-
-
 def test_corporate_memory_redirects_to_library_under_rail(seeded_app, monkeypatch):
-    """The redirect fires only when the Library's Memory band will actually
-    show the caller a row — seed a required grant so the claim is testable
-    (same shape as the /apps twin below)."""
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    _grant_required_domain_to("analyst1")
     c = seeded_app["client"]
     resp = c.get("/corporate-memory", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
     assert resp.status_code == 302
     assert resp.headers["location"] == "/library?section=memory_domain"
 
 
-def test_corporate_memory_keeps_empty_state_under_rail_when_caller_sees_no_band(seeded_app, monkeypatch):
-    """A caller the Library would show NO memory row must keep this page's
-    explicit empty state — redirecting them lands on a Library whose Memory
-    band never rendered, with nothing explaining where the page went (the
-    same finding the /apps twin fixed on this PR)."""
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    c = seeded_app["client"]
-    resp = c.get("/corporate-memory", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 200
-
-
-def test_apps_redirects_to_library_under_rail_when_caller_sees_an_app(seeded_app, monkeypatch):
+def test_apps_renders_its_own_list_under_rail_when_caller_sees_an_app(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     _seed_app_for("analyst1", slug="rt-own-app")
     c = seeded_app["client"]
     resp = c.get("/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 302
-    assert resp.headers["location"] == "/library?section=data_app"
-
-    # …and the band it opens exists and says so. The target used to be
-    # `section=files`, written when apps were a trailing block inside that
-    # band; they have had their own band since, so the caller who asked for the
-    # apps inventory arrived with Artifacts open and theirs still folded. This
-    # follows the redirect rather than trusting its string, which is the only
-    # way the assertion can tell a live section key from a plausible one.
-    lib = c.get(resp.headers["location"], headers=_auth(seeded_app["analyst_token"]))
-    assert lib.status_code == 200
-    assert 'data-sec-toggle="data_app"' in lib.text, "the band the redirect opens does not exist"
-    assert '<p class="page-eyebrow">Apps</p>' in lib.text, (
-        "the Library does not confirm the reader reached the apps inventory"
-    )
-
-
-def test_apps_redirects_under_rail_when_caller_is_granted_not_owner(seeded_app, monkeypatch):
-    """The redirect's predicate is owner OR granted — the granted half rides
-    the same fetched-once grant set the Library band uses (one lookup per
-    request, not one per registered app; Devin review on PR #1278)."""
-    import uuid
-
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    _seed_app_for("admin1", slug="rt-granted-app")
-
-    from src.db import get_system_db
-    from src.repositories.user_group_members import UserGroupMembersRepository
-
-    conn = get_system_db()
-    try:
-        group_id = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()[0]
-        UserGroupMembersRepository(conn).add_member("analyst1", group_id, source="test")
-        conn.execute(
-            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
-            "requirement, assigned_at, assigned_by) "
-            "VALUES (?, ?, 'data_app', 'rt-granted-app', 'available', CURRENT_TIMESTAMP, 'test')",
-            [str(uuid.uuid4()), group_id],
-        )
-    finally:
-        conn.close()
-
-    c = seeded_app["client"]
-    resp = c.get("/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 302
-    assert resp.headers["location"] == "/library?section=data_app"
+    assert resp.status_code == 200
 
 
 def test_apps_keeps_empty_state_under_rail_when_caller_sees_none(seeded_app, monkeypatch):
@@ -138,28 +54,8 @@ def test_apps_keeps_empty_state_under_rail_when_caller_sees_none(seeded_app, mon
     assert resp.status_code == 200
 
 
-def test_apps_keeps_empty_state_under_rail_when_disabled(seeded_app, monkeypatch):
+def test_apps_is_refused_under_rail_when_disabled(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
     c = seeded_app["client"]
-    resp = c.get("/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 200
-
-
-def test_apps_mirror_renders_the_jinja_list_when_caller_sees_an_app(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    _seed_app_for("analyst1", slug="rt-mirror-app")
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 200
-    assert "/apps/detail/rt-mirror-app" in resp.text
-
-
-def test_apps_mirror_keeps_empty_state_when_caller_sees_none(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/apps", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 200
-    assert "/apps/detail/" not in resp.text
+    assert closed_guard(c, "/apps", headers=_auth(seeded_app["analyst_token"])) == "data_apps"

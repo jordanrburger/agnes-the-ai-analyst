@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from src.llm_pricing import DEFAULT_PRICE, cost_usd
+import pytest
+
+from src.llm_pricing import DEFAULT_PRICE, call_cost_usd
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import (
     build_record,
@@ -43,7 +45,7 @@ def test_batch_pricing_halves_every_term():
         batch=True,
     )
     assert rec.priced_as["batch_multiplier"] == 0.5
-    assert rec.cost_usd == round(cost_usd(model="claude-haiku-4-5", batch=True, **_USAGE), 6)
+    assert rec.cost_usd == round(call_cost_usd(model="claude-haiku-4-5", batch=True, **_USAGE), 6)
 
 
 def test_usage_from_anthropic_reads_the_cache_fields():
@@ -88,6 +90,15 @@ def test_usage_from_openai_splits_cached_prompt_tokens():
         completion_tokens = 1
 
     assert usage_from_openai(_Plain())["input_tokens"] == 5
+
+    reasoning_apart = {
+        "prompt_tokens": 6,
+        "completion_tokens": 5,
+        "total_tokens": 164,
+        "completion_tokens_details": {"reasoning_tokens": 153},
+    }
+    assert usage_from_openai(reasoning_apart)["output_tokens"] == 158
+    assert usage_from_openai({**reasoning_apart, "completion_tokens": 158})["output_tokens"] == 158
 
 
 # ---------------------------------------------------------------------------
@@ -149,8 +160,11 @@ def test_record_call_swallows_a_failing_repo(monkeypatch):
     import src.repositories as repos
     from src.observability import llm_ledger
 
+    attempts = []
+
     class _Boom:
         def insert_batch(self, rows):
+            attempts.append(rows)
             raise RuntimeError("db down")
 
     monkeypatch.setattr(repos, "use_pg", lambda: True)
@@ -166,4 +180,37 @@ def test_record_call_swallows_a_failing_repo(monkeypatch):
         latency_ms=1,
         status="ok",
     )
-    llm_ledger.record_call(rec)  # logged at debug, never raised
+    llm_ledger.record_call(rec)
+    assert attempts == [[rec.to_row()]]
+
+
+@pytest.mark.parametrize(
+    ("status", "stream_complete", "reported_output", "expected_output", "expected_estimate"),
+    [
+        ("incomplete", False, 8, 331, True),
+        ("ok", True, 8, 8, False),
+        ("incomplete", False, 900, 900, False),
+    ],
+)
+def test_a_cut_stream_prices_the_streamed_text_and_says_the_count_is_an_estimate(
+    status, stream_complete, reported_output, expected_output, expected_estimate
+):
+    usage = {"input_tokens": 20, "output_tokens": reported_output, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+    rec = build_record(
+        kind="completion",
+        context=LlmCallContext(),
+        provider="anthropic",
+        upstream="anthropic",
+        model_requested="claude-sonnet-4-5",
+        model_response=None,
+        usage=usage,
+        latency_ms=1,
+        status=status,
+        completion_chars=1326,
+        stream_complete=stream_complete,
+    )
+    assert rec.output_tokens == expected_output
+    assert rec.priced_as.get("output_tokens_estimated", False) is expected_estimate
+    assert rec.cost_usd == round(
+        call_cost_usd(model="claude-sonnet-4-5", **{**usage, "output_tokens": expected_output}), 6
+    )

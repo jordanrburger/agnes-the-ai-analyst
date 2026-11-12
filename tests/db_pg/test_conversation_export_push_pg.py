@@ -28,8 +28,6 @@ def pg_client(state_backend, seeded_app_both):
     """The PG half of ``seeded_app_both`` -- skips outright on DuckDB. The
     DuckDB-side contract (a stray enqueue swallows RequiresPostgresBackend
     cleanly) is covered separately below, without this skip."""
-    if state_backend != "pg":
-        pytest.skip("PG-only feature")
     return seeded_app_both
 
 
@@ -142,6 +140,7 @@ def _latest_export_audit_row(pg_engine) -> tuple[str, dict]:
 
 
 class TestWatermarkAdvancesOnlyOn2xx:
+    @pytest.mark.pg_only
     def test_a_successful_batch_advances_the_watermark(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import run_conversation_export_once
         from src.repositories import export_watermarks_repo
@@ -162,6 +161,7 @@ class TestWatermarkAdvancesOnlyOn2xx:
         watermark_ts, _cursor_id = watermark
         assert watermark_ts >= _BASE
 
+    @pytest.mark.pg_only
     def test_a_500_leaves_the_watermark_and_retries(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import MAX_ATTEMPTS, run_conversation_export_once
         from src.repositories import export_watermarks_repo
@@ -179,6 +179,7 @@ class TestWatermarkAdvancesOnlyOn2xx:
         assert result == {"sent": 0, "batches": 0, "batches_failed": 1, "oversized_skipped": 0, "refreshed": 0}
         assert export_watermarks_repo().get(_watermark_name_for()) is None
 
+    @pytest.mark.pg_only
     def test_second_run_after_success_sends_zero_records(self, pg_client, pg_engine):
         """The trailing conversation of a run must not be re-sent on the
         next tick -- the defect the keyset watermark fix closes."""
@@ -198,6 +199,7 @@ class TestWatermarkAdvancesOnlyOn2xx:
         assert second == {"sent": 0, "batches": 0, "batches_failed": 0, "oversized_skipped": 0, "refreshed": 0}
         assert len(requests) == 1
 
+    @pytest.mark.pg_only
     def test_forked_session_with_diverged_last_message_at_is_not_resent(self, pg_client, pg_engine):
         """A fork bumps ``chat_sessions.last_message_at`` to "now" while the
         message's own ``created_at`` (and thus a record's own
@@ -229,6 +231,7 @@ class TestWatermarkAdvancesOnlyOn2xx:
         assert second == {"sent": 0, "batches": 0, "batches_failed": 0, "oversized_skipped": 0, "refreshed": 0}
         assert len(requests) == 1
 
+    @pytest.mark.pg_only
     def test_a_failure_on_batch_2_advances_the_key_only_through_batch_1(self, pg_client, pg_engine, monkeypatch):
         import app.worker.kinds_conversation_export as mod
         from src.repositories import export_watermarks_repo
@@ -260,6 +263,7 @@ class TestWatermarkAdvancesOnlyOn2xx:
 
 
 class TestSurfacesFilterPushedIntoQuery:
+    @pytest.mark.pg_only
     def test_a_filtered_out_surface_never_resurfaces_and_the_next_run_sends_zero(
         self, pg_client, pg_engine, monkeypatch
     ):
@@ -307,6 +311,7 @@ class TestSurfacesFilterPushedIntoQuery:
 
 
 class TestRetrySemantics:
+    @pytest.mark.pg_only
     def test_connection_error_retries_with_exponential_backoff_and_leaves_the_watermark(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import MAX_ATTEMPTS, run_conversation_export_once
         from src.repositories import export_watermarks_repo
@@ -327,6 +332,7 @@ class TestRetrySemantics:
         assert result == {"sent": 0, "batches": 0, "batches_failed": 1, "oversized_skipped": 0, "refreshed": 0}
         assert export_watermarks_repo().get(_watermark_name_for()) is None
 
+    @pytest.mark.pg_only
     @pytest.mark.parametrize("status", [400, 404, 429])
     def test_a_4xx_response_is_never_retried_within_a_run(self, pg_client, pg_engine, status):
         from app.worker.kinds_conversation_export import run_conversation_export_once
@@ -347,6 +353,7 @@ class TestRetrySemantics:
 
 
 class TestFailureHandling:
+    @pytest.mark.pg_only
     def test_a_mid_walk_exception_does_not_raise_and_audits_a_failed_result(self, pg_client, pg_engine, monkeypatch):
         import app.worker.kinds_conversation_export as mod
 
@@ -372,6 +379,7 @@ class TestFailureHandling:
 
 
 class TestAdvisoryLease:
+    @pytest.mark.pg_only
     def test_lock_held_skips_without_running_the_export(self, pg_client, pg_engine, monkeypatch):
         import app.worker.kinds_conversation_export as mod
 
@@ -388,6 +396,7 @@ class TestAdvisoryLease:
 
 
 class TestContentMode:
+    @pytest.mark.pg_only
     def test_pseudonymized_mode_transforms_text_and_marks_content_mode(self, pg_client, pg_engine, monkeypatch):
         import app.worker.kinds_conversation_export as mod
 
@@ -413,6 +422,7 @@ class TestContentMode:
         assert "REDACTED" in record["first_user_message"]
         assert "hello" not in json.dumps(record)
 
+    @pytest.mark.pg_only
     def test_real_content_export_mode_denies_the_chat_workload_via_policy_workloads(
         self, pg_client, pg_engine, monkeypatch
     ):
@@ -453,6 +463,7 @@ class TestContentMode:
 
 
 class TestBatching:
+    @pytest.mark.pg_only
     def test_batches_split_at_200_records(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import MAX_BATCH_RECORDS, run_conversation_export_once
 
@@ -472,6 +483,7 @@ class TestBatching:
         assert result["sent"] == total
         assert batch_sizes == [MAX_BATCH_RECORDS, 50]
 
+    @pytest.mark.pg_only
     def test_batches_split_at_8_mib(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import MAX_BATCH_BYTES, run_conversation_export_once
 
@@ -505,6 +517,7 @@ class TestOversizedRecordNeverBlocksTheCorpus:
     conversation behind it waits forever). It is attempted; only a refusal
     is stepped over."""
 
+    @pytest.mark.pg_only
     def test_an_oversized_record_is_still_attempted(self, pg_client, pg_engine, monkeypatch):
         from app.worker import kinds_conversation_export as mod
 
@@ -523,6 +536,7 @@ class TestOversizedRecordNeverBlocksTheCorpus:
         assert result["sent"] == 1
         assert result["oversized_skipped"] == 0
 
+    @pytest.mark.pg_only
     def test_a_refused_oversized_record_is_stepped_over_and_the_rest_deliver(self, pg_client, pg_engine, monkeypatch):
         from app.worker import kinds_conversation_export as mod
         from src.repositories import export_watermarks_repo
@@ -552,6 +566,7 @@ class TestOversizedRecordNeverBlocksTheCorpus:
         again = mod.run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
         assert again["sent"] == 0 and accepted == []
 
+    @pytest.mark.pg_only
     def test_a_5xx_on_an_oversized_record_is_an_ordinary_failure_not_a_skip(self, pg_client, pg_engine, monkeypatch):
         """A destination that is merely down must not cost the record: only
         a refusal (4xx) is stepped over, a 5xx leaves the watermark alone so
@@ -570,6 +585,7 @@ class TestOversizedRecordNeverBlocksTheCorpus:
         assert result["batches_failed"] == 1
         assert export_watermarks_repo().get(_watermark_name_for()) is None
 
+    @pytest.mark.pg_only
     def test_the_step_over_is_counted_in_the_audit_row(self, pg_client, pg_engine, monkeypatch):
         from app.worker import kinds_conversation_export as mod
 
@@ -604,6 +620,7 @@ class TestFeedbackSweepHonoursTheSettleWindow:
             message_id=None,
         )
 
+    @pytest.mark.pg_only
     def test_feedback_on_a_session_still_mid_turn_is_not_exported(self, pg_client, pg_engine):
         from app.worker import kinds_conversation_export as mod
 
@@ -626,6 +643,7 @@ class TestFeedbackSweepHonoursTheSettleWindow:
         assert result["refreshed"] == 0, "an unsettled conversation must not be rebuilt"
         assert posted == []
 
+    @pytest.mark.pg_only
     def test_one_busy_conversation_does_not_hold_up_the_feedback_behind_it(self, pg_client, pg_engine):
         """Review finding on the first version of this rule: cutting the page
         in front of an unsettled conversation let ONE continuously active
@@ -658,6 +676,7 @@ class TestFeedbackSweepHonoursTheSettleWindow:
         assert busy.encode() not in body, "the busy conversation must not be exported mid-turn"
         assert result["batches_failed"] == 0
 
+    @pytest.mark.pg_only
     def test_once_the_conversation_settles_the_held_back_feedback_is_delivered(self, pg_client, pg_engine):
         from app.worker import kinds_conversation_export as mod
 
@@ -695,6 +714,7 @@ class TestFeedbackSweepHonoursTheSettleWindow:
 
 
 class TestHeadersAndAudit:
+    @pytest.mark.pg_only
     def test_headers_come_from_the_env_var_and_never_appear_in_the_audit_row(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import run_conversation_export_once
 
@@ -720,6 +740,7 @@ class TestHeadersAndAudit:
 
 
 class TestContentPolicyGate:
+    @pytest.mark.pg_only
     def test_policy_off_makes_no_request_and_never_moves_the_watermark(self, pg_client, pg_engine, monkeypatch):
         import app.worker.kinds_conversation_export as mod
         from src.repositories import export_watermarks_repo
@@ -738,6 +759,7 @@ class TestContentPolicyGate:
         assert calls["count"] == 0
         assert export_watermarks_repo().get(_watermark_name_for()) is None
 
+    @pytest.mark.pg_only
     def test_not_configured_makes_no_request(self, pg_client, pg_engine, monkeypatch):
         import app.instance_config as ic
         import app.worker.kinds_conversation_export as mod
@@ -783,6 +805,7 @@ class TestWatermarkTracksDeliveryConfig:
     configuration's cursor, never re-delivering anything completed before
     the change to the new destination / newly-included surface."""
 
+    @pytest.mark.pg_only
     def test_changing_the_endpoint_redelivers_everything_to_the_new_endpoint(self, pg_client, pg_engine, monkeypatch):
         import app.instance_config as ic
         from app.worker.kinds_conversation_export import run_conversation_export_once
@@ -807,6 +830,7 @@ class TestWatermarkTracksDeliveryConfig:
         assert len(requests) == 2
         assert str(requests[1].url) == new_endpoint
 
+    @pytest.mark.pg_only
     def test_widening_surfaces_delivers_the_previously_excluded_conversation(self, pg_client, pg_engine, monkeypatch):
         import app.instance_config as ic
         from app.chat.types import Surface
@@ -860,6 +884,7 @@ class TestSettleWindow:
     least `SETTLE_WINDOW` old -- the defect fix for a push tick that lands
     between a user message and its still-pending assistant answer."""
 
+    @pytest.mark.pg_only
     def test_a_message_one_minute_old_is_not_exported_and_the_watermark_does_not_move(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import run_conversation_export_once
         from src.repositories import export_watermarks_repo
@@ -878,6 +903,7 @@ class TestSettleWindow:
         assert len(requests) == 0
         assert export_watermarks_repo().get(_watermark_name_for()) is None
 
+    @pytest.mark.pg_only
     def test_a_message_ten_minutes_old_is_exported(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import run_conversation_export_once
 
@@ -894,6 +920,7 @@ class TestSettleWindow:
         assert result == {"sent": 1, "batches": 1, "batches_failed": 0, "oversized_skipped": 0, "refreshed": 0}
         assert len(requests) == 1
 
+    @pytest.mark.pg_only
     def test_a_message_inside_the_window_is_exported_once_the_window_passes(self, pg_client, pg_engine, monkeypatch):
         """An interrupted turn (a user message that never gets answered)
         is left for a later tick, not skipped forever -- once the settle
@@ -935,6 +962,7 @@ class TestEndpointHostAllowlist:
     control for credentialed outbound requests -- a destination host off
     the list ends the run before the secret is even resolved."""
 
+    @pytest.mark.pg_only
     def test_a_host_off_the_allowlist_makes_no_request_and_leaves_no_watermark(self, pg_client, pg_engine, monkeypatch):
         from app.worker.kinds_conversation_export import run_conversation_export_once
         from src.repositories import export_watermarks_repo
@@ -952,6 +980,7 @@ class TestEndpointHostAllowlist:
         assert calls == []
         assert export_watermarks_repo().get(_watermark_name_for()) is None
 
+    @pytest.mark.pg_only
     def test_a_host_on_the_allowlist_is_delivered(self, pg_client, pg_engine, monkeypatch):
         from app.worker.kinds_conversation_export import run_conversation_export_once
 
@@ -978,6 +1007,7 @@ class TestLateFeedbackAuxSweep:
     timestamp (`session_ids_updated_between`) and re-delivers just those
     records through the same builder/batching/retry path."""
 
+    @pytest.mark.pg_only
     def test_late_feedback_is_redelivered_with_the_feedback_in_the_payload(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import run_conversation_export_once
         from src.repositories import chat_message_feedback_repo
@@ -1007,6 +1037,7 @@ class TestLateFeedbackAuxSweep:
         assert feedback_entry["verdict"] == "up"
         assert feedback_entry["comment"] == "great answer"
 
+    @pytest.mark.pg_only
     def test_feedback_on_a_system_identity_session_is_not_redelivered(self, pg_client, pg_engine):
         """Review finding: the aux sweep picks session ids by feedback time and
         hands them straight to `records_for_session_ids`, bypassing the main
@@ -1043,6 +1074,7 @@ class TestLateFeedbackAuxSweep:
         # The sweep ran and moved on -- the excluded row is not a stall.
         assert export_watermarks_repo().get(_feedback_watermark_name_for()) is not None
 
+    @pytest.mark.pg_only
     def test_the_direct_id_builder_refuses_a_system_identity_session(self, pg_client, pg_engine):
         """The belt under the SQL predicate: `records_for_session_ids` is the
         one builder that takes ids directly, so it refuses the owner itself."""
@@ -1059,6 +1091,7 @@ class TestLateFeedbackAuxSweep:
 
         assert [r["thread_id"] for r in records] == [person_id]
 
+    @pytest.mark.pg_only
     def test_an_owner_lookup_failure_fails_the_run_closed_and_the_next_run_delivers(self, pg_client, pg_engine):
         """Review finding: the direct-id builder must not guess when it
         cannot classify the owner. A users-store error marks the run failed,
@@ -1106,6 +1139,7 @@ class TestLateFeedbackAuxSweep:
         assert third["refreshed"] == 1
         assert len(requests) == 2
 
+    @pytest.mark.pg_only
     def test_with_no_new_feedback_the_next_run_sends_zero_records(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import run_conversation_export_once
 
@@ -1125,6 +1159,7 @@ class TestLateFeedbackAuxSweep:
         assert second == {"sent": 0, "batches": 0, "batches_failed": 0, "oversized_skipped": 0, "refreshed": 0}
         assert len(requests) == 1
 
+    @pytest.mark.pg_only
     def test_a_5xx_on_the_aux_batch_leaves_the_feedback_watermark_in_place(self, pg_client, pg_engine):
         import app.worker.kinds_conversation_export as mod
         from src.repositories import chat_message_feedback_repo, export_watermarks_repo
@@ -1167,6 +1202,7 @@ class TestLateFeedbackAuxSweep:
         (delivered,) = [json.loads(line) for line in retry_requests[0].content.decode("utf-8").splitlines()]
         assert delivered["thread_id"] == session_id
 
+    @pytest.mark.pg_only
     def test_a_conversation_delivered_by_the_main_walk_this_run_is_not_swept_twice(self, pg_client, pg_engine):
         """A session whose feedback already exists when it is FIRST
         delivered (main walk and aux sweep both cover it in the same run)
@@ -1194,6 +1230,7 @@ class TestLateFeedbackAuxSweep:
         (feedback_entry,) = delivered["feedback_json"]
         assert feedback_entry["verdict"] == "up"
 
+    @pytest.mark.pg_only
     def test_a_filtered_out_surface_does_not_consume_the_sweep_cap(self, pg_client, pg_engine, monkeypatch):
         """Review finding (bug): the aux sweep selected purely on feedback
         timestamps, ignoring `observability.conversation_export.surfaces` --
@@ -1254,6 +1291,7 @@ class TestLateFeedbackAuxSweep:
         (delivered,) = [json.loads(line) for line in requests[0].content.decode("utf-8").splitlines()]
         assert delivered["thread_id"] == web_id
 
+    @pytest.mark.pg_only
     def test_a_feedback_burst_larger_than_the_cap_is_delivered_across_two_runs(self, pg_client, pg_engine, monkeypatch):
         """Review finding (bug): the sweep capped at `FEEDBACK_SWEEP_LIMIT`
         session ids but advanced its watermark straight to `until`

@@ -1,10 +1,14 @@
 {
   "path": "/admin/semantic-layer",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "route": {
+    "spa": true,
+    "title": "Semantic layer health",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
 }

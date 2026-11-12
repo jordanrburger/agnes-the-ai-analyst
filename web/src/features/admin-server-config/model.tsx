@@ -1,4 +1,5 @@
-import { Button } from '@keboola/design'
+import { formatTimestamp } from '../../patterns'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
   settingAnchor,
@@ -12,8 +13,24 @@ import {
   type SettingKind,
   type SettingValue,
 } from '../../patterns/settingsParts'
-import type { ApiSetting, HistoryResponse, OverviewResponse, SettingsResponse } from './api'
-import { ALIAS_OPTIONS, CARD_COPY, DOMAIN, EXAMPLES, OPTION_LABELS, SHOWS_IN } from './copy'
+import type {
+  ApiSetting,
+  HistoryResponse,
+  OverviewResponse,
+  SaveResponse,
+  SettingsResponse,
+} from './api'
+import { isChatSetting, placeChatSetting } from './aiProviders/chatModels'
+import {
+  ALIAS_OPTIONS,
+  CARD_COPY,
+  DOMAIN,
+  EXAMPLES,
+  OPTION_LABELS,
+  OWN_WORK_MODEL,
+  SHOWS_IN,
+  UPLOADS,
+} from './copy'
 
 export const BASE = '/admin/server-config'
 export const HISTORY_HREF = `${BASE}/history`
@@ -93,6 +110,7 @@ function lockReason(s: ApiSetting): string | null {
 }
 
 export function toItems(data: SettingsResponse): SettingItem[] {
+  const listed = providerListOn(data)
   const items = data.settings.map((s) => {
     const item: SettingItem = {
       key: s.key,
@@ -122,7 +140,10 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
-    return item
+    if (item.control === 'upload' && UPLOADS[s.key]) item.upload = UPLOADS[s.key]
+    if (!listed) return item
+    if (s.key === 'ai.model') return { ...item, ...OWN_WORK_MODEL }
+    return placeChatSetting(item)
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
   for (const s of data.settings) {
@@ -141,7 +162,9 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       text:
         values.length === 1 && values[0] === true
           ? `“${switchItem.label}” is on`
-          : `${switchItem.label} is ${named.join(' or ')}`,
+          : listed && PROVIDER_LIST_SETTINGS.includes(rule.key)
+            ? `the main provider is ${named.join(' or ')}`
+            : `${switchItem.label} is ${named.join(' or ')}`,
     }
   }
   return items
@@ -150,6 +173,20 @@ export function toItems(data: SettingsResponse): SettingItem[] {
 export function locator(data: SettingsResponse) {
   const at = new Map(data.settings.map((s) => [s.key, { section: s.section, path: s.path }]))
   return (key: string) => at.get(key)
+}
+
+export const AI_SETTINGS_REDESIGN = 'features.ai_settings_redesign'
+
+export const PROVIDER_LIST_SETTINGS: readonly string[] = [
+  'ai.provider',
+  'ai.base_url',
+  'ai.vertex.project_id',
+  'ai.vertex.region',
+  'ai.providers',
+]
+
+export function providerListOn(data: SettingsResponse): boolean {
+  return data.settings.some((s) => s.key === AI_SETTINGS_REDESIGN && s.value === true)
 }
 
 export const CARD_SETTINGS: Record<string, string> = {
@@ -175,17 +212,8 @@ export function legacyTarget(data: SettingsResponse, hash: string): string | und
   return setting ? areaHref(setting.area) : undefined
 }
 
-const TIME = new Intl.DateTimeFormat(undefined, {
-  day: 'numeric',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-})
-
-export function when(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : TIME.format(d)
+function homeOf(data: SettingsResponse, area: string, key: string): string {
+  return providerListOn(data) && isChatSetting(key) ? 'ai' : area
 }
 
 function areaName(data: SettingsResponse, id: string | null | undefined): string | undefined {
@@ -236,7 +264,7 @@ export function signinNames(methods: string[]): string {
 
 export function areaNotices(overview: OverviewResponse | undefined, area: string) {
   const notes: { id: string; tone: 'bad' | 'warn'; text: string }[] = attentionItems(overview)
-    .filter((a) => a.href.startsWith(`${BASE}/${area}#card-`))
+    .filter((a) => a.tone !== 'bad' && a.href.startsWith(`${BASE}/${area}#card-`))
     .map(({ id, tone, text }) => ({ id, tone, text }))
   const chat = overview?.areas.chat?.summary ?? ''
   if (area === 'chat' && chat.includes('its own AI key'))
@@ -252,7 +280,8 @@ export function warningFor(
   overview: OverviewResponse | undefined,
   key: string,
 ): string | undefined {
-  return overview?.attention.find((a) => a.target === key)?.text
+  const texts = (overview?.attention ?? []).filter((a) => a.target === key).map((a) => a.text)
+  return texts.length ? texts.join(' ') : undefined
 }
 
 export function setupSteps(overview: OverviewResponse | undefined): SetupStep[] {
@@ -273,9 +302,9 @@ export function pendingChanges(
     key: p.key,
     label: p.label,
     areaName: areaName(data, p.area) ?? p.area,
-    savedAt: when(p.saved_at),
+    savedAt: formatTimestamp(p.saved_at),
     savedBy: p.saved_by,
-    href: shown.has(p.key) ? areaHref(p.area, p.key) : undefined,
+    href: shown.has(p.key) ? areaHref(homeOf(data, p.area, p.key), p.key) : undefined,
   }))
 }
 
@@ -285,7 +314,7 @@ export function historyEntries(
 ): HistoryEntry[] | undefined {
   return history?.entries.map((h) => ({
     id: h.id,
-    at: when(h.at),
+    at: formatTimestamp(h.at),
     when: h.at,
     who: h.who,
     areaName: areaName(data, h.area),
@@ -294,14 +323,16 @@ export function historyEntries(
     lines: h.changes?.length
       ? h.changes.map((c) => ({
           text: c.text,
-          href: c.key && c.area ? areaHref(c.area, c.key) : undefined,
+          href: c.key && c.area ? areaHref(homeOf(data, c.area, c.key), c.key) : undefined,
         }))
       : undefined,
   }))
 }
 
-export function searchIndex(data: SettingsResponse): SearchEntry[] {
-  const items = toItems(data)
+export function searchIndex(data: SettingsResponse, overview?: OverviewResponse): SearchEntry[] {
+  const listed = providerListOn(data)
+  const chatModels = !!overview?.ai_chat?.sets_models
+  const items = toItems(data).filter((i) => !listed || chatModels || !isChatSetting(i.key))
   return [
     ...items.map((i) => ({
       id: i.key,
@@ -312,7 +343,10 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
           : [areaName(data, i.area), 'Advanced', i.group].filter(Boolean).join(' › '),
       help: [i.help, ...(i.options ?? []).map((o) => o.label)].filter(Boolean).join(' '),
       value: i.kind === 'secret' ? undefined : shownValue(i, i.value) || undefined,
-      href: areaHref(i.area, i.key),
+      href:
+        listed && PROVIDER_LIST_SETTINGS.includes(i.key)
+          ? areaHref('ai', 'ai.api_key')
+          : areaHref(i.area, i.key),
       kind: 'setting' as const,
       essential: i.essential !== null && i.essential !== undefined,
     })),
@@ -343,7 +377,7 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
     {
       id: 'history',
       title: 'Change history',
-      where: 'Server config',
+      where: 'Instance settings',
       help: 'Who changed which setting and when',
       href: HISTORY_HREF,
       kind: 'connection' as const,
@@ -351,46 +385,15 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
   ]
 }
 
-export function ClassicConnections({
-  data,
-  area,
-  skip = [],
-}: {
-  data: SettingsResponse
-  area: string
-  skip?: string[]
-}) {
-  const cards = data.cards.filter(
-    (c) => c.area === area && c.group !== 'Not active' && !skip.includes(c.card_id),
-  )
-  if (!cards.length) return null
-  return (
-    <div className="connection">
-      <p className="settings__hint">Still on the classic settings page for now</p>
-      <ul className="tw:m-0 tw:p-0 tw:list-none">
-        {cards.map((c) => {
-          const copy = CARD_COPY[`${c.card_id}:${c.group}`] ?? CARD_COPY[c.card_id]
-          return (
-            <li
-              key={c.card_id + c.group}
-              id={`card-${c.card_id}`}
-              className="tw:flex tw:items-center tw:justify-between tw:gap-4 tw:py-2"
-            >
-              <span className="tw:flex tw:flex-col">
-                <strong className="tw:text-sm">{copy?.title ?? c.title}</strong>
-                <span className="tw:text-xs tw:text-muted-foreground">
-                  {copy?.about ?? c.items.slice(0, 3).join(', ')}
-                </span>
-              </span>
-              <Button variant="secondary" size="small" asChild>
-                <a href={c.href} target="_blank" rel="noopener">
-                  Open classic settings ↗
-                </a>
-              </Button>
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
+export function savedMessage(
+  count: number,
+  result: Pick<SaveResponse, 'sections_effect' | 'restart_targets'>,
+): string {
+  const saved = `Saved ${pluralize(count, 'change')}.`
+  const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
+  if (!restart) return saved
+  const applies = pluralWord(count, 'It applies', 'Some apply')
+  return result.restart_targets.length
+    ? `${saved} ${applies} after Agnes restarts.`
+    : `${saved} ${applies} only after whoever runs the server restarts it.`
 }

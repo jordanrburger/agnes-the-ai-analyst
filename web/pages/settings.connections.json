@@ -1,0 +1,14 @@
+{
+  "path": "/settings/connections",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Connections",
+    "chrome": "app",
+    "full_width": true,
+    "admin": false
+  },
+  "gate": {}
+}

@@ -171,3 +171,58 @@ def test_a_missing_schedule_is_one_alert_and_a_connection_crawled_by_hand_is_nev
     assert report["overdue"] == ["site"]
     assert env.row(watch.SCHEDULE_EVENT_KEY)["resolved_at"] is not None
     assert env.row(watch.connection_event_key("manual")) is None
+
+
+def test_a_connection_the_content_sync_keeps_current_is_never_overdue(env, monkeypatch):
+    managed: set[str] = set()
+    monkeypatch.setattr(
+        "connectors.sharepoint.access.gates.all_drives_content_managed", lambda row: row["id"] in managed
+    )
+    env.connection("document", crawl=24 * 20)
+    env.connection("late", crawl=30)
+    assert sorted(watch.run_sharepoint_crawl_watch()["overdue"]) == ["document", "late"]
+
+    managed.add("document")
+    report = watch.run_sharepoint_crawl_watch()
+
+    assert report["overdue"] == ["late"]
+    resolved = env.row(watch.connection_event_key("document"))
+    assert resolved["resolved_at"] is not None
+    assert resolved["resolution"] == "No longer crawled on a schedule"
+
+
+def _schedule_row_after_a_run(env):
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(id="site", name="Site", source_type="sharepoint", config={})
+    watch.run_sharepoint_crawl_watch()
+    return env.row(watch.SCHEDULE_EVENT_KEY)
+
+
+def test_an_empty_schedule_names_the_setting_in_plain_words_and_links_to_it(env):
+    env.config[("extraction", "schedule")] = ""
+
+    row = _schedule_row_after_a_run(env)
+
+    assert row["title"] == "SharePoint crawls are not scheduled"
+    assert "document crawl schedule" in row["body"]
+    assert row["url"] == "/admin/server-config/knowledge#setting-extraction-schedule"
+    assert row["target_id"] == "extraction.schedule"
+    assert "extraction.schedule" not in row["body"]
+
+
+def test_an_invalid_schedule_quotes_the_value_without_the_config_key(env):
+    env.config[("extraction", "schedule")] = "whenever"
+
+    row = _schedule_row_after_a_run(env)
+
+    assert "document crawl schedule" in row["body"] and "'whenever'" in row["body"]
+    assert "extraction.schedule" not in row["body"]
+
+
+def test_an_invalid_environment_override_does_not_name_the_variable(env, monkeypatch):
+    monkeypatch.setenv("SCHEDULER_EXTRACTION_SCHEDULE", "nonsense")
+
+    row = _schedule_row_after_a_run(env)
+
+    assert "SCHEDULER_EXTRACTION_SCHEDULE" not in row["body"]

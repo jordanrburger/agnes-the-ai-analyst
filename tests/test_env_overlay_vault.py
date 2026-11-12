@@ -24,6 +24,8 @@ import os
 import pytest
 from cryptography.fernet import Fernet
 
+from tests.helpers.process_env import restore_env_after_test
+
 
 @pytest.fixture(autouse=True)
 def _reset_ephemeral():
@@ -44,6 +46,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
+    restore_env_after_test(monkeypatch, "AGNES_TEST_TOKEN", "AGNES_TEST_TOKEN2", "AGNES_TEST_TOKEN_A", "AGNES_TEST_TOKEN_B")
 
     import src.db as db
 

@@ -53,9 +53,11 @@ class ResourceType(StrEnum):
     MEMORY_DOMAIN = "memory_domain"
     MEMORY_ITEM = "memory_item"
     MEMORY_DOMAIN_CURATION = "memory_domain_curation"
+    DECISION_DOMAIN = "decision_domain"
     RECIPE = "recipe"
     CHAT = "chat"
     SLACK_CHANNEL = "slack_channel"
+    TEAMS_CHANNEL = "teams_channel"
     WALLET = "wallet"
     COLLECTION = "collection"
     KNOWLEDGE_DIGEST = "knowledge_digest"
@@ -67,6 +69,8 @@ class ResourceType(StrEnum):
     MCP_SOURCE = "mcp_source"
     ARTIFACT = "artifact"
     DESIGN_SYSTEM = "design_system"
+    TRANSCRIPT_ACCESS = "transcript_access"
+    AUDIT_LOG_ACCESS = "audit_log_access"
 
 
 class ResourceFamily(StrEnum):
@@ -191,6 +195,7 @@ class ResourceTypeSpec:
     id_format: str
     list_blocks: ListBlocksFn
     offered_on_access: bool = True
+    service_account_allowed: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -490,7 +495,31 @@ def _memory_domain_curation_blocks() -> list[Block]:
                     "resource_id": r["id"],
                     "name": f"Curate {r['name']}",
                     "category": "memory_domain_curation",
-                    "description": "Decide memory proposals and retire items in this domain.",
+                    "description": "Review memory proposals and retire items in this domain.",
+                    "slug": r.get("slug"),
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+def _decision_domain_blocks() -> list[Block]:
+    from src.repositories import memory_domains_repo
+
+    rows = memory_domains_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if not rows:
+        return []
+    return [
+        {
+            "id": "decision_domain",
+            "name": "Decision rights",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": f"Decide for {r['name']}",
+                    "category": "decision_domain",
+                    "description": "Record, confirm, supersede and retire company decisions in this domain.",
                     "slug": r.get("slug"),
                 }
                 for r in rows
@@ -509,8 +538,9 @@ def _memory_item_blocks() -> list[Block]:
     a per-group grant on a single memory item. Empty while corporate memory
     is off or on the DuckDB backend."""
     from src.corporate_memory.domain_items import active_items
+    from src.corporate_memory.scope import MemoryReader
 
-    rows = active_items()
+    rows = active_items(MemoryReader.organisation())
     if not rows:
         return []
     rows = sorted(rows, key=lambda r: r.get("title") or r["id"])
@@ -639,14 +669,51 @@ def _data_app_authoring_blocks() -> list[Block]:
     return [
         {
             "id": "data_app_authoring",
-            "name": "Data app authoring",
+            "name": "Build apps",
             "items": [
                 {
                     "resource_id": "data_app_authoring",
-                    "name": "Author data apps",
+                    "name": "Build apps",
                     "description": (
                         "Create data apps, push code to their repositories and deploy them. "
                         "Viewing an app someone else authored is granted per app instead."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
+def _transcript_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "transcript_access",
+            "name": "Transcript access",
+            "items": [
+                {
+                    "resource_id": "transcript_access",
+                    "name": "Transcript access",
+                    "description": (
+                        "Read other people's conversations and what is derived from them while "
+                        "super admin mode is on. Granted only by a super admin."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
+def _audit_log_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "audit_log_access",
+            "name": "Audit log access",
+            "items": [
+                {
+                    "resource_id": "audit_log_access",
+                    "name": "Audit log access",
+                    "description": (
+                        "Read the audit trail of everyone while super admin mode is on. Granted only by a super admin."
                     ),
                 }
             ],
@@ -693,6 +760,33 @@ def _slack_channel_blocks() -> list[Block]:
                     "description": "Channel where @agnes mentions are answered.",
                 }
                 for cid in channel_ids
+            ],
+        }
+    ]
+
+
+def _teams_channel_blocks() -> list[Block]:
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name("Everyone")
+    if not everyone:
+        return []
+    grants = resource_grants_repo().list_all(resource_type="teams_channel", group_id=everyone["id"])
+    place_ids = sorted({g["resource_id"] for g in grants})
+    if not place_ids:
+        return []
+    return [
+        {
+            "id": "teams_channels",
+            "name": "Teams channels",
+            "items": [
+                {
+                    "resource_id": pid,
+                    "name": pid,
+                    "category": "teams_channel",
+                    "description": "Teams channel or group chat where @mentions are answered.",
+                }
+                for pid in place_ids
             ],
         }
     ]
@@ -752,6 +846,8 @@ def _corpus_file_blocks(scope: ReadScope | None = None) -> list[Block]:
 
     cf_repo = corpus_files_repo()
     cols = file_corpora_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    if scope is not None and not scope.reads_all_collections:
+        cols = [c for c in cols if scope.can_read_corpus(c["id"])]
     if not cols:
         return []
     owners = _owner_emails(c.get("created_by") for c in cols)
@@ -990,7 +1086,7 @@ def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
     except Exception:  # pragma: no cover - a corpus_files read failure
         logger.exception("file-count projection failed; listing collections without counts")
         counts = None
-    if scope is not None and scope.sp_active:
+    if scope is not None and not scope.reads_all_collections:
         rows = [r for r in rows if scope.can_read_corpus(r["id"])]
     return [
         {
@@ -1093,6 +1189,7 @@ def _mcp_source_blocks() -> list[Block]:
     source is still a legitimate action); ``resource_id`` is
     ``mcp_sources.id``.
     """
+    from src.mcp_catalog import own_display_name
     from src.repositories import mcp_sources_repo
     from src.wallet.access_classify import without_purchased
 
@@ -1106,7 +1203,7 @@ def _mcp_source_blocks() -> list[Block]:
             "items": [
                 {
                     "resource_id": r["id"],
-                    "name": r["name"],
+                    "name": own_display_name(r) or r["name"],
                     "category": "mcp_source",
                     "description": r.get("connect_hint"),
                     "transport": r.get("transport"),
@@ -1260,6 +1357,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         description="An admin-curated set of data tables.",
         id_format="<package_id>",
         list_blocks=_data_package_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.SEMANTIC_MODEL: ResourceTypeSpec(
         key=ResourceType.SEMANTIC_MODEL,
@@ -1301,7 +1399,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         family=ResourceFamily.KNOWLEDGE,
         display_name="Memory domain curation",
         description=(
-            "Who may decide corporate-memory proposals and retire items in a domain without "
+            "Who may review corporate-memory proposals and retire items in a domain without "
             "being an admin. The holder reads every proposal and item touching the domain, "
             "including other users' verbatim conversation quotes and user and thread ids in "
             "proposal evidence, and items whose audience is a group they are not in. With no "
@@ -1309,6 +1407,17 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<memory_domain_id>",
         list_blocks=_memory_domain_curation_blocks,
+    ),
+    ResourceType.DECISION_DOMAIN: ResourceTypeSpec(
+        key=ResourceType.DECISION_DOMAIN,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Decision rights",
+        description=(
+            "Who may record, supersede and retire company decisions for a memory domain. Curating a "
+            "domain's knowledge does not grant this. With no grant only admins decide."
+        ),
+        id_format="<memory_domain_id>",
+        list_blocks=_decision_domain_blocks,
     ),
     ResourceType.RECIPE: ResourceTypeSpec(
         key=ResourceType.RECIPE,
@@ -1348,7 +1457,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
     ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
         key=ResourceType.DATA_APP_AUTHORING,
         family=ResourceFamily.CAPABILITY,
-        display_name="Data app authoring",
+        display_name="Build apps",
         description=(
             "Who may create, push to and deploy data apps. With no grant it "
             "is denied to everyone (except admins); grant it to a group to "
@@ -1357,6 +1466,32 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="data_app_authoring",
         list_blocks=_data_app_authoring_blocks,
+    ),
+    ResourceType.TRANSCRIPT_ACCESS: ResourceTypeSpec(
+        key=ResourceType.TRANSCRIPT_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Transcript access",
+        description=(
+            "Who may read other people's conversations and what is derived from them "
+            "while super admin mode is on. Only a super admin grants it, and only while "
+            "the mode is on; with the mode off admins read them as before."
+        ),
+        id_format="transcript_access",
+        list_blocks=_transcript_access_blocks,
+        offered_on_access=False,
+    ),
+    ResourceType.AUDIT_LOG_ACCESS: ResourceTypeSpec(
+        key=ResourceType.AUDIT_LOG_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Audit log access",
+        description=(
+            "Who may read the audit trail of everyone while super admin mode is on. "
+            "Only a super admin grants it, and only while the mode is on; with the mode "
+            "off admins read it as before."
+        ),
+        id_format="audit_log_access",
+        list_blocks=_audit_log_access_blocks,
+        offered_on_access=False,
     ),
     ResourceType.SLACK_CHANNEL: ResourceTypeSpec(
         key=ResourceType.SLACK_CHANNEL,
@@ -1370,6 +1505,18 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         id_format="<channel_id>",
         list_blocks=_slack_channel_blocks,
     ),
+    ResourceType.TEAMS_CHANNEL: ResourceTypeSpec(
+        key=ResourceType.TEAMS_CHANNEL,
+        family=ResourceFamily.SURFACE,
+        display_name="Teams channels",
+        description=(
+            "A Microsoft Teams channel or group chat where @mentions are answered. Grant "
+            "(Everyone, teams_channel, <channel_id>) to enable it; with no grant it is silent "
+            "(default-deny). The bot tells whoever mentions it there the id to grant."
+        ),
+        id_format="<channel_id>",
+        list_blocks=_teams_channel_blocks,
+    ),
     ResourceType.COLLECTION: ResourceTypeSpec(
         key=ResourceType.COLLECTION,
         family=ResourceFamily.KNOWLEDGE,
@@ -1380,6 +1527,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<corpus_id>",
         list_blocks=_collection_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.KNOWLEDGE_DIGEST: ResourceTypeSpec(
         key=ResourceType.KNOWLEDGE_DIGEST,
@@ -1413,6 +1561,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<corpus_file_id>",
         list_blocks=_corpus_file_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.AGENT: ResourceTypeSpec(
         key=ResourceType.AGENT,
@@ -1455,6 +1604,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<mcp_source_id>",
         list_blocks=_mcp_source_blocks,
+        service_account_allowed=True,
     ),
     ResourceType.ARTIFACT: ResourceTypeSpec(
         key=ResourceType.ARTIFACT,
@@ -1472,6 +1622,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         # generation); `POST /api/admin/grants` refuses the type, so the
         # picker does not offer it. Existing rows still render and revoke.
         offered_on_access=False,
+        service_account_allowed=True,
     ),
     ResourceType.DESIGN_SYSTEM: ResourceTypeSpec(
         key=ResourceType.DESIGN_SYSTEM,
@@ -1521,6 +1672,6 @@ def list_resource_types() -> list[dict[str, str]]:
 
 def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Block]:
     scoped = {ResourceType.CORPUS_FILE: _corpus_file_blocks, ResourceType.COLLECTION: _collection_blocks}.get(spec.key)
-    if scoped is None or scope is None or not scope.sp_active:
+    if scoped is None or scope is None or scope.reads_all_collections:
         return spec.list_blocks()
     return scoped(scope)

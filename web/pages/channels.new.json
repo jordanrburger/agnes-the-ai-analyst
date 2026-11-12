@@ -1,0 +1,14 @@
+{
+  "path": "/channels/new",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "New channel",
+    "chrome": "app",
+    "guard": "chat_channels",
+    "admin": false
+  },
+  "gate": {}
+}

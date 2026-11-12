@@ -20,7 +20,6 @@ _LLM_PAYLOAD = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "",
@@ -100,6 +99,49 @@ def test_record_from_turns_filters_non_conversational_events():
     assert rec.message_count == 2
     assert rec.messages[-1].role == "assistant"
     assert rec.messages[-1].content == "hello."
+
+
+def test_record_from_turns_keeps_messages_queued_while_the_assistant_was_busy():
+    def queued(prompt, **fields):
+        return {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, **fields},
+        }
+
+    turns = [
+        {"type": "user", "message": {"role": "user", "content": "fix the build"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": "working on it"}},
+        queued("It didn't work", origin={"kind": "human"}),
+        queued("try again", origin={"kind": "human"}),
+        queued(
+            '<cross-session-message from="x" from-name="Coordinator">OK to query</cross-session-message>',
+            origin={"kind": "peer"},
+            isMeta=True,
+        ),
+        queued("<task-notification>done</task-notification>", origin={"kind": "task-notification"}),
+        queued("<system-reminder>note</system-reminder>", origin={"kind": "human"}),
+        queued("Background task completed", origin={"kind": "task-notification"}),
+        queued("<bash-stdout>ok</bash-stdout>", origin={"kind": "human"}),
+        queued("<table><tr><td>1</td></tr></table> why does this fail?", origin={"kind": "human"}),
+        {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": "x"},
+        },
+        {"type": "user", "message": {"role": "user", "content": "try again"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": "fixed."}},
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert [(m.role, m.content) for m in rec.messages] == [
+        ("user", "fix the build"),
+        ("assistant", "working on it"),
+        ("user", "It didn't work"),
+        ("user", "try again"),
+        ("other_session", "OK to query"),
+        ("user", "<table><tr><td>1</td></tr></table> why does this fail?"),
+        ("user", "try again"),
+        ("assistant", "fixed."),
+    ]
+    assert rec.turn_count == 5
 
 
 def test_record_from_turns_tags_trailing_tool_result_as_tool_role():
@@ -232,19 +274,19 @@ def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(tmp_path, mon
     assert calls == []
 
 
-def test_a_capture_failure_still_returns_the_session_as_processed(tmp_path, monkeypatch):
+def test_a_capture_that_cannot_be_recorded_leaves_the_session_for_the_next_tick(tmp_path, monkeypatch):
     import services.session_processors.facets as mod
 
     repo = FakeRepo()
     extractor = FakeExtractor()
 
     def _boom(*a, **kw):
-        raise RuntimeError("capture blew up")
+        raise RuntimeError("capture ledger unreachable")
 
     monkeypatch.setattr(mod, "capture_memory_signals", _boom)
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    result = proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
-    assert result == ProcessorResult(items_count=1)
+    with pytest.raises(mod.MemoryCaptureIncomplete):
+        proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
 
 
 def test_builder_carries_the_configured_per_run_cap(monkeypatch):
@@ -262,7 +304,7 @@ def test_builder_carries_the_configured_per_run_cap(monkeypatch):
     }
     monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: cfg)
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kw: {})
-    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_k: FakeExtractor())
+    monkeypatch.setattr("connectors.llm.create_routed_extractor", lambda *_a, **_k: FakeExtractor())
 
     assert build_facets_processor().max_sessions_per_run == 25
 
@@ -383,11 +425,24 @@ def test_legacy_top_level_tool_results_are_tagged_and_counted():
     """
     turns = [
         {"type": "user", "sessionId": "s1", "message": {"role": "user", "content": "run it"}},
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "tu_1", "name": "run_query", "input": {}},
+                    {"type": "tool_use", "id": "tu_2", "name": "search", "input": {}},
+                ],
+            },
+        },
         {"type": "tool_use_result", "sessionId": "s1", "tool_use_id": "tu_1", "is_error": True},
+        {"type": "tool_use_result", "sessionId": "s1", "toolUseId": "tu_1", "is_error": True},
     ]
     rec = record_from_turns(turns, thread_id="s1")
     assert rec.messages[-1].role == "tool"
-    assert rec.tool_error_count == 1
+    assert rec.tool_error_count == 2
+    assert rec.tool_error_count_by_name == {"run_query": 2}
 
     from src.session_analysis.deterministic import compute_deterministic
 

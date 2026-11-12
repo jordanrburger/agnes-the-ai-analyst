@@ -16,7 +16,7 @@ export const Route = createFileRoute('/admin/adoption')({
   validateSearch: (raw: Record<string, unknown>): AdoptionSearch =>
     ADOPTION_WINDOWS.includes(raw.window as AdoptionWindow)
       ? { window: raw.window as AdoptionWindow }
-      : {},
+      : { window: undefined },
   component: AdminAdoptionRoute,
 })
 
@@ -42,7 +42,7 @@ function AdminAdoptionRoute() {
         eyebrow: 'Activity center',
         title: 'Adoption',
         subtitle:
-          'How the system is really being used — active users, time spent, skills, and sessions. The cards reflect the selected window; trends below always cover the last 30 days.',
+          'How the system is really being used: active users, time spent, skills, and sessions. The cards reflect the selected window; trends below always cover the last 30 calendar days (UTC).',
       })}
       sections={(kpis) =>
         adoptionSections(kpis, {

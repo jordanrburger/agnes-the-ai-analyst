@@ -1,9 +1,6 @@
 """Render the Slack app manifest for this instance.
 
-``manifest.yaml`` beside this module is the canonical scope set. The admin
-Server config page shows it ready to paste, with this instance's host filled
-in, because the operator docs that carry the two transport variants are not
-part of what ships on an instance.
+``manifest.yaml`` beside this module is the canonical scope set.
 """
 
 import re

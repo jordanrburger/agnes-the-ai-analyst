@@ -1,10 +1,18 @@
 {
   "path": "/agents",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "route": {
+    "spa": true,
+    "title": "Agents",
+    "chrome": "app",
+    "admin": false,
+    "guard": "agent_profiles",
+    "redirect": "agents_builder",
+    "full_width": true,
+    "app_screen": true,
+    "sheet": true
+  },
+  "gate": {}
 }

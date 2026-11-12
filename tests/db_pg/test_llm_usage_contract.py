@@ -6,17 +6,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.llm_usage import LlmUsageRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return LlmUsageRepository(conn), conn
 
 
@@ -149,7 +147,8 @@ def test_usage_breakdown_for_month_out_of_range_period_excludes_rows(repo):
 
 
 def test_empty_batch_noop(repo):
-    repo.insert_batch([])
+    assert repo.insert_batch([]) is None
+    assert repo.list_for_agent("a1") == []
 
 
 def test_list_for_agent_limit(repo):

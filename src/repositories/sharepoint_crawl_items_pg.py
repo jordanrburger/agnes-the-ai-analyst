@@ -110,6 +110,10 @@ class SharepointCrawlItemsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    def delete_connection(self, connection_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM sharepoint_crawl_items WHERE connection_id = :cid"), {"cid": connection_id})
+
     def get_all(self, connection_id: str, kind: str) -> Dict[str, Dict[str, Any]]:
         """This connection's full ``{"ctags", "failed_items",
         "empty_items"}`` maps, reconstructed from every row of
@@ -149,6 +153,17 @@ class SharepointCrawlItemsPgRepository:
         ).bindparams(sa.bindparam("kinds", expanding=True))
         with self._engine.connect() as conn:
             row = conn.execute(stmt, {"cid": connection_id, "kinds": list(kinds), "sid": stable_id, "ctag": ctag})
+            return row.first() is not None
+
+    def tracks(self, connection_id: str, kinds: Sequence[str], stable_id: str) -> bool:
+        if not kinds:
+            return False
+        stmt = sa.text(
+            "SELECT 1 FROM sharepoint_crawl_items "
+            "WHERE connection_id = :cid AND kind IN :kinds AND stable_id = :sid AND ctag IS NOT NULL LIMIT 1"
+        ).bindparams(sa.bindparam("kinds", expanding=True))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"cid": connection_id, "kinds": list(kinds), "sid": stable_id})
             return row.first() is not None
 
     def counts(self, connection_id: str, kind: str) -> Dict[str, int]:

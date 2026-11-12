@@ -68,6 +68,7 @@ class MCPSource(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("TRUE"), nullable=False)
     scope: Mapped[str | None] = mapped_column(String, server_default=text("'shared'"), nullable=True)
     connect_hint: Mapped[str | None] = mapped_column(String, nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),
@@ -94,6 +95,7 @@ class ToolRegistry(Base):
     input_schema: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     mutating: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
+    read_only_hint: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     pii_fields: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     rate_limit_pm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     schedule: Mapped[str | None] = mapped_column(String, nullable=True)

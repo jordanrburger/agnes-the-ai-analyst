@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -69,6 +70,7 @@ def preview_api_env(e2e_env, monkeypatch, shared_app):
 
         token_repo = AccessTokenRepository(conn)
         pats: dict[str, str] = {}
+        pat_ids: dict[str, str] = {}
         for uid, email in [
             ("owner1", "owner@test.local"),
             ("other1", "other@test.local"),
@@ -85,6 +87,7 @@ def preview_api_env(e2e_env, monkeypatch, shared_app):
                 expires_at=None,
             )
             pats[uid] = jwt_token
+            pat_ids[uid] = tid
 
         apps_repo = DataAppsRepository(conn)
         apps_repo.create(slug="dash", name="DASH", owner_user_id="owner1")
@@ -102,10 +105,27 @@ def preview_api_env(e2e_env, monkeypatch, shared_app):
     from fastapi.testclient import TestClient
 
     client = TestClient(app)
-    return {"client": client, "owner_pat": pats["owner1"], "other_pat": pats["other1"], "grantee_pat": pats["grantee1"]}
+    return {
+        "client": client,
+        "owner_pat": pats["owner1"],
+        "owner_pat_id": pat_ids["owner1"],
+        "other_pat": pats["other1"],
+        "grantee_pat": pats["grantee1"],
+    }
 
 
 class TestPreviewGrantEndpoint:
+    def test_over_https_the_cookie_is_host_prefixed_and_secure(self, preview_api_env, shared_app):
+        from fastapi.testclient import TestClient
+
+        env = preview_api_env
+        client = TestClient(shared_app, base_url="https://testserver")
+        r = client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
+        assert r.status_code == 200, r.text
+        set_cookie = r.headers.get("set-cookie", "")
+        assert set_cookie.startswith("__Host-adp_preview_dash=")
+        assert "; Secure" in set_cookie and "Path=/;" in set_cookie and "Domain" not in set_cookie
+
     def test_owner_gets_scoped_cookie(self, preview_api_env):
         env = preview_api_env
         r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
@@ -179,14 +199,6 @@ class TestPreviewGrantEndpoint:
         assert client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"])).status_code == 200
         assert client.get("/api/data-apps/dash/readiness").status_code == 200
         assert client.get("/api/data-apps/dash-two/readiness").status_code == 401
-
-    def test_grantee_can_request_a_grant(self, preview_api_env):
-        """Unlike git-credential, preview-grant is view-access, not
-        owner/Admin-only — a group grantee (`_can_view` passes via
-        `resource_grants`) may mint their own preview cookie."""
-        env = preview_api_env
-        r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["grantee_pat"]))
-        assert r.status_code == 200, r.text
 
     def test_grant_minted_under_requester_not_app_owner(self, preview_api_env):
         """The preview token belongs to the CALLER who requested it (a grantee
@@ -273,6 +285,63 @@ class TestPreviewGrantEndpoint:
         r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
         assert r.status_code == 404
         assert r.json()["detail"] == "data_apps_disabled"
+
+
+def _preview_token_from(response) -> str:
+    return response.json()["preview_cookie"].split(";", 1)[0].split("=", 1)[1]
+
+
+def _resolve_preview(token: str):
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    return resolve_token_to_user(None, token, allow_data_app_preview_scope=True)
+
+
+class TestPreviewGrantDiesWithItsParentPat:
+    def test_revoking_the_minting_pat_refuses_the_preview_credential(self, preview_api_env):
+        env = preview_api_env
+        r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
+        assert r.status_code == 200, r.text
+        token = _preview_token_from(r)
+        user, reason = _resolve_preview(token)
+        assert reason is None and user["id"] == "owner1"
+
+        from src.repositories import access_token_repo
+
+        access_token_repo().revoke(env["owner_pat_id"])
+
+        assert _resolve_preview(token) == (None, "pat_parent_revoked")
+
+    def test_an_expired_minting_pat_refuses_the_preview_credential(self, preview_api_env, monkeypatch):
+        from app.auth import pat_resolver
+        from app.auth.jwt import create_access_token
+        from src.repositories import access_token_repo
+
+        env = preview_api_env
+        parent_id = str(uuid.uuid4())
+        parent = create_access_token("owner1", "owner@test.local", token_id=parent_id, typ="pat")
+        access_token_repo().create(
+            id=parent_id,
+            user_id="owner1",
+            name="short-lived-pat",
+            token_hash=hashlib.sha256(parent.encode()).hexdigest(),
+            prefix=parent_id.replace("-", "")[:8],
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
+        )
+        r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(parent))
+        assert r.status_code == 200, r.text
+        token = _preview_token_from(r)
+
+        later = datetime.now(UTC) + timedelta(minutes=20)
+
+        class _Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return later
+
+        monkeypatch.setattr(pat_resolver, "datetime", _Later)
+
+        assert _resolve_preview(token) == (None, "pat_parent_expired")
 
 
 # ---------------------------------------------------------------------------

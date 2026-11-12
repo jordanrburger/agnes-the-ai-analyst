@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import { BrandPreview } from '../../../features/admin-server-config/BrandPreview'
 import { ThemePreview } from '../../../features/admin-server-config/ThemePreview'
 import {
+  AI_AREA_ABOUT,
   answers,
   consequence,
   groupNote,
@@ -14,13 +15,22 @@ import {
 import {
   areaNotices,
   CARD_SETTINGS,
+  PROVIDER_LIST_SETTINGS,
   warningFor,
   HISTORY_HREF,
   navFor,
   searchIndex,
   toItems,
 } from '../../../features/admin-server-config/model'
+import { READ_ONLY_REASON } from '../../../features/admin-server-config/access'
 import { AreaConnections } from '../../../features/admin-server-config/connections'
+import { AiProviderList } from '../../../features/admin-server-config/aiProviders/AiProviderList'
+import {
+  afterGroup,
+  chatModelItems,
+  isChatSetting,
+} from '../../../features/admin-server-config/aiProviders/chatModels'
+import { redesignOn } from '../../../features/admin-server-config/aiProviders/model'
 import { TransferActions } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
@@ -35,15 +45,21 @@ export const Route = createFileRoute('/admin/server-config/$area')({
 function ServerConfigAreaRoute() {
   const { area } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
-  const { client, settings, overview, save, importValues, restart } = useServerConfig(api)
+  const { client, settings, overview, canEdit, save, importValues, restart } = useServerConfig(api)
   const models = useQuery({
     queryKey: ['server-config', 'ai-models'],
-    queryFn: client.aiModels,
+    queryFn: () => client.aiModels('ai'),
     enabled: area === 'ai',
+  })
+  const chatModels = useQuery({
+    queryKey: ['server-config', 'chat-models'],
+    queryFn: () => client.aiModels('chat'),
+    enabled: area === 'server',
   })
   const items = useMemo(() => (settings.data ? toItems(settings.data) : []), [settings.data])
   const saved = (key: string) => items.find((i) => i.key === key)?.value ?? null
   const known = !settings.data || settings.data.areas.some((a) => a.id === area)
+  const providerList = area === 'ai' && !!settings.data && redesignOn(settings.data)
 
   return (
     <SettingsArea
@@ -51,29 +67,45 @@ function ServerConfigAreaRoute() {
       header={(data) => {
         const meta = data.areas.find((a) => a.id === area)
         const summary = overview.data?.areas[area]?.summary
+        const about = providerList ? AI_AREA_ABOUT : meta?.about
         return {
-          eyebrow: 'Server config',
+          eyebrow: 'Instance settings',
           title: meta?.name ?? area,
-          subtitle: summary ? `${meta?.about ?? ''} Now: ${summary}.` : meta?.about,
+          subtitle: summary ? `${about ?? ''} Now: ${summary}.` : about,
         }
       }}
       nav={(data) => navFor(data, overview.data, area)}
       settings={() =>
-        items
-          .filter((i) => i.area === area && i.key !== 'ai.api_key' && !CARD_SETTINGS[i.key])
-          .map((i) => ({
-            ...i,
-            warning: i.warning ?? warningFor(overview.data, i.key),
-            options:
-              i.key === 'ai.model' && models.data
+        afterGroup(
+          items.filter(
+            (i) =>
+              i.area === area &&
+              i.key !== 'ai.api_key' &&
+              !CARD_SETTINGS[i.key] &&
+              !(providerList && (PROVIDER_LIST_SETTINGS.includes(i.key) || isChatSetting(i.key))),
+          ),
+          'AI provider',
+          providerList
+            ? chatModelItems(items, overview.data?.ai_chat, overview.data?.chat_model)
+            : [],
+        ).map((i) => ({
+          ...i,
+          warning: i.warning ?? warningFor(overview.data, i.key),
+          options:
+            i.key === 'ai.model' && models.data
+              ? withCurrent(
+                  models.data.models.map((m) => modelOption(m.id)),
+                  i.value,
+                )
+              : i.key === 'personal_agent.model' && chatModels.data
                 ? withCurrent(
-                    models.data.models.map((m) => modelOption(m.id)),
+                    chatModels.data.models.map((m) => modelOption(m.id)),
                     i.value,
                   )
                 : i.options,
-            implicitValue:
-              i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
-          }))
+          implicitValue:
+            i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
+        }))
       }
       preview={
         area === 'look'
@@ -86,10 +118,25 @@ function ServerConfigAreaRoute() {
           : undefined
       }
       notices={() => areaNotices(overview.data, area)}
-      connections={(data) => <AreaConnections data={data} area={area} client={client} api={api} />}
+      readOnly={canEdit ? undefined : READ_ONLY_REASON}
+      connectionsFirst={providerList}
+      connections={(data) =>
+        providerList ? (
+          <AiProviderList
+            data={data}
+            items={items}
+            overview={overview}
+            client={client}
+            canEdit={canEdit}
+            save={save}
+          />
+        ) : (
+          <AreaConnections data={data} area={area} client={client} api={api} canEdit={canEdit} />
+        )
+      }
       restart={restart}
       historyHref={`${HISTORY_HREF}?area=${area}`}
-      search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
+      search={{ index: (d) => searchIndex(d, overview.data), synonyms: SYNONYMS, answers }}
       inUse={(item, view) => inUse(item.key, view)}
       consequence={consequence}
       groupNote={(group) => groupNote(group, saved)}
@@ -98,6 +145,7 @@ function ServerConfigAreaRoute() {
           <TransferActions
             items={items}
             instanceName={bootstrap.instance.name ?? ''}
+            canImport={canEdit}
             onImport={importValues}
           />
         ) : undefined

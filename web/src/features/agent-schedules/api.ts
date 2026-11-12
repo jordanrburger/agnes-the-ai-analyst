@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type {
+  AgentRun,
   AgentRunDetail,
   AgentRunList,
   AttentionAcknowledge,
@@ -47,10 +48,20 @@ export function agentSchedulesApi(api: ApiClient) {
           params: { path: { slug, run_id: runId } },
         }),
       ),
-    acknowledgeAttention: (scheduleId?: string): Promise<AttentionAcknowledge> =>
+    acknowledgeRun: (slug: string, runId: string): Promise<AgentRun> =>
+      unwrap(
+        api.POST('/api/v1/agents/{slug}/runs/{run_id}/acknowledge', {
+          params: { path: { slug, run_id: runId } },
+        }),
+      ),
+    acknowledgeAttention: (
+      scheduleId?: string,
+      options: { keepalive?: boolean } = {},
+    ): Promise<AttentionAcknowledge> =>
       unwrap(
         api.POST('/api/v1/agent-runs/attention/acknowledge', {
           body: scheduleId ? { schedule_id: scheduleId } : {},
+          ...(options.keepalive ? { keepalive: true } : {}),
         }),
       ),
   }

@@ -461,6 +461,45 @@ class TestCuratedDetail:
         )
         assert r.status_code == 403
 
+    def test_admin_without_a_grant_is_refused_and_told_what_is_undelivered(self, web_client):
+        from src.db import get_system_db
+        from src.repositories import user_curated_subscriptions_repo
+        from tests.helpers.auth import grant_admin
+
+        user_id, cookies = _create_user(web_client, "admin@x.com")
+        other_id, _ = _create_user(web_client, "other@x.com")
+        _seed_curated_grant(user_id=other_id, marketplace="mkt-x", plugin="alpha")
+        conn = get_system_db()
+        try:
+            grant_admin(conn, user_id)
+        finally:
+            conn.close()
+
+        r = web_client.post("/api/marketplace/curated/mkt-x/alpha/install", cookies=cookies)
+        assert r.status_code == 409, r.text
+        assert "grant it to one of your groups first" in r.json()["detail"]
+        d = web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()
+        assert (d["installed"], d["installable"]) == (False, False)
+
+        user_curated_subscriptions_repo().subscribe(user_id, "mkt-x", "alpha")
+        assert web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()["installed"] is False
+        stack = web_client.get("/api/my-stack", cookies=cookies).json()
+        assert stack["undelivered"] == [{"marketplace_id": "mkt-x", "plugin_name": "alpha", "reason": "no_grant"}]
+
+    def test_granted_plugin_with_nothing_to_serve_is_refused(self, web_client):
+        user_id, cookies = _create_user(web_client, "alice@x.com")
+        _seed_curated_grant(
+            user_id=user_id,
+            marketplace="mkt-x",
+            plugin="alpha",
+            plugin_meta={"source": {"source": "github", "repo": "acme/alpha"}},
+        )
+
+        r = web_client.post("/api/marketplace/curated/mkt-x/alpha/install", cookies=cookies)
+        assert r.status_code == 409, r.text
+        assert "not available on this server" in r.json()["detail"]
+        assert web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()["installable"] is False
+
     def test_install_uninstall_round_trip(self, web_client):
         user_id, cookies = _create_user(web_client, "alice@x.com")
         _seed_curated_grant(user_id=user_id, marketplace="mkt-x", plugin="alpha")
@@ -691,7 +730,6 @@ class TestFleaDetail:
         # Friendly owner_display falls through to users.name (email local-part
         # is the seeded `name` in _create_user → 'alice').
         assert d["owner_display"] == "alice"
-        # install_count starts at 0; bumps after install/uninstall toggle.
         assert d["install_count"] == 0
         # docs is always a list (empty when uploader didn't ship any).
         assert isinstance(d["docs"], list)

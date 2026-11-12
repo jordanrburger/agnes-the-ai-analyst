@@ -1,29 +1,27 @@
+import { AppLink } from '../../patterns/AppLink'
+import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import {
   FactList,
   Note,
+  Timestamp,
   TranscriptView,
   type DetailHeader,
   type DetailSection,
   type Fact,
 } from '../../patterns'
 import type { SessionTranscript } from './api'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function fmtSeconds(s: number | null | undefined): string | null {
   if (s == null) return null
   if (s < 60) return `${Math.round(s)}s`
   if (s < 3600) return `${Math.round(s / 60)}m`
-  return `${(s / 3600).toFixed(1)}h`
-}
-
-function fmtWhen(iso: string | null | undefined): string | null {
-  if (!iso) return null
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
+  return `${formatNumber(s / 3600, { digits: 1, fixed: true })}h`
 }
 
 function fmtCount(n: number | null | undefined): string | null {
-  return n == null ? null : n.toLocaleString()
+  return n == null ? null : formatNumber(n)
 }
 
 function downloadHref(d: SessionTranscript): string {
@@ -35,12 +33,12 @@ export function transcriptHeader(d: SessionTranscript): DetailHeader {
     eyebrow: 'Activity center',
     title: 'Session transcript',
     subtitle: `${d.username}/${d.session_file}`,
-    back: { href: '/admin/sessions', label: 'All sessions' },
+    back: { href: '/admin/sessions', label: 'Analyst sessions' },
     secondaryAction: (
       <Button asChild variant="secondary">
-        <a href={downloadHref(d)} download>
+        <AppLink href={downloadHref(d)} download>
           Download .jsonl
-        </a>
+        </AppLink>
       </Button>
     ),
   }
@@ -58,9 +56,9 @@ export function transcriptNotes(d: SessionTranscript) {
 function summaryFacts(d: SessionTranscript): Fact[] {
   const s = d.summary
   const m = d.session_meta
-  const facts: [string, string | null | undefined][] = [
-    ['Started', fmtWhen(s.started_at)],
-    ['Ended', fmtWhen(s.ended_at)],
+  const facts: [string, ReactNode][] = [
+    ['Started', s.started_at && <Timestamp value={s.started_at} />],
+    ['Ended', s.ended_at && <Timestamp value={s.ended_at} />],
     ['Wall time', fmtSeconds(s.wall_seconds)],
     ['Active time', fmtSeconds(s.active_seconds)],
     ['Prompts', fmtCount(s.user_messages)],
@@ -74,9 +72,7 @@ function summaryFacts(d: SessionTranscript): Fact[] {
     ['CLI version', m.cli_version],
     ['Session ID', m.session_id ?? s.session_id],
   ]
-  return facts
-    .filter((f): f is [string, string] => Boolean(f[1]))
-    .map(([label, value]) => ({ label, value }))
+  return facts.filter((f) => Boolean(f[1])).map(([label, value]) => ({ label, value }))
 }
 
 export function transcriptSections(d: SessionTranscript): DetailSection[] {
@@ -91,6 +87,30 @@ export function transcriptSections(d: SessionTranscript): DetailSection[] {
   ]
 }
 
+const ACTIVITY_WINDOWS = [60, 360, 1440, 10080, 43200]
+
+function activityHref(d: SessionTranscript): string | null {
+  const { user_id, started_at } = d.summary
+  if (!user_id || !started_at) return null
+  const started = new Date(started_at).getTime()
+  if (Number.isNaN(started)) return null
+  const minutesBack = (Date.now() - started) / 60000
+  const window = ACTIVITY_WINDOWS.find((w) => w >= minutesBack + 5) ?? 43200
+  return `/admin/activity?user_id=${encodeURIComponent(user_id)}&window=${window}`
+}
+
 export function transcriptAside(d: SessionTranscript): DetailSection[] {
-  return [{ id: 'session-summary', title: 'Session', body: <FactList facts={summaryFacts(d)} /> }]
+  const activity = activityHref(d)
+  return [
+    {
+      id: 'session-summary',
+      title: 'Session',
+      actions: activity ? (
+        <Button asChild size="small" variant="secondary">
+          <AppLink href={activity}>Activity timeline</AppLink>
+        </Button>
+      ) : undefined,
+      body: <FactList facts={summaryFacts(d)} />,
+    },
+  ]
 }

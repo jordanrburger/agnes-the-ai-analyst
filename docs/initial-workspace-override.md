@@ -307,7 +307,7 @@ the workspace as on a default install.
 | `CLAUDE.md` fetched from `/api/welcome` (server-rendered Jinja2)       | `CLAUDE.md` comes verbatim from your repo (no Jinja2, no RBAC filtering)          |
 | `.claude/settings.json` seeded with `{model: sonnet, permissions: …}`  | Whatever your repo ships (or no file at all) — but Agnes still appends its CLI allow-rules (`Bash(agnes:*)`, `Bash(agnes *)`) to a recognized `permissions.allow` list afterwards; your allow/deny/ask entries are preserved. |
 | `install_claude_hooks(workspace)` installs SessionStart/End + statusLine + Agnes CLI permission allow-rules | **Agnes installs these too** — on top of your template, after extraction. Agnes owns its SessionStart (`agnes update`) / SessionEnd (`agnes push`) hooks, statusLine, and `Bash(agnes …)` allow-rules in both modes; Agnes-looking hook entries your repo ships are replaced (foreign entries and your permission entries are preserved). |
-| `install_claude_commands(workspace)` installs `/update-agnes-plugins` + `/agnes-private` | **Agnes installs these too**; your other `.claude/commands/` files are preserved.                            |
+| `install_claude_commands(workspace)` installs `/update-agnes-plugins` in the workspace, and `/agnes-private` in the user's `~/.claude/commands/` when `features.agnes_private_everywhere` is on (in the workspace when it is off) | **Agnes installs these too**; your other `.claude/commands/` files are preserved. An `agnes-private.md` your repo ships under `.claude/commands/` is removed on the next update. |
 | `.claude/CLAUDE.local.md` stub written if absent                       | If your repo ships one, that wins; otherwise the file simply doesn't exist        |
 | `AGNES_WORKSPACE.md` rendered from `config/agnes_workspace_template.txt` | Your repo controls (or doesn't ship at all)                                       |
 | `--force` backs up `CLAUDE.md` to `CLAUDE.md.bak.<timestamp>`          | `--force` over an existing override workspace backs up your edited files to `<name>.bak.<timestamp>` via the 3-way merge before updating — no longer a blind overwrite. |
@@ -352,17 +352,35 @@ entries; foreign hook entries and a custom statusLine are preserved):
 
 - **SessionStart** → one detached `agnes update --quiet` (the convergence:
   self-upgrade + template + Agnes-owned hooks/commands + marketplace +
-  content-export policy + pull; it never uploads session content), plus a synchronous `agnes statusline --session-start`
+  content-export policy + pull; it never uploads session content, and a CLI it
+  upgrades takes effect in the next session), plus a synchronous `agnes statusline --session-start`
   that tells Claude when the previous update run failed, so it tells the user.
+  While the server advertises `telemetry-honours-content-export`, also
+  `agnes hook content-policy`, which starts a detached `agnes mark-private` when
+  the workspace's export policy is off.
 - **SessionEnd** → detached `agnes push --client claude-code` (only Claude Code
   sessions; Codex runs these hooks too and uploads its own sessions from its
-  own SessionEnd hook).
+  own SessionEnd hook). What it uploads is governed by the workspace policy in
+  `.claude/agnes/content-export.json`: `agnes init` writes it on, `agnes update`
+  records it on once for an older workspace, and `false` makes every
+  `agnes push` a no-op for content.
 - **statusLine** → `agnes statusline` (the `🔒 agnes-private` indicator, or
   the last update's problems and news).
-- **Slash commands** → `/update-agnes-plugins`, `/agnes-private`.
+- **Slash commands** → `/update-agnes-plugins` (workspace), `/agnes-private` (user scope, `~/.claude/commands/`, so it works in every folder, when `features.agnes_private_everywhere` is on; workspace otherwise).
 - **Permission allow-rules** → `Bash(agnes:*)` + `Bash(agnes *)` appended to
   `permissions.allow` so Claude Code's auto-mode classifier never pauses on
   Agnes CLI commands (your own allow/deny/ask entries are preserved).
+
+Every Agnes hook command ends in `; true` and the update and the push run
+detached (`( nohup … & )`), so a server outage or a slow sync never blocks or
+fails a session. The hooks are written to the workspace's
+`.claude/settings.json`, not the user's home, so they fire only when Claude
+Code opens that analyst workspace. `agnes update` is also the manual command
+to repair a broken install or pick up a release; it holds a single-instance
+lock (`~/.config/agnes/update.lock`), so a second run exits immediately.
+Engineers who want skills and data in every repository can enable the
+user-scope layer with `agnes global enable` — see
+[global-distribution.md](global-distribution.md).
 
 Your repo's `workspace/.claude/settings.json` therefore only needs the parts
 YOU control (`model`, `permissions`, any third-party hooks). The block below
@@ -425,7 +443,12 @@ SIGTERM can't truncate it.
 ### Slash commands
 
 Agnes installs its managed `/update-agnes-plugins` and `/agnes-private` slash
-commands automatically (both modes) — you do NOT ship them. Your own
+commands automatically (both modes) — you do NOT ship them. With
+`features.agnes_private_everywhere` on, `/agnes-private`
+is installed in the analyst's user-level Claude Code commands directory
+(`~/.claude/commands/`) so it works in every folder; Claude Code does not
+support one command name at both levels, so a `workspace/.claude/commands/agnes-private.md`
+in your repo is removed on the next update. Your own
 `workspace/.claude/commands/*.md` are preserved alongside.
 
 Copy the canonical content from the open-source Agnes repo at
@@ -487,8 +510,9 @@ How it decides what to touch (a 3-way diff):
 |--------------------------------------------------------|----------------------------------------------------------|
 | File in template, **not** on disk                      | **created**                                              |
 | On disk, identical to the new template                 | no-op                                                    |
+| **Template did not change the file** (new template matches baseline) | **kept** as it is on disk, analyst edits included, no backup |
 | On disk, **unchanged by the analyst** (matches baseline)| **updated** in place, no backup                          |
-| On disk, **changed by the analyst** (differs from baseline) | original copied to `<name>.bak.<timestamp>`, then **updated** |
+| On disk, **changed by the analyst** and changed by the template | original copied to `<name>.bak.<timestamp>`, then **updated** |
 | On disk, **not in the template**                       | **preserved** (left untouched)                           |
 
 The "baseline" is the exact template zip Agnes last installed. It is
@@ -501,7 +525,12 @@ successful update, so the comparison always reflects "what the analyst
 started from". Workspaces initialised by an older CLI (or moved to a new
 path) have no baseline; the first `agnes update-workspace` then
 conservatively backs up *every* changed file and establishes the baseline
-going forward.
+going forward. A new template commit therefore only touches the files it
+actually changed: a file the analyst maintains (a project list seeded with
+one example row, say) survives every later update until the template itself
+edits that file. `agnes init --force` is the exception: it is the explicit
+reset, so a file you edited is backed up and replaced with the template copy
+even when the template did not change it.
 
 `agnes update-workspace` reads the server URL + PAT from the analyst's
 saved config (like `agnes pull`) and **does not re-pull parquets**. On an
@@ -517,7 +546,7 @@ Agnes provides a canonical `/update-workspace` slash command body under
 Agnes does **not** auto-install it. To give analysts the slash command,
 copy that file into your template repo at
 `workspace/.claude/commands/update-workspace.md` (next to your
-`update-agnes-plugins.md` / `agnes-private.md`) and `Sync now`.
+`update-agnes-plugins.md`) and `Sync now`.
 
 ## PAT rotation
 
@@ -618,7 +647,6 @@ not flag these as regressions.
 For implementation details, see:
 - `app/api/initial_workspace.py` — admin + analyst endpoints (`_do_sync` shared by the manual `/sync` route and the nightly `/sync-if-configured` wrapper)
 - `app/web/router.py` — `/admin/prompts` page route (`/admin/initial-workspace` is a 308 redirect to `/admin/prompts?tab=repo`)
-- `app/web/templates/_admin_prompts_repo_pane.html` (included by `admin_prompts.html`) — the admin pane (register / sync / delete + prompt-bindings provenance)
 - `services/scheduler/__main__.py` — `_iw_sync_schedule()` + the `initial-workspace` nightly job tuple
 - `src/scheduler.py` — `is_valid_schedule()` cadence validator + grammar
 - `src/initial_workspace.py` — clone/validate/zip

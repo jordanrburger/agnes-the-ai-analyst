@@ -421,19 +421,26 @@ def _stub_turn_body(message: str, draft: Dict[str, Any], tables: List[Dict[str, 
     }
 
 
-def _llm_turn(
-    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
-) -> Dict[str, Any]:
-    """One structured call. Raises ``ValueError`` when nothing is configured."""
+def _build_extractor() -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
-    from src.observability.llm_context import llm_context
+    from connectors.llm import create_routed_extractor
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
-    extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
+    return create_routed_extractor(
+        "builder", purpose="package_builder_turn", ai_config=(instance_config or {}).get("ai")
+    )
+
+
+def _llm_turn(
+    prompt: str, schema: Dict[str, Any], *, user_id: str | None = None, subject_id: str | None = None
+) -> Dict[str, Any]:
+    """One structured call. Raises ``ValueError`` when nothing is configured."""
+    from src.observability.llm_context import llm_context
+
+    extractor = _build_extractor()
     with llm_context(workload="builder", purpose="package_builder_turn", user_id=user_id, subject_id=subject_id):
         return extractor.extract_json(
             prompt=prompt,
@@ -483,7 +490,7 @@ async def package_builder_turn(payload: PackageTurnRequest, user: dict = Depends
                 detail={
                     "kind": "builder_llm_unavailable",
                     "hint": "No AI credential is configured on this instance — "
-                    "fill the package in by hand, or set one up in server config.",
+                    "fill the package in by hand, or set one up in Instance settings.",
                 },
             ) from e
         except Exception as e:

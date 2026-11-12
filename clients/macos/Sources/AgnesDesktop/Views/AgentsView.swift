@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 /// The Agents screen (spec 3.4): header, Ready and Drafts bands of cards led
@@ -10,6 +11,9 @@ struct AgentsView: View {
   @ObservedObject var app: AppModel
   @ObservedObject var chat: ChatModel
   @ObservedObject var account: AccountModel
+  @ObservedObject var agentConversations: AgentConversationsModel
+
+  @State private var detailCard: AgentCard?
 
   private var executable: URL? { app.executableURL }
 
@@ -30,8 +34,17 @@ struct AgentsView: View {
     // refresh has necessarily run against a resolved executable.
     .task(id: executable) {
       guard let executable else { return }
-      await model.refresh(executable: executable)
+      await model.ensureLoaded(executable: executable)
     }
+    .sheet(item: $detailCard) { card in
+      AgentDetailSheet(
+        card: card, app: app, chat: chat, account: account,
+        mainSessionID: mainSessionID(for: card))
+    }
+  }
+
+  private func mainSessionID(for card: AgentCard) -> String? {
+    agentConversations.rows.first { $0.agentID == card.id }?.sessionID
   }
 
   // "+ New agent" is no longer a header button — web evidence §4
@@ -40,10 +53,10 @@ struct AgentsView: View {
   private var header: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(Vocabulary.agentsTitle)
-        .font(AgnesTheme.font(size: 27, weight: .bold, relativeTo: .largeTitle))
+        .font(AgnesTheme.pageTitleFont)
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.desktopAgentsLede)
-        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .regular))
         .foregroundStyle(AgnesTheme.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -88,7 +101,7 @@ struct AgentsView: View {
   private var updateCLINotice: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(Vocabulary.desktopUpdateCLI)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
     }
     .agnesCard(padding: 20)
@@ -99,7 +112,7 @@ struct AgentsView: View {
   private func errorState(_ message: String) -> some View {
     VStack(spacing: 8) {
       Text(Vocabulary.agentsLoadFailed)
-        .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
       Text(message)
         .font(.caption)
@@ -117,7 +130,7 @@ struct AgentsView: View {
 
   private func staleDataBanner(_ message: String) -> some View {
     HStack(alignment: .top, spacing: 10) {
-      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(AgnesTheme.warnInk)
       VStack(alignment: .leading, spacing: 2) {
         Text(Vocabulary.agentsLoadFailed)
           .font(.caption.weight(.semibold))
@@ -136,10 +149,10 @@ struct AgentsView: View {
   private var emptyState: some View {
     VStack(spacing: 8) {
       Text(Vocabulary.agentsEmptyTitle)
-        .font(AgnesTheme.font(size: 16, weight: .semibold, relativeTo: .headline))
+        .font(AgnesTheme.font(size: 16, weight: .semibold))
         .foregroundStyle(AgnesTheme.text)
       Text(Vocabulary.agentsEmptyLede)
-        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+        .font(AgnesTheme.font(size: 13, weight: .regular))
         .foregroundStyle(AgnesTheme.textSecondary)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
@@ -170,10 +183,10 @@ struct AgentsView: View {
       VStack(alignment: .leading, spacing: AgnesTheme.compactSpacing) {
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
-            .font(AgnesTheme.font(size: 18, weight: .semibold, relativeTo: .title3))
+            .font(AgnesTheme.font(size: 18, weight: .semibold))
             .foregroundStyle(AgnesTheme.text)
           Text(lede)
-            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+            .font(AgnesTheme.font(size: 13, weight: .regular))
             .foregroundStyle(AgnesTheme.textSecondary)
         }
         LazyVGrid(
@@ -185,7 +198,12 @@ struct AgentsView: View {
             }
           }
           ForEach(cards) { card in
-            AgentCardView(card: card, chat: chat, app: app, account: account)
+            AgentCardView(
+              card: card, chat: chat, app: app, account: account,
+              mainSessionID: mainSessionID(for: card)
+            ) {
+              detailCard = card
+            }
           }
         }
       }
@@ -211,8 +229,8 @@ private struct NewAgentCardView: View {
         // The web's "+" glyph is `aria-hidden` decoration beside the "New
         // agent" text (agents.html::newCard) — an SF Symbol here plays the
         // same purely-decorative role rather than a second text literal.
-        Image(systemName: "plus").font(AgnesTheme.font(size: 15, weight: .semibold, relativeTo: .headline))
-        Text(Vocabulary.agentsNew).font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
+        Image(systemName: "plus").font(AgnesTheme.font(size: 15, weight: .semibold))
+        Text(Vocabulary.agentsNew).font(AgnesTheme.font(size: 14, weight: .semibold))
         Image(systemName: "arrow.up.forward.square").font(.caption)
       }
       .foregroundStyle(AgnesTheme.textSecondary)
@@ -228,14 +246,13 @@ private struct NewAgentCardView: View {
   }
 }
 
-/// One card in a band: glyph, name, status pill, role line, counts footer,
-/// Chat (only with a usable slug), and the trailing control from
-/// `AgentsBrowseModel.trailingControl(for:)`.
 private struct AgentCardView: View {
   let card: AgentCard
   @ObservedObject var chat: ChatModel
   @ObservedObject var app: AppModel
   @ObservedObject var account: AccountModel
+  let mainSessionID: String?
+  let onDetails: () -> Void
 
   /// A server-sent empty string is "no role" too, same as `nil` — `canChat`
   /// already treats an empty slug as absent for the same reason.
@@ -245,74 +262,149 @@ private struct AgentCardView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .top, spacing: AgnesTheme.compactSpacing) {
-        Image(systemName: "person.crop.circle")
-          .foregroundStyle(AgnesTheme.textMuted)
-        VStack(alignment: .leading, spacing: 2) {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 10) {
+        initialsTile
+        VStack(alignment: .leading, spacing: 3) {
           Text(card.name ?? Vocabulary.agentsUntitled)
-            .font(AgnesTheme.font(size: 14, weight: .medium, relativeTo: .body))
+            .font(AgnesTheme.font(size: 15, weight: .semibold))
             .foregroundStyle(AgnesTheme.text)
-          statusPill
+            .lineLimit(2)
+            .help(card.name ?? Vocabulary.agentsUntitled)
+          statusMark
         }
         Spacer(minLength: 0)
         trailingControl
       }
 
       Text(roleText)
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textSecondary)
+        .font(AgnesTheme.bodyFont)
+        .foregroundStyle(AgnesTheme.textMuted)
         .lineLimit(2)
 
-      Text(
-        Vocabulary.agentsCounts(
-          knowledge: card.counts.knowledge, tools: card.counts.tools,
-          surfaces: card.counts.surfaces)
-      )
-      .font(.caption)
-      .foregroundStyle(AgnesTheme.textMuted)
+      Spacer(minLength: 0)
 
-      HStack {
+      HStack(alignment: .center, spacing: AgnesTheme.compactSpacing) {
+        Text(
+          Vocabulary.agentsCounts(
+            knowledge: card.counts.knowledge, tools: card.counts.tools,
+            surfaces: card.counts.surfaces)
+        )
+        .font(AgnesTheme.metaFont)
+        .foregroundStyle(AgnesTheme.textMuted)
+        .lineLimit(1)
+        .truncationMode(.tail)
         Spacer(minLength: 0)
-        // The slug lives behind `card.canChat`, so read it through the same
-        // optional binding rather than force-unwrapping a second property
-        // the compiler cannot tie back to that check.
         if card.canChat, let slug = card.slug {
-          Button(Vocabulary.agentsChat) {
-            Task { await app.openChat(agentSlug: slug, chat: chat) }
-          }
-          .buttonStyle(AgnesSecondaryButtonStyle())
-        }
-        if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
-          // This only opens a web page — it does not delete anything
-          // itself, so it must not carry the destructive (red) role,
-          // which would read as an immediate delete.
           Button {
-            WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
-          } label: {
-            HStack(spacing: 4) {
-              Text(Vocabulary.agentsDelete)
-              Image(systemName: "arrow.up.forward.square")
+            Task {
+              await app.openAgentConversation(agentSlug: slug, sessionID: mainSessionID, chat: chat)
             }
+          } label: {
+            Label(Vocabulary.agentsChat, systemImage: "bubble.left")
+              .lineLimit(1)
           }
           .buttonStyle(AgnesSecondaryButtonStyle())
-          .help(Vocabulary.opensInYourBrowser)
+          .fixedSize()
         }
+        actionsMenu
       }
     }
-    .padding(14)
-    .agnesCard(padding: 0)
+    .frame(maxWidth: .infinity, minHeight: 158, alignment: .topLeading)
+    .agnesCard(padding: 16)
+  }
+
+  private var actionsMenu: some View {
+    Menu {
+      Button(Vocabulary.agentsDetails, action: onDetails)
+      if case .manageInBrowser(let path) = AgentsBrowseModel.trailingControl(for: card) {
+        Button {
+          WebLinkOpener.open(webUrl: account.webUrl, path: path)
+        } label: {
+          Label(Vocabulary.agentsManage, systemImage: "arrow.up.forward.square")
+        }
+        .help(Vocabulary.opensInYourBrowser)
+      }
+      if let deletePath = AgentsBrowseModel.deleteControl(for: card) {
+        Divider()
+        Button(role: .destructive) {
+          WebLinkOpener.open(webUrl: account.webUrl, path: deletePath)
+        } label: {
+          Label(Vocabulary.agentsDelete, systemImage: "arrow.up.forward.square")
+        }
+        .help(Vocabulary.opensInYourBrowser)
+      }
+    } label: {
+      Image(systemName: "ellipsis")
+        .frame(width: 28, height: 28)
+        .contentShape(Rectangle())
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .accessibilityLabel(Vocabulary.desktopRowMoreActions)
   }
 
   @ViewBuilder
-  private var statusPill: some View {
-    switch card.status {
+  private var initialsTile: some View {
+    let tile = RoundedRectangle(cornerRadius: AgnesTheme.cardRadius)
+    if card.ownership.kind == "default" {
+      AgnesTheme.mark.resizable().scaledToFit()
+        .padding(6)
+        .frame(width: AgnesTheme.agentTileSize, height: AgnesTheme.agentTileSize)
+        .background(AgnesTheme.surfaceMuted, in: tile)
+        .accessibilityHidden(true)
+    } else {
+      Text(initials)
+        .font(AgnesTheme.font(size: 14, weight: .semibold))
+        .foregroundStyle(AgnesTheme.agentTileInk)
+        .frame(width: AgnesTheme.agentTileSize, height: AgnesTheme.agentTileSize)
+        .background(AgnesTheme.agentTileBackground, in: tile)
+        .accessibilityHidden(true)
+    }
+  }
+
+  private var initials: String {
+    if let initials = card.initials { return initials }
+    let words = (card.name ?? "").split(separator: " ").prefix(2)
+    return words.compactMap { $0.first.map(String.init) }.joined().uppercased()
+  }
+
+  @ViewBuilder
+  private var statusMark: some View {
+    switch AgentStatusMark(statusRaw: card.statusRaw) {
     case .ready:
-      Text(Vocabulary.agentsStatusReady).font(.caption).foregroundStyle(AgnesTheme.textSecondary)
-    case .draft, nil:
-      Text(card.status == nil ? card.statusLabel : Vocabulary.agentsStatusDraft)
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textMuted)
+      statusWord(Vocabulary.agentsReady, color: AgnesTheme.successInk)
+    case .needsYou:
+      statusWord(
+        Vocabulary.desktopAgentStatusNeedsYou, color: AgnesTheme.warnInk,
+        systemImage: "exclamationmark.triangle.fill", iconColor: AgnesTheme.warnIcon)
+    case .failed:
+      statusWord(
+        Vocabulary.desktopExpertOutcomeFailed, color: AgnesTheme.dangerInk,
+        systemImage: "xmark.octagon.fill", iconColor: AgnesTheme.dangerInk)
+    case .paused:
+      statusWord(Vocabulary.desktopAgentStatusPaused, color: AgnesTheme.textMuted)
+    case .notPublished:
+      statusWord(Vocabulary.desktopAgentStatusNotPublished, color: AgnesTheme.textMuted)
+    case .other(let label):
+      statusWord(label, color: AgnesTheme.textMuted)
+    }
+  }
+
+  private func statusWord(
+    _ word: String, color: Color, systemImage: String? = nil, iconColor: Color? = nil
+  ) -> some View {
+    HStack(spacing: 4) {
+      if let systemImage {
+        Image(systemName: systemImage)
+          .font(AgnesTheme.font(size: 11))
+          .foregroundStyle(iconColor ?? color)
+          .accessibilityHidden(true)
+      }
+      Text(word)
+        .font(AgnesTheme.metaFont)
+        .foregroundStyle(color)
     }
   }
 
@@ -323,23 +415,16 @@ private struct AgentCardView: View {
       Label(label, systemImage: "lock.fill")
         .font(.caption)
         .foregroundStyle(AgnesTheme.textMuted)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .help(label)
     case .sharedLabel(let label):
       Label(label, systemImage: "person.2.fill")
         .font(.caption)
         .foregroundStyle(AgnesTheme.textMuted)
-    case .manageInBrowser(let path):
-      Button {
-        WebLinkOpener.open(webUrl: account.webUrl, path: path)
-      } label: {
-        HStack(spacing: 4) {
-          Text(Vocabulary.agentsManage)
-          Image(systemName: "arrow.up.forward.square")
-        }
-      }
-      .buttonStyle(.plain)
-      .foregroundStyle(AgnesTheme.action)
-      .help(Vocabulary.opensInYourBrowser)
-    case .none:
+        .lineLimit(1)
+        .truncationMode(.tail)
+    case .manageInBrowser, .none:
       EmptyView()
     }
   }

@@ -10,7 +10,6 @@ contradictions, and multiple contributors for a realistic demo environment.
 import argparse
 import random
 import sys
-import uuid
 
 import httpx
 
@@ -289,7 +288,7 @@ def seed(base_url: str) -> None:
     for item in to_mandate:
         resp = api.post(
             f"/api/memory/admin/mandate?item_id={item['id']}",
-            json={"reason": "Core metric definition", "audience": "all_teams"},
+            json={"reason": "Core metric definition", "scope": "all_teams"},
         )
         if resp.status_code == 200:
             print(f"  Mandated: {item['title'][:60]}")

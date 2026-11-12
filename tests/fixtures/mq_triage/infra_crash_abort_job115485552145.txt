@@ -1,0 +1,99 @@
+2026-10-13T19:08:55.1123315Z tests/db_pg/test_artifacts_list_api_pg.py::test_id_filter_returns_the_visible_row_only[duck]
+2026-10-13T19:08:55.1993774Z [gw0] [ 22%] SKIPPED tests/db_pg/test_artifacts_list_api_pg.py::test_id_filter_returns_the_visible_row_only[duck]
+2026-10-13T19:08:55.4811620Z tests/db_pg/test_artifacts_list_api_pg.py::test_id_filter_returns_the_visible_row_only[pg]
+2026-10-13T19:08:55.4824130Z Fatal Python error: Aborted
+2026-10-13T19:08:55.4824497Z
+2026-10-13T19:08:55.4825109Z Current thread 0x00007f8ae1a9b6c0 (most recent call first):
+2026-10-13T19:08:55.4826217Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/tokenize.py", line 455 in open
+2026-10-13T19:08:55.4827295Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/linecache.py", line 167 in updatecache
+2026-10-13T19:08:55.4828714Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/linecache.py", line 41 in getlines
+2026-10-13T19:08:55.4832422Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/linecache.py", line 26 in getline
+2026-10-13T19:08:55.4833675Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/traceback.py", line 350 in _set_lines
+2026-10-13T19:08:55.4836045Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/traceback.py", line 372 in line
+2026-10-13T19:08:55.4839059Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/traceback.py", line 499 in _extract_from_extended_frame_gen
+2026-10-13T19:08:55.4845003Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/traceback.py", line 1051 in __init__
+2026-10-13T19:08:55.4846473Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/traceback.py", line 129 in print_exception
+2026-10-13T19:08:55.4849071Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 670 in formatException
+2026-10-13T19:08:55.4850193Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/logging_config.py", line 264 in format
+2026-10-13T19:08:55.4850824Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 999 in format
+2026-10-13T19:08:55.4851975Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 1151 in emit
+2026-10-13T19:08:55.4853009Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 1027 in handle
+2026-10-13T19:08:55.4853904Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 1746 in callHandlers
+2026-10-13T19:08:55.4854818Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 1686 in handle
+2026-10-13T19:08:55.4855426Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 1670 in _log
+2026-10-13T19:08:55.4855947Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 1554 in error
+2026-10-13T19:08:55.4856479Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/logging/__init__.py", line 1560 in exception
+2026-10-13T19:08:55.4857157Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 652 in _safe
+2026-10-13T19:08:55.4857945Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 944 in resolve_journey
+2026-10-13T19:08:55.4858643Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 192 in resolve_setup_rail
+2026-10-13T19:08:55.4859342Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/app/services/admin_dashboard.py", line 237 in _refresh_setup_rail
+2026-10-13T19:08:55.4859930Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 995 in run
+2026-10-13T19:08:55.4860445Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+2026-10-13T19:08:55.4860976Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1015 in _bootstrap
+2026-10-13T19:08:55.4861243Z
+2026-10-13T19:08:55.4861358Z Thread 0x00007f8b0b0ff6c0 (most recent call first):
+2026-10-13T19:08:55.4861778Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 363 in wait
+2026-10-13T19:08:55.4862700Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 660 in wait
+2026-10-13T19:08:55.4863329Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/opentelemetry/sdk/_shared_internal/__init__.py", line 156 in worker
+2026-10-13T19:08:55.4864528Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 995 in run
+2026-10-13T19:08:55.4865360Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+2026-10-13T19:08:55.4866113Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/threading.py", line 1015 in _bootstrap
+2026-10-13T19:08:55.4866389Z
+2026-10-13T19:08:55.4866499Z Thread 0x00007f8b251ff6c0 (most recent call first):
+2026-10-13T19:08:55.4867209Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 534 in read
+2026-10-13T19:08:55.4867996Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 567 in from_io
+2026-10-13T19:08:55.4869073Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 1160 in _thread_receiver
+2026-10-13T19:08:55.4870122Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 341 in run
+2026-10-13T19:08:55.4870929Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 411 in _perform_spawn
+2026-10-13T19:08:55.4871349Z
+2026-10-13T19:08:55.4871505Z Thread 0x00007f8b26a00b80 (most recent call first):
+2026-10-13T19:08:55.4872190Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/src/db.py", line 2870 in close_singleton_connections
+2026-10-13T19:08:55.4873067Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/tests/conftest.py", line 849 in close_tmp_handles
+2026-10-13T19:08:55.4874075Z   File "/home/runner/work/agnes-the-ai-analyst/agnes-the-ai-analyst/tests/conftest.py", line 885 in _close_tmp_handles
+2026-10-13T19:08:55.4875138Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/fixtures.py", line 924 in _teardown_yield_fixture
+2026-10-13T19:08:55.4876185Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/fixtures.py", line 1042 in finish
+2026-10-13T19:08:55.4876928Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/runner.py", line 555 in teardown_exact
+2026-10-13T19:08:55.4877596Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/runner.py", line 194 in pytest_runtest_teardown
+2026-10-13T19:08:55.4878234Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_callers.py", line 121 in _multicall
+2026-10-13T19:08:55.4878844Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_manager.py", line 120 in _hookexec
+2026-10-13T19:08:55.4879443Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_hooks.py", line 512 in __call__
+2026-10-13T19:08:55.4880026Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/runner.py", line 245 in <lambda>
+2026-10-13T19:08:55.4880622Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/runner.py", line 353 in from_call
+2026-10-13T19:08:55.4881229Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/runner.py", line 244 in call_and_report
+2026-10-13T19:08:55.4882459Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/runner.py", line 142 in runtestprotocol
+2026-10-13T19:08:55.4883496Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/runner.py", line 118 in pytest_runtest_protocol
+2026-10-13T19:08:55.4884554Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_callers.py", line 121 in _multicall
+2026-10-13T19:08:55.4885535Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_manager.py", line 120 in _hookexec
+2026-10-13T19:08:55.4886302Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_hooks.py", line 512 in __call__
+2026-10-13T19:08:55.4887118Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/xdist/remote.py", line 227 in run_one_test
+2026-10-13T19:08:55.4888132Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/xdist/remote.py", line 206 in pytest_runtestloop
+2026-10-13T19:08:55.4889150Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_callers.py", line 121 in _multicall
+2026-10-13T19:08:55.4889900Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_manager.py", line 120 in _hookexec
+2026-10-13T19:08:55.4890685Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_hooks.py", line 512 in __call__
+2026-10-13T19:08:55.4891503Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/main.py", line 372 in _main
+2026-10-13T19:08:55.4892614Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/main.py", line 318 in wrap_session
+2026-10-13T19:08:55.4893643Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/_pytest/main.py", line 365 in pytest_cmdline_main
+2026-10-13T19:08:55.4894650Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_callers.py", line 121 in _multicall
+2026-10-13T19:08:55.4895654Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_manager.py", line 120 in _hookexec
+2026-10-13T19:08:55.4896408Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/pluggy/_hooks.py", line 512 in __call__
+2026-10-13T19:08:55.4897287Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/xdist/remote.py", line 427 in <module>
+2026-10-13T19:08:55.4898002Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 1291 in executetask
+2026-10-13T19:08:55.4899033Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 341 in run
+2026-10-13T19:08:55.4900078Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 411 in _perform_spawn
+2026-10-13T19:08:55.4900967Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 389 in integrate_as_primary_thread
+2026-10-13T19:08:55.4901781Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 1273 in serve
+2026-10-13T19:08:55.4902920Z   File "/opt/hostedtoolcache/Python/3.13.16/x64/lib/python3.13/site-packages/execnet/gateway_base.py", line 1806 in serve
+2026-10-13T19:08:55.4903441Z   File "<string>", line 8 in <module>
+2026-10-13T19:08:55.4903686Z   File "<string>", line 1 in <module>
+2026-10-13T19:08:55.4903824Z
+2026-10-13T19:08:55.4911615Z Extension modules: psycopg_binary.pq, psycopg_binary._psycopg, psutil._psutil_linux, _cffi_backend, sqlalchemy.cyextension.collections, sqlalchemy.cyextension.immutabledict, sqlalchemy.cyextension.processors, sqlalchemy.cyextension.resultproxy, sqlalchemy.cyextension.util, greenlet._greenlet, markupsafe._speedups, google._upb._message, cytoolz.utils, cytoolz.itertoolz,
+2026-10-13T19:09:09.8182854Z [gw1] node down: Not properly terminated
+2026-10-13T19:09:12.8781371Z [gw1] [ 24%] FAILED tests/db_pg/test_endpoints_backend_parity.py::test_web_catalog_table_detail_renders_seeded_table[duck]
+2026-10-13T19:09:12.8782790Z
+2026-10-13T19:09:12.8783213Z replacing crashed worker gw1
+2026-10-13T19:12:26.0515266Z worker 'gw1' crashed while running 'tests/db_pg/test_endpoints_backend_parity.py::test_web_catalog_table_detail_renders_seeded_table[duck]'
+2026-10-13T19:12:26.0523514Z =========================== short test summary info ============================
+2026-10-13T19:12:26.0524996Z FAILED tests/db_pg/test_endpoints_backend_parity.py::test_web_catalog_table_detail_renders_seeded_table[duck] - worker 'gw1' crashed while running 'tests/db_pg/test_endpoints_backend_parity.py::test_web_catalog_table_detail_renders_seeded_table[duck]'
+2026-10-13T19:12:26.0526459Z !!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+2026-10-13T19:12:26.0527177Z ====== 1 failed, 561 passed, 18 skipped, 3 warnings in 326.76s (0:05:26) =======
+2026-10-13T19:12:26.6164025Z ##[error]Process completed with exit code 1.

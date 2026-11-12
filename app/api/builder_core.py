@@ -60,6 +60,12 @@ MAX_MESSAGE_CHARS = 20000
 MAX_HISTORY_TOTAL_CHARS = 80000
 
 
+class BuilderSlotOut(BaseModel):
+    key: str
+    label: str
+    known: bool
+
+
 class BuilderMessage(BaseModel):
     """One turn of the transcript, as the page replays it.
 
@@ -150,6 +156,17 @@ def stub_enabled() -> bool:
     if os.getenv("TESTING") == "1":
         return True
     return os.getenv("AGNES_BUILDER_STUB") == "1"
+
+
+def builder_llm_ready() -> bool:
+    try:
+        if stub_enabled():
+            return True
+        from connectors.llm import llm_configured
+
+        return llm_configured()
+    except Exception:  # noqa: BLE001 - any failure here means "assume not configured"
+        return False
 
 
 # ---------------------------------------------------------------------------

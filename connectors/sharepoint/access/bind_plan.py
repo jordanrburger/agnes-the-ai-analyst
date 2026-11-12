@@ -25,5 +25,7 @@ def plan_bindings(inventory: DriveInventory, acl_roots: Collection[str], ingeste
         if root is None:
             unresolved.append(item_id)
             continue
-        bindings.extend(FileBinding(file_id, item_id, root) for file_id in ingested.get(item_id, ()))
+        bindings.extend(
+            FileBinding(file_id, item_id, root, inventory.parents.get(item_id)) for file_id in ingested.get(item_id, ())
+        )
     return BindPlan(parent_root=parent_root, bindings=tuple(bindings), unresolved_items=tuple(unresolved))

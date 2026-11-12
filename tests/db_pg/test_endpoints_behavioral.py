@@ -1368,12 +1368,11 @@ class TestFactsReadSurfaceSmoke:
         r = client.post("/api/graph/edges", json={}, headers=headers)
         assert r.status_code == 422
 
+    @pytest.mark.pg_only
     def test_edges_round_trip_on_pg(self, state_backend, seeded_app_both, monkeypatch):
         """Postgres-backed instance: a directly-seeded edge with a claim is
         listed by `POST /api/graph/edges` with both endpoints for the (Admin
         god-mode) caller; an unknown type is an empty page, not an error."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
@@ -1432,12 +1431,11 @@ class TestFactsReadSurfaceSmoke:
         assert r.status_code == 501, r.text
         assert r.json()["error"] == "requires_postgres_backend"
 
+    @pytest.mark.pg_only
     def test_search_and_claims_round_trip_on_pg(self, state_backend, seeded_app_both, monkeypatch):
         """Postgres-backed instance: a directly-seeded fact + claim is
         reachable through both REST endpoints for the (Admin god-mode)
         caller."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
@@ -1484,6 +1482,7 @@ class TestFactsReadSurfaceSmoke:
         assert [v["subject_id"] for v in vals] == [fact_id]
         assert vals[0]["document_count"] == 1
 
+    @pytest.mark.pg_only
     def test_search_and_claims_round_trip_for_a_granted_non_admin_caller_on_pg(
         self, state_backend, seeded_app_both, monkeypatch
     ):
@@ -1500,8 +1499,6 @@ class TestFactsReadSurfaceSmoke:
         endpoint-level regression there (e.g. the dependency silently
         resolving to the wrong principal) would pass every existing test in
         this module, all of which use the admin token."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client = s["client"]
@@ -1552,6 +1549,7 @@ class TestFactsReadSurfaceSmoke:
         assert r.status_code == 200, r.text
         assert fact_id in {n["id"] for n in r.json()["nodes"]}
 
+    @pytest.mark.pg_only
     def test_search_and_claims_exclude_a_non_admin_caller_with_no_grant_on_pg(
         self, state_backend, seeded_app_both, monkeypatch
     ):
@@ -1563,8 +1561,6 @@ class TestFactsReadSurfaceSmoke:
         must hold at the HTTP layer independently of the repository-layer
         proof (``test_graph_read_pg.py``'s S1) because that suite never
         touches ``get_current_user``."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client = s["client"]
@@ -1684,11 +1680,10 @@ class TestFactsGraphCountsSmoke:
         assert r.status_code == 501, r.text
         assert r.json()["error"] == "requires_postgres_backend"
 
+    @pytest.mark.pg_only
     def test_counts_a_real_claim_on_pg(self, state_backend, seeded_app_both, monkeypatch):
         """Postgres-backed instance: a directly-seeded claim against a
         scoped collection is reflected in the approximate count."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
@@ -1715,6 +1710,84 @@ class TestFactsGraphCountsSmoke:
         r = client.get(f"/api/admin/sharepoint/connections/{cid}/facts-graph-counts", headers=headers)
         assert r.status_code == 200, r.text
         assert r.json() == {"facts": 1, "edges": 0, "graph_counts_kind": "approximate"}
+
+
+class TestFactsPruneExcludedSmoke:
+    def _connection(self, cid):
+        from src.repositories import source_connections_repo
+
+        source_connections_repo().create(
+            id=cid,
+            name="Facts Prune Smoke",
+            source_type="sharepoint",
+            config={"tenant_id": "t1", "client_id": "c1", "scopes": []},
+        )
+        return cid
+
+    def test_switch_off_hides_the_route_and_refuses_the_setting(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        cid = self._connection("sp-facts-prune-off")
+        r = client.post(f"/api/admin/sharepoint/connections/{cid}/facts/prune-excluded", headers=headers)
+        assert r.status_code == 404
+        r = client.patch(
+            f"/api/admin/sharepoint/connections/{cid}/extraction/facts-config",
+            headers=headers,
+            json={"exclude_paths": ["*/data room/*"]},
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "facts_exclude_paths_disabled"
+
+    def test_switch_on_sets_paths_and_refuses_prune_without_them(self, state_backend, seeded_app_both, monkeypatch):
+        if state_backend != "pg":
+            pytest.skip("the fact graph is Postgres-only")
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+        monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        cid = self._connection("sp-facts-prune-on")
+        path = f"/api/admin/sharepoint/connections/{cid}/facts/prune-excluded"
+        r = client.post(path, headers=headers)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "facts_exclude_paths_empty"
+
+        r = client.patch(
+            f"/api/admin/sharepoint/connections/{cid}/extraction/facts-config",
+            headers=headers,
+            json={"exclude_paths": ["*/Data Room/*", " ", "*/data room/*"]},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["exclude_paths"] == ["*/Data Room/*"]
+
+        r = client.post(path, headers=headers, json={"dry_run": True})
+        assert r.status_code == 200, r.text
+        assert r.json()["files_excluded"] == 0
+        assert r.json()["files_kept_for_copy"] == 0
+
+    def test_a_start_date_is_refused_while_its_switch_is_off_and_normalized_when_on(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        cid = self._connection("sp-facts-since")
+        path = f"/api/admin/sharepoint/connections/{cid}/extraction/facts-config"
+        r = client.patch(path, headers=headers, json={"extract_since": "2026-11-10"})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "facts_extract_since_disabled"
+
+        monkeypatch.setattr("connectors.sharepoint.facts_exclusions.extract_since_enabled", lambda: True)
+        r = client.patch(path, headers=headers, json={"extract_since": "10 Nov"})
+        assert r.status_code == 422, r.text
+        r = client.patch(path, headers=headers, json={"extract_since": " 2026-11-10 "})
+        assert r.status_code == 200, r.text
+        assert r.json()["extract_since"] == "2026-11-10"
+        r = client.patch(path, headers=headers, json={"retry_mode": None})
+        assert r.json()["extract_since"] == "2026-11-10"
+        r = client.patch(path, headers=headers, json={"extract_since": None})
+        assert r.status_code == 200, r.text
+        assert r.json()["extract_since"] is None
 
 
 class TestFactsResetNoClaimsSmoke:
@@ -1802,9 +1875,8 @@ class TestFactsResetNoClaimsSmoke:
         save_state(cid, state)
         return file_id
 
+    @pytest.mark.pg_only
     def test_resets_a_genuinely_missing_entry_on_pg(self, state_backend, seeded_app_both, monkeypatch):
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
@@ -1825,9 +1897,8 @@ class TestFactsResetNoClaimsSmoke:
         after = load_state(cid)
         assert file_id not in after["docs"]
 
+    @pytest.mark.pg_only
     def test_dry_run_writes_nothing_on_pg(self, state_backend, seeded_app_both, monkeypatch):
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
@@ -1892,9 +1963,8 @@ class TestFactsWriteSurfaceSmoke:
         assert r.status_code == 501, r.text
         assert r.json()["error"] == "requires_postgres_backend"
 
+    @pytest.mark.pg_only
     def test_corrections_round_trip_on_pg(self, state_backend, seeded_app_both, monkeypatch):
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)

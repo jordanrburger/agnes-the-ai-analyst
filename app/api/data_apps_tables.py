@@ -43,7 +43,7 @@ from app.api.data_apps import (
     _feature_gate,
     _get_row_or_404,
     _reject_linked,
-    _require_owner_or_admin,
+    _require_app_editor,
 )
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
@@ -52,7 +52,8 @@ from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.utils import get_data_dir
 from src.audit_helpers import log_safe
-from src.data_apps import tables, tables_service, tables_store
+from src.data_apps import files_service, tables, tables_service, tables_store
+from src.data_apps.identity import service_account_of
 from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -120,13 +121,17 @@ def _via_for(request: Request) -> str:
     return "service_token" if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX) else "pat"
 
 
+def _is_bound_app_token(request: Request, user: Any, row: dict) -> bool:
+    return _via_for(request) == "service_token" and service_account_of(row) == user.get("id")
+
+
 def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewer: bool) -> tuple[str, str | None, str]:
     """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
 
     ``allow_viewer=True`` (ONLY the ``POST .../rows`` append route) additionally
     accepts a ``DataAppViewerPrincipal`` (a viewer-mode app writing with the
     viewer data token, `app/auth/data_app_viewer.py`) pinned to THIS exact
-    app. Declarations and stats are owner/Admin reads (docs/RBAC.md) and
+    app. Declarations and stats are owner/Admin/collaborator reads (docs/RBAC.md) and
     schema management is an app-level action the app performs with its own
     service token, so list/show/declare/delete refuse every principal. Both
     ``slug`` and ``app_id`` must match, so a token minted for app A can never
@@ -134,7 +139,7 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     attribute-based rather than an ``isinstance`` on the class so the two
     modules stay decoupled; every other restricted principal
     (``SessionPrincipal``/``AgentPrincipal``) is refused. Note the principal
-    branch runs BEFORE ``_require_owner_or_admin``, which indexes ``user["id"]``
+    branch runs BEFORE ``_require_app_editor``, which indexes ``user["id"]``
     and would crash on the frozen dataclass.
     """
     if isinstance(user, PRINCIPAL_TYPES):
@@ -151,7 +156,8 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
         return "viewer_token", submitted_by, viewer_user_id
 
     _pin_service_scope(request, slug)
-    _require_owner_or_admin(user, row)
+    if not _is_bound_app_token(request, user, row):
+        _require_app_editor(user, row)
     _reject_linked(row)
     return _via_for(request), None, user["id"]
 
@@ -167,7 +173,7 @@ def _rows_error_status(code: str) -> int:
 @router.get("/{slug}/tables")
 async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
     _authorize(request, user, row, slug, allow_viewer=False)
     tables_out = await run_in_threadpool(tables_service.list_tables, row["id"])
     return {"tables": tables_out}
@@ -176,7 +182,7 @@ async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(
 @router.get("/{slug}/tables/{table}")
 async def get_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
     _authorize(request, user, row, slug, allow_viewer=False)
     decl = await run_in_threadpool(tables_service.get_table, row["id"], table)
     if decl is None:
@@ -193,7 +199,7 @@ async def declare_data_app_table(
     user: Any = Depends(get_current_user),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
     limits = tables_service.TableLimits.from_config(_effective_config())
     declaration = {
@@ -238,7 +244,7 @@ async def append_data_app_table_rows(
     user: Any = Depends(get_current_user),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     via, submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
 
     limits = tables_service.TableLimits.from_config(_effective_config())
@@ -281,6 +287,8 @@ async def append_data_app_table_rows(
         raise HTTPException(status_code=404, detail="table_not_declared") from exc
     except tables.SchemaError as exc:
         raise HTTPException(status_code=_rows_error_status(exc.code), detail={"error": exc.code, **exc.detail}) from exc
+    except tables_service.IdempotencyKeyConflict as exc:
+        raise HTTPException(status_code=409, detail={"error": "idempotency_key_conflict"}) from exc
     except tables_service.QuotaExceeded as exc:
         raise HTTPException(status_code=413, detail={"error": exc.code, **exc.detail}) from exc
     except tables_service.TooFragmented as exc:
@@ -305,10 +313,19 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
         # DELETE never accepts a viewer principal, pinned or otherwise.
         raise HTTPException(status_code=403, detail="forbidden")
 
-    app_row = data_apps_repo().get_by_slug(slug)
+    app_row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if app_row is not None and app_row.get("trashed_at") is not None:
+        from app.auth.elevation import admin_reach
+
+        if user["id"] != app_row["owner_user_id"] and not admin_reach(user):
+            raise HTTPException(status_code=404, detail="data_app_not_found")
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "data_app_trashed", "message": "The app is in trash. Restore it first."},
+        )
     if app_row is not None and app_row.get("state") != "linked_hidden":
         _pin_service_scope(request, slug)
-        _require_owner_or_admin(user, app_row)
+        _require_app_editor(user, app_row)
         if _token_payload(request).get("scope", "").startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
             raise HTTPException(status_code=403, detail="service_token_cannot_delete")
         _reject_linked(app_row)
@@ -380,7 +397,7 @@ def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) ->
             if tables_store.reconcile_compaction(source_dir, view):
                 base["recovered"] = True
                 row_count, size_bytes, _ = tables_service.resync_stats(row["id"], source_dir, view, compacted=True)
-                tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes, retries=3)
+                tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes)
             # ...then the authoritative check on the LOCKED filesystem state:
             # the counter can lag the files (best-effort `_meta`/stats
             # refreshes, schema-part rewrites), and the cap exists to bound the
@@ -395,7 +412,7 @@ def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) ->
             # Best-effort by design, same as `append_rows`'s own call — a
             # transient failure here just means `_meta`'s stats lag until the
             # next sweep; the declaration row above is already authoritative.
-            tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes, retries=3)
+            tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes)
             return "compacted", {
                 **base,
                 "merged_parts": len(result.merged_parts),
@@ -463,6 +480,8 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
     rebuilt = await run_in_threadpool(tables_service.rebuild_if_owed, sorted(touched_sources))
     rebuild_pending = tables_service.pending_rebuild_sources()
 
+    orphan_files = await run_in_threadpool(_purge_orphaned_files)
+
     log_safe(
         user_id=user["id"],
         action="data_app.tables_compact",
@@ -473,6 +492,8 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
             "errors": len(errors),
             "rebuilt": rebuilt,
             "rebuild_pending": len(rebuild_pending),
+            "orphan_files_deleted": orphan_files["deleted"],
+            "orphan_files_failed": orphan_files["failed"],
         },
     )
     return {
@@ -481,4 +502,17 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
         "errors": errors,
         "rebuilt": rebuilt,
         "rebuild_pending": rebuild_pending,
+        "orphan_files": orphan_files,
     }
+
+
+def _purge_orphaned_files() -> dict[str, int]:
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return files_service.purge_orphaned()
+    except RequiresPostgresBackend:
+        return {"deleted": 0, "failed": 0}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compact-tables: orphaned file sweep failed: %s", exc)
+        return {"deleted": 0, "failed": 0}

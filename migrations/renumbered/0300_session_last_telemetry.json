@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0300_agents_graph_mode",
+    "0305_sp_binding_corpus_id",
+    "0306_artifact_follows_and_events",
+    "0312_sharepoint_graph_aliases"
+  ],
+  "stamp": "0313_session_last_telemetry"
+}

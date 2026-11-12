@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
+
 import json
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -32,10 +34,12 @@ class AgentActionPolicyPgRepository:
         return out
 
     def delete_for_agent(self, agent_id: str) -> None:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM agent_action_tools WHERE agent_id = :a"), {"a": agent_id})
 
     def replace(self, agent_id: str, policy: Mapping[str, Mapping[str, Any]], set_by: str) -> None:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("DELETE FROM agent_action_tools WHERE agent_id = :a AND NOT (tool_id = ANY(:keep))"),

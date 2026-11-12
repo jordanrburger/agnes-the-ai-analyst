@@ -47,6 +47,12 @@ export const AllVisible: Story = {
   args: { items: RELEASES.slice(0, 3) },
 }
 
+export const OneStartsOpen: Story = {
+  args: {
+    items: RELEASES.slice(0, 3).map((item, index) => ({ ...item, defaultOpen: index === 1 })),
+  },
+}
+
 export const SummariesOnly: Story = {
   args: {
     label: 'Tables',
@@ -77,6 +83,25 @@ export const InSectionCard: Story = {
       <CollapsibleList {...args} />
     </SectionCard>
   ),
+}
+
+export const WithGroupHeadings: Story = {
+  args: {
+    label: 'Changes in 1.4.0',
+    initialCount: 5,
+    items: [
+      { id: 'a', group: 'Added', summary: 'Incremental pull for large tables' },
+      {
+        id: 'b',
+        group: 'Added',
+        summary: 'Snapshots for remote tables',
+        detail: 'Filtered subsets.',
+      },
+      { id: 'c', group: 'Fixed', summary: 'A stale token warning after a re-login' },
+      { id: 'd', group: 'Fixed', summary: 'Catalog search ordering' },
+      { id: 'e', group: 'Removed', summary: 'The per-table grant column' },
+    ],
+  },
 }
 
 export const Wrapping: Story = {

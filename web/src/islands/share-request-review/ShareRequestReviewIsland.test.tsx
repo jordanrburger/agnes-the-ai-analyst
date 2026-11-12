@@ -175,7 +175,7 @@ describe('ShareRequestReviewIsland', () => {
     await openRequest('r1')
     const panel = await screen.findByRole('dialog')
     expect(within(panel).getByText(/wants to share it with/)).toBeInTheDocument()
-    expect(within(panel).getByText('Finance')).toBeInTheDocument()
+    expect(within(panel).getByText('“Finance”')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: /^Approve/ })).toBeInTheDocument()
   })
 

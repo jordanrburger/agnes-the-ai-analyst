@@ -8,9 +8,6 @@ the API). Schema: migration ``0154_artifacts_live_data``, model
 ``src.models.artifacts.ArtifactRead``. Spec:
 ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §3.
 
-Readership is opt-in per artifact and disclosed on the page. Two properties
-shape this module:
-
 - **One row per reader per artifact per window** (15 minutes by default).
   :meth:`record` does it in ONE transaction with three guards: a
   per-(artifact, reader) advisory lock serializes the check-and-insert
@@ -54,6 +51,7 @@ class ArtifactReadsPgRepository:
         anonymous: bool = False,
         source: str = "page",
         window_s: int = 900,
+        named: bool = True,
     ) -> bool:
         """Record one read; ``False`` when this reader is already counted.
 
@@ -88,14 +86,15 @@ class ArtifactReadsPgRepository:
                     """
                     INSERT INTO artifact_reads
                       (id, artifact_id, version_number, user_id, anonymous, source, read_at,
-                       window_bucket)
+                       window_bucket, named)
                     SELECT CAST(:id AS TEXT), CAST(:pid AS TEXT), CAST(:ver AS INTEGER),
                            CAST(:uid AS TEXT), CAST(:anon AS BOOLEAN),
                            CAST(:src AS TEXT), current_timestamp,
                            to_timestamp(
                              floor(extract(epoch FROM current_timestamp) / CAST(:win AS DOUBLE PRECISION))
                              * CAST(:win AS DOUBLE PRECISION)
-                           )
+                           ),
+                           CAST(:named AS BOOLEAN)
                      WHERE NOT EXISTS (
                         SELECT 1 FROM artifact_reads
                          WHERE artifact_id = CAST(:pid AS TEXT)
@@ -114,6 +113,7 @@ class ArtifactReadsPgRepository:
                     "anon": anonymous,
                     "src": source,
                     "win": window_s,
+                    "named": named,
                 },
             ).rowcount
         return bool(inserted)
@@ -124,7 +124,7 @@ class ArtifactReadsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM artifact_reads WHERE artifact_id = :pid "
+                        "SELECT * FROM artifact_reads WHERE artifact_id = :pid AND named "
                         "ORDER BY read_at DESC, id DESC LIMIT :lim"
                     ),
                     {"pid": artifact_id, "lim": max(1, int(limit))},
@@ -134,7 +134,7 @@ class ArtifactReadsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def summary(self, artifact_id: str) -> dict[str, Any]:
+    def summary(self, artifact_id: str, *, every_read: bool = True) -> dict[str, Any]:
         """``{readers, anonymous, last_read_at, by_version}`` for one artifact.
 
         ``readers`` counts DISTINCT signed-in readers,
@@ -154,10 +154,10 @@ class ArtifactReadsPgRepository:
                           COUNT(*) FILTER (WHERE anonymous) AS anonymous,
                           COUNT(*) AS total,
                           MAX(read_at) AS last_read_at
-                        FROM artifact_reads WHERE artifact_id = :pid
+                        FROM artifact_reads WHERE artifact_id = :pid AND (:every OR named)
                         """
                     ),
-                    {"pid": artifact_id},
+                    {"pid": artifact_id, "every": bool(every_read)},
                 )
                 .mappings()
                 .one()
@@ -166,9 +166,9 @@ class ArtifactReadsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT version_number, COUNT(*) AS reads FROM artifact_reads "
-                        "WHERE artifact_id = :pid GROUP BY version_number ORDER BY version_number"
+                        "WHERE artifact_id = :pid AND (:every OR named) GROUP BY version_number ORDER BY version_number"
                     ),
-                    {"pid": artifact_id},
+                    {"pid": artifact_id, "every": bool(every_read)},
                 )
                 .mappings()
                 .all()
@@ -204,7 +204,7 @@ class ArtifactReadsPgRepository:
                                MAX(read_at) AS last_read_at,
                                (ARRAY_AGG(version_number ORDER BY read_at DESC, id DESC))[1] AS version_number
                           FROM artifact_reads
-                         WHERE artifact_id = :pid
+                         WHERE artifact_id = :pid AND named
                          GROUP BY user_id, anonymous
                          ORDER BY MAX(read_at) DESC
                          LIMIT :lim

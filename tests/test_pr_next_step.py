@@ -113,6 +113,7 @@ def test_pr_3526_a_two_second_analysis_is_done_not_something_to_wait_for():
 def test_pr_3626_devin_resolved_every_thread_without_a_new_review_so_wait_for_the_bridge_not_a_review():
     signals = _ready(
         review_decision="REVIEW_REQUIRED",
+        auto_merge_since=_at(4),
         devin_status=DevinStatus("SUCCESS", "Completed analysis in 7m 9s", _at(7)),
         threads=tuple(_devin_thread(DEVIN_BOT) for _ in range(7)),
         bridge_last_success_at=_at(10),
@@ -182,12 +183,25 @@ STATE_CASES = [
         State.DEVIN_FINDINGS_OPEN,
         Verdict.ACT,
     ),
-    ({"checks": (Check("test", "IN_PROGRESS", _at(-20), None),)}, 41, State.CI_PENDING, Verdict.WAIT),
+    (
+        {"auto_merge_since": _at(4), "checks": (Check("test", "IN_PROGRESS", _at(-20), None),)},
+        41,
+        State.CI_PENDING,
+        Verdict.WAIT,
+    ),
     ({"state": "MERGED"}, 30, State.MERGED, Verdict.DONE),
     ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
     ({"is_draft": True}, 30, State.DRAFT, Verdict.ESCALATE),
     ({"is_draft": True, "ship_intent": True}, 30, State.DRAFT_TO_SHIP, Verdict.ACT),
     ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
+    ({"mergeable": "CONFLICTING", "adds_migration": True}, 30, State.MIGRATION_PARENT_TAKEN, Verdict.ACT),
+    ({"mergeable": "CONFLICTING", "adds_migration": True, "is_draft": True}, 30, State.CONFLICTS, Verdict.ACT),
+    (
+        {"last_removal": Removal("merge_conflict", _at(40)), "adds_migration": True},
+        45,
+        State.MIGRATION_PARENT_TAKEN,
+        Verdict.ACT,
+    ),
     ({"checks": (*_green(), Check("lint", "CANCELLED", _at(1), _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
     ({"last_removal": Removal("failed_checks", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),
     ({"last_removal": Removal("merge_conflict", _at(40))}, 45, State.QUEUE_EJECTED_CONFLICT, Verdict.ACT),
@@ -209,12 +223,36 @@ STATE_CASES = [
         Verdict.ESCALATE,
     ),
     ({"devin_status": DevinStatus("ERROR", "Review failed", _at(1))}, 30, State.DEVIN_ERRORED, Verdict.ESCALATE),
+    (
+        {
+            "devin_status": DevinStatus(
+                "SUCCESS", "Full review skipped: trial expired and no credits remaining", _at(1)
+            ),
+            "review_decision": "REVIEW_REQUIRED",
+        },
+        30,
+        State.DEVIN_SKIPPED,
+        Verdict.ESCALATE,
+    ),
     ({}, 4, State.DEVIN_SETTLING, Verdict.WAIT),
     ({"threads": (_devin_thread(resolved=False),)}, 30, State.DEVIN_FINDINGS_OPEN, Verdict.ACT),
-    ({"checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)),)}, 30, State.CI_PENDING, Verdict.WAIT),
-    ({"checks": (Check("test", "IN_PROGRESS", _at(1), None),)}, 62, State.CI_PENDING, Verdict.ESCALATE),
     (
-        {"checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)), Check("test", "IN_PROGRESS", _at(65), None))},
+        {"auto_merge_since": _at(4), "checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)),)},
+        30,
+        State.CI_PENDING,
+        Verdict.WAIT,
+    ),
+    (
+        {"auto_merge_since": _at(4), "checks": (Check("test", "IN_PROGRESS", _at(1), None),)},
+        62,
+        State.CI_PENDING,
+        Verdict.ESCALATE,
+    ),
+    (
+        {
+            "auto_merge_since": _at(4),
+            "checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)), Check("test", "IN_PROGRESS", _at(65), None)),
+        },
         70,
         State.CI_PENDING,
         Verdict.WAIT,
@@ -240,13 +278,17 @@ STATE_CASES = [
         Verdict.ESCALATE,
     ),
     (
-        {"checks": (Check("test", "IN_PROGRESS", _at(1), None), Check("docker-build", "IN_PROGRESS", _at(59), None))},
+        {
+            "auto_merge_since": _at(4),
+            "checks": (Check("test", "IN_PROGRESS", _at(1), None), Check("docker-build", "IN_PROGRESS", _at(59), None)),
+        },
         62,
         State.CI_PENDING,
         Verdict.ESCALATE,
     ),
     (
         {
+            "auto_merge_since": _at(4),
             "devin_verdict": DevinVerdict("issues", "f" * 40, _at(2)),
             "threads": (dataclasses.replace(_devin_thread(), review_commit="f" * 40),),
             "review_decision": "REVIEW_REQUIRED",
@@ -256,31 +298,42 @@ STATE_CASES = [
         Verdict.WAIT,
     ),
     (
-        {"review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(-40)},
+        {"auto_merge_since": _at(4), "review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(-40)},
         30,
         State.BRIDGE_STALLED,
         Verdict.ESCALATE,
     ),
-    ({"review_decision": "REVIEW_REQUIRED"}, 30, State.AWAITING_APPROVAL, Verdict.WAIT),
+    ({"auto_merge_since": _at(4), "review_decision": "REVIEW_REQUIRED"}, 30, State.AWAITING_APPROVAL, Verdict.WAIT),
     (
-        {"review_decision": "REVIEW_REQUIRED", "author_association": "COLLABORATOR"},
+        {"auto_merge_since": _at(4), "review_decision": "REVIEW_REQUIRED", "author_association": "COLLABORATOR"},
         30,
         State.APPROVAL_NEEDS_HUMAN,
         Verdict.ESCALATE,
     ),
     (
-        {"review_decision": "REVIEW_REQUIRED", "author_type": "Bot", "author_association": "CONTRIBUTOR"},
+        {
+            "auto_merge_since": _at(4),
+            "review_decision": "REVIEW_REQUIRED",
+            "author_type": "Bot",
+            "author_association": "CONTRIBUTOR",
+        },
         30,
         State.APPROVAL_NEEDS_HUMAN,
         Verdict.ESCALATE,
     ),
     (
-        {"review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(30)},
+        {"auto_merge_since": _at(4), "review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(30)},
         34,
         State.AWAITING_APPROVAL,
         Verdict.ESCALATE,
     ),
     ({}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
+    (
+        {"review_decision": "REVIEW_REQUIRED", "checks": (Check("test", "IN_PROGRESS", _at(1), None),)},
+        6,
+        State.AUTO_MERGE_OFF,
+        Verdict.ACT,
+    ),
     ({"release_cut": True, "author_type": "Bot"}, 30, State.RELEASE_CUT_TO_QUEUE, Verdict.ESCALATE),
     ({"release_cut": True, "auto_merge_since": _at(21)}, 30, State.RELEASE_CUT_ARMED, Verdict.ACT),
     ({"release_cut": True, "mergeable": "CONFLICTING"}, 30, State.RELEASE_CUT_CONFLICTS, Verdict.ESCALATE),
@@ -383,6 +436,9 @@ def test_the_constants_still_match_the_workflows():
     assert f'"{DEVIN_BOT}", "{DEVIN}"' in bridge
     assert f'"$age" -lt {int(DEVIN_SETTLE.total_seconds())}' in bridge
     assert 'cron: "*/10 * * * *"' in bridge
+    starter = yaml.safe_load((REPO_ROOT / ".github/workflows/devin-status-approves.yml").read_text())
+    assert starter["env"]["DEVIN_SETTLE_SECONDS"] == str(int(DEVIN_SETTLE.total_seconds()))
+    assert f"github.event.context == '{DEVIN_STATUS_CONTEXT}'" in starter["jobs"]["start-bridge"]["if"]
     jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     assert all(name in jobs for name in REQUIRED_CHECKS)
 
@@ -576,7 +632,8 @@ class _Clock:
 
 def test_watch_returns_once_the_verdict_is_no_longer_wait():
     clock = _Clock()
-    states = iter([_ready(review_decision="REVIEW_REQUIRED"), _ready(review_decision="REVIEW_REQUIRED"), _ready()])
+    waiting = _ready(review_decision="REVIEW_REQUIRED", auto_merge_since=_at(4))
+    states = iter([waiting, waiting, _ready()])
     decision, _, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
     assert not gave_up
     assert (decision.state, decision.verdict) == (State.AUTO_MERGE_OFF, Verdict.ACT)

@@ -735,16 +735,20 @@ def test_the_undeliverable_note_names_a_bounded_number_of_files():
 
 
 def test_a_text_extraction_that_runs_too_long_yields_no_sidecar(uploads, monkeypatch, fresh_extractions):
-    import time
+    import threading
 
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
+    release = threading.Event()
     monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: time.sleep(0.5))
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: release.wait(5) and b"")
     entry = _entry(uploads, "cim.pdf", 5000)
 
-    assert text_sidecars([entry], _room(100_000)).unreadable == [entry]
+    try:
+        assert text_sidecars([entry], _room(100_000)).unreadable == [entry]
+    finally:
+        release.set()
 
 
 def test_a_slow_extraction_is_shared_by_later_turns_not_restarted(uploads, monkeypatch, fresh_extractions):

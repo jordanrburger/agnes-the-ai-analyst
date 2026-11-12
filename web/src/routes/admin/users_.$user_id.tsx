@@ -2,10 +2,17 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { ConfirmAction, DetailPage, type OverflowMenuItem } from '../../patterns'
+import {
+  ConfirmAction,
+  DetailPage,
+  type DetailSection,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { adminUsersApi } from '../../features/admin-users/api'
 import { LinkDialog } from '../../features/admin-users/dialogs'
+import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
+import { useConfirmOwned } from '../../features/admin-access/ownedGroups'
 import type { AdminUser, LinkResult } from '../../features/admin-users/types'
 import { adminUserDetailApi } from '../../features/admin-user-detail/api'
 import { HeaderAction } from '../../features/admin-user-detail/HeaderAction'
@@ -17,6 +24,10 @@ import {
   userSections,
 } from '../../features/admin-user-detail/sections'
 import type { Membership, UserToken } from '../../features/admin-user-detail/types'
+import { LibraryPreviewBody, libraryPreviewMeta } from '../../features/admin-user-detail/library'
+import { humanError } from '../../api/errorMessages'
+import { serviceAccountApi } from '../../features/admin-service-account/api'
+import { BoundAppsWarning, useBoundApps } from '../../features/admin-service-account/dialogs'
 
 export const Route = createFileRoute('/admin/users_/$user_id')({
   remountDeps: ({ params }) => params.user_id,
@@ -41,6 +52,9 @@ function AdminUserDetailRoute() {
   const now = Date.now()
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const accounts = useMemo(() => serviceAccountApi(api), [api])
+  const endsAccount = confirm?.kind === 'deactivate' || confirm?.kind === 'delete'
+  const boundApps = useBoundApps(accounts.boundApps, endsAccount ? user_id : null)
   const [renaming, setRenaming] = useState(false)
   const [link, setLink] = useState<LinkResult | null>(null)
   const [sessionsOffset, setSessionsOffset] = useState(0)
@@ -58,6 +72,11 @@ function AdminUserDetailRoute() {
     queryKey: [...key, 'effective-access'],
     queryFn: () => client.effectiveAccess(user_id),
   })
+  const preview = useQuery({
+    queryKey: [...key, 'library-preview'],
+    queryFn: () => client.libraryPreview(user_id),
+  })
+  const packages = useQuery({ queryKey: ['admin-access-packages'], queryFn: client.allPackages })
   const tokens = useQuery({ queryKey: [...key, 'tokens'], queryFn: () => client.tokens(user_id) })
   const sessions = useQuery({
     queryKey: [...key, 'sessions', sessionsOffset],
@@ -78,7 +97,7 @@ function AdminUserDetailRoute() {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
     ])
   const isSelf = bootstrap.user.id === user_id
-  const failed = (e: Error) => toast('Failed: ' + e.message, 'error')
+  const failed = (e: Error) => toast('Failed: ' + refusalText(e), 'error')
 
   const setActive = useMutation({
     mutationFn: (active: boolean) => users.setActive(user_id, active),
@@ -95,6 +114,15 @@ function AdminUserDetailRoute() {
     onSuccess: (result) => {
       setConfirm(null)
       if (!query.data) return
+      if (!result.reset_url) {
+        toast(
+          result.email_sent
+            ? `Reset link emailed to ${query.data.email}`
+            : `The reset link could not be emailed to ${query.data.email}`,
+          result.email_sent ? 'success' : 'error',
+        )
+        return
+      }
       setLink({
         title: 'Password reset link',
         email: query.data.email,
@@ -109,15 +137,23 @@ function AdminUserDetailRoute() {
     },
   })
 
+  const [syncGroupsMessage, setSyncGroupsMessage] = useState<string | null>(null)
   const remove = useMutation({
-    mutationFn: () => users.remove(user_id),
+    mutationFn: (withSyncGroups: boolean) => users.remove(user_id, withSyncGroups),
     onSuccess: () => {
       toast('Person deleted', 'success')
       setConfirm(null)
+      setSyncGroupsMessage(null)
       void queryClient.invalidateQueries({ queryKey: ['admin-users'] })
       return navigate({ to: '/admin/users' })
     },
-    onError: failed,
+    onError: (e: Error, withSyncGroups) => {
+      setConfirm(null)
+      setSyncGroupsMessage(null)
+      const syncGroups = withSyncGroups ? null : syncGroupsRefusal(e)
+      if (syncGroups) setSyncGroupsMessage(syncGroups)
+      else failed(e)
+    },
   })
 
   const rename = useMutation({
@@ -130,9 +166,12 @@ function AdminUserDetailRoute() {
     onError: failed,
   })
 
+  const confirmOwned = useConfirmOwned()
   const addGroup = useMutation({
-    mutationFn: (groupId: string) => client.addMembership(user_id, groupId),
-    onSuccess: () => {
+    mutationFn: (groupId: string) =>
+      confirmOwned.confirmable((confirm) => client.addMembership(user_id, groupId, confirm)),
+    onSuccess: (done) => {
+      if (!done) return
       toast('Added to group', 'success')
       return refresh()
     },
@@ -140,10 +179,14 @@ function AdminUserDetailRoute() {
   })
 
   const removeGroup = useMutation({
-    mutationFn: (membership: Membership) => client.removeMembership(user_id, membership.group_id),
-    onSuccess: () => {
-      toast('Removed from group', 'success')
+    mutationFn: (membership: Membership) =>
+      confirmOwned.confirmable((confirm) =>
+        client.removeMembership(user_id, membership.group_id, confirm),
+      ),
+    onSuccess: (done) => {
       setConfirm(null)
+      if (!done) return
+      toast('Removed from group', 'success')
       return refresh()
     },
     onError: failed,
@@ -166,7 +209,28 @@ function AdminUserDetailRoute() {
     removeGroup.isPending ||
     revoke.isPending
 
+  const viewAs = useMutation({
+    mutationFn: () => client.viewAs(user_id, `/admin/users/${encodeURIComponent(user_id)}#library`),
+    onSuccess: ({ redirect }) => {
+      try {
+        new BroadcastChannel('agnes-identity').postMessage({ type: 'changed' })
+      } catch {
+        void 0
+      }
+      window.location.assign(redirect)
+    },
+    onError: (e: Error) => toast(`Could not open a page as them: ${humanError(e)}`, 'error'),
+  })
+
   const menuFor = (user: AdminUser): OverflowMenuItem[] => [
+    ...(user.active && !isSelf
+      ? [
+          {
+            label: viewAs.isPending ? 'Opening…' : 'View a page as them',
+            onSelect: () => viewAs.mutate(),
+          },
+        ]
+      : []),
     { label: 'Rename', onSelect: () => setRenaming(true) },
     ...(user.active && !isSelf
       ? [{ label: 'Deactivate', danger: true, onSelect: () => setConfirm({ kind: 'deactivate' }) }]
@@ -202,6 +266,7 @@ function AdminUserDetailRoute() {
 
   return (
     <DetailPage
+      wide
       query={query}
       header={(user) => ({
         eyebrow: 'People',
@@ -210,10 +275,8 @@ function AdminUserDetailRoute() {
         back: { href: '/admin/users', label: 'People' },
         media: { name: displayName(user), seed: user.email, shape: 'avatar' },
         status: user.active
-          ? user.is_sso_user
-            ? { label: 'Google Workspace', color: 'blue' }
-            : { label: 'Active', color: 'green' }
-          : { label: 'Deactivated', color: 'gray' },
+          ? { label: 'Active', tone: 'ready' }
+          : { label: 'Deactivated', tone: 'stopped' },
         facts: headerFacts(user, now),
         secondaryAction: secondaryFor(user),
         menu: menuFor(user),
@@ -221,27 +284,43 @@ function AdminUserDetailRoute() {
       })}
       notes={(user) => <UserNotes user={user} brand={brand} />}
       sections={(user) =>
-        userSections({
-          user,
-          brand,
-          groups: {
-            memberships,
-            groups,
-            busy: addGroup.isPending || removeGroup.isPending,
-            onAdd: (groupId) => addGroup.mutate(groupId),
-            onRemove: (membership) => setConfirm({ kind: 'remove-group', membership }),
+        withLibrary(
+          userSections({
+            user,
+            brand,
+            groups: {
+              memberships,
+              groups,
+              busy: addGroup.isPending || removeGroup.isPending,
+              onAdd: (groupId) => addGroup.mutate(groupId),
+              onRemove: (membership) => setConfirm({ kind: 'remove-group', membership }),
+            },
+            shares,
+            access,
+            tokens: {
+              tokens,
+              now,
+              busy: revoke.isPending,
+              onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
+            },
+            sessions: { page: sessions, offset: sessionsOffset, onOffset: setSessionsOffset },
+            activity: { page: activity, offset: activityOffset, onOffset: setActivityOffset },
+          }),
+          {
+            id: 'library',
+            title: 'What their Library shows',
+            meta: libraryPreviewMeta(preview.data),
+            collapsible: 'closed',
+            body: (
+              <LibraryPreviewBody
+                userId={user_id}
+                preview={preview}
+                access={access}
+                packages={packages}
+              />
+            ),
           },
-          shares,
-          access,
-          tokens: {
-            tokens,
-            now,
-            busy: revoke.isPending,
-            onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
-          },
-          sessions: { page: sessions, offset: sessionsOffset, onOffset: setSessionsOffset },
-          activity: { page: activity, offset: activityOffset, onOffset: setActivityOffset },
-        })
+        )
       }
       loading="Loading person…"
       failed={<StateView state="failed" message="Failed to load this person." />}
@@ -256,6 +335,7 @@ function AdminUserDetailRoute() {
           onSubmit={(value) => rename.mutate(value)}
         />
       )}
+      {confirmOwned.dialog}
       <LinkDialog result={link} onClose={() => setLink(null)} />
       <ConfirmAction
         open={confirm !== null}
@@ -267,7 +347,7 @@ function AdminUserDetailRoute() {
               : confirm?.kind === 'reset'
                 ? `Reset password for ${name}?`
                 : confirm?.kind === 'remove-group'
-                  ? `Remove from ${confirm.membership.group_name}?`
+                  ? `Remove from ${confirm.membership.group_display_name || confirm.membership.group_name}?`
                   : confirm?.kind === 'revoke'
                     ? `Revoke ${confirm.token.name}?`
                     : ''
@@ -280,7 +360,7 @@ function AdminUserDetailRoute() {
               : confirm?.kind === 'reset'
                 ? 'A one-time link to set a new password is created and, when email is set up, sent to them.'
                 : confirm?.kind === 'remove-group'
-                  ? `${name} loses everything that ${confirm.membership.group_name} grants.`
+                  ? `${name} loses everything that ${confirm.membership.group_display_name || confirm.membership.group_name} grants.`
                   : confirm?.kind === 'revoke'
                     ? 'Anything signing in with this token stops working right away.'
                     : ''
@@ -298,16 +378,41 @@ function AdminUserDetailRoute() {
         }
         busyLabel="Working…"
         busy={confirmBusy}
+        confirmDisabled={boundApps.blocked}
         tone={confirm?.kind === 'reset' ? 'primary' : 'danger'}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
           if (confirm?.kind === 'deactivate') setActive.mutate(false)
-          else if (confirm?.kind === 'delete') remove.mutate()
+          else if (confirm?.kind === 'delete') remove.mutate(false)
           else if (confirm?.kind === 'reset') resetPassword.mutate()
           else if (confirm?.kind === 'remove-group') removeGroup.mutate(confirm.membership)
           else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
         }}
+      >
+        {endsAccount && (
+          <BoundAppsWarning
+            bound={boundApps}
+            action={confirm?.kind === 'delete' ? 'Deleting' : 'Deactivating'}
+          />
+        )}
+      </ConfirmAction>
+      <ConfirmAction
+        open={syncGroupsMessage !== null}
+        title="Delete its owned groups too?"
+        body={syncGroupsMessage ?? undefined}
+        confirmLabel="Delete account and groups"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setSyncGroupsMessage(null)}
+        onConfirm={() => remove.mutate(true)}
       />
     </DetailPage>
   )
+}
+
+function withLibrary(sections: DetailSection[], library: DetailSection): DetailSection[] {
+  const at = sections.findIndex((section) => section.id === 'effective-access')
+  return at < 0
+    ? [...sections, library]
+    : [...sections.slice(0, at + 1), library, ...sections.slice(at + 1)]
 }

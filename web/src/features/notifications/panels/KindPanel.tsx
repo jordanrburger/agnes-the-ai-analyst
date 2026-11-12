@@ -1,9 +1,11 @@
 import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
+import { AgentSharedPanel } from './AgentSharedPanel'
 import { DeclinesPanel } from './DeclinesPanel'
 import { MentionPanel } from './MentionPanel'
+import { OwnershipOfferPanel } from './OwnershipOfferPanel'
+import { ReviewQueuePanel } from './ReviewQueuePanel'
 import type { PanelSpec } from './panelFor'
-import { ScheduleAttentionPanel } from './ScheduleAttentionPanel'
 import { SharePanel } from './SharePanel'
 import { ShareRequestPanel } from './ShareRequestPanel'
 import { SharingDecisionPanel } from './SharingDecisionPanel'
@@ -12,6 +14,7 @@ export interface KindPanelProps {
   api: ApiClient
   item: NotificationItem
   panel: PanelSpec
+  agentProfiles: boolean
   now: Date
   onMarkRead: (item: NotificationItem) => void
   onViewDetails: (artifactId: string) => void
@@ -23,6 +26,7 @@ export function KindPanel({
   api,
   item,
   panel,
+  agentProfiles,
   now,
   onMarkRead,
   onViewDetails,
@@ -44,6 +48,17 @@ export function KindPanel({
       />
     )
   }
+  if (panel.name === 'review_queue') {
+    return (
+      <ReviewQueuePanel
+        key={item.id}
+        api={api}
+        item={item}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
   if (panel.name === 'share_request') {
     return (
       <ShareRequestPanel
@@ -55,13 +70,26 @@ export function KindPanel({
       />
     )
   }
-  if (panel.name === 'schedule') {
+  if (panel.name === 'ownership_offer') {
     return (
-      <ScheduleAttentionPanel
+      <OwnershipOfferPanel
         key={item.id}
         api={api}
         item={item}
-        scheduleId={panel.scheduleId}
+        transferId={panel.transferId}
+        now={now}
+      />
+    )
+  }
+  if (panel.name === 'agent_shared') {
+    return (
+      <AgentSharedPanel
+        key={item.id}
+        api={api}
+        item={item}
+        agentId={panel.agentId}
+        agentProfiles={agentProfiles}
+        now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
       />
@@ -88,6 +116,7 @@ export function KindPanel({
         item={item}
         agentId={panel.agentId}
         kind={panel.kind}
+        now={now}
         onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
       />

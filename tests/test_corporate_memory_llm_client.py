@@ -49,10 +49,14 @@ class _Fake:
         return {"model": self.model}
 
 
+def _default_model(primary, fallback):
+    return DefaultModelExtractor(primary, fallback, owner="corporate memory", setting="corporate_memory_v2.model")
+
+
 def test_an_unreachable_default_falls_back_once_and_stays_there():
     primary = _Fake("claude-haiku-5-5", LLMModelNotFoundError("404"))
     fallback = _Fake("claude-haiku-4-5-20251001")
-    extractor = DefaultModelExtractor(primary, lambda: fallback)
+    extractor = _default_model(primary, lambda: fallback)
     assert extractor.extract_json("p", 10, {}, "s") == {"model": "claude-haiku-4-5-20251001"}
     assert extractor.extract_json("p", 10, {}, "s") == {"model": "claude-haiku-4-5-20251001"}
     assert (primary.calls, fallback.calls) == (1, 2)
@@ -62,9 +66,9 @@ def test_an_unreachable_default_falls_back_once_and_stays_there():
 def test_the_fallback_call_gets_only_the_budget_left():
     primary = _Fake("claude-haiku-5-5", LLMModelNotFoundError("404"))
     fallback = _Fake("claude-haiku-4-5-20251001")
-    DefaultModelExtractor(primary, lambda: fallback).extract_json("p", 10, {}, "s", timeout_s=30.0)
+    _default_model(primary, lambda: fallback).extract_json("p", 10, {}, "s", timeout_s=30.0)
     assert 0 < fallback.timeouts[0] <= 30.0
-    spent = DefaultModelExtractor(_Fake("claude-haiku-5-5", LLMModelNotFoundError("404")), lambda: _Fake("x"))
+    spent = _default_model(_Fake("claude-haiku-5-5", LLMModelNotFoundError("404")), lambda: _Fake("x"))
     with pytest.raises(LLMTimeoutError):
         spent.extract_json("p", 10, {}, "s", timeout_s=0.0)
 
@@ -76,19 +80,17 @@ def _auth_error(status):
 
 
 def test_a_permission_denied_default_falls_back_but_a_bad_credential_is_raised():
-    denied = DefaultModelExtractor(_Fake("claude-haiku-5-5", _auth_error(403)), lambda: _Fake("fallback"))
+    denied = _default_model(_Fake("claude-haiku-5-5", _auth_error(403)), lambda: _Fake("fallback"))
     assert denied.extract_json("p", 10, {}, "s") == {"model": "fallback"}
-    rejected = DefaultModelExtractor(_Fake("claude-haiku-5-5", _auth_error(401)), lambda: _Fake("fallback"))
+    rejected = _default_model(_Fake("claude-haiku-5-5", _auth_error(401)), lambda: _Fake("fallback"))
     with pytest.raises(LLMAuthError):
         rejected.extract_json("p", 10, {}, "s")
 
 
 def test_other_errors_and_a_same_model_fallback_are_raised():
-    limited = DefaultModelExtractor(_Fake("claude-haiku-5-5", LLMRateLimitError("429")), lambda: _Fake("x"))
+    limited = _default_model(_Fake("claude-haiku-5-5", LLMRateLimitError("429")), lambda: _Fake("x"))
     with pytest.raises(LLMRateLimitError):
         limited.extract_json("p", 10, {}, "s")
-    same = DefaultModelExtractor(
-        _Fake("claude-haiku-5-5", LLMModelNotFoundError("404")), lambda: _Fake("claude-haiku-5-5")
-    )
+    same = _default_model(_Fake("claude-haiku-5-5", LLMModelNotFoundError("404")), lambda: _Fake("claude-haiku-5-5"))
     with pytest.raises(LLMModelNotFoundError):
         same.extract_json("p", 10, {}, "s")

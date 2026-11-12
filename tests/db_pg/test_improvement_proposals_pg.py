@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from src.corporate_memory.scope import MemoryReader
+
 pytestmark = pytest.mark.pg
 
 
@@ -38,7 +40,7 @@ def _payload(domains=("md_finance",)):
         "title": "definition of bench",
         "statement": "Bench means the is_bench flag.",
         "entities": ["is_bench"],
-        "audience": "all",
+        "scope": "all",
         "domain_ids": list(domains),
     }
 
@@ -55,7 +57,7 @@ def test_support_counts_distinct_users_not_conversations(repo):
     assert proposal["support_distinct_users"] == 1
     added = repo.add_evidence(proposal["id"], [_signal("u2", "c3"), _signal("u1", "c1")])
     assert added == 1
-    stored = repo.get(proposal["id"])
+    stored = repo.get(proposal["id"], reader=MemoryReader.organisation())
     assert stored["support_distinct_users"] == 2
     assert len(stored["evidence"]) == 3
 
@@ -70,9 +72,13 @@ def test_listing_by_domain_hides_unassigned_unless_asked(repo):
     data = repo.create(action="create", subject="b", payload=_payload(("md_data",)))
     unassigned = repo.create(action="create", subject="c", payload=_payload(()))
     ids = lambda rows: {r["id"] for r in rows}
-    assert ids(repo.list()) == {finance["id"], data["id"], unassigned["id"]}
-    assert ids(repo.list(domain_ids=["md_finance"], include_unassigned=False)) == {finance["id"]}
-    assert ids(repo.list(status="drafted", domain_ids=["md_data"], include_unassigned=True)) == {
+    assert ids(repo.list(reader=MemoryReader.organisation())) == {finance["id"], data["id"], unassigned["id"]}
+    assert ids(repo.list(domain_ids=["md_finance"], include_unassigned=False, reader=MemoryReader.organisation())) == {
+        finance["id"]
+    }
+    assert ids(
+        repo.list(status="drafted", domain_ids=["md_data"], include_unassigned=True, reader=MemoryReader.organisation())
+    ) == {
         data["id"],
         unassigned["id"],
     }
@@ -82,8 +88,14 @@ def test_listing_by_domain_tolerates_a_null_domain_ids_payload(repo):
     payload = _payload()
     payload["domain_ids"] = None
     nulled = repo.create(action="create", subject="d", payload=payload)
-    assert nulled["id"] in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=True)}
-    assert nulled["id"] not in {r["id"] for r in repo.list(domain_ids=["md_finance"], include_unassigned=False)}
+    assert nulled["id"] in {
+        r["id"]
+        for r in repo.list(domain_ids=["md_finance"], include_unassigned=True, reader=MemoryReader.organisation())
+    }
+    assert nulled["id"] not in {
+        r["id"]
+        for r in repo.list(domain_ids=["md_finance"], include_unassigned=False, reader=MemoryReader.organisation())
+    }
 
 
 def test_lock_returns_the_row_whatever_its_status(repo):
@@ -106,7 +118,7 @@ def test_lock_returns_the_row_whatever_its_status(repo):
     with memory_items_repo().transaction() as conn:
         assert repo.lock(proposal["id"], conn=conn)["status"] == "rejected"
         assert repo.lock("prop_missing", conn=conn) is None
-    stored = repo.get(proposal["id"])
+    stored = repo.get(proposal["id"], reader=MemoryReader.organisation())
     assert stored["status"] == "rejected"
     assert stored["decided_by"] == "admin1"
     assert stored["decision_note"] == "duplicate"
@@ -153,7 +165,7 @@ def test_evidence_is_refused_once_the_proposal_is_decided(repo):
     _reject(repo, proposal["id"])
     with pytest.raises(ValueError, match="proposal_not_open"):
         repo.add_evidence(proposal["id"], [_signal("u2", "c2")])
-    stored = repo.get(proposal["id"])
+    stored = repo.get(proposal["id"], reader=MemoryReader.organisation())
     assert len(stored["evidence"]) == 1
     assert stored["support_distinct_users"] == 1
 
@@ -172,27 +184,27 @@ def test_handled_statements_are_normalised_per_conversation_whatever_the_status(
     )
     repo.create(action="create", subject="c", payload=_payload(), evidence=[_signal("u1", "c2", "Other thread.")])
     _reject(repo, closed["id"])
-    assert repo.handled_statements(source="chat", thread_id="c1") == {
+    assert repo.handled_statements(source="chat", thread_id="c1", reader=MemoryReader.organisation()) == {
         "bench means the flag.",
         "fiscal year starts in july.",
     }
-    assert repo.handled_statements(source="slack", thread_id="c1") == set()
+    assert repo.handled_statements(source="slack", thread_id="c1", reader=MemoryReader.organisation()) == set()
 
 
 def test_open_proposal_with_statement_ignores_decided_proposals(repo):
     first = repo.create(
         action="create", subject="a", payload=_payload(), evidence=[_signal("u1", "c1", "Bench  means the FLAG.")]
     )
-    assert repo.open_proposal_with_statement("bench means the flag.") == first["id"]
+    assert repo.open_proposal_with_statement("bench means the flag.", reader=MemoryReader.organisation()) == first["id"]
     _reject(repo, first["id"])
-    assert repo.open_proposal_with_statement("bench means the flag.") is None
-    assert repo.open_proposal_with_statement("something else") is None
+    assert repo.open_proposal_with_statement("bench means the flag.", reader=MemoryReader.organisation()) is None
+    assert repo.open_proposal_with_statement("something else", reader=MemoryReader.organisation()) is None
 
 
 def test_semantic_model_proposals_are_invisible_to_the_memory_lookups(repo):
     _semantic_model_proposal(repo, [_signal("u1", "c9", "Revenue excludes tax.")])
-    assert repo.handled_statements(source="chat", thread_id="c9") == set()
-    assert repo.open_proposal_with_statement("revenue excludes tax.") is None
+    assert repo.handled_statements(source="chat", thread_id="c9", reader=MemoryReader.organisation()) == set()
+    assert repo.open_proposal_with_statement("revenue excludes tax.", reader=MemoryReader.organisation()) is None
 
 
 def test_handled_statements_use_the_python_normalisation_for_non_ascii_text(repo):
@@ -200,7 +212,9 @@ def test_handled_statements_use_the_python_normalisation_for_non_ascii_text(repo
 
     statement = "Η ΟΔΟΣ means a\x1fb street."
     repo.create(action="create", subject="a", payload=_payload(), evidence=[_signal("u1", "c1", statement)])
-    assert repo.handled_statements(source="chat", thread_id="c1") == {normalise_statement(statement)}
+    assert repo.handled_statements(source="chat", thread_id="c1", reader=MemoryReader.organisation()) == {
+        normalise_statement(statement)
+    }
 
 
 def test_a_confirmed_capture_is_kept_beside_session_analysis_evidence_of_the_same_thread(repo):
@@ -215,7 +229,18 @@ def test_a_confirmed_capture_is_kept_beside_session_analysis_evidence_of_the_sam
     assert repo.add_evidence(proposal["id"], [confirmed]) == 1
     assert repo.add_evidence(proposal["id"], [confirmed]) == 0
     assert repo.add_evidence(proposal["id"], [_signal("u1", "c1")]) == 0
-    stored = repo.get(proposal["id"])
+    stored = repo.get(proposal["id"], reader=MemoryReader.organisation())
     rows = sorted(stored["evidence"], key=lambda e: e["confirmed_by_user"] is True)
     assert [(e["thread_id"], e["confirmed_by_user"]) for e in rows] == [("c1", None), ("c1", True)]
     assert stored["support_distinct_users"] == 1
+
+
+def test_cosign_holds_only_for_the_statement_and_domains_it_was_given(repo):
+    proposal = repo.create(action="create", subject="s", payload=_payload(("md_finance", "md_sales")))
+    statement = proposal["payload"]["statement"]
+    assert repo.add_cosign(proposal["id"], "md_sales", {"user_id": "u1"}, statement=statement)
+    assert repo.add_cosign(proposal["id"], "md_finance", {"user_id": "u2"}, statement=statement)
+    assert not repo.add_cosign(proposal["id"], "md_hr", {"user_id": "u3"}, statement=statement)
+    assert not repo.add_cosign(proposal["id"], "md_sales", {"user_id": "u4"}, statement="Something else.")
+    stored = repo.get(proposal["id"], reader=MemoryReader.organisation())
+    assert stored["payload"]["cosigns"] == {"md_sales": {"user_id": "u1"}, "md_finance": {"user_id": "u2"}}

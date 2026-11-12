@@ -20,8 +20,9 @@ export function DeleteConfirmBody({
         id="confirm-purge"
         checked={purge}
         onCheckedChange={(checked) => onPurgeChange(checked === true)}
-        description="Also delete the working copy from disk"
-      />
+      >
+        Also delete the working copy from disk
+      </Checkbox>
     </>
   )
 }
@@ -73,8 +74,10 @@ export function PluginToggleConfirmBody({
             id="disable-revoke-grants"
             checked={revokeGrants}
             onCheckedChange={(checked) => onRevokeGrantsChange(checked === true)}
-            description="Also revoke all group grants for this plugin (permanent retirement — re-enabling later will not bring it back for anyone until groups are re-granted)"
-          />
+            description="Permanent retirement: re-enabling later will not bring it back for anyone until groups are re-granted."
+          >
+            Also revoke all group grants for this plugin
+          </Checkbox>
         </>
       )}
     </>

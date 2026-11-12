@@ -155,7 +155,8 @@ def _guard_env(monkeypatch):
 def test_startup_guard_gcs_needs_library_not_boto3(monkeypatch):
     _guard_env(monkeypatch)
     monkeypatch.setattr("src.object_store.boto3", None)
-    sg.validate_artifacts()
+    monkeypatch.setattr("src.artifacts.store_gcs.gcs_library_available", lambda: True)
+    assert sg.validate_artifacts() is None
 
 
 def test_startup_guard_gcs_refuses_without_library(monkeypatch):

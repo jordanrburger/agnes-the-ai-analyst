@@ -19,10 +19,8 @@ Each audit-failure test monkeypatches AuditRepository.log to raise and asserts
 the endpoint still returns the normal success status (audit failure is invisible
 to caller).
 """
-import importlib
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 import pytest
-import pyarrow as pa
 
 from src.db import get_system_db
 
@@ -279,16 +277,6 @@ class TestDataAccessCheckAudit:
 # ---------------------------------------------------------------------------
 
 class TestQueryLocalAudit:
-    def _setup_local_table(self, seeded_app, mock_extract_factory, table_id="qlocal_tbl"):
-        c = seeded_app["client"]
-        admin_hdrs = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        _register_table(c, admin_hdrs, table_id)
-        mock_extract_factory("keboola", [{"name": table_id, "data": [{"n": "1"}, {"n": "2"}]}])
-        # Rebuild analytics DB so master view is visible
-        resp = c.post("/api/sync/trigger", headers=admin_hdrs)
-        # sync may fail if orchestrator is not available, ignore
-        return table_id
-
     def test_query_local_writes_audit_log(self, seeded_app, admin_user, mock_extract_factory, monkeypatch):
         """POST /api/query on a local table must write query.local audit row."""
         # Monkeypatch get_analytics_db_readonly to return a fresh in-memory DuckDB
@@ -359,7 +347,6 @@ class TestQueryLocalAudit:
 class TestQueryHybridAudit:
     def test_query_hybrid_writes_audit_log(self, seeded_app, admin_user, monkeypatch):
         """POST /api/query/hybrid must write query.hybrid audit row on success."""
-        from src.remote_query import RemoteQueryEngine
         mock_engine = MagicMock()
         mock_engine.execute.return_value = {"columns": ["a"], "rows": [["1"]]}
 
@@ -425,8 +412,7 @@ class TestSnapshotEstimateAudit:
         self, seeded_app, admin_user, mock_extract_factory, monkeypatch
     ):
         """POST /api/v2/scan/estimate on a local table must write snapshot.estimate audit row."""
-        import importlib
-        from app.api import v2_scan, v2_schema
+        from app.api import v2_scan
 
         c = seeded_app["client"]
         admin_hdrs = {"Authorization": f"Bearer {seeded_app['admin_token']}"}

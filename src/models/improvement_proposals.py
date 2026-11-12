@@ -36,6 +36,19 @@ class ImprovementProposal(Base):
     __table_args__ = (
         Index("idx_improvement_proposals_status_created", "status", "created_at"),
         Index("idx_improvement_proposals_target", "target_id"),
+        Index(
+            "idx_improvement_proposals_retire_decision",
+            text("(payload ->> 'decision_id')"),
+            postgresql_where=text("target_kind = 'memory' AND action = 'retire'"),
+        ),
+        Index(
+            "uq_improvement_proposals_open_data_request",
+            text("(payload ->> 'request_key')"),
+            unique=True,
+            postgresql_where=text(
+                "target_kind = 'data_request' AND status IN ('drafted', 'evaluating', 'unverified', 'verified')"
+            ),
+        ),
     )
 
 
@@ -58,6 +71,7 @@ class ImprovementProposalEvidence(Base):
     legacy_item_id: Mapped[str | None] = mapped_column(String, nullable=True)
     confirmed_by_user: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     approved_upstream: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False

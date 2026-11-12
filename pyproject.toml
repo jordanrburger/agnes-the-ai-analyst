@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.6.0"
+version = "2026.46.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -8,10 +8,7 @@ readme = "README.md"
 
 dependencies = [
     # Core database
-    # 1.5.2 fixes a FK-dependency regression that affected ALTER TABLE on
-    # tables referenced by other tables — broke the test_db migration
-    # ladder replay on 1.5.1. CI runs 1.5.2; local devs need it too.
-    "duckdb>=1.5.2",
+    "duckdb>=1.5.6",
     # DuckDB RUNTIME dependency, not a first-party import: duckdb's Python
     # timezone path (ICU casts, `ducklake_snapshots()`, tz-aware timestamp
     # ops) imports `pytz` by NAME at query time, so no static grep of our
@@ -36,7 +33,7 @@ dependencies = [
     # app/api/cowork_bundle.py imports it directly to ship cacert.pem inside the
     # Cowork ZIP so the pure-stdlib mcp_server.py/agnes.py verify TLS on Macs
     # whose Python lacks a usable system CA store (CERTIFICATE_VERIFY_FAILED).
-    "certifi>=2024.2.2",
+    "certifi>=2026.10.18",
     # CLI
     "typer>=0.12.0",
     "rich>=13.0.0",
@@ -45,8 +42,9 @@ dependencies = [
     # Data processing
     "pyarrow>=12.0.0",
     "numpy>=1.24.0",
-    "anthropic[vertex]>=0.30.0",
-    "openai>=1.30.0",
+    "anthropic[vertex]>=1.12.1,<3",
+    "openai>=3.26.0",
+    "pydantic-ai-slim[anthropic,google,openai]>=2.61.0,<3",
     # CommonMark markdown renderer. Already pulled in transitively via `rich`
     # (rich.markdown depends on markdown-it-py>=2.2.0), so declaring it here
     # pins the version rather than adding a new dependency edge. Directly
@@ -61,12 +59,13 @@ dependencies = [
     # stale-lock detection required). Used by cli/lib/push_lock.py and by
     # src/memory_rules.py, which serializes the corporate-memory rule
     # write+prune against concurrent chat-workspace convergences.
-    "filelock>=3.13,<3.30",
+    "filelock>=4.2.1",
     # MCP (Model Context Protocol) server for Claude Desktop Cowork integration.
     # `agnes mcp` starts a stdio subprocess that Claude Desktop connects to;
     # the subprocess has full network access so tools like catalog/query can
     # reach the Agnes server even though the Bash tool sandbox cannot.
     "mcp>=2.3.0,<3",
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "httpx2>=2.10.0",
     # Transitive dependency hardened directly to dodge 5 dependabot advisories
     # (4 high, 1 medium) flagged on urllib3<2.7.0: cross-origin sensitive
@@ -94,7 +93,7 @@ dependencies = [
     # (resize + WebP encode). The serving code lives in `app/web/cover_files.py`
     # and `src/images/`. Pillow was marked test-only when the vision ingest
     # path never imported PIL; it now generates production assets.
-    "pillow>=10.0.0",
+    "pillow>=13.0.0",
     # PEP 440 comparison for `agnes self-upgrade`. The CLI compares the
     # server's wheel version against its own, and CI stamps a LOCAL segment
     # onto every published wheel — so this is core, not optional: without it
@@ -119,6 +118,7 @@ dependencies = [
 # .[server]`, so nothing here is missing from a server deployment.
 server = [
     "kbcstorage>=0.9.0",
+    "defusedxml>=0.7.1",
     "boto3>=1.34",
     "eth-account>=0.13.0",
     "google-cloud-storage>=2.0",
@@ -135,6 +135,7 @@ server = [
     # the installed package at runtime, but the package must be on disk.
     "adbc-driver-snowflake>=1.0.0",
     "soxr>=0.5",
+    "resvg-py>=0.5.0",
     "websockets>=13",
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
@@ -163,7 +164,7 @@ server = [
     # Data processing — pandas (admin exports, profiling) and pypdf (Collections
     # document ingestion). pyarrow/numpy are core — see [project].dependencies.
     "pandas>=2.0.0",
-    "pypdf>=6.15.0",
+    "pypdf>=6.21.2",
     # SQL parsing — server-side WHERE validator for /api/v2/scan (app/api/where_validator.py)
     # Minimum 30.x — older versions had walk() yielding (node, parent, key)
     # tuples instead of expression nodes, which would silently bypass the
@@ -204,7 +205,8 @@ server = [
     # google-auth, declared explicitly here because we depend on it directly).
     "cachetools>=5.3.0",
     # Claude agent SDK for in-process chat sessions
-    "claude-agent-sdk>=0.2.140,<0.3.0",
+    "claude-agent-sdk>=0.2.163,<0.3.0",
+    "github-copilot-sdk==1.0.28",
     # Per-IP rate limiting on auth endpoints (#45). In-process counters by
     # default — fine for single-replica deploys. Multi-replica rollouts
     # (`coordination.backend=redis`) automatically point slowapi's
@@ -281,6 +283,7 @@ embeddings = [
     # dependency EDGE and no new package to uv.lock — but depending on
     # another project's dependency list not changing is not a policy.
     "scikit-learn>=1.5",
+    "torch>=2.6",
 ]
 session-analysis = [
     # Language detection for conversation facets (src/session_analysis/
@@ -297,7 +300,8 @@ docling = [
     # imported lazily (guarded). Without it, .docx/.pptx go through
     # markitdown from the `extraction` extra below; a build with neither
     # rejects them with a reason naming both.
-    "docling>=2.0",
+    "docling>=2.132.0",
+    "torchvision>=0.21",
 ]
 slack-socket = [
     # Socket Mode (optional inbound transport). Imported lazily inside
@@ -309,16 +313,9 @@ slack-socket = [
     # services/slack_bot/socket_mode_client.py) needs aiohttp at runtime;
     # slack_sdk does NOT pull it in, so Socket Mode fail-closed with
     # `ModuleNotFoundError: No module named 'aiohttp'` until it is declared here.
-    "aiohttp>=3.14.3",
+    "aiohttp>=3.14.4",
 ]
 telegram = [
-    # services/telegram_bot/bot.py imports `from aiohttp import web` at module
-    # scope — unconditionally, unlike the Slack client's lazy import — so this
-    # is a hard requirement, not a fail-closed one. It used to work only
-    # because the shipped image installs [slack-socket] alongside, which
-    # happens to pull aiohttp in: an operator installing [server] and running
-    # only the Telegram bot got ImportError at startup (Devin Review on #1163).
-    "aiohttp>=3.14.3",
     # services/telegram_bot/test_report.py::generate_test_report — imported at
     # module scope by bot.py and wired to the `/test` command — lazily imports
     # matplotlib to render its demo dashboard chart. matplotlib was dropped
@@ -362,9 +359,11 @@ dev = [
     # --group K`); see the `test-shard` matrix in `.github/workflows/ci.yml`.
     # Balanced by the committed `.test_durations` file.
     "pytest-split>=0.9.0",
+    "pytest-rerunfailures>=16.0",
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
+    "python-hcl2>=8.1.4",
     # NOTE: fastapi-debug-toolbar moved to the `server` extra (build-once —
     # ships in the production image, inert unless DEBUG=1). See `server` above.
     # Browser automation for the cloud-chat E2E suite (tests/e2e/test_chat_web.py).
@@ -401,7 +400,7 @@ dev = [
     # above (mirrored here so `.[dev]` — what CI installs — pulls it in
     # too; see the matching entry in `[tool.uv] dev-dependencies` below).
     "boto3>=1.34",
-    "aiohttp>=3.14.3",
+    "aiohttp>=3.14.4",
     # mypy — required, not optional tooling: tests/test_exhaustiveness_gate.py
     # runs it over the typed core (scripts/typecheck-core.sh) so that
     # `typing.assert_never` blocks a dropped dispatch arm in CI instead of
@@ -431,6 +430,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app", "src", "connectors", "cli", "services", "config"]
+exclude = ["src/_builtin_marketplace"]
 
 # `agnes docs api` runs from the installed wheel, which carries no `docs/`
 # directory. Mapped under `cli/` rather than a top-level `docs/` so it cannot
@@ -453,52 +453,49 @@ packages = ["app", "src", "connectors", "cli", "services", "config"]
 line-length = 120
 target-version = "py313"
 
-[tool.ruff.lint.flake8-bugbear]
-# FastAPI's and typer's parameter-declaration calls are immutable markers,
-# not runtime defaults — without this, ruff versions that enable B008 by
-# default flag every `= Body(...)` / `= Header(...)` route signature and
-# every `= typer.Option(...)` CLI signature in the repo.
-extend-immutable-calls = [
-    "fastapi.Body",
-    "fastapi.Depends",
-    "fastapi.Header",
-    "fastapi.Query",
-    "typer.Argument",
-    "typer.Option",
-]
+[tool.ruff.lint]
+select = ["F", "B006", "B017", "B023"]
 
 [tool.ruff.lint.per-file-ignores]
-# main.py deliberately runs env/config setup before its imports — the
-# 80+ E402s are the file's design, not drift.
-"app/main.py" = ["E402"]
-# db.py has a single mid-file `import threading` that precedes the lock
-# singleton; extracting it would break the sequential read. Pre-existing.
-"src/db.py" = ["E402"]
-# router.py registers Jinja globals and filters between import blocks;
-# the mid-file import json + onboarding import are intentional ordering.
-"app/web/router.py" = ["E402"]
-# authoring_suggestions.py imports the repo factory after its router/env
-# setup block — pre-existing ordering, same pattern as router.py.
-"app/api/authoring_suggestions.py" = ["E402"]
-# admin_sessions.py has a deliberate mid-file `import re as _re` next to the
-# username-allowlist regex it powers — pre-existing ordering.
-"app/api/admin_sessions.py" = ["E402"]
-# apps_runner/api.py imports the sandbox router at the bottom, after the
-# Docker-seam helpers it reaches back into exist — deliberate ordering.
-"services/apps_runner/api.py" = ["E402"]
-# Fixture-style spec builder from the apps-runner test brief — a lambda
-# reads better than a def for a one-line dict factory used only in this file.
-"tests/test_apps_runner.py" = ["E731"]
+"tests/artifacts/test_summaries_service.py" = ["F811"]
+"tests/db_pg/test_artifact_page_review_pg.py" = ["F811"]
+"tests/db_pg/test_graph_edges_pg.py" = ["F811"]
+"tests/db_pg/test_graph_merge_api_pg.py" = ["F811"]
+"tests/db_pg/test_graph_file_summary_pg.py" = ["F811"]
+"tests/db_pg/test_session_file_first_pg.py" = ["F811"]
+"tests/db_pg/test_session_file_retract_pg.py" = ["F811"]
+"tests/db_pg/test_sharepoint_derived_content_pg.py" = ["F811"]
+"tests/db_pg/test_sharepoint_graph_aliases_pg.py" = ["F811"]
+"tests/db_pg/test_sharepoint_walk_pg.py" = ["F811"]
+"tests/db_pg/test_usage_hand_off_guard_pg.py" = ["F811"]
+"tests/db_pg/test_wallet_mandate_edit_pg.py" = ["F811"]
+"tests/db_pg/test_wallet_shared_service_pg.py" = ["F811"]
+"tests/db_pg/test_wallet_spenders_api.py" = ["F811"]
+"tests/db_pg/test_wallet_spenders_pg.py" = ["F811"]
+"tests/source_access/test_backstop.py" = ["F811"]
+"tests/source_access/test_query_passthrough.py" = ["F811"]
+"tests/test_admin_llm_cost_api.py" = ["F811"]
+"tests/test_admin_llm_routes.py" = ["F811"]
+"tests/test_agent_run_needs_attention.py" = ["F811"]
+"tests/test_artifacts_fold_comment.py" = ["F811"]
+"tests/test_broker_rate_limit_retry.py" = ["F811"]
+"tests/test_chat_deck_preview_routes.py" = ["F811"]
+"tests/test_data_app_secrets_api.py" = ["F811"]
+"tests/test_data_app_settings_api.py" = ["F811"]
+"tests/test_kai_sandbox_profile_claim.py" = ["F811"]
+"tests/test_route_shadow_compare.py" = ["F811"]
 
 [tool.uv]
 dev-dependencies = [
+    "python-hcl2>=8.1.4",
     "pytest>=9.0.0",
     "pytest-timeout>=2.0.0",
     "pytest-xdist>=3.0.0",
     "pytest-split>=0.9.0",
+    "pytest-rerunfailures>=16.0",
     "faker>=24.0.0",
-    "anthropic[vertex]>=0.30.0",
-    "openai>=1.30.0",
+    "anthropic[vertex]>=1.12.1,<3",
+    "openai>=3.26.0",
     "fastapi-debug-toolbar>=0.6.3",
     "playwright>=1.40.0",
     "testcontainers[postgres]>=4",
@@ -506,7 +503,7 @@ dev-dependencies = [
     "pixeltable-pgserver>=0.5.1",
     "fakeredis>=2.20",
     "boto3>=1.34",
-    "aiohttp>=3.14.3",
+    "aiohttp>=3.14.4",
     # Mirrors the dev extra above for the same reason: a `uv sync` venv must
     # also carry the ruff the post-edit hook expects (#2295).
     "ruff==0.16.8",
@@ -518,7 +515,16 @@ dev-dependencies = [
 # the resolver pick a urllib3 line that closes Dependabot advisories
 # CVE-2024-37891 / CVE-2025-{xxx}. See `urllib3>=2.7.0` in [project]
 # dependencies above for the security rationale.
-override-dependencies = ["urllib3>=2.7.0"]
+override-dependencies = ["urllib3>=2.7.0", "google-auth>=2.56.0,<3", "cryptography>=50.0.2"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "2c03a637fb6ad8c08aa70cabe730234db3519be931e14603874d1cf9053fdb61"
+released_changelog_sha256 = "f32d9ad1f47781ae814e889ef16b98102333507c09b6ab2fff8bd788def1a80b"

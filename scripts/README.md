@@ -35,7 +35,7 @@ One-line purposes quoted from each script's header docstring.
 | `fix_description_escapes.py` | One-shot cleanup for `table_registry.description` rows corrupted by shell-quoting |
 | `generate_openapi.py` | Generate OpenAPI snapshot from the current FastAPI app |
 | `leak_matrix.py` | Persona x resource leak sweep against a live instance |
-| `release_cut.py` | Pure functions for the Agnes daily release-cut |
+| `release_cut.py` | Pure functions for the Agnes release-cut |
 | `release_digest.py` | Daily Slack digest of GitHub Releases |
 | `repair_data_app_grant_keys.py` | Re-key `data_app` grants that were written with an app's row id |
 | `repair_mcp_materialize_debris.py` | Return write-shaped MCP tools left in `materialize` mode to `passthrough` |
@@ -62,8 +62,8 @@ One-line purposes quoted from each script's header docstring.
 
 | Directory | Contents |
 |-----------|----------|
-| `ci/` | CI helpers: `docs_only_change.py`, `install-from-lock.sh`, `stamp_build_version.py`, `verify_release_cut.py` |
+| `ci/` | CI helpers: `docs_only_change.py`, `ghcr_retention.py`, `install-from-lock.sh`, `stamp_build_version.py`, `verify_release_cut.py` |
 | `dev/` | Developer helpers: `worktree-spawn.sh`, `worktree-link-shared.sh`, `run-local.sh`, `impacted_tests.py`, `mock_crm_mcp_server.py`, `poc_mcp_e2e.py`, C4/prompt rendering scripts |
-| `ops/` | VM-side host scripts and systemd units: `agnes-auto-upgrade.sh`, `agnes-compose-file.sh`, `agnes-state-applier.{sh,service,timer}`, `agnes-tls-rotate.sh`, `post-deploy-smoke-test.sh`, `prune-dev-tags.sh`, `agnes-chat-sandbox-image.sh`, `agnes-metadata-harden.sh` |
+| `ops/` | VM-side host scripts and systemd units: `agnes-auto-upgrade.sh`, `agnes-compose-file.sh`, `agnes-state-applier.{sh,service,timer}`, `agnes-tls-rotate.sh`, `post-deploy-smoke-test.sh`, `agnes-chat-sandbox-image.sh`, `agnes-metadata-harden.sh` |
 | `e2e/` | Browser smoke scripts and the unstructured-data probe pack — see [`e2e/README.md`](e2e/README.md) |
 | `eval/`, `stress/`, `debug/`, `ontology/`, `migrate_duckdb_to_pg/` | Evaluation harnesses, stress tests, debugging aids, ontology tooling, DuckDB→Postgres migration helpers |

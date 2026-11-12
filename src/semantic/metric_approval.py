@@ -40,7 +40,7 @@ def _iso(value: Any) -> Any:
 def _owner_view(owner: dict[str, Any] | None) -> dict[str, Any] | None:
     if not owner:
         return None
-    return {"user_id": owner["owner_user_id"], "email": owner.get("owner_email")}
+    return {"user_id": owner["owner_user_id"], "email": owner.get("owner_email"), "name": owner.get("owner_name")}
 
 
 def approver_emails(rows: list[dict[str, Any]]) -> dict[str, str | None]:

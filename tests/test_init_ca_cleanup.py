@@ -19,10 +19,8 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
 from unittest.mock import patch, MagicMock
 
-import pytest
 
 
 def test_cleanup_removes_stale_process_env_pointing_at_missing_file(monkeypatch, tmp_path):
@@ -112,10 +110,14 @@ def test_cleanup_swallows_powershell_failures(monkeypatch):
     OSError handler silently absorbs the exception."""
     from cli.commands.init import _cleanup_stale_ca_env_vars
 
-    with patch("cli.commands.init._is_windows_host", return_value=True), \
-         patch("cli.commands.init.subprocess.run", side_effect=FileNotFoundError("powershell.exe not on PATH")):
-        # Must not raise.
+    monkeypatch.setenv("SSL_CERT_FILE", "/nonexistent/agnes-ca-bundle.pem")
+    with (
+        patch("cli.commands.init._is_windows_host", return_value=True),
+        patch("cli.commands.init.subprocess.run", side_effect=FileNotFoundError("powershell.exe not on PATH")) as run,
+    ):
         _cleanup_stale_ca_env_vars()
+    assert run.call_count == 1
+    assert "SSL_CERT_FILE" not in os.environ
 
 
 def test_is_windows_host_reflects_sys_platform(monkeypatch):

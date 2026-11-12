@@ -339,6 +339,28 @@ class CorpusChunksRepository:
         ).fetchall()
         return {r[0]: list(r[1]) for r in rows if r[1] is not None}
 
+    def list_missing_embeddings(self, *, after_id: str | None, limit: int) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT id, text FROM corpus_chunks "
+            "WHERE embedding IS NULL AND text IS NOT NULL AND text <> '' AND id > ? "
+            "ORDER BY id LIMIT ?",
+            [after_id or "", limit],
+        ).fetchall()
+        return [{"id": r[0], "text": r[1]} for r in rows]
+
+    def set_missing_embeddings(self, vectors: dict[str, list[float]]) -> int:
+        for embedding in vectors.values():
+            if len(embedding) != _EMBED_DIM:
+                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+        updated = 0
+        for chunk_id, embedding in vectors.items():
+            row = self.conn.execute(
+                "UPDATE corpus_chunks SET embedding = ? WHERE id = ? AND embedding IS NULL RETURNING id",
+                [list(embedding), chunk_id],
+            ).fetchone()
+            updated += 1 if row else 0
+        return updated
+
     def search_candidates(
         self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
@@ -503,14 +525,16 @@ class CorpusChunksRepository:
         chunk_sql, chunk_params = _collection_clause(scope, "cc.corpus_id")
         file_sql, file_params = _collection_clause(scope, "cf.corpus_id")
         term_clause = " OR ".join("cf.filename ILIKE ?" for _ in terms)
+        matched_terms = " + ".join("CAST(cf.filename ILIKE ? AS INTEGER)" for _ in terms)
         scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc")
-        params: list[Any] = chunk_params + file_params + [f"%{t}%" for t in terms] + scope_params + [limit]
+        patterns = [f"%{t}%" for t in terms]
+        params: list[Any] = chunk_params + file_params + patterns + scope_params + patterns + [limit]
         rows = self.conn.execute(
             f"SELECT {_SELECT_CC_NO_EMBED} FROM corpus_chunks cc "
             f"JOIN corpus_files cf ON cf.id = cc.file_id "
             f"WHERE {chunk_sql} AND {file_sql} "
             f"AND ({term_clause}) {scope_sql} "
-            f"ORDER BY cc.file_id, cc.ordinal LIMIT ?",
+            f"ORDER BY ({matched_terms}) DESC, cc.file_id, cc.ordinal LIMIT ?",
             params,
         ).fetchall()
         return [dict(zip(_COLS_NO_EMBED, r), embedding=None) for r in rows]

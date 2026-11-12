@@ -17,14 +17,20 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.auth.access import required_store_entity_ids
 from app.auth.dependencies import _get_db, get_current_user
-from src.marketplace_filter import granted_store_entity_keys, required_plugin_keys, resolve_allowed_plugins
+from src.marketplace_filter import (
+    granted_store_entity_keys,
+    required_plugin_keys,
+    resolve_allowed_plugins,
+    undelivered_subscriptions,
+)
 from src.repositories import (
     audit_repo,
     user_curated_subscriptions_repo,
@@ -67,6 +73,7 @@ class StoreInstallEntry(BaseModel):
     owner_username: str
     invocation_name: str
     install_count: int
+    is_required: bool = False
     photo_url: Optional[str] = None
     installed_at: Optional[str] = None
     # v35: surface visibility so my_ai_stack.html can render an
@@ -76,9 +83,16 @@ class StoreInstallEntry(BaseModel):
     visibility_status: Optional[str] = None
 
 
+class UndeliveredPlugin(BaseModel):
+    marketplace_id: str
+    plugin_name: str
+    reason: Literal["no_grant", "unavailable"]
+
+
 class MyStackResponse(BaseModel):
     curated: List[CuratedPlugin]
     store: List[StoreInstallEntry]
+    undelivered: List[UndeliveredPlugin] = []
 
 
 class ToggleRequest(BaseModel):
@@ -154,6 +168,7 @@ async def get_my_stack(
         user["id"], sorted(granted_store_entity_keys(conn, user["id"]))
     )
     store_items: List[StoreInstallEntry] = []
+    required_store = required_store_entity_ids(user["id"], conn)
     from app.api.store import entity_cover_url
     from src.store_naming import strip_archive_suffix
 
@@ -184,13 +199,16 @@ async def get_my_stack(
                 # selects it explicitly from the joined store_entities row.
                 invocation_name=row["synthetic_name"],
                 install_count=int(row.get("install_count") or 0),
+                is_required=row["id"] in required_store,
                 photo_url=photo_url,
                 installed_at=_to_iso(row.get("installed_at")),
                 visibility_status=row.get("visibility_status") or "approved",
             )
         )
 
-    return MyStackResponse(curated=curated, store=store_items)
+    served = {(p["marketplace_id"], p["original_name"]) for p in granted}
+    undelivered = [UndeliveredPlugin(**row) for row in undelivered_subscriptions(conn, user["id"], served, subs)]
+    return MyStackResponse(curated=curated, store=store_items, undelivered=undelivered)
 
 
 @router.put(

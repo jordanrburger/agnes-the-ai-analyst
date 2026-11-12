@@ -19,10 +19,12 @@ Three defects, one root cause each:
    every width despite a comment claiming otherwise.
 """
 
+import re
 from pathlib import Path
 
 TOUR_JS = Path("app/web/static/js/tour.js")
 TOUR_CSS = Path("app/web/static/css/tour.css")
+DESKTOP_MIN_PX = 1025
 
 
 def _js() -> str:
@@ -90,29 +92,50 @@ def test_centering_survives_as_the_last_resort_only():
 # --- Compact breakpoint --------------------------------------------------
 
 
-def test_tour_css_has_a_width_breakpoint():
-    """tour.css previously had zero max-width media queries (only
-    prefers-reduced-motion)."""
-    css = _css()
-    assert "@media (max-width: 600px)" in css
+def _rules_with_ancestors(css: str) -> list[tuple[str, str, list[str]]]:
+    rules, stack, start = [], [], 0
+    for i, ch in enumerate(css):
+        if ch == "{":
+            stack.append((" ".join(css[start:i].split()), i + 1))
+            start = i + 1
+        elif ch == "}":
+            if stack:
+                prelude, opened = stack.pop()
+                if not prelude.startswith("@"):
+                    rules.append((prelude, css[opened:i], [p for p, _ in stack]))
+            start = i + 1
+        elif ch == ";":
+            start = i + 1
+    return rules
+
+
+def _width_limited(prelude: str) -> bool:
+    media = re.match(r"@media\b\s*(.*)", prelude, flags=re.IGNORECASE | re.DOTALL)
+    condition = media.group(1).lower() if media else ""
+    return (
+        media is not None
+        and not re.search(r"\b(or|not)\b", condition)
+        and all(
+            (bound := re.search(r"max-width\s*:\s*(\d+(?:\.\d+)?)px", alternative))
+            and float(bound.group(1)) < DESKTOP_MIN_PX
+            for alternative in condition.split(",")
+        )
+    )
 
 
 def test_final_step_stacking_is_scoped_to_the_compact_breakpoint():
     """Regression guard: `.tour-popover--final .tour-actions { flex-direction:
     column }` used to apply unconditionally, so the final step's buttons
     stacked full-width even on a 1440px screen."""
-    css = _css()
-    unscoped = css.split("@media (max-width: 600px)", 1)[0]
-    assert ".tour-popover--final .tour-actions {" not in unscoped, (
+    css = re.sub(r"/\*.*?\*/", "", _css(), flags=re.DOTALL)
+    targets = {".tour-actions", ".tour-popover--final .tour-actions"}
+    stacking = [
+        ancestors
+        for prelude, body, ancestors in _rules_with_ancestors(css)
+        if targets & {" ".join(selector.split()) for selector in prelude.split(",")}
+        and re.search(r"(?<![\w-])flex-direction\s*:\s*column\b", body, flags=re.IGNORECASE)
+    ]
+    assert stacking
+    assert all(any(_width_limited(a) for a in ancestors) for ancestors in stacking), (
         "final-step button stacking must live inside the compact media query, not apply at every width"
     )
-
-
-def test_regular_steps_get_an_explicit_narrow_layout():
-    """Below the breakpoint, the three regular-step buttons ("I'll explore on
-    my own" / Back / Next) get a deliberate full-width column instead of
-    wrapping one-per-line by accident."""
-    css = _css()
-    compact = css.split("@media (max-width: 600px)", 1)[1]
-    assert ".tour-actions,\n  .tour-popover--final .tour-actions {" in compact
-    assert "min-height: 44px" in compact

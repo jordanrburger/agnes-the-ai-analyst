@@ -1,6 +1,5 @@
 {
   "issue": 1550,
-  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "[e2e-nightly] smoke failure — 2026-08-25",
   "body": "Nightly agent-browser smoke run failed.\n\n**Run:** https://github.com/keboola/agnes-the-ai-analyst/actions/runs/32810009788\n**Commit:** 867c1136325be37241cc7c105858712b18373fc6\n\nCheck the per-script logs + the `e2e-artifacts-*` uploads\n(screenshots from the failing step) on the workflow page.\n\n_Filed automatically by .github/workflows/e2e-nightly.yml._",
   "kind": null,

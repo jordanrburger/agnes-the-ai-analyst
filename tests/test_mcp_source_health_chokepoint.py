@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import httpx2
@@ -10,6 +11,7 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from connectors.mcp import client as mcp_client
 from src import mcp_source_health
+from tests import _mcp_status_stub
 from tests._mcp_status_stub import refused_url, stub_server
 
 TOKEN = "s3cr3t-token-value-0123456789"
@@ -216,10 +218,20 @@ def test_a_missing_url_is_not_recorded(status):
     assert _observed(status) == []
 
 
-def test_a_call_cancelled_mid_flight_is_not_recorded(status):
+def test_a_call_cancelled_mid_flight_is_not_recorded(status, monkeypatch):
+    arrived = threading.Event()
+    serve = _mcp_status_stub._Handler.do_POST
+
+    def _observed_post(handler):
+        if handler.path.strip("/").startswith("hang"):
+            arrived.set()
+        serve(handler)
+
+    monkeypatch.setattr(_mcp_status_stub._Handler, "do_POST", _observed_post)
+
     async def _cancel(url):
         task = asyncio.create_task(mcp_client.call_tool_async(_source(url), "probe", {}))
-        await asyncio.sleep(0.3)
+        assert await asyncio.to_thread(arrived.wait, 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

@@ -22,7 +22,52 @@ export function matchesTemplate(serverOrRouterTemplate: string, pathname: string
   return new RegExp(pattern).test(pathname)
 }
 
-export type ServerRoute = { path: string; spa: boolean; literal_siblings?: string[] }
+export function templateParams(
+  serverTemplate: string,
+  pathname: string,
+): Record<string, string> | null {
+  const template = serverTemplate.replace(TRAILING_PATH_PARAM, '/$')
+  const hasSplat = TRAILING_SPLAT.test(template)
+  const parts = (hasSplat ? template.slice(0, -2) : template).split(PARAM)
+  const names = parts.filter((_part, i) => i % 2 === 1)
+  const source = parts
+    .map((part, i) => (i % 2 === 1 ? '([^/]+)' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .join('')
+  const match = new RegExp(hasSplat ? `^${source}/(.+)$` : `^${source}$`).exec(pathname)
+  if (!match) return null
+  const values = match.slice(1).map((value) => {
+    try {
+      return decodeURIComponent(value)
+    } catch {
+      return value
+    }
+  })
+  const params: Record<string, string> = {}
+  names.forEach((name, i) => {
+    params[name] = values[i] ?? ''
+  })
+  if (hasSplat) params._splat = values[names.length] ?? ''
+  return params
+}
+
+export function isServerPath(pathname: string, serverPath: string): boolean {
+  return decodeEscapes(pathname) === serverPath
+}
+
+const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true })
+
+function decodeEscapes(path: string): string {
+  return path.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+    UTF8.decode(Uint8Array.from(run.slice(1).split('%'), (hex) => parseInt(hex, 16))),
+  )
+}
+
+export type ServerRoute = {
+  path: string
+  spa: boolean
+  literal_siblings?: string[]
+  chrome?: 'admin' | 'app' | 'bare'
+}
 
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
 // literal sibling the template would also match (`/admin/data-packages/new` under
@@ -36,4 +81,30 @@ export function servedAsSpa(routes: ServerRoute[], pathname: string): boolean {
       (r.path === pathname ||
         (matchesTemplate(r.path, pathname) && !(r.literal_siblings ?? []).includes(pathname))),
   )
+}
+
+export function serverRouteFor<R extends ServerRoute>(routes: R[], path: string): R | undefined {
+  return (
+    routes.find((r) => r.path === path) ??
+    routes.find(
+      (r) => r.spa && matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
+    )
+  )
+}
+
+export function shellKey(routes: ServerRoute[], path: string): string {
+  const chrome = serverRouteFor(routes, path.split('?')[0] ?? path)?.chrome ?? 'app'
+  return chrome === 'admin' ? 'app' : chrome
+}
+
+export function leavesShell(
+  routes: ServerRoute[],
+  currentRoute: string,
+  href: string,
+  embedded: boolean,
+): boolean {
+  if (!href.startsWith('/') || href.startsWith('//')) return true
+  const pathname = href.split(/[?#]/)[0] ?? href
+  if (!servedAsSpa(routes, pathname)) return true
+  return !embedded && shellKey(routes, pathname) !== shellKey(routes, currentRoute)
 }

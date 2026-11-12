@@ -7,18 +7,19 @@ contract lives in [`api-reference.md`](api-reference.md); the design is
 ## The `/agents` builder
 
 Everything an owner configures for unattended runs is also in the builder at
-`/agents`, in five sections after **Schedules** (spec §H). They render only for
+`/agents/build`, in five sections after **Schedules** (spec §H). They render only for
 an agent you own — a shared agent's builder is view-and-chat only, and every
 route behind them is owner-scoped — and each one is a thin client of the REST
 API below, so the builder, the CLI and a script can never disagree. The code is
-`app/web/static/js/agents_autonomy.js`, composed by `agents.html`.
+`web/src/features/agent-builder/AutonomySections.tsx`, composed by the React
+builder at `web/src/routes/agents/build.tsx`.
 
 | Section | What it does | API |
 |---|---|---|
-| **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch server-side; no API reports it). | `/api/v1/agents/{slug}/triggers*` |
+| **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch from `GET /api/v1/agent-builder/page-context`). | `/api/v1/agents/{slug}/triggers*` |
 | **Unattended approvals** | Every tool the agent can reach that would ask for approval, grouped by MCP source, each with a "run without asking" toggle, plus one toggle per source that approves all of its tools (`source:<id>`). Mutating tools are flagged: they still need an admin's `allow_mutating` grant. Approvals for tools the agent can no longer reach are kept (they are inert) until you clear them. Saved as one replace. | `GET/PUT /api/v1/agents/{id}/tool-approvals` |
 | **Credentials** | The agent's own credentials: kind, target, last update. Add one for an MCP source you can reach (the source must be in the agent's connection scope, and must use a bearer or basic credential) or a github.com token with its allowed repositories. Values are password fields and never shown again; **Replace** writes a new value (changing a git binding's repositories needs the token again, since the stored one is never read back), **Remove** falls back to your own credential. | `/api/v1/agents/{id}/credentials*` |
-| **Execution** | Sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile. | `GET/PUT /api/v1/agents/{id}/execution-profile` |
+| **Execution** | **Runtime** (where its unattended runs execute, see [Agent runtime](#agent-runtime-sandbox-or-tools); shown while the in-process LLM runtime is on), sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine and on the tools runtime; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile and sets the runtime back to `sandbox`. | `GET/PUT /api/v1/agents/{id}/execution-profile`, `PUT /api/v1/agents/{id}` (`runtime`) |
 | **Runs** | The last 20 runs, whatever started them: status, trigger kind, start, duration, cost, a "needs you" marker, a **Transcript** link (`/chat?session=<id>`) when the run reached a conversation, and **Details** with the prompt and any reported external outcome (e.g. the PR it opened was merged). Reading runs needs web-chat access, like running the agent. | `GET /api/v1/agents/{slug}/runs*` |
 
 Writes in these sections need an interactive login, exactly like the API:
@@ -28,6 +29,35 @@ accepts your own full-surface token is the settings update behind
 app-state backend every section answers with one notice — it needs the
 Postgres backend — instead of an error.
 
+## Instruction history
+
+Every write of `agents.system_prompt` records an Instruction Revision in
+`agent_instruction_revisions` (Postgres only), in the same transaction as the
+write: `AgentsPgRepository.create` and `update` take a `revision=RevisionMeta(...)`
+naming the source (`manual`, `proposal`, `rollback`, `import`) and the actor, and
+`src/agent_instruction_history.py::record_revision_on` writes the row and an
+`agent.instructions.revise` audit entry (ids, source and length, never the text).
+Every writer goes through it: agent create and `PUT /api/v1/agents/{id}` (the
+builder, the CLI, the builder conversation, duplicate), the template preview,
+Personal agent provisioning and its built-in-rules refresh, and the seeded
+memory-improvement profile. A write that leaves the text unchanged records
+nothing. An agent with no revision yet, or whose latest revision no longer
+matches its text, gets its current text recorded as `import` before the change.
+The DuckDB twin accepts `revision` and ignores it. `agents.system_prompt` stays
+the live copy, so `build_profile` is unchanged and a restore reaches a
+conversation at its next spawn.
+
+The routes, the CLI (`agnes agent revisions list|show|restore`) and the builder's
+**Instruction history** section (`app/web/static/js/agents_instruction_history.js`,
+owner only) are behind the `agent_instruction_history` rollout switch; the
+revisions are recorded whether it is on or off. A restore uses the same
+who-can rules as `PUT /api/v1/agents/{id}`, refuses a git-bound agent with
+`409 source_owned` and an artifact-following one with
+`409 instructions_follow_artifact` (its rollback is an artifact version) and, on a shared agent, refuses to restore to or away from a
+`proposal` revision (`409 restore_needs_review`) until the two-key review lands.
+API: [`docs/api-reference.md`](api-reference.md), design:
+[`2026-10-22-prompts-as-a-loop-target-design.md`](superpowers/specs/2026-10-22-prompts-as-a-loop-target-design.md) §6.
+
 ## Action policy and action mode
 
 An agent can carry an **action policy**: the exact MCP tool ids it may call
@@ -35,7 +65,11 @@ and, per tool, fixed or allowed values for named arguments (for example a
 `channel_id` that must always be one channel). Set it with
 `agnes agent action-policy <slug> --tool <tool_id> --fixed <tool_id>:<arg>=<value>`
 (`--allowed <tool_id>:<arg>=a,b`, `--clear`) or the `action_policy` field of
-`PUT /api/v1/agents/{agent_id}`. It is Postgres-only. A policy only narrows:
+`PUT /api/v1/agents/{agent_id}`, or in the agent builder's *Action policy* section
+(owner only), which lists the tools the agent can reach
+(`GET /api/v1/agents/{agent_id}/action-tools`, `agnes agent action-policy <slug> --list-tools`)
+and offers a typed field per scalar argument. The server also refuses a value whose
+type does not match the tool's published schema. It is Postgres-only. A policy only narrows:
 the agent's connection scope and the reader's grants still apply first.
 
 The policy is enforced where tools are listed and where they are called, on
@@ -65,8 +99,270 @@ connection (the person who started the session), never the agent's or its
 owner's. A connection that does not sign in per person is refused, and a
 reader who has not connected it (or whose connection expired and cannot be
 renewed) gets the usual connect or reconnect message instead of a fallback.
-Nothing starts an action session yet; the entry point is
+Nothing starts an action session any more: report actions open an ordinary
+pre-filled chat, and every dispatch guard in action mode refuses (and retires
+its run) with `execution_retired`. The entry point remains
 `ChatManager.create_action_session`.
+
+## Agent runtime: sandbox or tools
+
+An agent's **runtime** (`agents.runtime`, Postgres only) says where its
+unattended runs execute: `sandbox` (the default) starts a chat sandbox per
+run, `tools` runs the turn inside the Agnes process on the in-process LLM
+runtime ([`llm-routing.md`](llm-routing.md#in-process-llm-runtime)), with no
+sandbox. Set it with `runtime` on `POST`/`PUT /api/v1/agents*`,
+`agnes agent create|update --runtime`, or **Runtime** in the builder's
+Execution section; every agent row also reports `effective_runtime`, what its
+runs use right now. `tools` is refused with `409 tools_runtime_unavailable`
+while the `inprocess_llm_runtime` switch or `chat.foundation_mcp_enabled` is
+off (`501 requires_postgres_backend` on the DuckDB app-state backend), and an
+agent already set to `tools` runs in a sandbox while either is off. Turning
+either off also stops a tools run in progress at its next tool call or model
+request.
+
+Which runs use it: the agent API (`POST /api/v1/agents/{slug}/responses`, both
+the synchronous call and a background or degraded job), schedules and triggers
+(as `agent_response` jobs, or `agent_run` jobs with `agent_job_durable_runs`
+on), and a delegation to the agent. Chat, Slack, the multi-turn session API
+(AG-UI streaming) and a run with a spending mandate keep the sandbox.
+
+A tools run (`app/chat/tool_runtime.py`, `app/chat/tool_runtime_turn.py`):
+
+- **Tools and authority.** Its only tools are the Agnes MCP tools the agent
+  reaches on the HTTP foundation surface (`/api/mcp/http/`, over
+  `AGNES_MCP_INTERNAL_URL`), called with the credential the native sandbox's
+  foundation server gets for the same session. The server therefore resolves
+  the live `AgentPrincipal` on every call, applies the action policy
+  (`app/api/mcp_policy.py`) and the passthrough gates, closes the admin tools
+  and writes the `mcp.tool_call` audit, exactly as for a sandboxed run. A
+  secret argument (a link password) is blanked in the transcript, as in a
+  chat. There is no shell, file system, web search, skill or plugin. When the
+  agent reaches more than a couple dozen tools, all but the core data tools
+  load on demand through tool search, which keeps the prompt small.
+- **Approvals.** A tool whose `readOnlyHint` is not true asks the agent's
+  unattended approvals (the kai engine's naming, `agnes:<tool>`,
+  `tool:<id>`, `source:<id>`); one nobody approved is refused to the model,
+  audited as `chat.approval_decision` `unattended`, and closes the run
+  `needs_attention`, as in a sandbox. The artifact writes a chat lets through
+  without a card (a new private artifact, an edit of your own) need an approval
+  here too, as they do in a sandboxed agent API run.
+- **Limits.** The prompt passes the sender's chat limits first, as a sandboxed
+  run's message does: the message length, the daily spend cap and the hourly
+  message rate. `chat.concurrency_per_user` counts the sender's running
+  conversations, sandboxed ones included, together with the tools runs in
+  progress in this process, and a run over it is refused with the sandbox's
+  `concurrency_cap`; a sandboxed conversation counts the tools runs of its own
+  process, not those of another one. Where the process hosts the chat manager,
+  both check under its per-user cap lock, so a chat and a tools run started at
+  the same moment cannot both take the last slot. Every model call adds to the sender's
+  daily spend. Then the execution profile's max turns (else the tool-call
+  budget plus one), tool timeout and run budget,
+  `chat.tool_calls_per_turn_budget`, and a deadline of the tool timeout × the
+  tool-call budget. Before every model request a guard checks cancel and pause,
+  the deadline, the turn count, the monthly token budget (`budget_exhausted`)
+  and the run budget (`run_budget_exhausted`); cancel is also checked before
+  every tool call. A run that reaches its turn limit answers with the text it
+  wrote and ends `max_turns`, as a sandboxed run does; one stopped at the
+  deadline records `turn_timeout`, which fails a scheduled or triggered run.
+  Runs execute on a dedicated thread pool, never on the API's event loop
+  executor.
+- **Records.** Every model call lands in `llm_calls` (workload `agent_api`)
+  and `llm_usage`, so usage, cost and both budgets read it as before. The
+  prompt and the answer (with its tool calls as `parts`) are the run session's
+  chat messages, so the Transcript link opens it; the prompt is audited
+  (`chat.user_message`) and counted as a sent message, as in a chat. The
+  run's end facts carry engine `agnes-tools`, so its end reason reads normally.
+- **Prompt.** The persona, tone and the platform rails, with a rail of its own
+  in place of the CLI and file-delivery rails, plus the session's memory (the
+  same organisation rules, personal and agent notes a sandbox gets as files).
+- **Model.** The agent's pinned model, else `chat.llm.model`, else
+  `claude-sonnet-5-5`, served with the chat credentials (API key, workload
+  identity or Vertex). Claude models only, as in a sandbox: a run of an agent
+  pinned to another model ends with `model_unavailable`.
+
+## Run review and shadow runs
+
+Behind the `llm_model_routing` switch; the design is slice 3 of
+[`2026-10-29-per-task-model-routing-design.md`](superpowers/specs/2026-10-29-per-task-model-routing-design.md#agent-runs).
+An agent keeps its pinned model. A **run review** lets a stronger model check
+a run's answer before it is delivered, and **shadow runs** measure, on real
+runs, whether a cheaper pinned model with a review answers as well as the
+model in use today. Both ship off: an agent's runs are reviewed only when
+its owner turns the review on, which waits for the shadow runs' numbers.
+
+**Run review** (`app/chat/run_review.py`). The reviewer gets the task, the
+instructions the agent was given, every tool call with its full result, and
+the proposed answer. Only when all of that exceeds 400,000 characters are
+whole results left out, failed ones first and then the oldest, never the
+last three, each replaced by a marker that tells the reviewer not to hold it
+against the answer; if the last three alone are still too long, the middle
+of the transcript is cut and marked. Its verdict is `approve` or `revise` with reasons. A
+`revise` sends the answer back to the executor once, with the reasons, and
+the executor may use its tools again; the revised answer gets the second and
+last review, whose verdict is recorded but not acted on. The reviewer is a
+call of its own with its own prompt, so the executor's prompt cache is kept.
+It is a call about the run, not by the agent, so it never takes the agent's
+pin: a model route for workload `agent_review`, purpose `run_review` decides
+it while `llm_model_routing` is on, and otherwise
+`agent_review.reviewer_model` (default `claude-opus-5-5`), set for the whole
+instance.
+
+**Reviewing an agent's real runs.** `agents.run_review` is `off` (the
+default), `background` or `always`, set by the agent's owner through
+`PUT /api/v1/agents/{id}` (`run_review`), `agnes agent create|update
+--run-review`, or the builder's Execution section. It applies only to an agent
+on the tools runtime while `llm_model_routing` is on; otherwise it stays
+stored and `effective_run_review` reports `off`, and setting anything but
+`off` while the switch is off answers 409 `run_review_unavailable`.
+`background` reviews the runs nobody waits for: schedules, triggers and agent
+API calls with `background: true`. `always` reviews every run, including a
+synchronous agent API call and a delegation, whose caller waits for one more
+reviewer call (two when the answer is revised). The review runs inside the
+run, when the executor proposes its final answer; a rejected draft is never
+delivered. It is paid like the run itself: its `llm_calls` rows (workload
+`agent_review`, purpose `run_review`) carry the run's session, turn and job,
+so they count toward the run budget, the agent's monthly budget and the
+person's daily spend. The answer is always delivered:
+
+- a reviewer that fails, cannot be reached or would start with less than a
+  minute left before the run's deadline, or a budget that is used up, leaves
+  the proposed answer delivered unreviewed (`failed` or `skipped`);
+- a revision stopped by the turn limit, the deadline, a budget or a model
+  error delivers the original answer and says so (`revision_stopped:<cause>`);
+  a cancellation, a pause, a deletion or a crash ends the run as it would
+  without a review.
+
+The outcome is kept with the run (its end detail, cleared when the run is
+purged) and returned as `review` in the synchronous agent API answer and in
+a background job's result (`GET /api/v1/jobs/{job_id}`). `status`
+describes the delivered answer
+(`reviewed` when it got a verdict, `failed` or `skipped` when its review did
+not run), then `reviewer`, each verdict with its reasons, `revised`, `reason`,
+`cost_usd` and `duration_ms`. A copy of the agent keeps its stored setting,
+even while the setting does not apply.
+
+The run list and the run detail show the review too, while
+`llm_model_routing` is on: `GET /api/v1/agents/{slug}/runs` and
+`.../runs/{run_id}`, `agnes agent runs` and `agnes agent run show`, the MCP
+`agent_runs` and `agent_run_get` tools, and on `/agents` the run history,
+the builder's Runs section and the agent panel's run detail (a row is marked
+only when the review revised the answer, flagged it again, sent it back
+without a finished revision, or did not run; an opened run shows the
+outcome, the reviewer model, the review's cost and how long it took). There
+`review` is `status`, `verdicts` (each review's verdict, in order),
+`revised`, `reviewer`, `cost_usd` and `duration_ms`, without the reviewer's
+reasons or `reason`, since a run row carries no message text. The review's
+cost is part of the run's own `cost_usd`. It is `null` for a run that was not
+reviewed, for a run that failed or was cancelled (it delivered no answer, even
+when it stopped during a revision), for a run whose content is withheld from
+the caller (a shared agent's run someone else started) and while the switch is
+off.
+
+**Shadow runs** (`app/chat/run_shadow.py`). A run on the tools runtime is
+eligible when it ended with an answer and no error and tried no tool whose
+`readOnlyHint` is not true; a write that was refused excludes it too. With
+`agent_review.shadow.sample_rate` and `agent_review.shadow.daily_budget_usd`
+both above 0, that share of eligible runs is repeated once for each entry of
+`agent_review.shadow.arms`: a Claude model id, optionally with `+review`
+(reviewed by `reviewer_model`) or `+review@<model id>`. The default is
+`claude-haiku-5-5+review` and `claude-sonnet-5-5`; an entry with the agent's
+own model and no review is skipped. A shadow run:
+
+- uses the run's own prompt, instructions (with the memory the run got),
+  limits and Agnes MCP tools under the run session's credential, so the server
+  applies the same principal, action policy and `mcp.tool_call` audit, but
+  refuses every tool that is not read-only without asking for an approval;
+- starts once the real run's answer is recorded, on a background pool of two
+  per process, and a sample is skipped while both are busy;
+- is never delivered: it writes no chat message, run frame or event, adds
+  nothing to the agent's monthly budget, the run budget or the person's daily
+  spend, and its `llm_calls` rows carry no session or turn, only `agent_id`
+  and `subject_id`, the shadow run's id (so the admin cost view grouped by
+  agent shows it under the `agent_review` workload);
+- is never started for a private conversation or one that read a Personal
+  Knowledge Repository (a delegated conversation counts as private when the
+  conversation it was delegated from is), and refuses the repository's tools,
+  because reading them would make the real conversation private;
+- stops before its next model call when the switch is off or the sample rate
+  is 0, the day's budget is used up (read from the ledger each time), the
+  run's deadline or turn limit is reached, the agent was paused or deleted,
+  or the conversation was deleted, which also leaves no row.
+
+A row of a conversation that became private meanwhile is stored without its
+texts. When a conversation becomes private later (a passthrough source or a
+Personal Knowledge Repository read), the claim removes the texts (answer,
+review and judge reasons) from the rows of the conversation and of its
+delegated parent and children (`src/source_access/session_audience.py`); a
+shadow run re-reads the conversation after storing its row, so a claim that
+lands in between is caught too. Deleting a conversation, or purging the
+account, deletes its rows.
+
+The judge (`agent_review.shadow.judge_model`, default `claude-opus-5-5`)
+first sees only the task and both answers, in random order, and decides
+whether they give the same result (`same`). Only when they differ does it
+get what both runs did and decide which answer its own evidence supports:
+`real_better`, `shadow_better`, `neither`, or `both_supported` when each is
+right for the results its own run got and they differ only because data
+changed between the runs (a live table such as the audit log). A judge that
+cannot run (its model is not available, the budget is used up) leaves the row
+with its answer and costs and no verdict.
+
+| `llm_calls.purpose` (workload `agent_review`) | Call |
+|---|---|
+| `shadow_run` | the shadow run's own model calls |
+| `shadow_review` | a run review inside a shadow run |
+| `shadow_judge` | the judge |
+
+The day's budget is the `cost_usd` of these three purposes since midnight
+UTC. `run_review` is kept for reviews of real runs.
+
+**Reading the results.** Each shadow run is one row of `agent_run_shadows`
+(Postgres only), grouped by `comparison_id` per sampled run. A row holds:
+
+- the real run's length and cost: model calls, tool calls, the four token
+  kinds, its ledger cost, wall time;
+- the shadow run's setup, its status (`completed`, `stopped` with its
+  `stop_reason`, `failed`), its length and its cost split into executor,
+  review and judge;
+- each review's verdict and reasons, and the judge's verdict and reasons;
+- the shadow answer, its first 20,000 characters, for checking the judge. The
+  real answer is the run's chat message (`session_id`, `turn_id`).
+
+`agnes admin telemetry shadow-runs [--window 1d|7d|30d|all] [--json]` (REST
+`GET /api/admin/telemetry/shadow-runs`, admins only, while the switch is on;
+the window defaults to 30 days) shows, per setup (the arm and the reviewer
+model it actually used, since `reviewer_model` can change between runs) and
+real-run length (1-2, 3-5, 6-10 or 11+ model calls): the runs, those that did not complete, the
+judged ones, `agree_share` (`same` or `both_supported` as a share of the
+judged runs), the count of each other verdict, the average cost and wall time
+of the real run against the shadow run (`real_usd`, `shadow_usd`, judge
+excluded; `spent_usd` adds the judge) and `revised_share`. The same numbers
+in SQL, to slice them further (per agent, say):
+
+```sql
+SELECT arm, reviewer_model,
+       CASE WHEN real_llm_calls <= 2 THEN '1-2' WHEN real_llm_calls <= 5 THEN '3-5'
+            WHEN real_llm_calls <= 10 THEN '6-10' ELSE '11+' END AS real_model_calls,
+       COUNT(*) AS runs,
+       COUNT(*) FILTER (WHERE status <> 'completed') AS not_completed,
+       COUNT(judge_verdict) AS judged,
+       ROUND(AVG((judge_verdict IN ('same', 'both_supported'))::int), 3) AS agree_share,
+       COUNT(*) FILTER (WHERE judge_verdict = 'real_better') AS real_better,
+       COUNT(*) FILTER (WHERE judge_verdict = 'shadow_better') AS shadow_better,
+       COUNT(*) FILTER (WHERE judge_verdict = 'neither') AS neither,
+       ROUND(AVG(real_cost_usd)::numeric, 4) AS real_usd,
+       ROUND(AVG(executor_cost_usd + review_cost_usd)::numeric, 4) AS shadow_usd,
+       ROUND(AVG(real_duration_ms) / 1000.0, 1) AS real_s,
+       ROUND(AVG(duration_ms) / 1000.0, 1) AS shadow_s,
+       ROUND(AVG(revised::int), 3) AS revised_share
+FROM agent_run_shadows
+WHERE created_at >= now() - interval '30 days'
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, MIN(real_llm_calls);
+```
+
+A review pays from the run length where `shadow_usd` is clearly below
+`real_usd` while `agree_share` stays near 1 and `real_better` stays rare.
 
 ## CLI settings
 
@@ -76,8 +372,83 @@ session or your own full-surface personal token loaded with
 `agnes auth import-token`; a stack-surface token is refused. Other write routes
 still require an interactive session. `agnes agent create` can derive the slug
 and start from `--template`; `agnes agent show` includes the prompt and warns
-when a template repo owns it. See the [API contract](api-reference.md#apiv1agents--agent-management-owner-scoped-crud-scope-agent-pats)
+when a template repo owns it.
+
+With the `agent_chat_setup` switch on, a person creates, edits and duplicates
+agents with any of their own credentials: the web session, their personal
+token (stack or full surface) or their Claude connector (`agent_create`,
+`agent_update` and `agent_duplicate` over MCP). A name is optional: without
+one the agent gets a generated name. The new agent is `ready` and owned by
+the person. An agent run, a chat sandbox, an agent token and a service token
+are refused (`person_credential_required` or `sandbox_credential_not_allowed`).
+Spending and access controls (`model`, `token_budget_monthly`, `run_review`,
+`action_policy`, `sign_in_modes` and the scope modes) still need the web
+session or a full-surface token (`full_surface_credential_required`), so the
+connector cannot set them. On every surface a new or edited agent gets no data
+package, collection, connection, memory domain or plugin its creator cannot
+use (`scope_item_not_accessible`). The REST models, the MCP tools and the CLI
+share one field list, pinned by `tests/test_agent_management_parity.py`. See the [API contract](api-reference.md#apiv1agents--agent-management-owner-scoped-crud-scope-agent-pats)
 for the options and status validation.
+
+## Agent profiles: authority model
+
+An agent profile is a named, scoped agent layered over its owner's own stack. It is
+managed at `/api/v1/agents*` (create, update, scope, PAT issuance), with `agnes agent …` and
+the `/agents` builder as clients, and run one-shot with
+`POST /api/v1/agents/{slug}/responses`. Design:
+[`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
+
+- **Authority is enforced per request, not computed once.** A `'selected'`-scoped agent's
+  effective authority is its owner's current grants intersected with the agent's scope, and
+  with the caller's own grants when someone other than the owner runs a shared agent,
+  resolved live on every brokered request through a restricted `AgentPrincipal`
+  (`app/auth/session_principal.py`). The agent, and any PAT issued for it, never reaches
+  beyond its scope and never inherits its owner's Admin short-circuit. The one exception is
+  an item a different admin granted to the agent directly, which is the agent's own
+  authority.
+- **Artifacts follow the owner's reach (switch `agent_artifact_reach`).** With the switch on,
+  the artifact axis of an agent's authority is every non-trashed artifact its owner can reach
+  as a person (owned, shared through the artifact's own sharing, visible to everyone on the
+  instance) plus the owner's artifact grants, never an Admin short-circuit. It is intersected
+  with a different caller's reach, and gives `read` (which allows a comment while comments are
+  open; a comment by a shared agent is posted under the person running it); the agent never
+  edits or publishes a version of an artifact it did not publish itself. Channel intersections
+  carry only tables and collections, so in Slack or team channels an agent still reaches no
+  artifacts. Viewer-specific live data inside an artifact stays unavailable to agents (shared
+  snapshots are readable). An agent whose every mode is `all` already runs with its owner's own
+  sign-in, unchanged. Off: only what the agent published and what an artifact grant names.
+- **The broker enforces model and budget.** The secret broker holds each agent to its
+  pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
+  exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
+  The kai engine provider runs the same check before it sends a turn, so a run of an agent
+  past its budget fails at once with error code `budget_exhausted` (end reason
+  `budget_exhausted`) instead of waiting out the engine's retries.
+- **Private memory.** Each agent keeps a memory notebook, written according to
+  `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
+  spawn, filtered to the run's reader: a non-owner caller gets only the notes their own
+  runs wrote and the ones the owner shared (`written_by_user_id` / `shared_at`, Postgres
+  only). Owners inspect, approve, archive and delete entries through
+  `/api/v1/agents/{id}/memories` or `agnes agent memory …`; the `/agents` builder page has
+  no memory panel yet.
+- **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.
+  It is a plain `/api/v1` caller with no privileged backchannel.
+- **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
+  another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
+  `POST /api/v1/agents/{slug}/delegate`, and `ChatManager.handle_delegation` spawns the
+  delegate as a fresh child session under the original caller's identity, never either
+  agent owner's. Row-level access policies therefore bind to the caller, so a delegation
+  cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
+  limited to one per turn.
+- **Handoffs and handoff chains.** `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
+  another agent a task to do in the background; the receiving agent runs as a task of the
+  person the work is for, never as either agent's owner. With `agent_handoff_chains` on, the
+  receiving agent may be any agent that person may use (owned or granted), and an agent
+  working on handed-off work may hand part of it on. The first handoff between two agents
+  waits for the person's one-time permission (`agent_handoff_permissions`); a handoff back to
+  an agent already in the chain is refused (`409 handoff_loop`); the chain is capped by
+  `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
+  task in the chain. A question to one of your own agents is a handoff whose result is the
+  answer; a question to someone else's agent is an Agent Exchange.
 
 ## Inbound triggers
 
@@ -107,7 +478,7 @@ signature is its only admission control — so it is **off by default**.
    `instance.yaml`, or `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED=1`.
 
 While the flag is off every fire URL answers `404`, the same answer an unknown
-trigger gets; owners can still create and edit triggers ahead of time.
+trigger gets, and creating a trigger answers `403 inbound_triggers_disabled`.
 
 ### Creating a trigger (owner)
 

@@ -10,12 +10,12 @@ Modeled on ``src/repositories/user_stack_subscriptions.py``.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 import duckdb
 
 #: Canonical default state — returned verbatim when a user has no row yet.
-JOURNEY_DEFAULT: Dict[str, Any] = {
+JOURNEY_DEFAULT: dict[str, Any] = {
     "first_asked": False,
     "stack_setup_done": False,
     "explored_stack": False,
@@ -39,11 +39,15 @@ _INT_FIELDS = ("successful_answers",)
 _ALL_FIELDS = _BOOL_FIELDS + _INT_FIELDS
 
 
+def _changed_columns(fields: dict[str, Any]) -> str:
+    return ", ".join([*(f"{name} = EXCLUDED.{name}" for name in _ALL_FIELDS if name in fields), "updated_at = now()"])
+
+
 class UserJourneyRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def get(self, user_id: str) -> Dict[str, Any]:
+    def get(self, user_id: str) -> dict[str, Any]:
         """Return the user's journey state, or the defaults if no row exists."""
         row = self.conn.execute(
             "SELECT first_asked, stack_setup_done, explored_stack, "
@@ -64,45 +68,21 @@ class UserJourneyRepository:
             "successful_answers": int(row[7]),
         }
 
-    def update(self, user_id: str, **fields: Any) -> Dict[str, Any]:
+    def update(self, user_id: str, **fields: Any) -> dict[str, Any]:
         """Partial upsert — only the passed fields change; unknown keys are
         rejected. Returns the resulting full state."""
         unknown = set(fields) - set(_ALL_FIELDS)
         if unknown:
             raise ValueError(f"Unknown journey field(s): {sorted(unknown)}")
 
-        current = self.get(user_id)
-        current.update(fields)
-
+        row = {**JOURNEY_DEFAULT, **fields}
         self.conn.execute(
-            "INSERT INTO user_journey_state "
-            "(user_id, first_asked, stack_setup_done, explored_stack, "
-            "catalog_discovered, use_anywhere, agent_created, onboarded, successful_answers, "
-            "updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, now()) "
-            "ON CONFLICT (user_id) DO UPDATE SET "
-            "first_asked = EXCLUDED.first_asked, "
-            "stack_setup_done = EXCLUDED.stack_setup_done, "
-            "explored_stack = EXCLUDED.explored_stack, "
-            "catalog_discovered = EXCLUDED.catalog_discovered, "
-            "use_anywhere = EXCLUDED.use_anywhere, "
-            "agent_created = EXCLUDED.agent_created, "
-            "onboarded = EXCLUDED.onboarded, "
-            "successful_answers = EXCLUDED.successful_answers, "
-            "updated_at = now()",
-            [
-                user_id,
-                current["first_asked"],
-                current["stack_setup_done"],
-                current["explored_stack"],
-                current["catalog_discovered"],
-                current["use_anywhere"],
-                current["agent_created"],
-                current["onboarded"],
-                current["successful_answers"],
-            ],
+            f"INSERT INTO user_journey_state (user_id, {', '.join(_ALL_FIELDS)}, updated_at) "
+            f"VALUES (?, {', '.join('?' for _ in _ALL_FIELDS)}, now()) "
+            f"ON CONFLICT (user_id) DO UPDATE SET {_changed_columns(fields)}",
+            [user_id, *(row[name] for name in _ALL_FIELDS)],
         )
-        return current
+        return self.get(user_id)
 
     def reset(self, user_id: str) -> None:
         """Drop the user's journey row, reverting them to defaults."""

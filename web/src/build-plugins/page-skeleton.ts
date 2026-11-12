@@ -7,7 +7,7 @@ import { routeArchetype } from './route-archetype'
 
 const PAGE_SKELETON_FILE = 'page-skeleton.json'
 
-type Kind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'settings' | 'inbox'
+type Kind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'builder' | 'settings' | 'inbox'
 
 const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: object }> = {
   page: { module: '/src/patterns/PageSkeleton.tsx', component: 'PageSkeleton' },
@@ -31,15 +31,22 @@ const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: ob
     component: 'PageSkeleton',
     props: { kind: 'prose' },
   },
+  builder: {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'builder' },
+  },
   settings: { module: '/src/patterns/settingsParts.tsx', component: 'SettingsPending' },
   inbox: { module: '/src/features/notifications/skeletons.tsx', component: 'InboxSkeleton' },
 }
 
 const ARCHETYPE_KINDS: Record<string, Kind> = {
   IndexPage: 'index',
+  ListPanePage: 'index',
   DetailPage: 'detail',
   FormPage: 'form',
   ProseView: 'prose',
+  BuilderShell: 'builder',
   SettingsOverview: 'settings',
   SettingsArea: 'settings',
 }

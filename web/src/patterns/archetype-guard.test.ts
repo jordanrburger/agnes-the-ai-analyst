@@ -23,6 +23,7 @@ describe('archetype guard', () => {
       const rel = relative(ROUTES, file)
       if (rel in bespoke.routes) return []
       const source = readFileSync(file, 'utf8')
+      if (!/\bcomponent\s*:/.test(source) && /\bthrow redirect\(/.test(source)) return []
       const tags = rootTags(source)
       const bindings = archetypeBindings(source)
       const ok =
@@ -71,9 +72,11 @@ describe('archetype guard', () => {
     expect(bindings.get('FormPage')).toBe('FormPage')
     expect(bindings.has('DetailPage')).toBe(false)
   })
-  it('resolves ProseView from its own entry, which keeps the markdown runtime out of the shared chunk', () => {
+  it('resolves ProseView and BuilderShell from their own entries, which keep their runtimes out of the shared chunk', () => {
     const bindings = archetypeBindings(`import { ProseView } from '../../patterns/ProseView'`)
     expect(bindings.get('ProseView')).toBe('ProseView')
+    const builder = archetypeBindings(`import { BuilderShell } from '../../patterns/BuilderShell'`)
+    expect(builder.get('BuilderShell')).toBe('BuilderShell')
   })
   it('drops an imported archetype the file also declares, at any depth', () => {
     // Deliberately scope-blind: a nested `IndexPage` shadows the import only inside its own

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import sqlalchemy as sa
 
@@ -156,12 +158,15 @@ def _seed() -> None:
     _seed_collection(collection_id="col_up", created_by="uploader1")
     _seed_corpus_file(corpus_id="col_up", file_id="f_upload")
     for file_id, (set_id, state) in FILES.items():
-        _seed_corpus_file(corpus_id="col_b" if file_id == "f_group" else "col_a", file_id=file_id)
+        corpus_id = "col_b" if file_id == "f_group" else "col_a"
+        _seed_corpus_file(corpus_id=corpus_id, file_id=file_id)
         _exec("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = :f", f=file_id)
         _exec(
-            "INSERT INTO sp_file_bindings (corpus_file_id, connection_id, site_id, drive_id, item_id, acl_set_id, "
-            "binding_state, binding_version, bound_at) VALUES (:f, :c, :s, :d, :f, :set, :st, 1, now())",
+            "INSERT INTO sp_file_bindings (corpus_file_id, corpus_id, connection_id, site_id, drive_id, item_id, "
+            "acl_set_id, binding_state, binding_version, bound_at) "
+            "VALUES (:f, :corpus, :c, :s, :d, :f, :set, :st, 1, now())",
             f=file_id,
+            corpus=corpus_id,
             c=CONN,
             s=DRIVES[SETS[set_id][0]][0],
             d=SETS[set_id][0],
@@ -303,3 +308,193 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
+    from src.repositories import corpus_chunks_repo
+
+    by_name = corpus_chunks_repo().search_by_filename(scope, ["f_"], limit=100)
+    assert {r["file_id"] for r in by_name} == chunk_files
+
+
+KNOWN_READABLE = {"col_a", "col_b", "col_empty", "col_up"}
+
+
+def _reader(user_id: str, mode: str, monkeypatch):
+    import dataclasses
+
+    from src.repositories import users_repo
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access.scope import read_scope_for_user
+
+    if users_repo().get_by_id(user_id) is None:
+        users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
+    monkeypatch.setattr(read_model, "current", lambda: mode)
+    return dataclasses.replace(read_scope_for_user(users_repo().get_by_id(user_id)), known_readable=KNOWN_READABLE)
+
+
+def _folder_scope(folder: str, **extra) -> dict:
+    return {
+        "source_scope_id": f"item-{folder.lower()}",
+        "drive_id": "d_ok",
+        "rel_root": f"Finance/{folder}",
+        "display_path": f"Finance/{folder}",
+        "collection_id": "col_a",
+        **extra,
+    }
+
+
+def _connect_scopes(scopes: list[dict]) -> None:
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(id=CONN, name="Corp", source_type="sharepoint", config={"scopes": scopes})
+
+
+@pytest.mark.parametrize(
+    ("mode", "user_id", "expected"),
+    [
+        ("document", "u_direct", ["Finance/Public"]),
+        ("document", "u_member", ["Finance/Payroll"]),
+        ("document", "u_none", []),
+        ("collection", "u_none", ["Finance/Payroll", "Finance/Public"]),
+    ],
+)
+def test_source_paths_name_only_the_scopes_a_reader_can_open(store, monkeypatch, mode, user_id, expected):
+    from src.collection_sources import collection_source, collection_sources
+
+    _exec("UPDATE corpus_files SET path = 'Finance/Public/direct.docx' WHERE id = 'f_direct'")
+    _exec("UPDATE corpus_files SET path = 'Finance/Payroll/tenant.docx' WHERE id = 'f_tenant'")
+    _connect_scopes([_folder_scope("Public"), _folder_scope("Payroll")])
+    reader = _reader(user_id, mode, monkeypatch)
+
+    source = collection_sources(reader)["col_a"]
+
+    assert source["paths"] == expected
+    assert collection_source("col_a", reader) == source
+
+
+def test_source_path_probe_is_literal_and_ignores_collections_the_reader_cannot_open(store, monkeypatch):
+    import dataclasses
+
+    from src.collection_sources import collection_sources
+
+    _exec("UPDATE corpus_files SET path = 'Finance/QX1/direct.docx' WHERE id = 'f_direct'")
+    _connect_scopes(
+        [
+            _folder_scope("Q_1"),
+            _folder_scope("QX1"),
+            _folder_scope("Unrooted", rel_root=None),
+            {"source_scope_id": "host,site,web", "display_path": "Whole site", "collection_id": "col_a"},
+        ]
+    )
+    reader = _reader("u_direct", "document", monkeypatch)
+    blind = dataclasses.replace(reader, known_readable=set())
+
+    assert collection_sources(blind)["col_a"]["paths"] == []
+    assert collection_sources(reader)["col_a"]["paths"] == ["Finance/QX1"]
+
+
+def test_source_paths_are_hidden_when_the_reader_check_fails(store, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.collection_sources import collection_sources
+    from src.sharepoint_access import source_scopes
+
+    _connect_scopes([_folder_scope("Public")])
+    reader = _reader("u_direct", "document", monkeypatch)
+
+    def pool_exhausted(*_args, **_kwargs):
+        raise sa.exc.TimeoutError("pool exhausted")
+
+    monkeypatch.setattr(source_scopes, "_readable_probes", pool_exhausted)
+
+    source = collection_sources(reader)["col_a"]
+
+    assert source["paths"] == []
+    assert source["connection_name"] == "Corp"
+
+
+def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):
+    from app.auth.human_caller import HumanCaller
+    from connectors.sharepoint import crawler
+    from connectors.sharepoint.access.folders import nearest_acl_set
+    from src.sharepoint_access.scope import ReadScope, SharePointReader
+
+    _exec(
+        "INSERT INTO sp_drive_folders (connection_id, drive_id, item_id, parent_item_id) "
+        "VALUES (:c, 'd_ok', 'A', 'root-2')",
+        c=CONN,
+    )
+
+    class GraphParents:
+        async def get_json(self, url):
+            if "/items/new-folder?" not in url:
+                raise crawler.GraphGone(url)
+            return {"id": "new-folder", "parentReference": {"id": "A", "driveId": "d_ok"}}
+
+    def scope_of(user_id: str) -> ReadScope:
+        return ReadScope(
+            {"id": user_id},
+            SharePointReader(HumanCaller(user_id, None)),
+            True,
+            False,
+            known_readable=frozenset({"col_a", "col_b"}),
+        )
+
+    def opens(scope: ReadScope, item_id: str) -> bool:
+        return asyncio.run(scope.can_open_folder(lambda: nearest_acl_set(CONN, "d_ok", item_id, GraphParents())))
+
+    direct, member = scope_of("u_direct"), scope_of("u_member")
+    assert not opens(direct, "A") and not opens(direct, "new-folder")
+    assert opens(member, "A") and opens(member, "new-folder")
+    assert not opens(member, "unknown")
+
+    job = {"rel_path": "Shared Documents/A"}
+    result = {
+        "files_indexed": 4,
+        "file_outcomes": {
+            "files_seen": ["f_direct", "f_group", "f_unverified", "f_tenant"],
+            "files_indexed": ["f_direct", "f_group", "f_unverified", "f_tenant"],
+        },
+    }
+    assert direct.folder_result_projection(job, result) == {
+        "counts": {"files_seen": 1, "files_indexed": 1, "files_unchanged": 0, "files_failed": 0, "files_removed": 0},
+        "permission_check": "waiting",
+    }
+    assert member.folder_result_projection(job, result)["counts"]["files_indexed"] == 2
+    assert member.folder_result_projection(job, {"files_indexed": 4})["counts"]["files_indexed"] == 0
+
+
+def test_a_moved_file_takes_its_readable_collection_with_it(store, monkeypatch):
+    from src.repositories import users_repo
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access.scope import read_scope_for_user
+
+    monkeypatch.setattr(read_model, "current", lambda: "document")
+    _exec("UPDATE corpus_files SET corpus_id = 'col_b' WHERE id = 'f_direct'")
+    scope = read_scope_for_user(users_repo().get_by_id("u_direct"))
+    assert scope._with_readable_documents(frozenset({"col_a", "col_b", "col_empty", "col_up"})) == {
+        "col_b",
+        "col_empty",
+        "col_up",
+    }
+
+
+def test_snapshot_counts_classify_each_snapshot_the_way_the_predicate_does(store):
+    from datetime import UTC, datetime, timedelta
+
+    from src.db_pg import get_engine
+    from src.sharepoint_access.predicate import effective_principals, snapshot_counts
+
+    _exec("UPDATE sp_membership_snapshots SET account_enabled = NULL WHERE user_id = 'u_guest'")
+    now, max_age = datetime.now(UTC), timedelta(hours=24)
+    with get_engine().connect() as conn:
+        counts = snapshot_counts(conn, TENANT, now - max_age)
+        denied = {u for u in USERS if effective_principals(conn, u, now=now, max_age=max_age).members == ()}
+    assert counts == {
+        "no_identity": 1,
+        "never_complete": 1,
+        "stale": 1,
+        "disabled": 1,
+        "state_unknown": 1,
+        "complete": 2,
+        "last_attempt_failed": 0,
+    }
+    assert denied == {"u_unlinked", "u_never", "u_stale", "u_disabled", "u_guest"}

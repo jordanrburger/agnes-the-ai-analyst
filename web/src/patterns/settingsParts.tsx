@@ -1,7 +1,9 @@
 import {
+  Badge,
   Button,
   Checkbox,
   ChipEditor,
+  Combobox,
   FileUpload,
   PasswordInput,
   RadioGroup,
@@ -10,16 +12,21 @@ import {
   Switch,
   TextInput,
   Textarea,
-  ToggleGroup,
+  type FileUploadRejection,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
+import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
+import { StatusMark } from './StatusMark'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { SectionCard } from './SectionCard'
 import {
+  fileLabel,
   formatValue,
   fromDisplay,
+  imageSource,
   isEmptyValue,
   partialHits,
   scoreSetting,
@@ -64,6 +71,15 @@ export interface SettingOption {
   label: string
   description?: string
   swatch?: string
+  unavailable?: string
+}
+
+export interface UploadRule {
+  accept: Record<string, string[]>
+  types: string
+  maxBytes: number
+  store: 'href' | 'markup'
+  link?: boolean
 }
 
 export interface SettingItem {
@@ -77,6 +93,8 @@ export interface SettingItem {
   kind: SettingKind
   control?: SettingControl
   options?: SettingOption[]
+  pickOnly?: boolean
+  allowNone?: boolean
   unit?: string | null
   displayScale?: number | null
   value: SettingValue
@@ -93,6 +111,7 @@ export interface SettingItem {
   resetValue?: SettingValue
   resetFrom?: 'default' | 'config_file'
   accepts?: { test: (value: string) => boolean; example: string }
+  upload?: UploadRule
   implicitValue?: SettingValue
   example?: string
   warning?: string
@@ -125,10 +144,6 @@ export const EFFECT_TAG: Record<SettingEffect, string> = {
   deploy: 'Applies after a redeploy',
 }
 
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`
-}
-
 export function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 }
@@ -139,20 +154,6 @@ export function settingAnchor(key: string): string {
 
 export function isEditable(item: SettingItem): boolean {
   return !item.lockedReason && item.kind !== 'readonly'
-}
-
-export function Tag({
-  tone,
-  children,
-}: {
-  tone?: 'warn' | 'danger' | 'muted' | 'info' | 'ok'
-  children: ReactNode
-}) {
-  return (
-    <span className="settings__tag" data-tone={tone}>
-      {children}
-    </span>
-  )
 }
 
 export function shownValue(item: SettingItem, value: SettingValue, reset = false): string {
@@ -168,7 +169,10 @@ export function shownValue(item: SettingItem, value: SettingValue, reset = false
       .join(', ')
   }
   if (item.control === 'money' && typeof value === 'number') return `$${value}`
-  if (item.control === 'upload') return value ? 'your file' : 'the built-in one'
+  if (item.control === 'upload') {
+    if (isEmptyValue(value)) return 'the built-in one'
+    return (typeof value === 'string' && fileLabel(value)) || formatValue(item, value)
+  }
   const named = typeof value === 'string' ? item.options?.find((o) => o.value === value) : undefined
   if (named) return named.label
   return formatValue(item, value)
@@ -224,7 +228,7 @@ function NumberControl({ item, id, value, disabled, placeholder, onChange }: Con
   return (
     <div className="settings__control-stack settings__number">
       {forever && (
-        <ToggleGroup
+        <Segmented
           type="single"
           size="small"
           aria-label={item.label}
@@ -237,16 +241,16 @@ function NumberControl({ item, id, value, disabled, placeholder, onChange }: Con
             onChange({ value: Number(next) })
           }}
         >
-          <ToggleGroup.Item value="0">Forever</ToggleGroup.Item>
+          <Segmented.Item value="0">Forever</Segmented.Item>
           {presets.map((p) => (
-            <ToggleGroup.Item key={p.days} value={String(p.days)}>
+            <Segmented.Item key={p.days} value={String(p.days)}>
               {p.label}
-            </ToggleGroup.Item>
+            </Segmented.Item>
           ))}
-          <ToggleGroup.Item value="custom">
+          <Segmented.Item value="custom">
             {presets.length ? 'Other…' : 'Delete after…'}
-          </ToggleGroup.Item>
-        </ToggleGroup>
+          </Segmented.Item>
+        </Segmented>
       )}
       {showInput && (
         <TextInput
@@ -303,11 +307,11 @@ export function readable(n: number, unit?: string | null): string | null {
     for (const [size, name] of SPANS) {
       if (size <= perUnit || total < size * 2) continue
       const v = Math.round((total / size) * 10) / 10
-      return `${v.toLocaleString('en-US')} ${name}${v === 1 ? '' : 's'}`
+      return pluralize(v, name)
     }
     return null
   }
-  return n >= 10000 ? n.toLocaleString('en-US') : null
+  return n >= 10000 ? formatNumber(n) : null
 }
 
 function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) {
@@ -378,6 +382,61 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
   )
 }
 
+function ChecksControl({ item, id, value, disabled, onChange }: ControlProps) {
+  const [query, setQuery] = useState('')
+  const explicit = asList(value)
+  const list = explicit.length ? explicit : asList(item.implicitValue ?? null)
+  const options = item.options ?? []
+  const filtering = options.length > QUICK_FILTER_THRESHOLD
+  const shown = filtering ? options.filter((o) => matchesAllTerms(o.label, query)) : options
+  return (
+    <div className="settings__control-stack">
+      {filtering && (
+        <SearchInput
+          aria-label={`Filter ${item.label.toLowerCase()}`}
+          placeholder="Filter"
+          value={query}
+          disableDebounce
+          allowClear
+          onValueChange={setQuery}
+        />
+      )}
+      <div className="settings__checks" role="group" aria-label={item.label} id={id}>
+        {shown.map((o) => {
+          const on = list.includes(o.value)
+          const last = !item.allowNone && on && list.length === 1
+          return (
+            <Checkbox
+              key={o.value}
+              aria-label={o.label}
+              checked={on}
+              disabled={disabled || last || (!!o.unavailable && !on)}
+              description={o.unavailable ?? o.description}
+              title={
+                last
+                  ? item.key === 'auth.providers'
+                    ? 'Keep at least one way to sign in'
+                    : 'Keep at least one ticked'
+                  : undefined
+              }
+              onCheckedChange={(next: boolean) =>
+                onChange({
+                  value: next ? [...list, o.value] : list.filter((v) => v !== o.value),
+                })
+              }
+            >
+              {o.label}
+            </Checkbox>
+          )
+        })}
+        {filtering && shown.length === 0 && (
+          <p className="settings__hint">Nothing matches “{query}”.</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function ChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
   const list = asList(value)
   const [error, setError] = useState<string | null>(null)
@@ -421,9 +480,13 @@ function SecretControl({ item, id, entry, disabled, onChange }: ControlProps) {
   return (
     <div className="settings__control-stack">
       <div className="settings__secret-state">
-        <Tag tone={entry?.reset ? 'warn' : item.secretSet ? 'ok' : 'danger'}>
-          {entry?.reset ? 'Will be removed' : item.secretSet ? 'Stored' : 'Not set'}
-        </Tag>
+        {entry?.reset ? (
+          <StatusMark tone="needs-you" label="Will be removed" />
+        ) : item.secretSet ? (
+          <StatusMark tone="ready" label="Stored" />
+        ) : (
+          <StatusMark tone="draft" label="Not set" />
+        )}
         {item.secretSet && !entry?.reset && (
           <span className="settings__hint">Never shown again</span>
         )}
@@ -440,12 +503,115 @@ function SecretControl({ item, id, entry, disabled, onChange }: ControlProps) {
   )
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const ICO_SIGNATURE = [0x00, 0x00, 0x01, 0x00]
+
+function startsWithBytes(bytes: Uint8Array, signature: number[]): boolean {
+  return signature.every((b, i) => bytes[i] === b)
+}
+
+function sniffImage(bytes: Uint8Array): string | null {
+  if (startsWithBytes(bytes, PNG_SIGNATURE)) return 'image/png'
+  if (startsWithBytes(bytes, ICO_SIGNATURE)) return 'image/x-icon'
+  const head = new TextDecoder().decode(bytes)
+  return imageSource(head.startsWith('\ufeff') ? head.slice(1) : head)?.startsWith(
+    'data:image/svg+xml',
+  )
+    ? 'image/svg+xml'
+    : null
+}
+
+function base64Of(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+async function uploadedValue(file: File, rule: UploadRule): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  if (bytes.length > rule.maxBytes) {
+    throw new Error(
+      `This file is ${formatBytes(bytes.length)}. Choose one up to ${formatBytes(rule.maxBytes, { down: true })}.`,
+    )
+  }
+  const type = sniffImage(bytes)
+  if (!type || !(type in rule.accept)) {
+    throw new Error(`This file isn't a ${rule.types} image. Choose one of those.`)
+  }
+  const uri = `data:${type};base64,${base64Of(bytes)}`
+  return rule.store === 'markup' ? `<img src="${uri}" alt="">` : uri
+}
+
+function rejectionText(rejection: FileUploadRejection, rule: UploadRule): string {
+  if (rejection.errors.some((e) => e.code === 'too-many-files')) return 'Choose one file.'
+  if (rejection.errors.some((e) => e.code === 'file-too-large')) {
+    return `This file is ${formatBytes(rejection.file.size)}. Choose one up to ${formatBytes(rule.maxBytes, { down: true })}.`
+  }
+  return `This file isn't a ${rule.types} image. Choose one of those.`
+}
+
 function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
   const [files, setFiles] = useState<File[]>([])
-  const preview =
-    typeof value === 'string' && value.trim().startsWith('<svg')
-      ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(value)}`
-      : null
+  const [error, setError] = useState<string | null>(null)
+  const rule = item.upload
+  const preview = imageSource(value)
+  const typed =
+    typeof value === 'string' && !value.trim().toLowerCase().startsWith('data:') ? value : ''
+  const latest = useRef(value)
+  latest.current = value
+  const pick = useRef<{ generation: number; before: SettingValue; produced?: string }>({
+    generation: 0,
+    before: value,
+  })
+  useEffect(
+    () => () => {
+      pick.current = { generation: pick.current.generation + 1, before: latest.current }
+    },
+    [],
+  )
+  useEffect(() => {
+    const { before, produced } = pick.current
+    if (sameValue(value, produced ?? before)) return
+    pick.current = { generation: pick.current.generation + 1, before: value }
+    setFiles([])
+  }, [value])
+  const restart = (before: SettingValue) => {
+    pick.current = { generation: pick.current.generation + 1, before }
+    return pick.current.generation
+  }
+  const settle = (generation: number, next: string) => {
+    const current = pick.current
+    if (current.generation !== generation || !sameValue(latest.current, current.before)) return
+    current.produced = next
+    onChange({ value: next })
+  }
+  const choose = (picked: File[]) => {
+    setFiles(picked)
+    setError(null)
+    const file = picked[0]
+    if (!file) return
+    const generation = restart(latest.current)
+    if (!rule) {
+      void file.text().then((text) => settle(generation, text))
+      return
+    }
+    uploadedValue(file, rule).then(
+      (next) => settle(generation, next),
+      (failure: Error) => {
+        if (pick.current.generation !== generation) return
+        setFiles([])
+        setError(failure.message)
+      },
+    )
+  }
+  const remove = () => {
+    const { before, produced } = pick.current
+    restart(before)
+    setFiles([])
+    if (produced !== undefined && sameValue(latest.current, produced)) onChange({ value: before })
+  }
   return (
     <div className="settings__control-stack" id={id}>
       {preview && (
@@ -454,21 +620,48 @@ function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
       <FileUpload
         maxFiles={1}
         disabled={disabled}
-        onFilesChange={(picked: File[]) => {
-          setFiles(picked)
-          const file = picked[0]
-          if (file) void file.text().then((text) => onChange({ value: text }))
+        forcedState={error ? 'error' : undefined}
+        accept={rule?.accept}
+        maxSize={rule?.maxBytes}
+        onFilesChange={choose}
+        onFilesRejected={(rejections: FileUploadRejection[]) => {
+          const first = rejections[0]
+          setFiles([])
+          if (first && rule) setError(rejectionText(first, rule))
         }}
       >
         <FileUpload.DropZone>
           <span className="settings__hint">
-            {value
-              ? 'Drop a new SVG file to replace it'
-              : 'Drop an SVG file, or click to choose one'}
+            {rule
+              ? preview
+                ? 'Drop a new file to replace it'
+                : `Drop a ${rule.types} file, or click to choose one`
+              : value
+                ? 'Drop a new SVG file to replace it'
+                : 'Drop an SVG file, or click to choose one'}
           </span>
         </FileUpload.DropZone>
-        <FileUpload.FileList files={files} onRemove={() => setFiles([])} />
+        <FileUpload.FileList files={files} onRemove={remove} />
       </FileUpload>
+      {error && (
+        <p className="settings__error" role="alert">
+          {error}
+        </p>
+      )}
+      {rule?.link && (
+        <TextInput
+          aria-label={`${item.label}: web address or path`}
+          value={typed}
+          disabled={disabled}
+          placeholder="Or a web address"
+          onValueChange={(next: string) => {
+            setError(null)
+            setFiles([])
+            restart(next)
+            onChange({ value: next })
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -487,37 +680,10 @@ function Control(props: ControlProps) {
     item.kind === 'number'
   )
     return <NumberControl {...props} />
-  if (control === 'checks') {
-    const explicit = asList(value)
-    const list = explicit.length ? explicit : asList(item.implicitValue ?? null)
-    return (
-      <div className="settings__checks" role="group" aria-label={item.label} id={id}>
-        {(item.options ?? []).map((o) => {
-          const on = list.includes(o.value)
-          const last = on && list.length === 1
-          return (
-            <Checkbox
-              key={o.value}
-              aria-label={o.label}
-              checked={on}
-              disabled={disabled || last}
-              title={last ? 'Keep at least one way to sign in' : undefined}
-              onCheckedChange={(next: boolean) =>
-                onChange({
-                  value: next ? [...list, o.value] : list.filter((v) => v !== o.value),
-                })
-              }
-            >
-              {o.label}
-            </Checkbox>
-          )
-        })}
-      </div>
-    )
-  }
+  if (control === 'checks') return <ChecksControl {...props} />
   if (control === 'seg') {
     return (
-      <ToggleGroup
+      <Segmented
         type="single"
         size="small"
         aria-label={item.label}
@@ -526,11 +692,11 @@ function Control(props: ControlProps) {
         onValueChange={(next: string) => next && onChange({ value: next })}
       >
         {(item.options ?? []).map((o) => (
-          <ToggleGroup.Item key={o.value} value={o.value}>
+          <Segmented.Item key={o.value} value={o.value}>
             {o.label}
-          </ToggleGroup.Item>
+          </Segmented.Item>
         ))}
-      </ToggleGroup>
+      </Segmented>
     )
   }
   if (control === 'swatches') {
@@ -563,21 +729,46 @@ function Control(props: ControlProps) {
     const known = options.some((o) => o.value === String(value))
     return (
       <div className="settings__control-stack">
-        <RadioGroup
-          aria-label={item.label}
-          variant="radio-block"
-          orientation="vertical"
-          value={value === null || value === undefined ? null : String(value)}
-          disabled={disabled}
-          onValueChange={(next: string) => onChange({ value: next })}
-        >
-          {options.map((o) => (
-            <RadioGroup.Item key={o.value} value={o.value} description={o.description}>
-              {o.label}
-            </RadioGroup.Item>
-          ))}
-        </RadioGroup>
-        {control === 'model' && (
+        {control === 'model' && options.length > QUICK_FILTER_THRESHOLD ? (
+          <Combobox<SettingOption>
+            aria-label={item.label}
+            items={options}
+            value={options.find((o) => o.value === String(value)) ?? null}
+            allowClear={false}
+            disabled={disabled}
+            filter={(option, query) => matchesAllTerms(option.label, query)}
+            itemToStringLabel={(option) => option.label}
+            itemToDisabled={(option) => !!option.unavailable}
+            itemToLabel={(option) =>
+              option.unavailable ? `${option.label} · ${option.unavailable}` : option.label
+            }
+            isItemEqualToValue={(a, b) => a.value === b.value}
+            onValueChange={(next) => {
+              if (next) onChange({ value: next.value })
+            }}
+          />
+        ) : (
+          <RadioGroup
+            aria-label={item.label}
+            variant="radio-block"
+            orientation="vertical"
+            value={value === null || value === undefined ? null : String(value)}
+            disabled={disabled}
+            onValueChange={(next: string) => onChange({ value: next })}
+          >
+            {options.map((o) => (
+              <RadioGroup.Item
+                key={o.value}
+                value={o.value}
+                disabled={!!o.unavailable}
+                description={o.unavailable ?? o.description}
+              >
+                {o.label}
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup>
+        )}
+        {control === 'model' && !item.pickOnly && (
           <TextInput
             aria-label={`Other ${item.label.toLowerCase()}`}
             value={known || value === null ? '' : String(value)}
@@ -593,7 +784,6 @@ function Control(props: ControlProps) {
     return (
       <Switch
         id={id}
-        size="small"
         checked={value === true}
         disabled={disabled}
         aria-label={item.label}
@@ -608,7 +798,12 @@ function Control(props: ControlProps) {
         id={id}
         aria-label={item.label}
         disabled={disabled}
-        items={(item.options ?? []).map((o) => ({ value: o.value, label: o.label }))}
+        items={(item.options ?? []).map((o) => ({
+          value: o.value,
+          label: o.label,
+          hint: o.unavailable,
+          disabled: !!o.unavailable,
+        }))}
         value={value === null || value === undefined ? undefined : String(value)}
         placeholder={placeholder}
         onValueChange={(next: string) => onChange({ value: next })}
@@ -616,8 +811,6 @@ function Control(props: ControlProps) {
     )
   if (item.kind === 'list' || item.kind === 'map' || item.kind === 'json')
     return <TextAreaControl {...props} />
-  if (item.kind === 'readonly')
-    return <p className="settings__readonly">{formatValue(item, value)}</p>
   return (
     <TextInput
       id={id}
@@ -639,6 +832,7 @@ export interface RowProps {
   lastChange?: string
   compact?: boolean
   lockSaid?: boolean
+  readOnly?: boolean
   onEdit: (next: DraftEntry) => void
   onUndo: () => void
 }
@@ -652,12 +846,13 @@ export function SettingRow({
   lastChange,
   compact,
   lockSaid,
+  readOnly,
   onEdit,
   onUndo,
 }: RowProps) {
   const id = useId()
   const helpId = `${id}-help`
-  const editable = isEditable(item)
+  const editable = isEditable(item) && !readOnly
   const unsaved =
     item.kind === 'secret' || item.control === 'secret' ? secretEdited(entry) : !!entry
   const overridden = item.overridden ?? item.source === 'changed'
@@ -672,15 +867,16 @@ export function SettingRow({
   const resetLabel =
     item.resetFrom === 'config_file'
       ? `Use the server's value (${shownValue(item, resetTo)})`
-      : `Use the default (${shownValue(item, resetTo)})`
+      : `Use the default (${shownValue(item, resetTo) || 'none'})`
   const placeholder = inUse
     ? `In use: ${inUse}`
     : isEmptyValue(item.defaultValue)
       ? 'Not set'
       : `In use: ${shownValue(item, item.defaultValue)} (default)`
   const stated =
-    !!item.lockedReason &&
-    (item.kind === 'toggle' || item.control === 'toggle' || item.kind === 'select')
+    item.kind === 'readonly' ||
+    (!!item.lockedReason &&
+      (item.kind === 'toggle' || item.control === 'toggle' || item.kind === 'select'))
   const showInUseLine =
     !!inUse && ['chips', 'checks', 'upload', 'radio', 'model'].includes(item.control ?? '')
   return (
@@ -700,25 +896,33 @@ export function SettingRow({
             {item.label}
           </label>
         )}
-        {unsaved && <Tag tone="warn">Unsaved</Tag>}
-        {pending && !unsaved && <Tag tone="warn">Saved · waiting for a restart</Tag>}
+        {unsaved && <StatusMark tone="needs-you" label="Unsaved" />}
+        {pending && !unsaved && (
+          <StatusMark tone="needs-you" label="Saved · waiting for a restart" />
+        )}
         {!pending && editable && item.effect !== 'live' && (
           <span title="Agnes keeps using the old value until it restarts.">
-            <Tag tone="muted">
+            <Badge variant="pill" color="gray-inverse">
               {item.effect === 'deploy' ? 'Needs a redeploy' : 'Needs a restart'}
-            </Tag>
+            </Badge>
           </span>
         )}
-        {item.lockedReason && <Tag tone="muted">Set by the server</Tag>}
+        {item.lockedReason && (
+          <Badge variant="pill" color="gray-inverse">
+            Set by the server
+          </Badge>
+        )}
       </div>
       <div className="settings__row-control">
         {stated ? (
           <p className="settings__readonly" aria-labelledby={`${id}-label`}>
-            {item.kind === 'select'
-              ? shownValue(item, value ?? item.defaultValue)
-              : (value ?? item.defaultValue) === true
-                ? 'On'
-                : 'Off'}
+            {item.kind === 'readonly'
+              ? formatValue(item, value)
+              : item.kind === 'select'
+                ? shownValue(item, value ?? item.defaultValue)
+                : (value ?? item.defaultValue) === true
+                  ? 'On'
+                  : 'Off'}
           </p>
         ) : (
           <Control
@@ -795,6 +999,8 @@ export function SettingRow({
   )
 }
 
+const FIXED_OPENING = /^(The (default|analysis|product|built-in|first)\b|Any domain|Nothing\.)/
+
 interface ReviewProps {
   open: boolean
   changes: SettingsChange[]
@@ -828,14 +1034,15 @@ export function Review({
     const value = side === 'before' ? c.before : c.after
     if (c.item.kind !== 'secret' && c.item.control !== 'secret' && isEmptyValue(value)) {
       const meaning = emptyMeaning?.(c, side)
-      if (meaning) return `empty, so ${meaning.charAt(0).toLowerCase()}${meaning.slice(1)}`
+      if (meaning)
+        return `empty, so ${meaning.replace(FIXED_OPENING, (opening) => opening.toLowerCase())}`
     }
     return shownValue(c.item, value, side === 'after' && c.reset)
   }
   return (
     <DialogShell
       open={open}
-      title={`Review ${plural(changes.length, 'change')}`}
+      title={`Review ${pluralize(changes.length, 'change')}`}
       onDismiss={onCancel}
       actions={
         <>
@@ -843,40 +1050,44 @@ export function Review({
             Keep editing
           </Button>
           <Button onClick={onSave} disabled={saving || (risky.length > 0 && !ack)}>
-            {saving ? 'Saving…' : `Save ${plural(changes.length, 'change')}`}
+            {saving ? 'Saving…' : `Save ${pluralize(changes.length, 'change')}`}
           </Button>
         </>
       }
     >
       <div className="settings__review">
-        {changes.map((c) => {
-          const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
-          return (
-            <div key={c.item.key} className="settings__change">
-              <p className="settings__label">{c.item.label}</p>
-              <p className="settings__diff">
-                <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
-              </p>
-              {c.item.effect !== 'live' && restart.length !== changes.length && (
-                <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
-              )}
-              {what && (
-                <p className="settings__consequence">
-                  <strong>What happens:</strong> {what}
+        <div className="settings__review-changes" tabIndex={0} role="group" aria-label="Changes">
+          {changes.map((c) => {
+            const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
+            return (
+              <div key={c.item.key} className="settings__change">
+                <p className="settings__label">{c.item.label}</p>
+                <p className="settings__diff">
+                  <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
                 </p>
-              )}
-            </div>
-          )
-        })}
+                {c.item.effect !== 'live' && restart.length !== changes.length && (
+                  <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
+                )}
+                {what && (
+                  <p className="settings__consequence">
+                    <strong>What happens:</strong> {what}
+                  </p>
+                )}
+              </div>
+            )
+          })}
+        </div>
         {restart.length > 0 && (
           <div className="settings__restart-note">
             <p>
               <strong>
                 {restart.length === changes.length
-                  ? changes.length === 1
-                    ? 'This applies after Agnes restarts.'
-                    : 'These apply after Agnes restarts.'
-                  : `${plural(restart.length, 'change')} of these apply after Agnes restarts.`}
+                  ? pluralWord(
+                      changes.length,
+                      'This applies after Agnes restarts.',
+                      'These apply after Agnes restarts.',
+                    )
+                  : `${pluralize(restart.length, 'change')} of these apply after Agnes restarts.`}
               </strong>{' '}
               Until then Agnes keeps using the old values. A restart pauses chat and the API for
               about a minute.
@@ -929,6 +1140,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const { pending } = state
   if (done)
     return (
@@ -943,11 +1155,14 @@ export function RestartBanner({ state }: { state: RestartState }) {
       <div className="settings__banner" data-tone="warn" role="status">
         <span>
           <strong>
-            {pending.length === 1
-              ? "1 saved change isn't live yet."
-              : `${pending.length} saved changes aren't live yet.`}
+            {pluralize(
+              pending.length,
+              "saved change isn't live yet.",
+              "saved changes aren't live yet.",
+            )}
           </strong>{' '}
-          {names} {pending.length === 1 ? 'applies' : 'apply'} after Agnes restarts.
+          {names} {pluralWord(pending.length, 'applies', 'apply')} after Agnes restarts.
+          {failed && <> {failed}</>}
         </span>
         <span className="settings__banner-actions">
           <Button variant="secondary" size="small" onClick={() => setShowList(true)}>
@@ -1003,12 +1218,13 @@ export function RestartBanner({ state }: { state: RestartState }) {
               (message) => {
                 setBusy(false)
                 setAsking(false)
+                setFailed(null)
                 setDone(message)
               },
               (err: unknown) => {
                 setBusy(false)
                 setAsking(false)
-                setDone(err instanceof Error ? err.message : 'The restart could not be started.')
+                setFailed(err instanceof Error ? err.message : 'The restart could not be started.')
               },
             )
           }}
@@ -1039,6 +1255,9 @@ export { AppLink } from './AppLink'
 import { AppLink } from './AppLink'
 import { PageSkeleton } from './PageSkeleton'
 import { SideNav, SideNavPage, SideNavSkeleton, type SideNavItem } from './SideNavPage'
+import { Segmented } from './Segmented'
+import { pluralize, pluralWord } from './pluralize'
+import { formatBytes, formatNumber } from './numberFormat'
 
 export interface AreaNavItem {
   id: string
@@ -1063,7 +1282,7 @@ export function AreaNav({
   areas,
   current,
 }: AreaNavProps) {
-  const needs = (n?: number) => (n === 1 ? 'thing needs attention' : 'things need attention')
+  const needs = (n?: number) => pluralWord(n ?? 0, 'thing needs attention', 'things need attention')
   const items: SideNavItem[] = [
     {
       id: 'overview',
@@ -1085,7 +1304,12 @@ export function AreaNav({
       : []),
   ]
   return (
-    <SideNav title="Server config" label="Server config areas" items={items} current={current} />
+    <SideNav
+      title="Instance settings"
+      label="Instance settings areas"
+      items={items}
+      current={current}
+    />
   )
 }
 
@@ -1204,7 +1428,11 @@ export function SearchResults<T>({
   const { answers, strong } = rankSearch(data, query, search)
   const block = (title: string, list: SearchEntry[]) =>
     list.length ? (
-      <SectionCard id={`results-${slug(title)}`} title={title} meta={plural(list.length, 'result')}>
+      <SectionCard
+        id={`results-${slug(title)}`}
+        title={title}
+        meta={pluralize(list.length, 'result')}
+      >
         <ul className="settings__results">
           {list.map((e) => (
             <li key={e.id}>
@@ -1245,7 +1473,7 @@ export interface HistoryEntry {
 }
 
 export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
-  if (!entries.length) return <p className="settings__hint">No changes recorded yet.</p>
+  if (!entries.length) return <StateView state="empty" message="No changes recorded yet." />
   return (
     <ul className="settings__history">
       {entries.map((h) => (

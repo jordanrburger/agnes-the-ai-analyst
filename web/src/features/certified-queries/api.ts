@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { irreversible, unwrap } from '../../api/errors'
 import type { CertifiedQueryDetail, CertifiedQueryList, CertifyPayload, QuerySearch } from './types'
 
 const PAGE_SIZE = 100
@@ -52,10 +52,17 @@ export function certifiedQueriesApi(api: ApiClient) {
         }),
       ),
     revoke: (id: string, reason: string): Promise<CertifiedQueryDetail> =>
-      unwrap(
+      irreversible(
         api.POST('/api/certified-queries/{query_id}/certification/revoke', {
           params: { path: { query_id: id } },
           body: { reason },
+        }),
+      ),
+    setRefreshOnOpen: (id: string, refreshOnOpen: boolean): Promise<CertifiedQueryDetail> =>
+      unwrap(
+        api.PUT('/api/certified-queries/{query_id}/refresh-policy', {
+          params: { path: { query_id: id } },
+          body: { refresh_on_open: refreshOnOpen },
         }),
       ),
     assignOwner: (id: string, owner: string) =>

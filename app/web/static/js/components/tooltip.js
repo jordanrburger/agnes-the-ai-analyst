@@ -105,4 +105,5 @@
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape') hide(); });
   // Capture: a scroll inside `.lib-tablewrap` does not bubble to window.
   window.addEventListener('scroll', hide, true);
+  window.addEventListener('resize', hide);
 })();

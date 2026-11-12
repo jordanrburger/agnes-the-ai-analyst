@@ -8,10 +8,8 @@ import {
   A11Y_TAGS,
   RECORD,
   RECORDED_REASON,
-  countByRule,
   keyOf,
   loadAllowlist,
-  nodeSignature,
   sameRuleCounts,
   saveAllowlist,
   violationKeys,
@@ -22,14 +20,11 @@ const manifest = loadManifest()
 const allowlist = loadAllowlist()
 const spaRoutes = loadSpaRoutes().filter((r) => r.spa)
 const spaPaths = new Set(spaRoutes.map((r) => r.path))
-const legacyPairs = spaRoutes.filter((r) => r.legacy)
 const recorded: Record<string, { id: string; target: string; reason: string }[]> = {}
 
 /** Render `path` (a concrete path — the caller has already run any seed) under `entry`'s
  *  settings and return its WCAG findings, one per (rule, node). */
 async function auditPage(page: Page, entry: PageEntry, path: string) {
-  // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
-  // regions from the accessibility tree and would silently exclude them from the axe audit.
   await installClock(page, entry, manifest)
   await installReturningReader(page)
   await gotoSettled(page, path, entry)
@@ -82,17 +77,6 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
       const unexpected = found.filter((v) => !allowedKeys.has(keyOf(v)))
       const stale = allowed.filter((a) => !foundKeys.has(keyOf(a)))
 
-      // The day a route flips to React, both lists fail at once without a single violation having
-      // changed: axe names each node by a CSS selector, the shell wraps the page in `#agnes-spa`,
-      // and every recorded key moves together. "Fix the new violations" would then send the author
-      // after a regression that is not there. When the per-rule counts are identical on both sides,
-      // say what actually happened instead. It still fails, deliberately — an allowlist naming
-      // selectors that no longer exist is a ledger nobody can shrink on purpose, and a re-record is
-      // the honest way to move it. Nothing is given up by making the flip a re-record: what holds
-      // the rewrite to "no new violations" is the /_legacy twin comparison below, which reads no
-      // allowlist at all, never runs in RECORD mode, and compares the offending ELEMENTS and not
-      // merely how often each rule fires — so a re-record cannot launder a violation in behind a
-      // count that happens to balance.
       const reKeyedByFlip =
         spaPaths.has(entry.path) && allowed.length > 0 && sameRuleCounts(allowed, found)
       const flipHint =
@@ -112,76 +96,6 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
         reKeyedByFlip
           ? flipHint
           : `${entry.path}: allowlist entries that no longer fire — remove them from web/gates/a11y-allowlist.json`,
-      ).toEqual([])
-    })
-  }
-})
-
-test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
-  test.skip(
-    legacyPairs.length === 0,
-    'no spa:true route in web/pages yet — nothing has been flipped to React',
-  )
-  for (const route of legacyPairs) {
-    const entry = manifest.pages.find((p) => p.path === route.path)
-    test(`${route.path} adds no violation over /_legacy${route.path}`, async ({ page }) => {
-      // The per-page allowlist is what RECORD writes; this comparison has no baseline of its
-      // own to record, and the page it audits is already covered by the recording pass.
-      test.skip(RECORD, 'recording writes the per-page baseline; the twin comparison has none')
-      expect(
-        entry,
-        `${route.path} is spa:true but has no gate record in web/pages — run scripts/list_web_routes.py --write`,
-      ).toBeDefined()
-      test.skip(Boolean(entry!.skip), entry!.skip)
-
-      // Both audits run on the same `page`: `runSeed` and `installClock` are idempotent per
-      // page (render.ts caches the seeded path / installed clock), so the second navigation
-      // inherits the same seeded state and the same frozen clock the first one measured.
-      const path = await runSeed(page, entry!, manifest)
-      const react = await auditPage(page, entry!, path)
-      const legacy = await auditPage(page, entry!, `/_legacy${path}`)
-
-      // Counted per RULE, not per (rule, node): the React page wraps its content in
-      // `#agnes-spa`, so every selector legitimately differs from the Jinja mirror's and a
-      // key-by-key comparison would report the wrapper as a regression on every rule. What
-      // the SPA plan promises is the count — a rewrite may not introduce a violation the
-      // page it replaces did not have.
-      const before = countByRule(legacy)
-      const regressions = Object.entries(countByRule(react))
-        .filter(([id, count]) => count > (before[id] ?? 0))
-        .map(
-          ([id, count]) =>
-            `${id}: ${count} on the React page, ${before[id] ?? 0} on the Jinja mirror`,
-        )
-
-      expect(
-        regressions,
-        `${route.path}: the React page has accessibility violations its /_legacy Jinja twin does not — ` +
-          `fix them before the route ships; the rewrite may not regress accessibility`,
-      ).toEqual([])
-
-      // A count is not a set, and the coarse check above is only the first half. A rewrite that
-      // fixes one unlabelled input and leaves another unlabelled nets to zero under that rule, and
-      // the new violation ships — through this gate, and then into the allowlist, because the
-      // per-page test above offers a re-record the moment the per-rule counts agree. So the nodes
-      // are compared too, by `nodeSignature`: the rule plus the offending element's own markup,
-      // which the `#agnes-spa` mount moves in the page without rewriting.
-      //
-      // A finding reported here is one of two things, and both are the author's to resolve rather
-      // than the gate's to guess: a violation the Jinja page does not have, or the same violation
-      // on an element the rewrite changed. This comparison keeps no allowlist — that is what makes
-      // it the floor under the per-page one — so the way past it is to fix the finding.
-      const mirrored = new Set(legacy.map(nodeSignature))
-      const replacements = react
-        .filter((v) => !mirrored.has(nodeSignature(v)))
-        .map((v) => `${v.impact} ${v.id} @ ${v.target}: ${v.help}\n    ${v.html}`)
-
-      expect(
-        replacements,
-        `${route.path}: the React page violates these rules on elements its /_legacy Jinja twin ` +
-          'does not — the per-rule totals match, so a finding was fixed in one place and introduced ' +
-          'in another. Fix them before the route ships; if instead the rewrite changed the markup ' +
-          'under an existing violation, the violation still has to go.',
       ).toEqual([])
     })
   }

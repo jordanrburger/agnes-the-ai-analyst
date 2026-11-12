@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -6,6 +7,8 @@ import {
   type ConnectionCardProps,
   type ConnectionKey,
 } from '../../../patterns/ConnectionCard'
+import { formatTimestamp } from '../../../patterns'
+import { READ_ONLY_REASON } from '../access'
 import {
   CONNECTION_TESTS_QUERY_KEY,
   type ConnectionTests,
@@ -26,39 +29,74 @@ export interface ConnectionModule {
   render: (ctx: ConnectionContext) => ReactNode
 }
 
+export interface CardOverrides {
+  title?: string
+  about?: string
+  facts?: { label: string; value: ReactNode }[]
+  actions?: ReactNode
+  footer?: ReactNode
+}
+
 export const valueOf = (data: SettingsResponse, key: string): unknown =>
   data.settings.find((s) => s.key === key)?.value ?? null
 
 export const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 
-export function Loading({ failed, what }: { failed: boolean; what: string }) {
-  return failed ? (
-    <p className="settings__error" role="alert">
-      Couldn't load {what}. Reload the page to try again.
-    </p>
-  ) : (
-    <StateView state="loading" message={`Loading ${what}…`} />
+export function Loading({
+  failed,
+  what,
+  onRetry,
+}: {
+  failed: boolean
+  what: string
+  onRetry: () => void
+}) {
+  if (!failed) return <StateView state="loading" message={`Loading ${what}…`} />
+  return (
+    <StateView
+      state="failed"
+      message={`Couldn't load ${what}.`}
+      action={
+        <Button type="button" variant="secondary" size="small" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
   )
 }
 
-const MINUTE = 60_000
+const EditContext = createContext(true)
 
-export function timeAgo(iso: string, now = Date.now()): string {
-  const ms = now - new Date(iso).getTime()
-  if (!Number.isFinite(ms) || ms < MINUTE) return 'just now'
-  const units: [number, string][] = [
-    [365 * 24 * 60, 'year'],
-    [30 * 24 * 60, 'month'],
-    [24 * 60, 'day'],
-    [60, 'hour'],
-    [1, 'minute'],
-  ]
-  const minutes = Math.floor(ms / MINUTE)
-  for (const [size, unit] of units) {
-    const n = Math.floor(minutes / size)
-    if (n >= 1) return `${n} ${unit}${n === 1 ? '' : 's'} ago`
+export const EditProvider = EditContext.Provider
+
+export function WriteControls({ children }: { children: ReactNode }) {
+  const canEdit = useContext(EditContext)
+  if (canEdit) return <>{children}</>
+  return (
+    <>
+      <p className="settings__hint">{READ_ONLY_REASON}</p>
+      <fieldset disabled style={{ border: 0, margin: 0, padding: 0, minInlineSize: 0 }}>
+        {children}
+      </fieldset>
+    </>
+  )
+}
+
+function readOnlyView(
+  props: ConnectionCardProps,
+  adminKeys: boolean,
+): Pick<ConnectionCardProps, 'facts' | 'fields' | 'keyField' | 'keyFields'> {
+  const lock = (key: ConnectionKey): ConnectionKey =>
+    adminKeys ? key : { ...key, lockedReason: key.lockedReason ?? READ_ONLY_REASON }
+  return {
+    facts: [
+      ...(props.facts ?? []),
+      ...(props.fields ?? []).map((f) => ({ label: f.label, value: f.value || 'Not set' })),
+    ],
+    fields: undefined,
+    keyField: props.keyField && lock(props.keyField),
+    keyFields: props.keyFields?.map(lock),
   }
-  return 'just now'
 }
 
 interface Tests {
@@ -83,7 +121,8 @@ export function ConnectionTestsProvider({
       () => undefined,
     )
   }
-  if (tests.isPending) return <Loading failed={false} what="connections" />
+  if (tests.isPending)
+    return <Loading failed={false} what="connections" onRetry={() => void tests.refetch()} />
   return (
     <TestsContext.Provider value={{ results: tests.data?.results ?? {}, record }}>
       {children}
@@ -100,8 +139,15 @@ export function fingerprint(...parts: unknown[]): string {
 export function TrackedConnectionCard({
   ready,
   config,
-  ...props
-}: ConnectionCardProps & { ready: boolean; config?: string }) {
+  adminKeys = false,
+  ...given
+}: Omit<ConnectionCardProps, 'outdated'> & {
+  ready: boolean
+  config?: string
+  adminKeys?: boolean
+}) {
+  const canEdit = useContext(EditContext)
+  const props = canEdit ? given : { ...given, ...readOnlyView(given, adminKeys) }
   const { results, record } = useContext(TestsContext)
   const queryClient = useQueryClient()
   const keys = props.keyFields ?? (props.keyField ? [props.keyField] : [])
@@ -120,7 +166,7 @@ export function TrackedConnectionCard({
   const settings =
     config ??
     fingerprint(
-      (props.fields ?? []).map((f) => f.value),
+      (given.fields ?? []).map((f) => f.value),
       keys.map((k) => k.stored),
     )
   const recorded = ready ? results[props.id] : undefined
@@ -129,7 +175,7 @@ export function TrackedConnectionCard({
   const last = current && calm ? recorded : undefined
   const staleFailure = !last && recorded && calm && !recorded.ok ? recorded : undefined
   const checked = (r: { at: string; by?: string | null }) =>
-    `checked ${timeAgo(r.at)}${r.by ? ` by ${r.by}` : ''}`
+    `checked ${formatTimestamp(r.at)}${r.by ? ` by ${r.by}` : ''}`
   return (
     <ConnectionCard
       {...props}
@@ -149,6 +195,7 @@ export function TrackedConnectionCard({
             ? `${checked(staleFailure)}. Test again to check.`
             : props.statusNote
       }
+      outdated={!current}
       onTested={(result) => {
         record(props.id, result, settings)
         props.onTested?.(result)

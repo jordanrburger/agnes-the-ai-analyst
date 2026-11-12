@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import time
 
 import pytest
@@ -88,7 +90,7 @@ def test_a_kai_note_takes_the_domain_its_connection_is_tagged_to(store):
     tags.create(resource_type="semantic_model", resource_id="model_1", source_id="conn1")
     _note(signals)
     stats = _run(Scripted(_decision(domain_ids=["md_sales"])))
-    proposal = proposals.get(stats["proposal_ids"][0])
+    proposal = proposals.get(stats["proposal_ids"][0], reader=MemoryReader.organisation())
     assert proposal["payload"]["domain_ids"] == ["md_finance"]
     assert proposal["payload"]["approved_upstream"] is True
 
@@ -98,7 +100,7 @@ def test_the_evidence_of_a_kai_note_is_marked_approved_upstream(store):
     tags.create(resource_type="memory_domain", resource_id="md_finance", source_id="conn1")
     _note(signals)
     stats = _run(Scripted(_decision()))
-    proposal = proposals.get(stats["proposal_ids"][0])
+    proposal = proposals.get(stats["proposal_ids"][0], reader=MemoryReader.organisation())
     assert [e["approved_upstream"] for e in proposal["evidence"]] == [True]
     assert proposal["evidence"][0]["thread_id"] == "conn1/n1"
 
@@ -107,7 +109,7 @@ def test_a_connection_with_no_domain_tag_leaves_the_domain_list_empty(store):
     signals, proposals, _, _ = store
     _note(signals)
     stats = _run(Scripted(_decision(domain_ids=["md_sales"])))
-    assert proposals.get(stats["proposal_ids"][0])["payload"]["domain_ids"] == []
+    assert proposals.get(stats["proposal_ids"][0], reader=MemoryReader.organisation())["payload"]["domain_ids"] == []
 
 
 def test_another_connections_tag_does_not_apply(store):
@@ -115,7 +117,7 @@ def test_another_connections_tag_does_not_apply(store):
     tags.create(resource_type="memory_domain", resource_id="md_finance", source_id="conn2")
     _note(signals)
     stats = _run(Scripted(_decision()))
-    assert proposals.get(stats["proposal_ids"][0])["payload"]["domain_ids"] == []
+    assert proposals.get(stats["proposal_ids"][0], reader=MemoryReader.organisation())["payload"]["domain_ids"] == []
 
 
 def test_a_session_signal_keeps_the_model_domain_and_is_not_marked_approved(store):
@@ -134,7 +136,7 @@ def test_a_session_signal_keeps_the_model_domain_and_is_not_marked_approved(stor
         capture_id="n1",
     )
     stats = _run(Scripted(_decision(domain_ids=["md_sales"])))
-    proposal = proposals.get(stats["proposal_ids"][0])
+    proposal = proposals.get(stats["proposal_ids"][0], reader=MemoryReader.organisation())
     assert proposal["payload"]["domain_ids"] == ["md_sales"]
     assert "approved_upstream" not in proposal["payload"]
 
@@ -156,10 +158,10 @@ def test_a_kai_note_attached_to_an_open_proposal_leaves_its_payload_unchanged(st
     )
     stats = _run(Scripted(_decision(domain_ids=["md_sales"])))
     proposal_id = stats["proposal_ids"][0]
-    snapshot = proposals.get(proposal_id)["payload"]
+    snapshot = proposals.get(proposal_id, reader=MemoryReader.organisation())["payload"]
     _note(signals)
     _run(Scripted())
-    proposal = proposals.get(proposal_id)
+    proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
     assert proposal["payload"] == snapshot
     assert "approved_upstream" not in proposal["payload"]
     assert proposal["payload"]["domain_ids"] == ["md_sales"]
@@ -180,7 +182,7 @@ def test_a_kai_note_that_contradicts_an_item_becomes_a_resolve_conflict_proposal
             title="fiscal year",
             statement=statement,
             entities=[],
-            audience="all",
+            scope="all",
             domain_ids=["md_finance"],
             provenance="proposal",
             proposal_id=None,
@@ -197,7 +199,7 @@ def test_a_kai_note_that_contradicts_an_item_becomes_a_resolve_conflict_proposal
             )
         )
     )
-    proposal = proposals.get(stats["proposal_ids"][0])
+    proposal = proposals.get(stats["proposal_ids"][0], reader=MemoryReader.organisation())
     assert (proposal["action"], proposal["target_id"]) == ("resolve_conflict", "mem_1")
     assert proposal["payload"]["conflict_item_ids"] == ["mem_2"]
     assert proposal["payload"]["approved_upstream"] is True

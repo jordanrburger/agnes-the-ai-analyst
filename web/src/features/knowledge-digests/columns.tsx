@@ -1,15 +1,22 @@
-import type { Column } from '../../patterns'
+import { StatusMark, type Column } from '../../patterns'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { DigestPreview } from './types'
 
 export function searchText(d: DigestPreview): string[] {
   return [d.slug, d.title]
 }
 
+function digestStatus(status: string): { tone: StatusTone; label: string } {
+  if (status === 'fresh') return { tone: 'ready', label: 'Fresh' }
+  if (status === 'stale') return { tone: 'needs-you', label: 'Stale' }
+  if (status === 'pending') return { tone: 'scheduled', label: 'Pending' }
+  return { tone: 'draft', label: sentenceWord(status || 'unknown') }
+}
+
 export function StatusPill({ status, reason }: { status: string; reason?: string | null }) {
-  const label = status ? status.charAt(0).toUpperCase() + status.slice(1) : ''
   return (
-    <span className={'status-pill status-' + status} title={reason ?? undefined}>
-      {label}
+    <span title={reason ?? undefined}>
+      <StatusMark {...digestStatus(status)} />
     </span>
   )
 }

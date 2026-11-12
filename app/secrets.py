@@ -1,5 +1,6 @@
 """Auto-generate and persist secrets that survive container restarts."""
 
+import functools
 import logging
 import os
 import secrets
@@ -10,6 +11,13 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 
+@functools.lru_cache(maxsize=16)
+def _resolve_state_dir(state: str, data_dir: str) -> Path:
+    if state:
+        return Path(state)
+    return Path(data_dir) / "state"
+
+
 def _state_dir() -> Path:
     """Return path to writable state directory.
 
@@ -17,10 +25,7 @@ def _state_dir() -> Path:
     ${DATA_DIR}/state for backward compatibility with deployments
     that nest state under the data disk. See docs/state-dir.md.
     """
-    state = os.environ.get("STATE_DIR", "")
-    if state:
-        return Path(state)
-    return Path(os.environ.get("DATA_DIR", "./data")) / "state"
+    return _resolve_state_dir(os.environ.get("STATE_DIR", ""), os.environ.get("DATA_DIR", "./data"))
 
 
 # Module-level lock guarding read-modify-write of `.env_overlay`. Without it,

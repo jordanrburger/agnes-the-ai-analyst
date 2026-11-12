@@ -5,6 +5,8 @@ import shlex
 import sys
 from pathlib import Path
 
+from scripts.bench_memory.env import default_base_url
+
 PHASES = ("download", "ingest", "answer", "judge", "diagnose", "report", "all")
 
 
@@ -15,7 +17,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--arms",
         default=None,
-        help="comma-separated subset of a0,a1,a2,b1,b1i,b1e2e (dev: a0,a1,a2,b1,b1i; otherwise all six)",
+        help=(
+            "comma-separated subset of a0,a1,a2,b1,b1i,b2,b1e2e,b2e2e (dev: a0,a1,a2,b1,b1i; otherwise all but b2 "
+            "and b2e2e); b2 and b2e2e run on LoCoMo only"
+        ),
     )
     parser.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     parser.add_argument(
@@ -31,12 +36,22 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--data-dir", type=Path, default=Path(".bench-data"))
-    parser.add_argument("--base-url", default="http://127.0.0.1:8765")
+    parser.add_argument("--base-url", default=default_base_url())
     parser.add_argument("--answerer-model", default="claude-sonnet-5-5")
     parser.add_argument("--judge-model", default="claude-opus-5-5")
     parser.add_argument("--workers", type=int, default=8, help="parallel answerer and judge calls")
     parser.add_argument("--pool-size", type=int, default=2, help="bench users, i.e. notebooks ingested in parallel")
     parser.add_argument("--relay-timeout-s", type=float, default=900.0)
+    parser.add_argument(
+        "--b2-capture",
+        choices=("inprocess", "jobs"),
+        default="inprocess",
+        help=(
+            "inprocess (default): backdate each relayed B2 conversation to its session date, then run capture in "
+            "this process through the session-facets job's own functions, so relative dates resolve against the "
+            "session; jobs: leave the conversations at today's date and capture through POST /api/jobs"
+        ),
+    )
     parser.add_argument(
         "--rejudge",
         action="store_true",
@@ -68,9 +83,10 @@ def main() -> None:
 
     from scripts.bench_memory import cost, dev, report
     from scripts.bench_memory.budget import Budget, BudgetExceeded, Unlimited
+    from scripts.bench_memory.refusal import ProviderRefused, missing_judge_dependencies
     from scripts.bench_memory.run import (
         ALL_ARMS,
-        E2E_ARM,
+        E2E_ARMS,
         Settings,
         answer,
         diagnose,
@@ -80,14 +96,21 @@ def main() -> None:
         tier_config,
     )
 
+    missing = missing_judge_dependencies() if args.phase in ("judge", "all") else []
+    if missing:
+        raise SystemExit(
+            f"the judges need {', '.join(missing)}, which this venv lacks; install it before spending anything:\n"
+            f"  VIRTUAL_ENV=$PWD/.venv uv pip install {' '.join(missing)}"
+        )
     is_dev = args.tier == "dev"
     default_arms = "a0,a1,a2,b1,b1i" if is_dev else "a0,a1,a2,b1,b1i,b1e2e"
     arms = tuple(a.strip() for a in (args.arms or default_arms).split(",") if a.strip())
     unknown = set(arms) - set(ALL_ARMS)
     if unknown:
         raise SystemExit(f"unknown arms: {sorted(unknown)}")
-    if E2E_ARM in arms and "b1" not in arms:
-        raise SystemExit("b1e2e is asked during b1's ingest; include b1 as well")
+    for e2e_arm, base in E2E_ARMS.items():
+        if e2e_arm in arms and base not in arms:
+            raise SystemExit(f"{e2e_arm} is asked during {base}'s ingest; include {base} as well")
     token_file = args.instance_dir / "pat"
     settings = Settings(
         tier=args.tier,
@@ -103,6 +126,7 @@ def main() -> None:
         relay_timeout_s=args.relay_timeout_s,
         arms=arms,
         rejudge=args.rejudge,
+        b2_capture=args.b2_capture,
         tier_config=tier_config(args.tier),
     )
     items = load_items(settings)
@@ -123,10 +147,13 @@ def main() -> None:
         if restored:
             print(f"baselines {', '.join(restored)} restored from cache {key}", flush=True)
     stopped = None
+    refused = None
     try:
         _run_phases(args.phase, settings, items, arms, ledger, ingest, answer, judge, diagnose, report)
     except BudgetExceeded as exc:
         stopped = str(exc)
+    except ProviderRefused as exc:
+        refused = str(exc)
     if key:
         dev.store_baselines(settings.run_dir, key, arms, question_ids)
     path = report.write(settings, items, ledger)
@@ -139,10 +166,18 @@ def main() -> None:
             flush=True,
         )
         raise SystemExit(3)
+    if refused:
+        print(
+            f"\nstopped: the model provider refused a call, so this run is incomplete and its scores are not "
+            f"results.\n{refused}\nfix the quota, billing or credentials, then resume:\n"
+            f"{resume_command(sys.argv[1:], settings.run_dir, cap=None)}",
+            flush=True,
+        )
+        raise SystemExit(4)
 
 
-def resume_command(argv: list[str], run_dir: Path) -> str:
-    replaced = ("--run-dir", "--max-usd")
+def resume_command(argv: list[str], run_dir: Path, cap: str | None = "HIGHER_CAP") -> str:
+    replaced = ("--run-dir", "--max-usd") if cap else ("--run-dir",)
     kept: list[str] = []
     skip = False
     for arg in argv:
@@ -153,7 +188,7 @@ def resume_command(argv: list[str], run_dir: Path) -> str:
         elif arg != "--rejudge" and not arg.startswith(tuple(f"{flag}=" for flag in replaced)):
             kept.append(arg)
     return shlex.join(
-        ["python", "-m", "scripts.bench_memory", *kept, "--run-dir", str(run_dir), "--max-usd", "HIGHER_CAP"]
+        ["python", "-m", "scripts.bench_memory", *kept, "--run-dir", str(run_dir), *(["--max-usd", cap] if cap else [])]
     )
 
 

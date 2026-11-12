@@ -10,6 +10,7 @@ from typing import Protocol, runtime_checkable
 # creates (``RUN mkdir -p /work`` in
 # app/initial_workspace_default/docker-sandbox/Dockerfile).
 SANDBOX_WORKDIR = "/work"
+RUNNER_UNREACHABLE_RC = -2
 
 
 class SandboxCapacityError(RuntimeError):

@@ -24,18 +24,18 @@ export function merchantActions(m: Merchant, canControl: boolean): MerchantActio
 export interface MerchantMenuProps {
   merchant: Merchant
   canControl: boolean
-  disabled: boolean
+  pending: boolean
   onAction: (action: MerchantAction) => void
 }
 
-export function MerchantMenu({ merchant, canControl, disabled, onAction }: MerchantMenuProps) {
+export function MerchantMenu({ merchant, canControl, pending, onAction }: MerchantMenuProps) {
   const router = useRouter()
   const href = purchasesHref(merchant.id)
   const items: RowMenuItem[] = [
     ...merchantActions(merchant, canControl).map((action) => ({
       key: action,
       label: MERCHANT_ACTION_LABEL[action],
-      disabled,
+      pending,
       onSelect: () => onAction(action),
     })),
     ...(href
