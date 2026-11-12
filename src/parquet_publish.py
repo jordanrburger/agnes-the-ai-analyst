@@ -81,7 +81,6 @@ import logging
 import os
 import re
 import secrets
-import stat
 import sys
 import time
 from collections.abc import Iterator
@@ -118,7 +117,6 @@ _OWNER_LOCK_SUFFIX = ".lock"
 _OWNER_LOCKS_SUPPORTED = sys.platform != "win32"
 _TEMP_TOKEN_BYTES = 4
 _PUBLISH_TEMP_NAME = re.compile(rf"^[^.].*\.\d+\.[0-9a-f]{{{_TEMP_TOKEN_BYTES * 2}}}\.tmp$")
-_LEGACY_PARQUET_TEMP_NAME = re.compile(r"^[^.].*\.parquet\.\d+\.tmp$")
 _STAGED_SUFFIX = ".staged"
 _held_owner_locks: dict[Path, int] = {}
 
@@ -467,25 +465,14 @@ def _reclaim_staged_lock(staged: Path, modified_before: float) -> None:
         os.close(fd)
 
 
-def _reclaim_legacy_temp(tmp: Path, modified_before: float) -> bool:
-    try:
-        st = os.stat(tmp, follow_symlinks=False)
-        if not stat.S_ISREG(st.st_mode) or st.st_mtime >= modified_before:
-            return False
-        tmp.unlink()
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def sweep_orphaned_publish_temps(root: Path | str, *, legacy_max_age_seconds: float) -> int:
+def sweep_orphaned_publish_temps(root: Path | str, *, staged_max_age_seconds: float) -> int:
     if not _OWNER_LOCKS_SUPPORTED:
         return 0
     root = Path(root)
     if not root.is_dir():
         return 0
     removed = 0
-    modified_before = time.time() - legacy_max_age_seconds
+    modified_before = time.time() - staged_max_age_seconds
     for dirpath, _dirnames, filenames in os.walk(root):
         base = Path(dirpath)
         for name in filenames:
@@ -495,12 +482,6 @@ def sweep_orphaned_publish_temps(root: Path | str, *, legacy_max_age_seconds: fl
                     tmp = base / tmp_name
                     if not _reclaim_if_owner_gone(tmp, base / name):
                         continue
-                    reason = "owner process gone"
-                elif _LEGACY_PARQUET_TEMP_NAME.match(name):
-                    tmp = base / name
-                    if not _reclaim_legacy_temp(tmp, modified_before):
-                        continue
-                    reason = f"written before owner locks, older than {legacy_max_age_seconds:.0f}s"
                 else:
                     if name.endswith(_STAGED_SUFFIX):
                         lock_name = name[: -len(_STAGED_SUFFIX)].rpartition(".")[0]
@@ -513,7 +494,7 @@ def sweep_orphaned_publish_temps(root: Path | str, *, legacy_max_age_seconds: fl
                 logger.warning("Failed to sweep orphaned publish temp under %s: %s", base / name, e)
                 continue
             removed += 1
-            logger.info("Swept orphaned publish temp %s (%s)", tmp, reason)
+            logger.info("Swept orphaned publish temp %s (owner process gone)", tmp)
     if removed:
         logger.info("Orphaned publish-temp sweep removed %d file(s) under %s", removed, root)
     return removed

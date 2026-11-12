@@ -1839,7 +1839,7 @@ def _run_sync(
 
             sweep_orphaned_publish_temps(
                 Path(data_dir) / "extracts",
-                legacy_max_age_seconds=scratch_max_age_seconds(),
+                staged_max_age_seconds=scratch_max_age_seconds(),
             )
         except Exception as _sweep_exc:
             print(

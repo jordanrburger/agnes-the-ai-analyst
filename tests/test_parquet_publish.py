@@ -256,10 +256,10 @@ def test_sweep_removes_a_killed_writers_temp_and_keeps_a_live_one(tmp_path):
         legacy.write_bytes(FOOTERLESS)
         os.utime(legacy, (0, 0))
 
-        assert pub.sweep_orphaned_publish_temps(tmp_path / "extracts", legacy_max_age_seconds=3600) == 2
+        assert pub.sweep_orphaned_publish_temps(tmp_path / "extracts", staged_max_age_seconds=3600) == 1
 
         assert not killed_tmp.exists() and not Path(f"{killed_tmp}.lock").exists()
-        assert not legacy.exists()
+        assert legacy.exists()
         assert live_tmp.exists() and Path(f"{live_tmp}.lock").exists()
     finally:
         for proc in (killed, live):
