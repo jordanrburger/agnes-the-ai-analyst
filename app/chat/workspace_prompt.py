@@ -97,7 +97,7 @@ def computer_rail(
 ) -> str:
     rail = (
         "You are working on your owner's Computer: a persistent Linux machine with Docker. "
-        "You have sudo without a password there, so install what a task needs with `sudo apt-get install -y`; "
+        "You have sudo without a password there, so install what a task needs with `sudo apt-get update && sudo apt-get install -y <package>`; "
         "if `sudo -n true` fails, the Computer is on an older image: use pip, npm or a container instead. "
         "Files you write there, packages you install and containers you start stay for later conversations. "
         f"From the Computer, the Agnes server is at {server_url}; use that address wherever another one is named."
