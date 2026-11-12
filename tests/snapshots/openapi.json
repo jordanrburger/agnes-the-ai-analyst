@@ -2149,9 +2149,9 @@
             "title": "Oauth Tokens Revoked",
             "type": "integer"
           },
-          "phone_numbers_kept": {
-            "description": "Phone numbers of a merged account that was already deactivated before the merge, kept on the deactivated account instead of moving, so a call from them is not recognised as the survivor.",
-            "title": "Phone Numbers Kept",
+          "phone_numbers_released": {
+            "description": "Phone numbers of a merged account that was already deactivated before the merge, released instead of moving: the link from each number to that account is deleted, so a call from it is not recognised as the survivor and the person can enrol and verify it again on the survivor.",
+            "title": "Phone Numbers Released",
             "type": "integer"
           },
           "replay": {
@@ -2203,7 +2203,7 @@
           "groups_brought",
           "oauth_tokens_revoked",
           "deactivated_credentials_revoked",
-          "phone_numbers_kept",
+          "phone_numbers_released",
           "agents_paused",
           "default_agent_disabled",
           "workflows_paused",

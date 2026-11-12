@@ -722,8 +722,11 @@ def test_merging_an_already_deactivated_duplicate_does_not_bring_back_its_creden
     assert asyncio.run(AgnesMCPOAuthProvider().load_refresh_token(connector, "refresh-1")) is None
 
 
-def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pauses_what_it_ran(env):
+def test_merging_an_already_deactivated_duplicate_releases_its_phone_numbers_and_pauses_what_it_ran(env):
+    from datetime import UTC, datetime, timedelta
+
     from src.repositories import agent_pauses_repo, agents_repo, user_phone_numbers_repo, user_phone_pins_repo
+    from src.voice.enrolment import code_hash, verify_enrolment
 
     _switch_on(env)
     _agent("dup1")
@@ -746,17 +749,26 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
         ):
             conn.execute(sa.text(sql), {"default": default})
     assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
+    phones = user_phone_numbers_repo()
+
+    preview = _api_merge(env, dry_run=True)
+
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["phone_numbers_released"] == 1
+    assert phones.number_owner("+15550100") == "dup1"
 
     merged = _api_merge(env)
 
     assert merged.status_code == 200, merged.text
     body = merged.json()
     assert body["deactivated_credentials_revoked"] == {"user_phone_pins": 1, "phone_enrolment_challenges": 1}
-    assert (body["phone_numbers_kept"], body["agents_paused"], body["workflows_paused"]) == (1, 1, 1)
+    assert (body["phone_numbers_released"], body["agents_paused"], body["workflows_paused"]) == (1, 1, 1)
     assert body["default_agent_disabled"] == {"agent_schedules": 1, "agent_triggers": 1}
-    assert user_phone_numbers_repo().lookup_active_user("+15550100") is None
-    assert user_phone_numbers_repo().list_for_user("analyst1") == []
-    assert user_phone_numbers_repo().get_challenge("ch1", "analyst1") is None
+    assert "user_phone_numbers.user_id" not in body["kept_by_policy"] | body["moved"]
+    assert {"user_phone_pins.user_id", "phone_enrolment_challenges.user_id"} <= set(body["kept_by_policy"])
+    assert phones.number_owner("+15550100") is None
+    assert phones.lookup_active_user("+15550100") is None
+    assert phones.get_challenge("ch1", "analyst1") is None
     assert user_phone_pins_repo().get("analyst1") is None
     assert user_phone_pins_repo().get("dup1")["locked_at"] is not None
     assert _scalar(env, "SELECT expires_at <= now() FROM phone_enrolment_challenges WHERE id = 'ch1'") is True
@@ -770,6 +782,15 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_phone_channel_and_pa
     assert not agent_pauses_repo().is_paused(default)
     assert _scalar(env, "SELECT bool_or(enabled) FROM agent_schedules WHERE agent_id = :a", a=default) is False
     assert _scalar(env, "SELECT bool_or(enabled) FROM agent_triggers WHERE agent_id = :a", a=default) is False
+    phones.create_challenge(
+        challenge_id="ch2",
+        user_id="analyst1",
+        e164="+15550100",
+        code_hash=code_hash("ch2", "123456"),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    assert verify_enrolment({"id": "analyst1"}, "ch2", "123456")["e164"] == "+15550100"
+    assert phones.lookup_active_user("+15550100") == "analyst1"
 
 
 def _join_admin_group(user_id: str) -> str:

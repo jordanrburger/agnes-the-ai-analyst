@@ -41,7 +41,7 @@ INACTIVE_CREDENTIALS = {
     "phone_enrolment_challenges": "UPDATE phone_enrolment_challenges SET expires_at = :now WHERE user_id = :id "
     "AND consumed_at IS NULL AND expires_at > :now",
 }
-PHONE_CHANNEL = ("user_phone_numbers", "user_phone_pins", "phone_enrolment_challenges")
+PHONE_CHANNEL = ("user_phone_pins", "phone_enrolment_challenges")
 PHONE_CHANNEL_KEPT = "phone channel of an account deactivated before the merge"
 WORKFLOW_PAUSE_REASON = "ownership_transfer"
 TRANSFER_CLOSE_REASON = "account_merged"
@@ -136,7 +136,7 @@ class MergeReport:
     groups_brought: dict[str, dict[str, Any]]
     oauth_tokens_revoked: int
     deactivated_credentials_revoked: dict[str, int]
-    phone_numbers_kept: int
+    phone_numbers_released: int
     agents_paused: int
     default_agent_disabled: dict[str, int]
     workflows_paused: int
@@ -212,13 +212,11 @@ def _revoke_inactive_credentials(conn: Connection, merged: dict, now: datetime) 
     return {table: int(count) for table, count in revoked.items() if count}
 
 
-def _phone_numbers_kept(conn: Connection, merged: dict) -> int:
+def _release_phone_numbers(conn: Connection, merged: dict) -> int:
     if merged.get("active", True):
         return 0
-    count = conn.execute(
-        sa.text("SELECT count(*) FROM user_phone_numbers WHERE user_id = :id"), {"id": merged["id"]}
-    ).scalar()
-    return int(count or 0)
+    released = conn.execute(sa.text("DELETE FROM user_phone_numbers WHERE user_id = :id"), {"id": merged["id"]})
+    return int(released.rowcount or 0)
 
 
 def _pause_inactive_agents(conn: Connection, merged: dict, actor_id: str, now: datetime) -> list[str]:
@@ -606,7 +604,7 @@ def _merge_rows(
     now = datetime.now(UTC)
     inactive = not merged.get("active", True)
     inactive_credentials = _revoke_inactive_credentials(conn, merged, now)
-    phone_numbers_kept = _phone_numbers_kept(conn, merged)
+    phone_numbers_released = _release_phone_numbers(conn, merged)
     paused_agents = _pause_inactive_agents(conn, merged, actor_id, now)
     default_agent_disabled = _disable_default_agent_automation(conn, merged)
     workflows_paused = _pause_inactive_workflows(conn, merged)
@@ -689,7 +687,7 @@ def _merge_rows(
         groups_brought={} if inactive else groups,
         oauth_tokens_revoked=stale_tokens,
         deactivated_credentials_revoked=inactive_credentials,
-        phone_numbers_kept=phone_numbers_kept,
+        phone_numbers_released=phone_numbers_released,
         agents_paused=agents_paused,
         default_agent_disabled=default_agent_disabled,
         workflows_paused=workflows_paused,
@@ -807,7 +805,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool, on_recorded: Callable[[Mer
         groups_brought=_stored_groups(stored.get("groups_brought", {})),
         oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
         deactivated_credentials_revoked=stored.get("deactivated_credentials_revoked", {}),
-        phone_numbers_kept=stored.get("phone_numbers_kept", 0),
+        phone_numbers_released=stored.get("phone_numbers_released", 0),
         agents_paused=stored.get("agents_paused", 0),
         default_agent_disabled=stored.get("default_agent_disabled", {}),
         workflows_paused=stored.get("workflows_paused", 0),

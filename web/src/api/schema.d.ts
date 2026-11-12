@@ -40384,10 +40384,10 @@ export interface components {
              */
             oauth_tokens_revoked: number;
             /**
-             * Phone Numbers Kept
-             * @description Phone numbers of a merged account that was already deactivated before the merge, kept on the deactivated account instead of moving, so a call from them is not recognised as the survivor.
+             * Phone Numbers Released
+             * @description Phone numbers of a merged account that was already deactivated before the merge, released instead of moving: the link from each number to that account is deleted, so a call from it is not recognised as the survivor and the person can enrol and verify it again on the survivor.
              */
-            phone_numbers_kept: number;
+            phone_numbers_released: number;
             /**
              * Replay
              * @description The pair was already merged: this call only finished the files step, `files` is what it moved now, and the row counts in `moved` are those the original merge recorded.

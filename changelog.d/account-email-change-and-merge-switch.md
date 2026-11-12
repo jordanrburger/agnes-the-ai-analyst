@@ -10,7 +10,8 @@
   connected MCP clients keep working as the original account, except when
   the duplicate was already deactivated: then its credentials are revoked,
   its group memberships, access grants, connections to outside systems and
-  phone channel stay with it, and its agents and workflows are paused. An
-  account signed in through single sign-on now follows the email its identity
-  provider asserts, and the audit log records the cases where it keeps its
-  email and why. The admin guide has the runbook.
+  phone PIN stay with it, its phone numbers are released so the person can
+  verify them again on the original, and its agents and workflows are
+  paused. An account signed in through single sign-on now follows the email
+  its identity provider asserts, and the audit log records the cases where it
+  keeps its email and why. The admin guide has the runbook.

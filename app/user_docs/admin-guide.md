@@ -264,10 +264,11 @@ What to know before you run them:
   - It revokes all of the duplicate's tokens (personal access and agent
     tokens, MCP access and refresh tokens, unused setup tokens), counted in
     `deactivated_credentials_revoked`.
-  - Its phone channel is not carried over: its phone numbers
-    (`phone_numbers_kept`), its phone PIN (locked) and pending phone
-    enrolments stay on the deactivated account, so a call from its number is
-    not recognised as the original.
+  - Its phone numbers are released, not carried over: the merge removes
+    each number from the deactivated account (`phone_numbers_released`), so
+    a call from it is not recognised as the original, and the person can
+    verify the number again on the original. Its phone PIN (locked) and
+    pending phone enrolments (expired) stay on the deactivated account.
   - Its rights stay on the deactivated account, so the original gains none
     of them, Admin included: its group memberships; shares of artifacts and
     data apps; chat channel memberships and invitations; its participation
@@ -304,17 +305,6 @@ What to know before you run them:
   - Hosted data apps have no pause, so their scheduled jobs run again as the
     original. Stop the duplicate's apps (`agnes app stop <slug>`) before the
     merge if they should not run.
-- **Using the duplicate's phone number on the original.** A number belongs to
-  one account only, so the person can enrol it on the original only once it
-  is gone from the deactivated account. No admin action removes a single
-  phone number. Removing the deactivated account
-  (`agnes admin remove-user <id>`) removes its numbers and also the record
-  of the merge, but it is refused while that account still belongs to a
-  group synced from Google Workspace (a deactivated duplicate keeps all its
-  group memberships, so this is common, and an admin cannot remove a synced
-  membership) or still owns artifacts or design systems (transfer or delete
-  them first). While removal is refused, that number cannot be enrolled on
-  the original.
 - **Groups the duplicate brings.** For a duplicate that is still active,
   its group memberships move to the original. The dry run and the report
   list the groups the original gains (`groups_brought`) and mark the
@@ -332,9 +322,11 @@ What to know before you run them:
   moved and the rows that stayed on the duplicate: `kept` when the original
   already has an equal row (in a merge the original's wins), `invalid`
   (`kept_invalid`) when moving the row would break a check, foreign key or
-  not-null rule. Nothing is deleted. The merge report's `duration_ms` says
-  how long each phase took (`database`, `files`); a merge dry run reports
-  the database phase too, so it times the merge before you run it.
+  not-null rule. Nothing is deleted, apart from the released phone numbers
+  of a duplicate that was already deactivated. The merge report's
+  `duration_ms` says how long each phase took (`database`, `files`); a merge
+  dry run reports the database phase too, so it times the merge before you
+  run it.
 - **Workflows.** A workflow that names the person (a bound person or a
   consent) waits until its owner saves it again.
 - **Finishing a merge.** When the report says the files step ended

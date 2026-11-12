@@ -1198,9 +1198,10 @@ class AccountMergeResponse(BaseModel):
         "refresh tokens, unused MCP authorization codes and setup tokens are revoked, an unlocked phone PIN is "
         "locked and pending phone enrolments expire; the PIN and the enrolments stay on the deactivated account."
     )
-    phone_numbers_kept: int = Field(
-        description="Phone numbers of a merged account that was already deactivated before the merge, kept on the "
-        "deactivated account instead of moving, so a call from them is not recognised as the survivor."
+    phone_numbers_released: int = Field(
+        description="Phone numbers of a merged account that was already deactivated before the merge, released "
+        "instead of moving: the link from each number to that account is deleted, so a call from it is not "
+        "recognised as the survivor and the person can enrol and verify it again on the survivor."
     )
     agents_paused: int = Field(
         description="Agents of a merged account that was already deactivated before the merge that moved to the "
@@ -1306,7 +1307,7 @@ async def merge_user_accounts(
                     ),
                     "oauth_tokens_revoked": recorded.oauth_tokens_revoked,
                     "deactivated_credentials_revoked": sum(recorded.deactivated_credentials_revoked.values()),
-                    "phone_numbers_kept": recorded.phone_numbers_kept,
+                    "phone_numbers_released": recorded.phone_numbers_released,
                     "agents_paused": recorded.agents_paused,
                     "default_agent_disabled": sum(recorded.default_agent_disabled.values()),
                     "workflows_paused": recorded.workflows_paused,

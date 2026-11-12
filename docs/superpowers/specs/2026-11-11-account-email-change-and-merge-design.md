@@ -494,11 +494,21 @@ Where the build deviated from this design:
   refresh tokens, unused MCP authorization codes and setup tokens), locks an
   unlocked phone PIN and expires its pending phone enrolments; the report
   counts these per table (`deactivated_credentials_revoked`). Its phone
-  numbers, PIN and enrolments stay on the deactivated account (excluded from
-  the move and listed in `kept_by_policy`; numbers counted in
-  `phone_numbers_kept`), so caller ID cannot authenticate as the survivor:
+  numbers are released (user decision, a deliberate exception to "nothing is
+  deleted"): inside the merge transaction, before the rows move, the merge
+  deletes its `user_phone_numbers` rows, the link from each number to the
+  account, and counts them in `phone_numbers_released` (the audit row holds
+  the count only; the report never lists the numbers, as no admin surface
+  shows another person's numbers). A number cannot move:
   `user_phone_numbers` has no verification state the caller-ID lookup
-  checks, so a number cannot move unverified. Its agents, except its
+  checks, so caller ID would authenticate as the survivor unverified.
+  Released, the number has no owner, so the person can enrol and verify it
+  again on the survivor. The generic move then finds no row for the
+  merged id and the self-check expects none, so the deleted rows count as
+  neither moved nor kept. Its PIN (locked) and enrolments (expired) stay on
+  the deactivated account (excluded from the move and listed in
+  `kept_by_policy`). A dry run reports the count and deletes nothing (its
+  transaction rolls back). Its agents, except its
   default agent and managed workflow copies (those run only through their
   paused workflow), are paused through `AgentPausesPgRepository.pause_on`;
   `agents_paused` counts the paused agents that moved. Its default agent
@@ -544,12 +554,8 @@ Where the build deviated from this design:
   that grant transcript or audit log access. Its
   workflows move paused with reason `ownership_transfer`, as a hand-over
   pauses them (`workflows_paused`). Hosted data-app jobs have no pause, so
-  they are not paused. Its phone numbers can be enrolled on the survivor
-  only after they leave the deactivated account; no admin action removes
-  one number, and deleting the deactivated account (which also deletes its
-  merge record) is refused while it keeps a Google-sync group membership or
-  owns artifacts or design systems. With an active duplicate all of these
-  move as before.
+  they are not paused. With an active duplicate all of these, its phone
+  numbers included, move as before.
   Links to outside identities (SSO, Slack, Telegram, Teams) move to the
   survivor in both cases, by design.
 - A personal access token, an agent token of an agent that moved, and an MCP
