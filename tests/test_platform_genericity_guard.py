@@ -1,11 +1,3 @@
-"""Agnes ships only generic platform capabilities; everything specific to the
-Power BI sync lives in the separate sync app. This guard fails when a Power BI
-word appears in any tracked file (symlinks and binary files aside) outside ALLOWED_FILES / ALLOWED_LINES, or a
-Microsoft-only word appears in one of the generic capability modules that the
-sync app builds on. Generated files (web/src/api/schema.d.ts,
-tests/snapshots/openapi.json) are never allowlisted: they fail together with
-the code they are generated from."""
-
 from __future__ import annotations
 
 import re
