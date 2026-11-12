@@ -1428,7 +1428,7 @@ for the rule to bind admins.
 
 `GET /api/admin/session-analysis/sensitivity?days=` returns the counts per decision,
 how many decisions were overridden or purged, how many analysed sessions are still
-unclassified, and the 100 most recent restricted or not-saved sessions with scores and reasons.
+unclassified, and the 100 most recent restricted or not-saved sessions with their owner and decision, plus the scores and reasons for a viewer who can read restricted sessions.
 `PUT /api/admin/session-analysis/sensitivity/analyst/{thread_id}/override` (super
 admin only, audited as `session_analysis.sensitivity_override`) sets or clears
 (`{"decision": null}`) the decision that applies instead of the model's. Both are

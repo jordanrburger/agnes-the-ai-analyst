@@ -73,6 +73,7 @@ def sensitivity_report(
         {
             **row,
             **{key: _iso(row[key]) for key in ("classified_at", "override_at", "purged_at")},
+            "scores": row.get("scores") if reaches else {},
             "reasons": row.get("reasons") if reaches else {},
         }
         for row in data["held"]
