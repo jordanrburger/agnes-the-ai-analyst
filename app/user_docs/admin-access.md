@@ -194,12 +194,6 @@ ID or an email), attach an access policy to the table.
   table grants on them, after you confirm it. A person who has never signed
   in cannot be added by an integration yet; they join at its first run after
   their first SSO sign-in.
-- **Require a linked identity.** A policy can also refuse everyone whose
-  {{ brand }} account was never signed in with SSO for your Entra tenant:
-  `agnes admin update-table <table> --require-identity entra_oidc:<tenant
-  ID>`. Such a person gets an error telling them to sign in with SSO once,
-  instead of rows. Admins are not affected. Needs the `synced_row_rules`
-  switch to set; one already set stays in force when the switch is off.
 - **Rules with a time limit.** With `synced_row_rules` on in [Instance
   settings](/admin/server-config), a rule may compare `CURRENT_TIMESTAMP`
   with a fixed instant that has a zone offset, for example

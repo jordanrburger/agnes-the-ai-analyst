@@ -1386,10 +1386,6 @@ _Avoid_: Verdict (alone), access result
 The record that an Agnes account signed in through the External SSO Sign-in as one person of the identity provider (for Microsoft Entra ID: the tenant and the person's object ID). It belongs to the account, so the person's tokens and other sign-in methods carry it too.
 _Avoid_: SSO binding, external identity, Binding (unqualified)
 
-**Required identity**:
-The Linked identity a table access policy demands of every reader it filters, named by provider and tenant (`entra_oidc:<tenant ID>`). A reader without a matching Linked identity is refused with the fix to sign in with SSO instead of being filtered; an admin bypass is not affected.
-_Avoid_: Identity requirement, SSO-only table
-
 ## Administration
 
 How an admin shapes the instance itself, apart from who may reach what.
