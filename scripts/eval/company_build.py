@@ -739,6 +739,7 @@ def graph_problems(
     *,
     merged_away: Mapping[str, int] | None = None,
     read_all: Callable[[], Mapping[str, Any]] | None = None,
+    attached: int = 0,
 ) -> list[str]:
     audience_of = {d.id: d.audience for d in fixture.documents}
     total = expected_counts(build.extracted, audience_of, None)
@@ -751,10 +752,20 @@ def graph_problems(
         seen_all = {str(t["type"]): int(t["count"]) for t in read_all().get("types") or []}
         for name in sorted(set(total) | set(seen_all) | set(merged_away)):
             wanted = total.get(name, 0) - merged_away.get(name, 0)
-            if seen_all.get(name, 0) != wanted:
+            seen = seen_all.get(name, 0)
+            if seen > wanted or (not attached and seen != wanted):
                 problems.append(
-                    f"the whole graph has {seen_all.get(name, 0)} of type {name}; the saved build says "
+                    f"the whole graph has {seen} of type {name}; the saved build says "
                     f"{total.get(name, 0)}, less {merged_away.get(name, 0)} the resolver merged away, is {wanted}"
+                )
+        if attached:
+            most = sum(total.values()) - sum(merged_away.values())
+            least = most - attached
+            if not least <= sum(seen_all.values()) <= most:
+                problems.append(
+                    f"the whole graph has {sum(seen_all.values())} nodes; the saved build says {sum(total.values())}, "
+                    f"less {sum(merged_away.values())} merged away and up to {attached} names joined as written, "
+                    f"is {least} to {most}"
                 )
     for email in sorted(set(askers)):
         response = read_type_map(email)
@@ -937,7 +948,8 @@ def ingest_and_verify(
 
     askers = [u["email"] for u in load_company()["users"]]
     merged = sum(resolution["merged"].values())
-    merged_away = resolver_merged_away(driver, merged) if merged else None
+    attached = sum(resolution["attached"].values()) - resolution["counts"].get("attaches_dropped", 0)
+    merged_away = resolver_merged_away(driver, merged) if merged else ({} if attached else None)
     problems = graph_problems(
         build,
         fixture,
@@ -945,7 +957,8 @@ def ingest_and_verify(
         askers,
         merged_away=merged_away,
         read_all=lambda: driver.call("GET", "/api/graph/type-map"),
-    ) or identity_problems(build, fixture, driver, merged=bool(merged))
+        attached=attached,
+    ) or identity_problems(build, fixture, driver, merged=bool(merged or attached))
     if problems:
         raise BuildFailed("the loaded graph does not match the saved build: " + "; ".join(problems))
     log(f"build: loaded {written} claims from {len(build.extracted)} documents; all {len(askers)} askers match")
