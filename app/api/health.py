@@ -17,9 +17,6 @@ Per-check `status` values, in order of escalation:
 Add an `info`-tier check by returning `{"status": "info", ...}` from the
 check function. The aggregator at the bottom of `health_check_detailed`
 treats `info` as non-promoting.
-
-The `disk` check reports its own status but never changes the overall status
-(`STATUS_NEUTRAL_CHECKS`): a full disk must not fail a smoke or upgrade check.
 """
 
 import asyncio
