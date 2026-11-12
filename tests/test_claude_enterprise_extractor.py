@@ -88,3 +88,8 @@ def test_a_failing_client_does_not_leave_the_table_locked(tmp_path):
             today=date(2026, 11, 10),
         )
     run(tmp_path, FakeClient(), date(2026, 11, 10))
+
+
+def test_the_first_week_re_reads_the_whole_previous_month():
+    assert ex.refresh_start(date(2026, 6, 7), 2) == date(2026, 5, 1)
+    assert ex.refresh_start(date(2026, 6, 20), 2) == date(2026, 6, 18)

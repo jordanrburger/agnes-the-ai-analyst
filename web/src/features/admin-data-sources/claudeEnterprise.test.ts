@@ -9,11 +9,19 @@ import {
 } from './claudeEnterprise'
 import type { AdminDataSourcesClient } from './api'
 
-function fakeClient(options: { policiesOff?: boolean; refuse?: string } = {}) {
+function fakeClient(
+  options: {
+    policiesOff?: boolean
+    refuse?: string
+    existing?: Record<string, unknown>[]
+    refuseAdd?: string
+    cannotEnable?: boolean
+  } = {},
+) {
   let off = options.policiesOff ?? false
   const calls: string[] = []
   const client = {
-    registry: vi.fn(async () => []),
+    registry: vi.fn(async () => options.existing ?? []),
     register: vi.fn(async (body: { name: string }) => {
       calls.push(`register ${body.name}`)
       return { id: `id-${body.name}` }
@@ -25,6 +33,7 @@ function fakeClient(options: { policiesOff?: boolean; refuse?: string } = {}) {
       calls.push(`policy ${id}`)
     }),
     enableAccessPolicies: vi.fn(async () => {
+      if (options.cannotEnable) throw new ApiError('forbidden', 403)
       off = false
       calls.push('enable policies')
     }),
@@ -34,6 +43,7 @@ function fakeClient(options: { policiesOff?: boolean; refuse?: string } = {}) {
       return 'pkg-1'
     }),
     addTable: vi.fn(async (_pkg: string, id: string) => {
+      if (id === options.refuseAdd) throw new ApiError('boom', 500)
       calls.push(`add ${id}`)
     }),
     sync: vi.fn(async () => {
@@ -97,5 +107,45 @@ describe('provisionClaudeEnterprise', () => {
     const setup = await provisionClaudeEnterprise(client, 'conn', true)
     expect(setup.secured).toEqual([CE_TABLES[1].name])
     expect(setup.problems).toHaveLength(1)
+  })
+
+  it('refuses a same-named table that is not a Claude Enterprise table', async () => {
+    const name = CE_TABLES[0].name
+    const { client } = fakeClient({ existing: [{ id: name, source_type: 'keboola' }] })
+    const setup = await provisionClaudeEnterprise(client, 'conn', true)
+    expect(setup.tables).not.toContain(name)
+    expect(setup.problems[0]).toMatch(/not a Claude Enterprise table/)
+    expect(client.setAccessPolicy).not.toHaveBeenCalledWith(
+      name,
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+
+  it('keeps a row rule the admin already set', async () => {
+    const name = CE_TABLES[0].name
+    const { client } = fakeClient({
+      existing: [{ id: name, source_type: 'claude_enterprise', access_policy_sql: 'SELECT 1' }],
+    })
+    const setup = await provisionClaudeEnterprise(client, 'conn', true)
+    expect(client.setAccessPolicy).not.toHaveBeenCalledWith(
+      name,
+      expect.anything(),
+      expect.anything(),
+    )
+    expect(setup.problems.some((p) => p.includes('kept'))).toBe(true)
+  })
+
+  it('does not count a table the package refused', async () => {
+    const { client } = fakeClient({ refuseAdd: `id-${CE_TABLES[1].name}` })
+    const setup = await provisionClaudeEnterprise(client, 'conn', true)
+    expect(setup.bundled).toEqual([CE_TABLES[0].name])
+  })
+
+  it('tells an ordinary admin that a super admin must switch row rules on', async () => {
+    const { client } = fakeClient({ policiesOff: true, cannotEnable: true })
+    const setup = await provisionClaudeEnterprise(client, 'conn', true)
+    expect(setup.problems[0]).toMatch(/super admin/)
+    expect(setup.packageId).toBeNull()
   })
 })

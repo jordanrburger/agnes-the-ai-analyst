@@ -29,6 +29,7 @@ export function ClaudeEnterprisePanel({ open, onOpenChange, client }: ClaudeEnte
   const [connectionId, setConnectionId] = useState<string | null>(null)
   const [withPackage, setWithPackage] = useState(true)
   const [setup, setSetup] = useState<CeSetup | null>(null)
+  const [seededFor, setSeededFor] = useState<string | null>(null)
 
   const existing = useQuery({
     queryKey: ['admin-data-sources', 'connections', CE_SOURCE_TYPE],
@@ -37,6 +38,16 @@ export function ClaudeEnterprisePanel({ open, onOpenChange, client }: ClaudeEnte
   })
   const stored = existing.data?.find((c) => c.is_default)
   const hasKey = Boolean(stored?.has_secret)
+  if (stored && seededFor !== stored.id) {
+    setSeededFor(stored.id)
+    const saved = typeof stored.config === 'object' && stored.config ? stored.config : {}
+    setForm((f) => ({
+      ...f,
+      name: stored.name,
+      backfillDays: String(saved.backfill_days ?? f.backfillDays),
+      refreshDays: String(saved.refresh_days ?? f.refreshDays),
+    }))
+  }
 
   const set = (key: keyof CeForm) => (value: string) => setForm((f) => ({ ...f, [key]: value }))
 
@@ -168,18 +179,17 @@ export function ClaudeEnterprisePanel({ open, onOpenChange, client }: ClaudeEnte
     submitLabel: withPackage ? 'Create package & finish' : 'Register & finish',
   }
 
-  const allSecured =
-    setup !== null && setup.packageId !== null && setup.secured.length === CE_TABLES.length
+  const allBundled = setup !== null && setup.bundled.length === CE_TABLES.length
 
   const done = setup ? (
     <>
-      {allSecured ? (
+      {allBundled ? (
         <Note tone="neutral" heading="The data package is ready">
           {`“${setup.packageName}” holds both tables and every person reads only their own rows. Nobody has it yet: share it with the people or groups who should see their usage.`}
         </Note>
-      ) : setup.secured.length > 0 ? (
+      ) : setup.bundled.length > 0 ? (
         <Note tone="warn" heading="The data package is only partly ready">
-          {`The row rule is set on ${setup.secured.join(', ')} only. The other table is registered without a rule, is not in the package, and only admins can read it. Fix the problem below and run this again.`}
+          {`The package holds ${setup.bundled.join(', ')} only. The other table is not in it, so only admins can read it. Fix the problem below and run this again.`}
         </Note>
       ) : (
         <Note tone="warn">
@@ -187,7 +197,7 @@ export function ClaudeEnterprisePanel({ open, onOpenChange, client }: ClaudeEnte
           problem below and run this again.
         </Note>
       )}
-      {setup.packageId && setup.secured.length > 0 && (
+      {setup.bundled.length > 0 && (
         <p>
           <AppLink href="/admin/data-packages">Share the package in Data packages</AppLink>
         </p>
@@ -215,7 +225,7 @@ export function ClaudeEnterprisePanel({ open, onOpenChange, client }: ClaudeEnte
           { label: 'Sync', value: 'Daily at 05:00 UTC' },
           {
             label: 'Data package',
-            value: setup.packageId && setup.secured.length > 0 ? CE_PACKAGE.name : 'None',
+            value: setup.bundled.length > 0 ? CE_PACKAGE.name : 'None',
           },
           {
             label: 'Row rule',
@@ -245,6 +255,7 @@ export function ClaudeEnterprisePanel({ open, onOpenChange, client }: ClaudeEnte
         if (!next) {
           setSetup(null)
           setConnectionId(null)
+          setSeededFor(null)
           setForm(EMPTY_CE_FORM)
         }
         onOpenChange(next)

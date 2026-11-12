@@ -1,6 +1,6 @@
 import { ApiError } from '../../api/errors'
 import type { adminDataSourcesApi } from './api'
-import type { RegisterTableBody } from './types'
+import type { RegisterTableBody, RegistryRow } from './types'
 
 type Client = ReturnType<typeof adminDataSourcesApi>
 
@@ -105,12 +105,16 @@ export async function connectClaudeEnterprise(client: Client, form: CeForm): Pro
 export interface CeSetup {
   tables: string[]
   secured: string[]
+  bundled: string[]
   packageId: string | null
   packageName: string | null
   policiesEnabledNow: boolean
   problems: string[]
   syncError: string | null
 }
+
+const SUPER_ADMIN_NEEDED =
+  'Row rules are switched off on this instance and only a super admin can switch them on. Switch them on in Instance settings, then run this again.'
 
 export async function provisionClaudeEnterprise(
   client: Client,
@@ -120,41 +124,66 @@ export async function provisionClaudeEnterprise(
   const setup: CeSetup = {
     tables: [],
     secured: [],
+    bundled: [],
     packageId: null,
     packageName: null,
     policiesEnabledNow: false,
     problems: [],
     syncError: null,
   }
-  const registered: { id: string; name: string }[] = []
-  const known = new Set((await client.registry()).map((row) => row.id))
+  const registered: { id: string; name: string; ownRule: boolean }[] = []
+  const known = new Map(
+    (await client.registry()).map((row) => [
+      row.id,
+      row as RegistryRow & { source_type?: unknown },
+    ]),
+  )
   for (const table of CE_TABLES) {
     try {
-      const id = known.has(table.name)
-        ? table.name
-        : (await client.register(ceRegisterBody(table, connectionId))).id
+      const row = known.get(table.name)
+      if (row && row.source_type !== CE_SOURCE_TYPE) {
+        setup.problems.push(
+          `${table.name}: a table with this name already exists and is not a Claude Enterprise table. Rename or unregister it, then run this again.`,
+        )
+        continue
+      }
+      const id = row ? table.name : (await client.register(ceRegisterBody(table, connectionId))).id
       setup.tables.push(id)
-      registered.push({ id, name: table.name })
+      registered.push({ id, name: table.name, ownRule: !row?.access_policy_sql })
     } catch (error) {
       setup.problems.push(`${table.name}: ${messageOf(error)}`)
     }
   }
-  const secureAndBundle = async () => {
-    const setPolicy = async (id: string, table: string) => {
+
+  const setPolicy = async (id: string, table: string) => {
+    try {
+      await client.setAccessPolicy(id, ownRowsPolicy(table), CE_POLICY_NOTE)
+    } catch (error) {
+      if (!policiesOff(error)) throw error
       try {
-        await client.setAccessPolicy(id, ownRowsPolicy(table), CE_POLICY_NOTE)
-      } catch (error) {
-        if (!policiesOff(error)) throw error
         await client.enableAccessPolicies()
-        setup.policiesEnabledNow = true
-        await client.setAccessPolicy(id, ownRowsPolicy(table), CE_POLICY_NOTE)
+      } catch (enableError) {
+        if (enableError instanceof ApiError && enableError.status === 403)
+          throw new Error(SUPER_ADMIN_NEEDED, { cause: enableError })
+        throw enableError
       }
+      setup.policiesEnabledNow = true
+      await client.setAccessPolicy(id, ownRowsPolicy(table), CE_POLICY_NOTE)
     }
-    const secured: string[] = []
-    for (const { id, name } of registered) {
+  }
+
+  const secureAndBundle = async () => {
+    const secured: { id: string; name: string }[] = []
+    for (const { id, name, ownRule } of registered) {
+      if (!ownRule) {
+        secured.push({ id, name })
+        setup.secured.push(name)
+        setup.problems.push(`${name} already has its own row rule, which was kept.`)
+        continue
+      }
       try {
         await setPolicy(id, name)
-        secured.push(id)
+        secured.push({ id, name })
         setup.secured.push(name)
       } catch (error) {
         setup.problems.push(`Row rule on ${name}: ${messageOf(error)}`)
@@ -163,18 +192,19 @@ export async function provisionClaudeEnterprise(
     if (secured.length === 0) return
 
     try {
-      const known = (await client.packages()).find((p) => p.name === CE_PACKAGE.name)
+      const found = (await client.packages()).find((p) => p.name === CE_PACKAGE.name)
       const packageId =
-        known?.id ??
+        found?.id ??
         (await client.createPackage(CE_PACKAGE.name, CE_PACKAGE.slug, CE_PACKAGE.description))
       setup.packageId = packageId
       setup.packageName = CE_PACKAGE.name
-      for (const id of secured) {
+      for (const { id, name } of secured) {
         try {
           await client.addTable(packageId, id)
+          setup.bundled.push(name)
         } catch (error) {
-          if (!messageOf(error).toLowerCase().includes('already'))
-            setup.problems.push(`Adding ${id} to the package: ${messageOf(error)}`)
+          if (messageOf(error).toLowerCase().includes('already')) setup.bundled.push(name)
+          else setup.problems.push(`Adding ${name} to the package: ${messageOf(error)}`)
         }
       }
     } catch (error) {

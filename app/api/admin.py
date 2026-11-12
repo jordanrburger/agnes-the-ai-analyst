@@ -14433,10 +14433,6 @@ class RegisterTableRequest(BaseModel):
         if self.source_type == "claude_enterprise":
             from connectors.claude_enterprise.extractor import SOURCE_TABLES
 
-            from app.switches import switch_value
-
-            if not switch_value("claude_enterprise_analytics"):
-                raise ValueError("claude_enterprise_analytics_disabled: switch on Claude Enterprise usage sync first")
             if self.query_mode != "materialized":
                 raise ValueError("source_type='claude_enterprise' supports only query_mode='materialized'")
             if not (self.sync_schedule or "").strip():
@@ -15644,6 +15640,18 @@ def _source_type_has_real_configuration(source_type: str | None) -> bool:
     # a non-empty `data_source.<source_type>` block counts too. Empty
     # dict / None / "" all count as "not configured".
     return bool(get_value("data_source", source_type, default=None))
+
+
+def _require_claude_enterprise_enabled(source_type: str | None) -> None:
+    if source_type != "claude_enterprise":
+        return
+    from app.switches import switch_value
+
+    if not switch_value("claude_enterprise_analytics"):
+        raise HTTPException(
+            status_code=422,
+            detail="claude_enterprise_analytics_disabled: switch on Claude Enterprise usage sync first",
+        )
 
 
 def _validate_source_type_configured(source_type: str | None) -> None:
@@ -17058,6 +17066,7 @@ def register_table(
     # Keboola URL/token (or BQ project) to ATTACH against. Surfaces the
     # misconfig at registration time so the operator sees the gap before
     # they wonder why `agnes catalog` is missing the table.
+    _require_claude_enterprise_enabled(request.source_type)
     _validate_source_type_configured(request.source_type)
 
     # v79 — validate connection_id FK (+ source_type coherence) before any
@@ -18876,6 +18885,28 @@ def update_table(
                 _validate_snowflake_register_payload(synthetic)
                 merged["query_mode"] = synthetic.query_mode
                 merged["source_query"] = synthetic.source_query
+
+            if merged.get("source_type") == "claude_enterprise":
+                if existing.get("source_type") != "claude_enterprise":
+                    _require_claude_enterprise_enabled("claude_enterprise")
+                try:
+                    synthetic = RegisterTableRequest(
+                        name=merged.get("name") or table_id,
+                        bucket=merged.get("bucket"),
+                        source_table=merged.get("source_table"),
+                        source_type="claude_enterprise",
+                        query_mode=merged.get("query_mode") or "materialized",
+                        description=merged.get("description"),
+                        folder=merged.get("folder"),
+                        sync_strategy=merged.get("sync_strategy") or "full_refresh",
+                        sync_schedule=merged.get("sync_schedule"),
+                        server_only=bool(merged.get("server_only") or False),
+                        connection_id=merged.get("connection_id"),
+                    )
+                except ValidationError as e:
+                    raise HTTPException(status_code=422, detail=str(e)) from e
+                merged["query_mode"] = synthetic.query_mode
+                merged["sync_schedule"] = synthetic.sync_schedule
 
             if merged.get("source_type") == "bigquery":
                 # Reuse the register-time validator. It mutates the request to

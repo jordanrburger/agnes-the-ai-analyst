@@ -5852,8 +5852,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
             "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
             "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
-            "by every sync pass and keep whatever they already hold; connections and registrations can still "
-            "be created. Read on every sync pass."
+            "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
+            "created and its tables cannot be registered, the connection key test says the feature is off, and "
+            "Add source does not offer it. Read on every request."
         ),
     ),
 )

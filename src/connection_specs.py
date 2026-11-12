@@ -161,23 +161,28 @@ def _validate_sharepoint(config: Dict[str, Any]) -> Dict[str, Any]:
     return {**config, "tenant_id": tenant_id, "client_id": client_id, "auth_method": auth_method}
 
 
+def _whole_days(config: Dict[str, Any], key: str, default: int, upper: int) -> int:
+    value = config.get(key)
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"{key} must be a whole number of days between 1 and {upper}")
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise ValueError(f"{key} must be a whole number of days between 1 and {upper}") from exc
+    if not number.is_integer() or not 1 <= number <= upper:
+        raise ValueError(f"{key} must be a whole number of days between 1 and {upper}")
+    return int(number)
+
+
 def _validate_claude_enterprise(config: Dict[str, Any]) -> Dict[str, Any]:
     if "base_url" in config:
         raise ValueError(
             "claude_enterprise connections always use https://api.anthropic.com; config.base_url is not accepted"
         )
-    try:
-        backfill_days = int(config.get("backfill_days") or 30)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("backfill_days must be an integer between 1 and 365") from exc
-    if not 1 <= backfill_days <= 365:
-        raise ValueError("backfill_days must be an integer between 1 and 365")
-    try:
-        refresh_days = int(config.get("refresh_days") or 2)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("refresh_days must be an integer between 1 and 31") from exc
-    if not 1 <= refresh_days <= 31:
-        raise ValueError("refresh_days must be an integer between 1 and 31")
+    backfill_days = _whole_days(config, "backfill_days", 30, 365)
+    refresh_days = _whole_days(config, "refresh_days", 2, 31)
     return {**config, "backfill_days": backfill_days, "refresh_days": refresh_days}
 
 
@@ -245,7 +250,6 @@ _SPECS: Dict[str, ConnectionSpec] = {
         },
         secret_help="agnes admin connection secret <id>  (the Analytics API key with scope read:analytics, "
         "created by the Claude Enterprise primary owner)",
-        resolver_uses_default_only=True,
     ),
 }
 

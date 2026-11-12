@@ -839,7 +839,7 @@ def _run_materialized_pass(
                 from connectors.claude_enterprise.extractor import materialize_query as ce_materialize_query
                 from connectors.claude_enterprise.settings import resolve_claude_enterprise_settings
 
-                ce_settings = resolve_claude_enterprise_settings()
+                ce_settings = resolve_claude_enterprise_settings(row.get("connection_id"))
                 if ce_settings is None:
                     ce_error = "Claude Enterprise connection missing or its API key is not stored"
                     summary["errors"].append({"table": ref_name, "error": ce_error})

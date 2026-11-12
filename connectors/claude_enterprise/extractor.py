@@ -1,11 +1,3 @@
-"""Claude Enterprise Analytics extractor.
-
-Materializes two tables into ``<output_dir>/data/<table_id>.parquet`` and registers the view in
-``extract.duckdb``: daily token usage per user, product and model (``usage_daily``) and daily
-engagement per user (``engagement_daily``). Each run re-pulls a trailing window because the API
-revises recent figures, and keeps everything older from the existing parquet.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -179,16 +171,11 @@ def _engagement_record(row: dict, day: date, fetched_at: datetime) -> dict:
     }
 
 
-def refresh_start(today: date, refresh_days: int, backfill_from: date) -> date:
-    """First day to re-pull on an incremental run.
-
-    The API revises figures until about 7 days after a month ends, so early in a month the
-    previous month is re-pulled whole.
-    """
+def refresh_start(today: date, refresh_days: int) -> date:
     start = today - timedelta(days=refresh_days)
     if today.day <= MONTH_END_REVISION_DAYS:
         start = min(start, (today.replace(day=1) - timedelta(days=1)).replace(day=1))
-    return max(start, backfill_from)
+    return start
 
 
 def _existing_max_date(parquet_path: Path) -> date | None:
@@ -209,7 +196,6 @@ def _write_merged(
     keep_before: date,
     order_by: str,
 ) -> tuple[int, int]:
-    """Replace everything from ``keep_before`` on with ``new_rows``; keep older existing rows."""
     tmp_path = claim_publish_temp(parquet_path)
     conn = duckdb.connect(":memory:")
     try:
@@ -286,7 +272,6 @@ def _fetch_usage(client: AnalyticsClient, start: date, today: date, fetched_at: 
 
 
 def _fetch_engagement(client: AnalyticsClient, start: date, today: date, fetched_at: datetime) -> list[dict]:
-    """Engagement rows for every day from ``start`` that the API already serves."""
     last_day = today - timedelta(days=ENGAGEMENT_LAG_DAYS)
     records: list[dict] = []
     day = start
@@ -312,10 +297,6 @@ def materialize_query(
     client_factory: Callable[[dict[str, Any]], AnalyticsClient] | None = None,
     today: date | None = None,
 ) -> dict[str, Any]:
-    """Pull one Analytics API dataset into parquet.
-
-    Returns ``{"rows", "size_bytes", "query_mode": "materialized", "hash"}``.
-    """
     if not validate_identifier(table_id, "materialize table_id"):
         raise ValueError(f"unsafe table_id: {table_id!r}")
     if source_table not in SOURCE_TABLES:
@@ -339,11 +320,13 @@ def materialize_query(
     try:
         client = (client_factory or (lambda s: AnalyticsClient(s["api_key"], s["base_url"])))(settings)
         existing_max = _existing_max_date(parquet_path)
-        start = refresh_start(today, int(settings["refresh_days"]), backfill_from)
         if existing_max is None:
             start = backfill_from
         else:
-            start = min(start, existing_max + timedelta(days=1))
+            start = max(
+                min(refresh_start(today, int(settings["refresh_days"])), existing_max + timedelta(days=1)),
+                MIN_BACKFILL_FROM,
+            )
         if source_table == "usage_daily":
             records = _fetch_usage(client, start, today, fetched_at)
             schema, order_by = USAGE_SCHEMA, "date, email, product, model"

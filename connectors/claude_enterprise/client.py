@@ -1,9 +1,3 @@
-"""HTTP client for the Claude Enterprise Analytics API.
-
-Rate limit is 60 requests per minute for the whole organization, so every call is spaced and a
-429 backs off by the server's ``Retry-After``.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -53,7 +47,6 @@ def _iso(d: date) -> str:
 
 
 def windows(start: date, end: date, width_days: int = MAX_RANGE_DAYS) -> Iterator[tuple[date, date]]:
-    """Consecutive ``[from, to)`` windows covering ``[start, end)``, each at most ``width_days`` long."""
     cursor = start
     while cursor < end:
         nxt = min(cursor + timedelta(days=width_days), end)
@@ -105,7 +98,6 @@ class AnalyticsClient:
                 return
 
     def probe(self) -> None:
-        """One minimal usage request; raises ``AnalyticsApiError`` when the key is refused."""
         today = datetime.now(UTC).date()
         params = [
             ("starting_at", _iso(today - timedelta(days=2))),
@@ -115,7 +107,6 @@ class AnalyticsClient:
         self._get("usage", params, {"anthropic-beta": USAGE_BETA})
 
     def usage_rows(self, start: date, end: date) -> list[dict]:
-        """Daily token usage per actor, product and model for ``[start, end)``."""
         rows: list[dict] = []
         for win_start, win_end in windows(start, end):
             params = [
@@ -129,7 +120,8 @@ class AnalyticsClient:
             ]
             for attempt in (1, 2):
                 try:
-                    rows.extend(self._paginate("usage", params, {"anthropic-beta": USAGE_BETA}))
+                    window_rows = list(self._paginate("usage", params, {"anthropic-beta": USAGE_BETA}))
+                    rows.extend(window_rows)
                     break
                 except CursorExpiredError:
                     if attempt == 2:
@@ -138,6 +130,5 @@ class AnalyticsClient:
         return rows
 
     def user_activity_for_day(self, day: date) -> list[dict]:
-        """Per-user engagement metrics for one UTC day."""
         params = [("date", day.isoformat()), ("limit", str(PAGE_SIZE))]
         return list(self._paginate("users", params, None))
