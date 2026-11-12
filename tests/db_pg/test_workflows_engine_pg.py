@@ -685,6 +685,26 @@ def test_authority_that_cannot_be_asked_blocks_instead_of_allowing(svc):
     assert _state(root) == "blocked" and scripted.delivered == []
 
 
+def test_a_tick_that_raises_fails_the_run(svc):
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+
+    def unreadable():
+        raise RuntimeError("the switch could not be read")
+
+    result = _tick(root, _scripted(), switch=unreadable)
+    assert result.done and result.state == "failed" and _state(root) == "failed"
+    assert "RuntimeError" in _run_error(root)
+
+
+def test_a_time_budget_beyond_the_calendar_sets_no_deadline(svc):
+    text = BASIC.replace("trigger: {manual: true}", "trigger: {manual: true}\nbudget: {minutes: 5000000000}")
+    text = text.replace('task: "judge"', 'task: "judge"\n      budget: {minutes: 5000000000}')
+    _, activation = _save(svc, text)
+    root = _root(activation)
+    assert _drive(root, _scripted(problem=False)).state == "succeeded"
+
+
 def _run_error(root: str) -> str:
     from src.repositories import workflow_runs_repo
 

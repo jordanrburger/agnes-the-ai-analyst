@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 POLL_AGENT_SECONDS = 15
@@ -9,6 +9,16 @@ POLL_HUMAN_SECONDS = 60
 BLOCKED_RECHECK_SECONDS = 60
 SWITCH_OFF_RECHECK_SECONDS = 300
 CLAIM_CONTENTION_SECONDS = 10
+
+
+def deadline_after(start: datetime | None, minutes: Any) -> datetime | None:
+    if not minutes or start is None:
+        return None
+    try:
+        return start + timedelta(minutes=int(minutes))
+    except OverflowError:
+        return None
+
 
 _RANK = {
     "cancel": 8,
