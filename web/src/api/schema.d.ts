@@ -1305,6 +1305,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifacts/deactivated-owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deactivated Owners
+         * @description Deactivated people who still own at least one artifact, newest
+         *     deactivation first, with how many. Trashed and importing artifacts are not
+         *     counted. ``can_reassign`` is false for an owner only a super admin may move.
+         *     Page with ``next_cursor``.
+         */
+        get: operations["deactivated_owners_api_admin_artifacts_deactivated_owners_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/gc": {
         parameters: {
             query?: never;
@@ -1333,6 +1356,59 @@ export interface paths {
          *     when the switch is off.
          */
         post: operations["trigger_artifacts_gc_api_admin_artifacts_gc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/owned-by/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Owned By
+         * @description The artifacts one person owns (any account, active or not), ordered by
+         *     id, with the warnings a handover to someone else would raise.
+         *     ``warning_counts`` covers every readable artifact the person owns, not just
+         *     this page. An artifact the caller cannot read is listed by id only
+         *     (``details_hidden``) and counted in ``hidden_count``. Page with
+         *     ``next_cursor``.
+         */
+        get: operations["owned_by_api_admin_artifacts_owned_by__user_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reassign
+         * @description Move artifacts from one person to another owner, one artifact at a time.
+         *
+         *     Give ``artifact_ids`` (1 to 100) to move exactly those, or leave it out to
+         *     drain: the next up to 100 artifacts the source still owns, after the
+         *     ``after`` cursor, in id order; continue with ``next_after`` until it is
+         *     null. Answers ``200`` with a per-artifact outcome even when some failed.
+         *     A retry of explicit ids reports the moved ones as ``already_owned`` without
+         *     writing again; a retried drain selects only what the source still owns.
+         *     The request stops starting new artifacts once its time budget is used.
+         */
+        post: operations["reassign_api_admin_artifacts_reassign_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14316,6 +14392,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifact-ownership-transfers/{transfer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ownership Transfer
+         * @description One offer, of any status. `404 not_found` for anyone but the owner who made it and the person it
+         *     is offered to.
+         */
+        get: operations["get_ownership_transfer_api_artifact_ownership_transfers__transfer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifact-ownership-transfers/{transfer_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Ownership Transfer
+         * @description Accept the offer and become the artifact's owner, as the artifact is at this moment.
+         *
+         *     Only the person it is offered to, with a person's credential. The previous
+         *     owner becomes an Editor and is told. Answering again after accepting
+         *     returns the accepted offer without doing anything twice. `404 not_found`
+         *     for anyone else, `409 transfer_closed` when the offer was cancelled,
+         *     declined or overtaken, `409 audience_exceeded` (no names) when the owner has
+         *     to change who the live data reaches first: the offer then stays open.
+         */
+        post: operations["accept_ownership_transfer_api_artifact_ownership_transfers__transfer_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifact-ownership-transfers/{transfer_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Ownership Transfer
+         * @description Withdraw the offer. Only the owner who made it, by the offer's id, so a stale screen cannot withdraw a
+         *     newer offer. `404 not_found` for anyone else, `409 transfer_closed` when it is no longer open; cancelling
+         *     again returns the cancelled offer.
+         */
+        post: operations["cancel_ownership_transfer_api_artifact_ownership_transfers__transfer_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifact-ownership-transfers/{transfer_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Ownership Transfer
+         * @description Decline the offer; the owner is told and stays the owner. Only the person it is offered to. `404
+         *     not_found` for anyone else, `409 transfer_closed` when it is no longer open; declining again returns
+         *     the declined offer.
+         */
+        post: operations["decline_ownership_transfer_api_artifact_ownership_transfers__transfer_id__decline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifact-starters/{kind}": {
         parameters: {
             query?: never;
@@ -15442,7 +15610,7 @@ export interface paths {
          * Get Cover
          * @description The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
          *
-         *     1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+         *     1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
          */
         get: operations["get_cover_api_artifacts__artifact_id__cover_get"];
         /**
@@ -15817,6 +15985,46 @@ export interface paths {
         get: operations["get_links_api_artifacts__artifact_id__links_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/ownership-transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Ownership Transfer
+         * @description The artifact's pending ownership offer, or `null`. Only the owner who made it and the person it
+         *     is offered to see it; for anyone else the answer is `null`.
+         */
+        get: operations["get_artifact_ownership_transfer_api_artifacts__artifact_id__ownership_transfer_get"];
+        put?: never;
+        /**
+         * Offer Ownership
+         * @description Offer the artifact to another person; it changes hands only when they accept.
+         *
+         *     Owner only, with a person's credential: a session or a personal access
+         *     token. Name the person with `to_user_id` or `to_email` (exactly one); they
+         *     must be an active person on this instance and not you. Until they answer
+         *     nothing changes and you can cancel. On acceptance you stay an Editor. The
+         *     offered person is told by inbox, email and chat, and sees the title, your
+         *     name and your message.
+         *
+         *     `404 not_found` for anyone who cannot open the artifact, `403
+         *     insufficient_level` for a reader who is not its owner or a credential that
+         *     is not a person's, `409 artifact_trashed`, `409 use_workflow_handover` for
+         *     a workflow, `409 transfer_pending` while an offer is open, `409
+         *     audience_exceeded` when the live data would reach people the backing
+         *     account does not cover, `422 invalid_transfer_target`, `422
+         *     message_too_long`, `429 quota_exceeded` past 50 offers a day.
+         */
+        post: operations["offer_ownership_api_artifacts__artifact_id__ownership_transfer_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17698,6 +17906,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Model Choices
+         * @description The models a person may choose for a conversation, and how long a provider keeps a conversation cached.
+         */
+        get: operations["list_model_choices_api_chat_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/overview": {
         parameters: {
             query?: never;
@@ -18177,6 +18405,26 @@ export interface paths {
          */
         get: operations["list_messages_api_chat_sessions__chat_id__messages_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Session Model
+         * @description Choose the model of one of the caller's conversations, or clear the choice with ``null``.
+         */
+        put: operations["set_session_model_api_chat_sessions__chat_id__model_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -23200,6 +23448,8 @@ export interface paths {
          * @description What the collection page shows to this caller: its files (searched by name
          *     or folder with `q`, narrowed by processing `status`, paged by `files_page`),
          *     the counts, sharing, what the caller may change and the folder reindex panel.
+         *     Without `q` and `status` the files are browsed by folder: `folder` (default:
+         *     where browsing starts, `folder_root`) lists its own files and `subfolders`.
          *     404 for a missing collection and for one the caller cannot open.
          */
         get: operations["get_collection_page_api_library_collections__slug__get"];
@@ -24402,6 +24652,26 @@ export interface paths {
          * @description Unfollow an artifact. Events not yet delivered for it are cancelled and automatic following stays off for it.
          */
         delete: operations["remove_follow_api_me_artifact_follows__artifact_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-ownership-transfers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Ownership Transfers
+         * @description Your pending ownership offers, newest first.
+         */
+        get: operations["list_my_ownership_transfers_api_me_artifact_ownership_transfers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -43726,6 +43996,8 @@ export interface components {
              * @description Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). Omitted, the cover is extracted from the document or generated.
              */
             cover?: string | null;
+            /** @description Live-data settings for the new artifact, the same fields as PUT /data-settings, applied through the same gate before the first version exists. Send remote_allowed=true with data_mode 'viewer' or 'shared' to publish queries over remote tables in one call. Omitted, null or {} changes nothing. */
+            data_settings?: components["schemas"]["CreateDataSettings"] | null;
             /** Design System */
             design_system?: string | null;
             /** Html */
@@ -43747,10 +44019,15 @@ export interface components {
             properties?: {
                 [key: string]: unknown;
             } | null;
-            /** Queries */
+            /**
+             * Queries
+             * @description Live-data bundle for this first version: a list of queries, or the object {"schema": 1, "fetches": [...], "queries": [...]} when it declares MCP tool fetches.
+             */
             queries?: {
                 [key: string]: unknown;
-            }[] | null;
+            }[] | {
+                [key: string]: unknown;
+            } | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
             /** Reader Menu Hidden */
@@ -43818,6 +44095,10 @@ export interface components {
              * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
              */
             effective_updated_at?: string | null;
+            /** Everyone Ended */
+            everyone_ended?: boolean | null;
+            /** Everyone Ends At */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -43854,6 +44135,8 @@ export interface components {
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** Next Version */
@@ -43883,6 +44166,10 @@ export interface components {
             password_epoch?: number | null;
             /** Presentation */
             presentation?: string | null;
+            /** Public Link Ended */
+            public_link_ended?: boolean | null;
+            /** Public Link Ends At */
+            public_link_ends_at?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -43925,6 +44212,32 @@ export interface components {
             /** Writing Style Ref */
             writing_style_ref?: string | null;
         };
+        /** ArtifactDataFetch */
+        ArtifactDataFetch: {
+            /** Columns */
+            columns: {
+                [key: string]: unknown;
+            }[];
+            /** Max Pages */
+            max_pages: number;
+            /**
+             * Missing Rows Are Empty
+             * @default false
+             */
+            missing_rows_are_empty: boolean;
+            /** Name */
+            name: string;
+            /** Paging */
+            paging?: {
+                [key: string]: unknown;
+            } | null;
+            /** Rows Path */
+            rows_path: string;
+            /** Source */
+            source: string;
+            /** Tool */
+            tool: string;
+        };
         /** ArtifactDataPanel */
         ArtifactDataPanel: {
             /** Backing Accounts */
@@ -43946,6 +44259,18 @@ export interface components {
         };
         /** ArtifactDataQuery */
         ArtifactDataQuery: {
+            /**
+             * Complete
+             * @description False when the fetched data behind this query may be incomplete.
+             */
+            complete?: boolean | null;
+            /**
+             * Completeness
+             * @description Your own last run: {complete, reason, fetches: {name: {complete, pages, rows, reason}}}.
+             */
+            completeness?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Last Attempt At */
@@ -43957,6 +44282,11 @@ export interface components {
             /** Name */
             name: string;
             /**
+             * Over
+             * @description "fetches" for a query over the artifact's MCP tool fetches.
+             */
+            over?: string | null;
+            /**
              * Parameters
              * @description Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`.
              */
@@ -43965,13 +44295,30 @@ export interface components {
             }[] | null;
             /** Refreshed At */
             refreshed_at?: string | null;
+            /**
+             * Refusal
+             * @description Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | budget_exhausted, source, connect_url?}.
+             */
+            refusal?: {
+                [key: string]: unknown;
+            } | null;
             /** Row Count */
             row_count?: number | null;
+            /**
+             * Run Date
+             * @description The UTC date the fetch arguments were resolved for.
+             */
+            run_date?: string | null;
             /**
              * Sql
              * @description Editors only.
              */
             sql?: string | null;
+            /**
+             * Stale
+             * @description True when an earlier result is shown after a failed run.
+             */
+            stale?: boolean | null;
             /** Stale Seconds */
             stale_seconds?: number | null;
             /** Truncated */
@@ -43981,6 +44328,11 @@ export interface components {
         ArtifactDataResponse: {
             /** Can Refresh */
             can_refresh: boolean;
+            /**
+             * Fetches
+             * @description The MCP tool fetches the queries over fetches read (viewer data mode only).
+             */
+            fetches?: components["schemas"]["ArtifactDataFetch"][] | null;
             /** Generation */
             generation: number;
             /** Mode */
@@ -44092,6 +44444,10 @@ export interface components {
              * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
              */
             effective_updated_at?: string | null;
+            /** Everyone Ended */
+            everyone_ended?: boolean | null;
+            /** Everyone Ends At */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -44134,6 +44490,8 @@ export interface components {
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** Next Version */
@@ -44155,12 +44513,18 @@ export interface components {
             original_updated_at?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
+            /** @description The pending ownership offer, present only for the owner who made it and the person it is offered to. */
+            ownership_transfer?: components["schemas"]["OwnershipTransfer"] | null;
             /** Password Active */
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
             /** Presentation */
             presentation?: string | null;
+            /** Public Link Ended */
+            public_link_ended?: boolean | null;
+            /** Public Link Ends At */
+            public_link_ends_at?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -44895,6 +45259,10 @@ export interface components {
              * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
              */
             effective_updated_at?: string | null;
+            /** Everyone Ended */
+            everyone_ended?: boolean | null;
+            /** Everyone Ends At */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -44944,6 +45312,8 @@ export interface components {
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** My Tags */
@@ -44979,12 +45349,18 @@ export interface components {
             owner_name?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
+            /** @description The pending ownership offer, present only for the owner who made it and the person it is offered to. */
+            ownership_transfer?: components["schemas"]["OwnershipTransfer"] | null;
             /** Password Active */
             password_active?: boolean | null;
             /** Password Epoch */
             password_epoch?: number | null;
             /** Presentation */
             presentation?: string | null;
+            /** Public Link Ended */
+            public_link_ended?: boolean | null;
+            /** Public Link Ends At */
+            public_link_ends_at?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -45144,6 +45520,10 @@ export interface components {
              * @description last_edited_at, else original_updated_at, else updated_at; updated_at while the import switch is off.
              */
             effective_updated_at?: string | null;
+            /** Everyone Ended */
+            everyone_ended?: boolean | null;
+            /** Everyone Ends At */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -45180,6 +45560,8 @@ export interface components {
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** Next Version */
@@ -45207,6 +45589,10 @@ export interface components {
             password_epoch?: number | null;
             /** Presentation */
             presentation?: string | null;
+            /** Public Link Ended */
+            public_link_ended?: boolean | null;
+            /** Public Link Ends At */
+            public_link_ends_at?: string | null;
             /** Public Snapshot Allowed */
             public_snapshot_allowed?: boolean | null;
             /** Raw Url */
@@ -45427,6 +45813,18 @@ export interface components {
             artifact_id?: string | null;
             /** Columns */
             columns: unknown[];
+            /**
+             * Complete
+             * @description Queries over MCP tool fetches: false when the fetched data may be incomplete.
+             */
+            complete?: boolean | null;
+            /**
+             * Completeness
+             * @description Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}.
+             */
+            completeness?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Error */
@@ -45439,12 +45837,29 @@ export interface components {
             name: string;
             /** Refreshed At */
             refreshed_at?: string | null;
+            /**
+             * Refusal
+             * @description Queries over fetches: why no numbers are shown (kind, source).
+             */
+            refusal?: {
+                [key: string]: unknown;
+            } | null;
             /** Row Count */
             row_count: number;
             /** Rows */
             rows: unknown[];
+            /**
+             * Run Date
+             * @description Queries over fetches: the UTC date the run resolved.
+             */
+            run_date?: string | null;
             /** Share Id */
             share_id?: string | null;
+            /**
+             * Stale
+             * @description Queries over fetches: an earlier result after a failed run.
+             */
+            stale?: boolean | null;
             /** Stale Seconds */
             stale_seconds?: number | null;
             /**
@@ -49395,6 +49810,16 @@ export interface components {
             /** Seen At */
             seen_at: string;
         };
+        /**
+         * ChatModelChoices
+         * @description ``GET /api/chat/models``: the models a person may choose for a conversation.
+         */
+        ChatModelChoices: {
+            /** Cache Seconds */
+            cache_seconds: number;
+            /** Models */
+            models: string[];
+        };
         /** ChatOut */
         ChatOut: {
             /**
@@ -49558,6 +49983,8 @@ export interface components {
             agent_is_default: boolean;
             /** Agent Label */
             agent_label: string;
+            /** Agent Model */
+            agent_model?: string | null;
             /** Agent Name */
             agent_name?: string | null;
             /** Agent Thread */
@@ -49577,6 +50004,8 @@ export interface components {
             memory_off: boolean;
             /** Message Count */
             message_count?: number | null;
+            /** Model */
+            model?: string | null;
             /** Paused */
             paused: boolean;
             /** Pinned */
@@ -50305,14 +50734,29 @@ export interface components {
         CollectionFilePageResponse: {
             /** Can Delete */
             can_delete: boolean;
+            /** Can Manage */
+            can_manage: boolean;
+            /** Can Reingest */
+            can_reingest: boolean;
             /** Can Share */
             can_share: boolean;
+            /** Collection Description */
+            collection_description?: string | null;
             /** Collection Id */
             collection_id: string;
             /** Collection Name */
             collection_name: string;
+            /**
+             * Collection Shared With
+             * @default []
+             */
+            collection_shared_with: string[];
+            /** Collection Single */
+            collection_single: boolean;
             /** Collection Slug */
             collection_slug: string;
+            /** Collection Visibility */
+            collection_visibility: string;
             /** Created At */
             created_at?: string | null;
             /** Download Href */
@@ -50323,6 +50767,16 @@ export interface components {
             file_type: string;
             /** Filename */
             filename: string;
+            /**
+             * Folder Root
+             * @default
+             */
+            folder_root: string;
+            /**
+             * Folder Segments
+             * @default []
+             */
+            folder_segments: string[];
             /** Graph Available */
             graph_available: boolean;
             /** Id */
@@ -50339,6 +50793,8 @@ export interface components {
             size_label?: string | null;
             /** Source Url */
             source_url?: string | null;
+            /** Via Collection */
+            via_collection: boolean;
             /** Visibility */
             visibility: string;
         };
@@ -50389,6 +50845,8 @@ export interface components {
             bundle_children?: number | null;
             /** Bundle Indexed */
             bundle_indexed?: number | null;
+            /** Created At */
+            created_at?: string | null;
             /** Download Href */
             download_href?: string | null;
             /** File Type */
@@ -50446,19 +50904,36 @@ export interface components {
             files_total_all: number;
             /** Files Total Pages */
             files_total_pages: number;
+            /** Folder */
+            folder?: string | null;
             /** Folder Link Refused */
             folder_link_refused: boolean;
             folder_reindex?: components["schemas"]["CollectionFolderReindex"] | null;
+            /**
+             * Folder Root
+             * @default
+             */
+            folder_root: string;
             /** Id */
             id: string;
             /** Is Admin */
             is_admin: boolean;
             /** Name */
             name: string;
+            /**
+             * Opens As File
+             * @default false
+             */
+            opens_as_file: boolean;
             /** Owner Name */
             owner_name?: string | null;
             /** Q */
             q: string;
+            /**
+             * Shared With
+             * @default []
+             */
+            shared_with: string[];
             /** Sharepoint Visible To */
             sharepoint_visible_to?: string[] | null;
             single_file?: components["schemas"]["CollectionPageFile"] | null;
@@ -50472,6 +50947,16 @@ export interface components {
             status: string;
             /** Status Counts */
             status_counts: components["schemas"]["CollectionStatusCount"][];
+            /**
+             * Subfolders
+             * @default []
+             */
+            subfolders: components["schemas"]["CollectionSubfolder"][];
+            /**
+             * Subfolders More
+             * @default false
+             */
+            subfolders_more: boolean;
             /** Visibility */
             visibility: string;
         };
@@ -50484,6 +50969,17 @@ export interface components {
              * @enum {string}
              */
             status: "indexed" | "processing" | "pending" | "needs_review" | "rejected";
+        };
+        /** CollectionSubfolder */
+        CollectionSubfolder: {
+            /** Files */
+            files: number;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** ColumnMetadataItem */
         ColumnMetadataItem: {
@@ -52247,6 +52743,19 @@ export interface components {
             /** When To Use */
             when_to_use?: string[] | null;
         };
+        /** CreateDataSettings */
+        CreateDataSettings: {
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: ("none" | "shared" | "viewer") | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+        };
         /** CreateDraftRequest */
         CreateDraftRequest: {
             /**
@@ -52533,6 +53042,8 @@ export interface components {
              * @default false
              */
             memory_off: boolean;
+            /** Model */
+            model?: string | null;
             preview_skill?: components["schemas"]["PreviewSkill"] | null;
             /** Profile */
             profile?: string | null;
@@ -54724,6 +55235,27 @@ export interface components {
             current_job_id?: string | null;
             /** Url Redacted */
             url_redacted?: string | null;
+        };
+        /** DeactivatedOwnerOut */
+        DeactivatedOwnerOut: {
+            /** Artifact Count */
+            artifact_count: number;
+            /** Can Reassign */
+            can_reassign: boolean;
+            owner: components["schemas"]["OwnerOut"];
+        };
+        /** DeactivatedOwnersResponse */
+        DeactivatedOwnersResponse: {
+            /** Data */
+            data: components["schemas"]["DeactivatedOwnerOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total Artifacts */
+            total_artifacts: number;
+            /** Total Owners */
+            total_owners: number;
         };
         /** DecisionBody */
         DecisionBody: {
@@ -69879,6 +70411,49 @@ export interface components {
             /** Tone */
             tone?: string | null;
         };
+        /** OwnedArtifactOut */
+        OwnedArtifactOut: {
+            /** Data Mode */
+            data_mode?: string | null;
+            /**
+             * Details Hidden
+             * @default false
+             */
+            details_hidden: boolean;
+            /** Id */
+            id: string;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /**
+             * Title Hidden
+             * @default false
+             */
+            title_hidden: boolean;
+            /** Warnings */
+            warnings?: components["schemas"]["WarningOut"][] | null;
+        };
+        /** OwnedByResponse */
+        OwnedByResponse: {
+            /** Artifact Count */
+            artifact_count: number;
+            /** Can Reassign */
+            can_reassign: boolean;
+            /** Data */
+            data: components["schemas"]["OwnedArtifactOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Hidden Count */
+            hidden_count: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            owner: components["schemas"]["OwnerOut"];
+            /** Warning Counts */
+            warning_counts: {
+                [key: string]: number;
+            };
+        };
         /** OwnerAssignment */
         OwnerAssignment: {
             /**
@@ -69906,6 +70481,19 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** OwnerOut */
+        OwnerOut: {
+            /** Active */
+            active?: boolean | null;
+            /** Deactivated At */
+            deactivated_at?: string | null;
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
         /** OwnerRef */
         OwnerRef: {
             /** Email */
@@ -69925,6 +70513,93 @@ export interface components {
             lapsed_connections: components["schemas"]["ConnectionIssueOut"][];
             /** Runs Available */
             runs_available: boolean;
+        };
+        /**
+         * OwnershipTransfer
+         * @description One ownership offer: an owner handing an artifact to another person, effective only when that person accepts.
+         */
+        OwnershipTransfer: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Artifact Title
+             * @description The artifact's title as the offer discloses it.
+             */
+            artifact_title?: string | null;
+            /**
+             * Close Reason
+             * @description Why a cancelled or superseded offer closed: trashed, deactivated, workflow or owner_changed.
+             */
+            close_reason?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** @description The owner who made the offer. */
+            from_user: components["schemas"]["OwnershipTransferPerson"];
+            /** Id */
+            id: string;
+            /**
+             * Message
+             * @description The owner's optional note, at most 1000 characters; empty when none.
+             */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "declined" | "cancelled" | "superseded";
+            /**
+             * Target Can Open
+             * @description Whether the offered person can already open the artifact; when false the offer is answered from the inbox, not from the artifact page.
+             */
+            target_can_open: boolean;
+            /** @description The person who would become the owner. */
+            to_user: components["schemas"]["OwnershipTransferPerson"];
+        };
+        /** OwnershipTransferCreate */
+        OwnershipTransferCreate: {
+            /**
+             * Message
+             * @description Optional note for them, at most 1000 characters.
+             * @default
+             */
+            message: string;
+            /**
+             * To Email
+             * @description The person to hand the artifact to, by email address.
+             */
+            to_email?: string | null;
+            /**
+             * To User Id
+             * @description The person to hand the artifact to, by user id.
+             */
+            to_user_id?: string | null;
+        };
+        /** OwnershipTransferList */
+        OwnershipTransferList: {
+            /** Data */
+            data: components["schemas"]["OwnershipTransfer"][];
+            /**
+             * Has More
+             * @description More offers exist past this page.
+             * @default false
+             */
+            has_more: boolean;
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` to read the next page; null when there is none.
+             */
+            next_cursor?: string | null;
+        };
+        /** OwnershipTransferPerson */
+        OwnershipTransferPerson: {
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
         };
         /**
          * PackageDraft
@@ -72679,6 +73354,63 @@ export interface components {
         ReasonBody: {
             /** Reason */
             reason?: string | null;
+        };
+        /** ReassignBody */
+        ReassignBody: {
+            /** After */
+            after?: string | null;
+            /** Artifact Ids */
+            artifact_ids?: string[] | null;
+            /** From User Id */
+            from_user_id: string;
+            /** New Owner User Id */
+            new_owner_user_id: string;
+        };
+        /** ReassignResponse */
+        ReassignResponse: {
+            /** Already Owned */
+            already_owned: number;
+            /** Failed */
+            failed: number;
+            /** Moved */
+            moved: number;
+            /** Next After */
+            next_after?: string | null;
+            /** Remaining Owned */
+            remaining_owned: number;
+            /** Results */
+            results: components["schemas"]["ReassignResultOut"][];
+            /** Skipped */
+            skipped: number;
+        };
+        /** ReassignResultOut */
+        ReassignResultOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Details Hidden
+             * @default false
+             */
+            details_hidden: boolean;
+            /** Error */
+            error?: {
+                [key: string]: unknown;
+            } | null;
+            /** Outcome */
+            outcome: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Title Hidden
+             * @default false
+             */
+            title_hidden: boolean;
+            /** Warnings */
+            warnings?: components["schemas"]["WarningOut"][] | null;
+            /** Workflow Handover */
+            workflow_handover?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ReattachRequest */
         ReattachRequest: {
@@ -78093,6 +78825,21 @@ export interface components {
             /** Seq */
             seq: number;
         };
+        /** SessionModelBody */
+        SessionModelBody: {
+            /** Model */
+            model?: string | null;
+        };
+        /**
+         * SessionModelResponse
+         * @description ``PUT /api/chat/sessions/{chat_id}/model``: the conversation's chosen model, ``null`` for none.
+         */
+        SessionModelResponse: {
+            /** Id */
+            id: string;
+            /** Model */
+            model?: string | null;
+        };
         /** SessionOut */
         SessionOut: {
             agent: components["schemas"]["AgentOut"];
@@ -78536,6 +79283,13 @@ export interface components {
              */
             expected_share_generation?: number | null;
             /**
+             * Group Ends At
+             * @description Artifacts only: access end dates per group id, and "everyone" for the Everyone audience. A value is an ISO 8601 instant with an offset, in the future, and replaces the stored end; null removes it; a group left out is untouched. 422 invalid_access_end, access_end_in_past or access_end_without_access; extending or removing an end on a group outside the caller's own groups is 403 group_not_shareable.
+             */
+            group_ends_at?: {
+                [key: string]: string | null;
+            } | null;
+            /**
              * Group Ids
              * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private. Omitted: for an artifact, group sharing is left untouched (so a people-only request cannot revoke groups); for every other type, the same as empty.
              */
@@ -78709,6 +79463,11 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Everyone Ends At
+             * @description When the Everyone audience's access ends (owner or Admin only): an ISO 8601 instant with an offset, in the future. Omitted leaves the stored end untouched, null removes it. 422 invalid_access_end, access_end_in_past or access_end_without_access.
+             */
+            everyone_ends_at?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Expiry Remind Editors */
@@ -78721,6 +79480,8 @@ export interface components {
             form_responses?: boolean | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Presentation */
             presentation?: string | null;
             /** Reader Menu */
@@ -78836,6 +79597,19 @@ export interface components {
             };
             /** Window */
             window: string;
+        };
+        /** ShareEndOut */
+        ShareEndOut: {
+            /**
+             * Ended
+             * @description The end has passed: this access grants nothing, though the row stays.
+             */
+            ended: boolean;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
         };
         /** SharePointAccessRefreshJob */
         SharePointAccessRefreshJob: {
@@ -79173,6 +79947,13 @@ export interface components {
             audience?: string | null;
             /** Declined */
             declined?: components["schemas"]["DeclinedShareOut"][] | null;
+            /**
+             * Group Ends
+             * @description Artifacts only: access end dates per group id, and `everyone` for the Everyone audience.
+             */
+            group_ends?: {
+                [key: string]: components["schemas"]["ShareEndOut"];
+            } | null;
             /** Group Ids */
             group_ids?: string[];
             /** Levels */
@@ -79214,6 +79995,11 @@ export interface components {
             /** Email */
             email: string;
             /**
+             * Ends At
+             * @description When this person's access ends: an ISO 8601 instant with an offset, in the future. Omitted = leave the stored end untouched; null = remove it. A date alone or a time without an offset is 422 invalid_access_end.
+             */
+            ends_at?: string | null;
+            /**
              * Level
              * @description "read"|"contribute"|"manage", or "reader"|"commenter"|"editor"
              */
@@ -79223,6 +80009,16 @@ export interface components {
         ShareUserOut: {
             /** Email */
             email?: string | null;
+            /**
+             * Ended
+             * @default false
+             */
+            ended: boolean;
+            /**
+             * Ends At
+             * @description When this person's access ends; null = no end.
+             */
+            ends_at?: string | null;
             /** Level */
             level: string;
             /** Name */
@@ -85348,11 +86144,13 @@ export interface components {
             } | null;
             /**
              * Queries
-             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.
+             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list, or the object {"schema": 1, "fetches": [...], "queries": [...]}, replaces it.
              */
             queries?: {
                 [key: string]: unknown;
-            }[] | null;
+            }[] | {
+                [key: string]: unknown;
+            } | null;
             /**
              * Require Head
              * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest live version, so a publish that landed meanwhile is never overwritten. On by default; send false to publish on purpose from an older base.
@@ -85409,6 +86207,11 @@ export interface components {
         };
         /** VisibilityUpdate */
         VisibilityUpdate: {
+            /**
+             * Ends At
+             * @description When the public link's access ends: an ISO 8601 instant with an offset, in the future. Omitted leaves the stored end untouched, null removes it; it is removed too when the artifact stops being public. 422 invalid_access_end, access_end_in_past or access_end_without_access.
+             */
+            ends_at?: string | null;
             /**
              * Password
              * @description Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.
@@ -85995,6 +86798,13 @@ export interface components {
             remaining_usd?: string | null;
             /** Task */
             task: string | null;
+        };
+        /** WarningOut */
+        WarningOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
         };
         /**
          * WatchChannel
@@ -90237,6 +91047,54 @@ export interface operations {
             };
         };
     };
+    deactivated_owners_api_admin_artifacts_deactivated_owners_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeactivatedOwnersResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     trigger_artifacts_gc_api_admin_artifacts_gc_post: {
         parameters: {
             query?: never;
@@ -90255,6 +91113,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    owned_by_api_admin_artifacts_owned_by__user_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnedByResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reassign_api_admin_artifacts_reassign_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReassignBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReassignResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -117005,6 +117962,194 @@ export interface operations {
             };
         };
     };
+    get_ownership_transfer_api_artifact_ownership_transfers__transfer_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_ownership_transfer_api_artifact_ownership_transfers__transfer_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_ownership_transfer_api_artifact_ownership_transfers__transfer_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_ownership_transfer_api_artifact_ownership_transfers__transfer_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                transfer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_artifact_starter_api_artifact_starters__kind__get: {
         parameters: {
             query?: never;
@@ -120926,6 +122071,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactLinksResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_ownership_transfer_api_artifacts__artifact_id__ownership_transfer_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"] | null;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offer_ownership_api_artifacts__artifact_id__ownership_transfer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnershipTransferCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransfer"];
                 };
             };
             /** @description Not authenticated */
@@ -125766,6 +127009,51 @@ export interface operations {
             };
         };
     };
+    list_model_choices_api_chat_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatModelChoices"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_chats_overview_api_chat_overview_get: {
         parameters: {
             query?: never;
@@ -126596,6 +127884,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatMessage"][] | components["schemas"]["MessagesPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_session_model_api_chat_sessions__chat_id__model_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionModelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionModelResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -129324,7 +130663,9 @@ export interface operations {
     };
     list_alert_deliveries_api_data_apps__slug__alerts_deliveries_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -136184,6 +137525,7 @@ export interface operations {
                 files_page?: number;
                 q?: string | null;
                 status?: string | null;
+                folder?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -138752,6 +140094,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_ownership_transfers_api_me_artifact_ownership_transfers_get: {
+        parameters: {
+            query?: {
+                /** @description incoming: offered to you; outgoing: offered by you. */
+                direction?: "incoming" | "outgoing";
+                limit?: number;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnershipTransferList"];
+                };
             };
             /** @description Not authenticated */
             401: {

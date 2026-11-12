@@ -128,6 +128,22 @@ class ChatSessionRow(BaseModel):
     agent_deleted: bool
     unattended: bool
     answered: bool | None = None
+    model: str | None = None
+    agent_model: str | None = None
+
+
+class ChatModelChoices(BaseModel):
+    """``GET /api/chat/models``: the models a person may choose for a conversation."""
+
+    models: list[str]
+    cache_seconds: int
+
+
+class SessionModelResponse(BaseModel):
+    """``PUT /api/chat/sessions/{chat_id}/model``: the conversation's chosen model, ``null`` for none."""
+
+    id: str
+    model: str | None = None
 
 
 class ChatSessionsPage(BaseModel):

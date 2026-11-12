@@ -32,7 +32,15 @@ const fileBody = (over: Record<string, unknown> = {}) => ({
   download_label: 'Download',
   source_url: null,
   visibility: 'private',
+  collection_visibility: 'workspace',
+  via_collection: true,
+  collection_single: false,
+  collection_description: null,
+  folder_segments: ['Reports', '2026'],
+  folder_root: 'Reports',
   can_share: true,
+  can_manage: true,
+  can_reingest: true,
   can_delete: true,
   publishable: true,
   public_links: true,
@@ -55,8 +63,13 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+const PREVIEW = '/api/collections/col_1/files/f1/preview'
+
 const mount = (overrides: Record<string, Handler> = {}, entry = PAGE) => {
   handlers.set(`GET ${API}`, () => json(fileBody()))
+  handlers.set(`GET ${PREVIEW}`, () =>
+    json({ kind: 'text', file_type: 'md', text: '# Notes\n\nRevenue grew 12%.', truncated: false }),
+  )
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -84,38 +97,71 @@ const mount = (overrides: Record<string, Handler> = {}, entry = PAGE) => {
 }
 
 describe('/library/{slug}/f/{file_id}', () => {
-  it('shows the file, its indexing, its sharing and its collection', async () => {
+  it('shows the file inline, its trail from the Library and who can see it', async () => {
     mount()
     expect(await screen.findByRole('heading', { name: 'notes.md' })).toBeInTheDocument()
     const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
-    expect(within(trail).getByRole('link', { name: /Q3 reports/ })).toHaveAttribute(
-      'href',
-      '/library/q3-reports',
-    )
-    expect(within(trail).getByRole('link', { name: 'Library' })).toHaveAttribute(
-      'href',
-      '/library?section=files&open=col_1',
-    )
-    expect(screen.getByText(/This file is indexed/)).toBeInTheDocument()
+    const links = within(trail).getAllByRole('link')
+    expect(links.map((a) => a.textContent?.replace('←', '').trim())).toEqual([
+      'Library',
+      'Q3 reports',
+      '2026',
+    ])
+    expect(links[0]).toHaveAttribute('href', '/library?section=files&open=col_1')
+    expect(links[1]).toHaveAttribute('href', '/library/q3-reports')
+    expect(links[2]).toHaveAttribute('href', '/library/q3-reports?folder=Reports%2F2026')
+    expect(await screen.findByText('Revenue grew 12%.')).toBeInTheDocument()
+    expect(screen.getByText('Everyone')).toBeInTheDocument()
+    expect(screen.getByText('Through').closest('p')).toHaveTextContent('Through Q3 reports')
     expect(
-      screen.getByRole('button', {
-        name: 'Sharing: Private — only you can see this. Change who can see notes.md.',
-      }),
+      screen.getByRole('button', { name: 'Share notes.md on its own, apart from its collection' }),
     ).toBeInTheDocument()
+    expect(screen.queryByText('How sharing works here')).not.toBeInTheDocument()
+    expect(screen.queryByText(/This file is indexed/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
       'href',
       '/api/collections/col_1/files/f1/raw?download=true',
     )
+    expect(screen.getByRole('link', { name: /Ask Agnes/ })).toBeInTheDocument()
   })
 
-  it('puts the back arrow on the Library when the reader came from it', async () => {
-    mount({}, `${PAGE}?from=library`)
-    await screen.findByRole('heading', { name: 'notes.md' })
-    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
-    expect(within(trail).getAllByRole('link')[0]).toHaveAttribute(
-      'href',
-      '/library?section=files&open=col_1',
-    )
+  it('warns at the top when the file is not searchable and offers re-ingest', async () => {
+    const user = userEvent.setup()
+    mount({
+      [`GET ${API}`]: () => json(fileBody({ processing_status: 'rejected' })),
+      'POST /api/collections/col_1/files/f1/reingest': () => json({ status: 'queued' }),
+    })
+    expect(await screen.findByText(/couldn’t be read/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /More actions/ }))
+    expect(await screen.findByRole('menuitem', { name: 'Re-ingest' })).toBeInTheDocument()
+  })
+
+  it('reads a one-file collection as the file and deletes the collection', async () => {
+    const user = userEvent.setup()
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    mount({
+      [`GET ${API}`]: () =>
+        json(
+          fileBody({
+            collection_single: true,
+            collection_description: 'Signed by both sides.',
+            folder_segments: [],
+            folder_root: '',
+          }),
+        ),
+      'DELETE /api/collections/col_1': () => new Response(null, { status: 204 }),
+    })
+    expect(await screen.findByRole('heading', { name: 'Q3 reports' })).toBeInTheDocument()
+    expect(screen.getByText('Signed by both sides.')).toBeInTheDocument()
+    expect(screen.getByText('MD · 2.0 KB · notes.md')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /More actions/ }))
+    expect(await screen.findByRole('menuitem', { name: 'Add files' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Edit details' })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'Delete file' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete “notes.md”?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/library'))
   })
 
   it('deletes the file after confirming', async () => {

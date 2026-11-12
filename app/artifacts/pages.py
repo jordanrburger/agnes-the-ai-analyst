@@ -1224,6 +1224,7 @@ def status_bar_script_tag(
     support_url: str | None,
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
+    connect_base: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -1263,6 +1264,8 @@ def status_bar_script_tag(
         attrs.append(("data-hold-message", hold_message))
     if support_url:
         attrs.append(("data-support-url", support_url))
+    if connect_base:
+        attrs.append(("data-connect-base", connect_base))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
@@ -1377,6 +1380,52 @@ def engagement_script_tag(
         f"{_html_attr('data-report-seconds', str(int(report_seconds)))}"
         f"{_html_attr('data-idle-seconds', str(int(idle_seconds)))}"
         f"{_html_attr('data-utm', labels)}"
+        "></script>"
+    )
+
+
+def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: bool = False) -> str:
+    state = {
+        "visible": "Others reading the same page see your cursor and name.",
+        "hidden": "Others reading the same page do not see your cursor.",
+    }.get(current, "You have not chosen yet, so nobody sees your cursor.")
+    if done:
+        title = "Your cursor is shown" if current == "visible" else "Your cursor is hidden"
+        body = "<p>You can close this tab.</p>"
+    else:
+        title = "Show your cursor to others?"
+        action = html.escape("/p/" + quote(share_id, safe="") + "/presence/choice", quote=True)
+        field = f'<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">'
+        body = f"""<p>This applies to every artifact you open.</p>
+<p>{html.escape(state)}</p>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="visible">
+<button type="submit" class="btn btn-primary btn-wide">Show my cursor</button>
+</form>
+<form method="post" action="{action}">
+{field}
+<input type="hidden" name="visibility" value="hidden">
+<button type="submit" class="btn btn-wide">Hide my cursor</button>
+</form>"""
+    return _page(
+        title,
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">reader host</div>
+<div class="card">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
+def presence_script_tag(share_id: str, *, token: str) -> str:
+    return (
+        '<script src="/_static/presence.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
         "></script>"
     )
 

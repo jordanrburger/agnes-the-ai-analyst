@@ -1364,6 +1364,17 @@ facts-extraction pass — chained or standalone — holds the connection's
 facts-pass lock, since that pass upserts the whole ledger payload on its
 own schedule.
 
+**Concurrent batches share exact-key Entities.** Creating a previously
+unknown natural-key alias takes a transaction-scoped lock and repeats the
+lookup after acquiring it. Concurrent batches therefore reuse the Node
+created for that key; an existing alias needs no creation lock. Each
+`ingest_batch` Relationship transaction resolves its two endpoints in sorted
+identifier order, then restores the original direction, so reciprocal
+Relationships between new endpoints do not acquire those locks in reverse
+order. This does not merge existing duplicates or match spelling variants.
+The ordering guarantee covers this ingestion path, not every multi-alias
+writer in the graph.
+
 **Starting fact extraction from a date.** Fact extraction reads every
 pending document of a connection, oldest first: a document never extracted
 counts as pending as well as one that changed. So turning extraction on for

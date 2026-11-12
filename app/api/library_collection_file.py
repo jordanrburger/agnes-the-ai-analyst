@@ -32,7 +32,16 @@ class CollectionFilePageResponse(BaseModel):
     download_label: str
     source_url: str | None = None
     visibility: str
+    collection_visibility: str
+    collection_shared_with: list[str] = []
+    via_collection: bool
+    collection_single: bool
+    collection_description: str | None = None
+    folder_segments: list[str] = []
+    folder_root: str = ""
     can_share: bool
+    can_manage: bool
+    can_reingest: bool
     can_delete: bool
     publishable: bool
     public_links: bool
@@ -162,6 +171,11 @@ def _card(view: dict) -> FileGraphCard:
     )
 
 
+def _folder_segments(row: dict) -> list[str]:
+    segments = [s for s in (row.get("path") or "").strip("/").split("/") if s]
+    return segments[:-1]
+
+
 @router.get("/{slug}/files/{file_id}", response_model=CollectionFilePageResponse)
 def get_collection_file_page(
     slug: str,
@@ -199,7 +213,16 @@ def get_collection_file_page(
         download_label="Download Markdown copy" if row.get("sp_origin") == "sharepoint" else "Download",
         source_url=state.get("file_source_url"),
         visibility=state["file_visibility"],
+        collection_visibility=state["collection_visibility"],
+        collection_shared_with=state.get("collection_shared_with", []),
+        via_collection=bool(state["via_collection"]),
+        collection_single=bool(state["collection_single"]),
+        collection_description=col.get("description") or None,
+        folder_segments=_folder_segments(row),
+        folder_root=state.get("folder_root") or "",
         can_share=bool(state["can_share"]),
+        can_manage=bool(state["can_manage"]),
+        can_reingest=bool(state["can_edit"]),
         can_delete=bool(state["can_edit"]) and not state.get("source_managed_by"),
         publishable=bool(state["artifacts_enabled"]) and (row.get("file_type") or "").lower() in PUBLISHABLE_TYPES,
         public_links=state.get("artifact_public_links") is not False,

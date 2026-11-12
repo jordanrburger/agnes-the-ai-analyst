@@ -54,6 +54,7 @@ export interface ComposerProps {
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
+  model?: ReactNode
   dialog: UploadAction | null
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
@@ -106,6 +107,7 @@ export const Composer = ({
   dragActive,
   idlePlaceholder,
   call,
+  model,
   dialog,
   onDialogChange,
   sendWhileAnswering = false,
@@ -195,6 +197,7 @@ export const Composer = ({
                 ))}
             </div>
           }
+          suffix={model}
           attachments={
             attachments.count > 0 || hasContext ? (
               <div className="tw:flex tw:flex-col tw:gap-1">

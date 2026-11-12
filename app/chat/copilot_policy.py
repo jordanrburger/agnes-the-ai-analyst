@@ -76,6 +76,7 @@ def fast_conversation_allowed(
 ) -> bool:
     from app.auth.access import has_resource_access
     from app.auth.run_identity import agent_run_block
+    from app.chat.copilot_choice import chosen_model
     from app.chat.copilot_providers import default_model
     from app.resource_types import ResourceType
     from src.repositories import agents_repo, use_pg, users_repo
@@ -99,6 +100,7 @@ def fast_conversation_allowed(
         or not session.agent_id
         or default_model(session.surface) is not None
         or not claude_tiers(config)
+        or chosen_model(session, config) is not None
     ):
         return False
     agent = agent if agent is not None else agents_repo().get_by_id(session.agent_id, include_managed=True)
