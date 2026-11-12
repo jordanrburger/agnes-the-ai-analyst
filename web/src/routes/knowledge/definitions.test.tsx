@@ -77,7 +77,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(new Request(input, init).url)
     if (url.pathname === '/api/metrics')
-      return json({ metrics: METRICS.map(({ expression, ...metric }) => metric) })
+      return json({ metrics: METRICS.map(({ expression: _expression, ...metric }) => metric) })
     if (url.pathname.startsWith('/api/metrics/')) {
       const id = decodeURIComponent(url.pathname.slice('/api/metrics/'.length))
       const metric = METRICS.find((row) => row.id === id)
