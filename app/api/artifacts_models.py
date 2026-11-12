@@ -400,6 +400,11 @@ class ArtifactCapabilities(_Out):
     )
 
 
+class ArtifactSpaceRef(_Out):
+    id: str
+    title: str
+
+
 class ArtifactBestSection(_Out):
     """The section of the current document, or of one of its Pages, that best matches a semantic search."""
 
@@ -420,6 +425,11 @@ class ArtifactListItem(ArtifactDetail):
 
     owner_name: str | None = None
     owner_email: str | None = None
+    is_space: bool | None = None
+    space_member_count: int | None = None
+    space_locked_count: int | None = None
+    space_preview: list[str] | None = None
+    spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None
     open_comments: int | None = None
     opens_total: int | None = None
@@ -527,6 +537,12 @@ class ArtifactFacetOrigin(_Out):
     count: int
 
 
+class ArtifactFacetSpace(_Out):
+    space: str
+    title: str
+    count: int
+
+
 class ArtifactFacetLabel(_Out):
     tag: str
     count: int
@@ -540,6 +556,10 @@ class ArtifactFacetsResponse(_Out):
     made_by_my_agents: int
     origins: list[ArtifactFacetOrigin] | None = Field(
         default=None, description="Rows per origin, ignoring the origin filter; absent while confluence_import is off."
+    )
+    spaces: list[ArtifactFacetSpace] | None = Field(
+        default=None,
+        description="Rows per space the caller can read, ignoring the space filter; absent while Spaces are off.",
     )
     my_labels: list[ArtifactFacetLabel] | None = Field(
         default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
@@ -1421,6 +1441,10 @@ class DesignSystemVersionCreated(_Out):
     author_user_id: str | None = None
     created_at: Stamp | None = None
     warnings: list[dict[str, str]]
+
+
+class DesignSystemCreated(DesignSystemOut):
+    version: DesignSystemVersionCreated | None = None
 
 
 class ArtifactLinkItem(_Out):

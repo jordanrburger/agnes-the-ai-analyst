@@ -64,6 +64,7 @@ from app.instance_config import (
     get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
+    get_data_app_trash_enabled,
     get_inline_agent_output_enabled,
     get_instance_brand,
     get_instance_brand_short,
@@ -1128,16 +1129,22 @@ def _service_account_exists(service_account_id: str, user: dict[str, Any]) -> bo
 def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    return row is not None and row.get("state") != "linked_hidden"
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("state") == "linked_hidden":
+        return False
+    if row.get("trashed_at") is not None:
+        from app.api.data_apps import _trash_visible_to
+
+        return _trash_visible_to(user, row)
+    return True
 
 
 def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     from app.auth.data_app_viewer import can_view_data_app
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    if row is None or can_view_data_app(user["id"], row):
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("trashed_at") is not None or can_view_data_app(user["id"], row):
         return None
     return f"not_shared:data app:{slug}"
 
@@ -2179,6 +2186,7 @@ def build_bootstrap(
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
+    from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
     copilot = copilot_enabled(chat_config)
@@ -2189,6 +2197,7 @@ def build_bootstrap(
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
@@ -2206,6 +2215,7 @@ def build_bootstrap(
         "quick_search": bool(switch_value("quick_search")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
+        "owned_groups": bool(switch_value("owned_groups")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

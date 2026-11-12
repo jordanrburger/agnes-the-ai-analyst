@@ -1297,6 +1297,9 @@ def _detach_aliases(conn: duckdb.DuckDBPyConnection, aliases: list[str]) -> None
             aliases.remove(alias)
 
 
+_EXTRACT_WRITE_LOCK_NAME = ".extract_write.lock"
+
+
 @contextlib.contextmanager
 def _extract_write_lock(output_path: Path):
     """Blocking, cross-process advisory lock serializing every writer to
@@ -1321,7 +1324,7 @@ def _extract_write_lock(output_path: Path):
     rebuild should simply wait their turn rather than abort one of them.
     """
     output_path.mkdir(parents=True, exist_ok=True)
-    lock_path = output_path / ".extract_write.lock"
+    lock_path = output_path / _EXTRACT_WRITE_LOCK_NAME
     f = open(lock_path, "w")
     try:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
@@ -1331,6 +1334,32 @@ def _extract_write_lock(output_path: Path):
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
         finally:
             f.close()
+
+
+def _unpublished_build_path(output_path: Path) -> Path:
+    return output_path / "extract.duckdb.tmp"
+
+
+def _remove_unpublished_build(output_path: Path) -> None:
+    tmp_db_path = _unpublished_build_path(output_path)
+    tmp_db_path.unlink(missing_ok=True)
+    Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
+
+
+def discard_unpublished_build(output_dir: str) -> bool:
+    output_path = Path(output_dir)
+    if not output_path.is_dir():
+        return False
+    with open(output_path / _EXTRACT_WRITE_LOCK_NAME, "w") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        try:
+            _remove_unpublished_build(output_path)
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    return True
 
 
 def run(
@@ -1407,9 +1436,8 @@ def _run_locked(
     # Write to temp file then rename — avoids lock conflict with orchestrator
     # which may hold a read lock on the existing extract.duckdb
     db_path = output_path / "extract.duckdb"
-    tmp_db_path = output_path / "extract.duckdb.tmp"
-    tmp_db_path.unlink(missing_ok=True)
-    Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
+    tmp_db_path = _unpublished_build_path(output_path)
+    _remove_unpublished_build(output_path)
     if merge and db_path.exists():
         # Seed the temp build with the extract as it stands (a previous
         # credential group's output in the same sync pass) so the swap
@@ -1834,8 +1862,7 @@ def _run_locked(
             "Keboola extraction produced no table (%d failed) — keeping the previous extract.duckdb untouched",
             stats["tables_failed"],
         )
-        tmp_db_path.unlink(missing_ok=True)
-        Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
+        _remove_unpublished_build(output_path)
         return stats
 
     # Atomic replace: swap temp DB into place, cleaning up any WAL files

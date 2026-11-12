@@ -80,7 +80,9 @@ def _list(path: str, artifact_id: str, as_json: bool) -> None:
     typer.echo("[scope] server", err=True)
     for row in body["data"]:
         typer.echo(f"{row['id']}  {row['title']}")
-    if body.get("partial"):
+    if body.get("locked_count"):
+        typer.echo(f"{body['locked_count']} more you can't open.")
+    elif body.get("partial"):
         typer.echo("Some connected artifacts are unavailable to you.")
 
 
@@ -89,9 +91,13 @@ def add(
     artifact_id: str = _ARTIFACT,
     member_id: str = _MEMBER,
     position: int | None = typer.Option(None, min=0),
+    group_label: str | None = typer.Option(None, "--group-label"),
 ):
     """Add a readable artifact without changing its sharing."""
-    response = api_put(f"/api/artifacts/{artifact_id}/space-members/{member_id}", json={"position": position})
+    response = api_put(
+        f"/api/artifacts/{artifact_id}/space-members/{member_id}",
+        json={"position": position, "group_label": group_label},
+    )
     _check(response, artifact_id)
     typer.echo("Artifact added to space.")
 

@@ -43,7 +43,7 @@ from app.auth.dependencies import _get_db
 from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
-from app.cursor import MAX_INT4, MAX_OFFSET, MIN_INT4
+from app.cursor import MAX_INT4, MAX_OFFSET
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
 from app.instance_overlay import write_overlay_sections as _write_overlay_sections
@@ -3269,6 +3269,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
+        "trash_retention_days": (0, 3650),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -3278,7 +3279,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
-                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
+                "data_apps.trash_retention_days and "
                 "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
@@ -4786,6 +4788,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
+        ("trash_retention_days",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
         ("deploy_wait_seconds",),
@@ -6385,6 +6388,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 50,
             "hint": "Deployments kept per app in its history (newest first); older ones are pruned on each new deploy.",
+        },
+        "trash_retention_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Days an app stays in trash before a daily cleanup deletes it permanently (0-3650; 0 = never). "
+                "The cleanup frees the app's slug and never deletes the data the app collected. Only runs "
+                "while Move to trash for apps is on. Read on every run, so a save applies without a restart."
+            ),
         },
     },
     "observability": {
@@ -10457,6 +10469,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default: staged before every instance gets it."
             ),
         },
+        "data_app_trash_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_trash_enabled", False),
+            "hint": (
+                "Move to trash for apps: move an app to trash instead of deleting it, restore it, or delete "
+                "it permanently, over the web, REST, the CLI and MCP. Needs a Postgres-backed instance. "
+                "OFF by default: staged before every instance gets it."
+            ),
+        },
         "data_app_owner_alerts_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "data_app_owner_alerts_enabled", False),
@@ -10638,6 +10659,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "data_sync_cancel": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_sync_cancel", False),
+            "hint": (
+                "Admins can cancel a queued or running data sync from Admin, Sync or with "
+                "`agnes admin sync-cancel`. The next scheduled sync starts as usual; the Admin guide says what data a "
+                "cancelled run keeps. "
+                "OFF by default. Takes effect immediately."
             ),
         },
         "google_group_source": {
@@ -14219,6 +14250,9 @@ def _has_where_filters(raw: Any) -> bool:
         return True
 
 
+MAX_HISTORY_DAYS = 36500
+
+
 class RegisterTableRequest(BaseModel):
     name: str
     folder: str | None = None
@@ -14278,13 +14312,13 @@ class RegisterTableRequest(BaseModel):
     # only when paired with the matching sync_strategy. Per-strategy
     # required-field rules + conflict policy enforced in the model_validator
     # below.
-    incremental_window_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
-    max_history_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    incremental_window_days: int | None = Field(default=None, ge=0, le=MAX_INT4)
+    max_history_days: int | None = Field(default=None, ge=1, le=MAX_HISTORY_DAYS)
     incremental_column: str | None = None
     where_filters: list[dict[str, Any]] | None = None
     partition_by: str | None = None
     partition_granularity: str | None = None
-    initial_load_chunk_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    initial_load_chunk_days: int | None = Field(default=None, ge=1, le=MAX_INT4)
     # v51 — fully-qualified BigQuery path. When set on a BigQuery row,
     # the extractor uses ``project.dataset.table`` from this field instead
     # of constructing the path from ``bucket`` + ``source_table`` against
@@ -15722,13 +15756,13 @@ class UpdateTableRequest(BaseModel):
     # handler overlays the body on the existing row and re-runs the
     # synthetic RegisterTableRequest validator on the merged record, so
     # cross-field invariants are checked against the post-update state.
-    incremental_window_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
-    max_history_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    incremental_window_days: int | None = Field(default=None, ge=0, le=MAX_INT4)
+    max_history_days: int | None = Field(default=None, ge=1, le=MAX_HISTORY_DAYS)
     incremental_column: str | None = None
     where_filters: list[dict[str, Any]] | None = None
     partition_by: str | None = None
     partition_granularity: str | None = None
-    initial_load_chunk_days: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
+    initial_load_chunk_days: int | None = Field(default=None, ge=1, le=MAX_INT4)
     # v51 — see RegisterTableRequest.bq_fqn. PUT lets an admin add or
     # clear bq_fqn on an existing row (cleared via explicit `null`,
     # per the PUT shape contract documented on the handler below).
@@ -16167,6 +16201,8 @@ def list_registry(
         no sync_state row exists yet.
       - `last_sync_error`: the persisted error/skip-reason string when
         `last_sync_status` is 'error' or 'skipped'; None otherwise.
+      - `last_sync_wait_until`: ISO time a table held back by the disk
+        guard is next retried; None for every other row.
       - `last_sync`: full ISO timestamp of the last successful sync, or
         None if never synced. (`last_sync_display` below is the
         pre-existing truncated "YYYY-MM-DD HH:MM" form, kept for backward
@@ -16356,6 +16392,7 @@ def _read_registry():
     # equalled that name. `sync_state_row_for_registry_row` keeps the same
     # two-step lookup but refuses a hit the row's own `key_kind`
     # contradicts; a legacy `'unknown'` row still matches either way.
+    from src import disk_guard
     from src.sync_state_key import sync_state_row_for_registry_row
 
     state_by_key: dict[str, dict[str, Any]] = {}
@@ -16390,6 +16427,8 @@ def _read_registry():
 
         t["last_sync_status"] = status or "pending"
         t["last_sync_error"] = error if (status in ("error", "skipped") and error) else None
+        wait_until = state.get("wait_until") if state and disk_guard.is_waiting(state) else None
+        t["last_sync_wait_until"] = wait_until.isoformat() if hasattr(wait_until, "isoformat") else wait_until
         t["last_sync"] = ls.isoformat() if hasattr(ls, "isoformat") else ls
         t["last_sync_display"] = str(ls)[:16] if ls else None  # "YYYY-MM-DD HH:MM"
         t["rows"] = state.get("rows") if state else None

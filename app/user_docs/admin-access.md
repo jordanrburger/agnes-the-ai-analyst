@@ -180,15 +180,20 @@ ID or an email), attach an access policy to the table.
   **Advanced SQL** lets you write the policy by hand. Each saved policy
   needs a note saying why it exists, and the history lets you compare and
   restore earlier versions.
-- **Power BI sync groups.** With `synced_row_rules` on, a Power BI sync job
-  keeps groups named `pbi:<model ID>` (everyone in any role of the model),
-  `pbi:<model ID>::all` (people who see all rows) and `pbi:<model ID>:<role>`
-  (one per role), labelled **Synced from Power BI**. Grant a model's tables
-  to its `pbi:<model ID>` group once, and new people get them after the next
-  run. These groups are read-only here: change the role in Power BI. Nobody
-  can create a group whose name starts with `pbi:`. Deleting the service
-  account the job runs as deletes its groups too, with their members and the
-  table grants on them, after you confirm it.
+- **Owned groups.** With `owned_groups` on, a group can have an owner, set
+  when it is created: you (tick **Owned** when you create it, or
+  `agnes admin group create --owned`) or a service account whose app job has
+  the right to manage its own groups. It is labelled **Owned by <owner>**.
+  Only the owner changes its members or name or deletes it; anyone else is
+  asked to confirm first (`--force` in the CLI), because the owner's next run
+  may undo the change. Directory syncs never take over an owned group, even
+  one with the same name. An account with the right can take any free name.
+  Grant an owned group tables as usual. Row rules name groups by name, so
+  when an integration deletes its groups it must remove its rules. Deleting
+  an account that owns groups deletes them too, with their members and the
+  table grants on them, after you confirm it. A person who has never signed
+  in cannot be added by an integration yet; they join at its first run after
+  their first SSO sign-in.
 - **Require a linked identity.** A policy can also refuse everyone whose
   {{ brand }} account was never signed in with SSO for your Entra tenant:
   `agnes admin update-table <table> --require-identity entra_oidc:<tenant

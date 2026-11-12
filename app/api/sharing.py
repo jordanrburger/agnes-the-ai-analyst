@@ -551,6 +551,24 @@ class SetSharesRequest(BaseModel):
     )
 
 
+def _refuse_if_trashed_data_app(resource_type: str, resource_id: str, user: dict) -> None:
+    if resource_type != "data_app":
+        return
+    from app.auth.elevation import admin_reach
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id, include_trashed=True)
+    if (
+        row is not None
+        and row.get("trashed_at") is not None
+        and (user["id"] == row["owner_user_id"] or admin_reach(user))
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "data_app_trashed", "message": "The app is in trash. Restore it first."},
+        )
+
+
 def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
     """404 unless the caller owns this resource (admins exempt).
 
@@ -561,6 +579,7 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
         raise HTTPException(status_code=404, detail="resource_not_shareable")
     owner = resolve_owner(resource_type, resource_id)
     if owner is None:
+        _refuse_if_trashed_data_app(resource_type, resource_id, user)
         raise HTTPException(status_code=404, detail="resource_not_found")
     if (
         owner != user["id"]

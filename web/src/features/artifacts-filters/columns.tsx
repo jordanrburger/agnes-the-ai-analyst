@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Shield,
   Users,
+  LayersIcon,
 } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import {
@@ -26,10 +27,10 @@ import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import {
-  APP,
   KIND_HINTS,
   NOT_PUBLISHED,
-  PAGE,
+  SPACE,
+  kindOf,
   appStatus,
   isUnpublished,
   visibleAsAdmin,
@@ -39,6 +40,7 @@ import { canPreview } from './ArtifactPreview'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
+import { artifactCount } from '../artifact-detail/InSpaces'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const EXPIRY_WARNING_DAYS = 14
@@ -65,6 +67,7 @@ export interface RowContext {
   onQuickLook?: (row: ArtifactRowData) => void
   canWebEdit?: (row: ArtifactRowData) => boolean
   onWebEdit?: (row: ArtifactRowData) => void
+  onAddToSpace?: (rows: ArtifactRowData[]) => void
   modifierOpen?: boolean
   look?: boolean
   kinds?: boolean
@@ -294,13 +297,24 @@ function ArtifactState({ row }: { row: ArtifactRowData }) {
 }
 
 function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32 }) {
+  const kind = kindOf(row)
   return (
-    <Tooltip tooltip={KIND_HINTS[row.app ? APP : PAGE]} triggerAsChild>
-      <span className="tw:inline-flex tw:shrink-0" aria-label={row.app ? APP : PAGE} role="img">
-        <KindTile kind={row.app ? 'app' : 'page'} size={size} />
+    <Tooltip tooltip={KIND_HINTS[kind]} triggerAsChild>
+      <span className="tw:inline-flex tw:shrink-0" aria-label={kind} role="img">
+        <KindTile kind={row.app ? 'app' : 'page'} size={size}>
+          {kind === SPACE ? <LayersIcon aria-hidden size={size >= 28 ? 16 : 13} /> : undefined}
+        </KindTile>
       </span>
     </Tooltip>
   )
+}
+
+export function spaceFacts(row: ArtifactRowData): string | null {
+  if (row.is_space) return artifactCount(row.space_member_count ?? 0, row.space_locked_count ?? 0)
+  const spaces = row.spaces ?? []
+  if (spaces.length === 0) return null
+  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(' and ')}`
+  return `In ${spaces[0]?.title} and ${spaces.length - 1} more spaces`
 }
 
 function AppStatus({ row }: { row: ArtifactRowData }) {
@@ -387,22 +401,35 @@ function sectionLine(row: ArtifactRowData): string | null {
   return line || null
 }
 
-function SummaryLine({ row, search = false }: { row: ArtifactRowData; search?: boolean }) {
+function SummaryLine({
+  row,
+  summary = true,
+  search = false,
+}: {
+  row: ArtifactRowData
+  summary?: boolean
+  search?: boolean
+}) {
+  const facts = spaceFacts(row)
   const clamp = search ? 'tw:line-clamp-2' : 'tw:line-clamp-1'
-  const matched = search ? sectionLine(row) : null
-  const text = row.search_snippet ? (
-    <span className={`${clamp} tw:text-sm`} style={{ color: T.textSecondary }}>
-      <Snippet html={row.search_snippet} />
-    </span>
+  const matched = summary && search ? sectionLine(row) : null
+  const body = !summary ? null : row.search_snippet ? (
+    <Snippet html={row.search_snippet} />
   ) : row.head_summary && !matched ? (
-    <span
-      className={`${clamp} tw:text-sm`}
-      title={row.head_summary}
-      style={{ color: T.textSecondary }}
-    >
-      {row.head_summary}
-    </span>
+    row.head_summary
   ) : null
+  const text =
+    facts || body ? (
+      <span
+        className={`${clamp} tw:text-sm`}
+        title={!row.search_snippet && body ? (row.head_summary ?? undefined) : undefined}
+        style={{ color: T.textSecondary }}
+      >
+        {facts && <span style={{ color: T.textMuted }}>{facts}</span>}
+        {facts && body ? ' · ' : null}
+        {body}
+      </span>
+    ) : null
   if (!matched) return text
   return (
     <span className="tw:flex tw:min-w-0 tw:flex-col">
@@ -428,11 +455,13 @@ function ChipLine({
   row,
   groups,
   summary,
+  text = true,
   search = false,
 }: {
   row: ArtifactRowData
   groups: ChipGroup[]
   summary: boolean
+  text?: boolean
   search?: boolean
 }) {
   if (groups.length === 0 && !summary) return null
@@ -449,7 +478,7 @@ function ChipLine({
       )}
       {summary && (
         <span className="tw:min-w-0 tw:flex-1">
-          <SummaryLine row={row} search={search} />
+          <SummaryLine row={row} summary={text} search={search} />
         </span>
       )}
     </div>
@@ -469,12 +498,19 @@ function chipGroups(row: ArtifactRowData, ctx: RowContext): ChipGroup[] {
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const groups = chipGroups(row, ctx)
   const summary =
-    seen(ctx, 'summary') &&
-    Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))
+    (seen(ctx, 'summary') &&
+      Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))) ||
+    Boolean(spaceFacts(row))
   const text = (
     <>
       <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-      <ChipLine row={row} groups={groups} summary={summary} search={ctx.searchMode === true} />
+      <ChipLine
+        row={row}
+        groups={groups}
+        summary={summary}
+        text={seen(ctx, 'summary')}
+        search={ctx.searchMode === true}
+      />
     </>
   )
   if (!ctx.kinds)
@@ -746,6 +782,11 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             </AppLink>
           </DropdownMenu.Item>
         )}
+        {!trashed && !app && ctx.onAddToSpace && (
+          <DropdownMenu.Item onSelect={() => ctx.onAddToSpace?.([row])}>
+            Add to space…
+          </DropdownMenu.Item>
+        )}
         {row.capabilities?.share === true &&
           !trashed &&
           ((app || ctx.viewer) && ctx.onShare ? (
@@ -768,7 +809,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         {canEdit && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
         )}
-        {canEdit && trashed && (
+        {(app ? app.can_edit : canEdit) && trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onRestore(row)}>Restore</DropdownMenu.Item>
         )}
       </DropdownMenu.Content>
@@ -968,7 +1009,9 @@ export function columns(
 
 function cardStatus(row: ArtifactRowData): ReactNode {
   if (row.app) {
-    if (isUnpublished(row.app)) return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    if (!row.app.trashed_at && isUnpublished(row.app)) {
+      return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    }
     const mark = appStatus(row.app)
     return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
   }
@@ -1039,13 +1082,19 @@ function CoverCard({
           <span className="artifact-card__meta">
             {parts.map((part, i) => (
               <span key={part.key} className="artifact-card__part">
-                {i > 0 && <span aria-hidden>·</span>}
+                {i > 0 && (
+                  <span aria-hidden className="artifact-card__dot">
+                    ·
+                  </span>
+                )}
                 {part.node}
               </span>
             ))}
           </span>
         )}
-        {seen(ctx, 'summary') && <SummaryLine row={row} search={ctx.searchMode === true} />}
+        {(seen(ctx, 'summary') || spaceFacts(row)) && (
+          <SummaryLine row={row} summary={seen(ctx, 'summary')} search={ctx.searchMode === true} />
+        )}
         {flags.length + tags.length > 0 && (
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
             {flags}
@@ -1103,7 +1152,9 @@ export function ArtifactCard({
         wrap
         showFlags={false}
       />
-      {seen(ctx, 'summary') && <SummaryLine row={row} search={ctx.searchMode === true} />}
+      {(seen(ctx, 'summary') || spaceFacts(row)) && (
+        <SummaryLine row={row} summary={seen(ctx, 'summary')} search={ctx.searchMode === true} />
+      )}
       {flags.length + tags.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {flags}

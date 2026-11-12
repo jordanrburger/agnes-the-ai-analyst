@@ -2809,6 +2809,12 @@ class TestSingleTurnKeepsSessionWhenCompletionUnknown:
         assert result.exit_code == 2
         assert deleted == ["/api/v1/sessions/sess-1"]
 
+    def test_a_blank_once_message_opens_no_session(self):
+        with patch("cli.commands.chat.api_post") as mock_post:
+            result = runner.invoke(app, ["chat", "myagent", "--once", " \ufeff "])
+        assert result.exit_code == 2
+        mock_post.assert_not_called()
+
     @pytest.mark.parametrize(
         "fake_sse",
         [

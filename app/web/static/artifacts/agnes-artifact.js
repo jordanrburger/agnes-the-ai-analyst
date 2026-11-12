@@ -712,8 +712,10 @@
         }
         var url = respondUrl(input);
         if (url.length > MAX_RESPOND_URL) { throw helperError("too_large", "the answer is too long to send"); }
+        var activation = typeof navigator !== "undefined" && navigator.userActivation;
+        var gesture = !!(activation && activation.isActive);
         var opened = window.open(url, "_blank");
-        if (!opened) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
+        if (!opened && !gesture) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
         resolve({ opened: true });
       });
     },

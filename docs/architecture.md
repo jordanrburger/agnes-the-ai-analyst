@@ -1204,7 +1204,7 @@ the hosted-app data surface and this app's own tables and files routes, plus
 the routes its job rights name, never another app's. `resolve_token_to_user`
 refuses it as soon as its run row is no longer `running`, looked up on every
 request; the web container's runtime token has no token scopes and is checked
-as before. Audit rows that the `/api/sync/groups` writes and `PUT
+as before. Audit rows that the `/api/own-groups` writes and `PUT
 /api/service-problems` write with a job run token carry `data_app_slug` and
 `job_run_id`. The run's two tokens are named
 `data-app-job:<slug>` and `data-app-git:<slug> (job <run_id>)`, live `timeout_s`

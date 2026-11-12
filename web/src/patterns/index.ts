@@ -527,3 +527,4 @@ export {
   type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'

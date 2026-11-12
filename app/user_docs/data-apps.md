@@ -261,6 +261,32 @@ own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
 
+## Moving an app to trash
+
+Where your admin has turned it on, **Move to trash…** in the ⋯ menu of an app's page
+offers two choices, with what each does written in the dialog before you click.
+**Move to trash** stops the app and keeps its source code and its slug, so nobody
+else can create an app with that slug. People the app was shared with cannot open
+it until you restore it, and its drafts are deleted. **Delete permanently** removes
+the app as described under Collecting data below.
+
+Only the owner and admins see an app in trash, in the Trash view of Artifacts (admins also
+see it in Admin → Apps, marked "In trash"). **Restore from trash** on the app, or
+**Restore** in the list's ⋯ menu, brings it back as it was, with its code, settings, collaborators and
+sharing. An app that was running comes back stopped; deploy it to start it again, and an
+app that was never deployed is still not published. The tables the app collected stay in the
+catalog and stay readable while it is in trash, but it cannot add rows. An app
+left in trash is deleted permanently after 30 days unless your admin changed
+that in the server settings (`data_apps.trash_retention_days`, 0 keeps apps in
+trash until someone deletes them); the data it collected is never deleted that way.
+
+```bash
+agnes app trash <slug>          # move to trash
+agnes app list --scope trash        # what is in trash
+agnes app restore <slug>        # bring it back
+agnes app delete <slug> --yes   # delete permanently, live or in trash
+```
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.
@@ -286,8 +312,10 @@ package query it on the server, and `agnes pull` does not copy it to laptops.
 The app writes the table, so its columns can change under the package.
 
 Deleting an app {{ brand }} hosts also deletes its code with the whole git history, who it
-is shared with, the tables it collected, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
-creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
+is shared with, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
+creates an app with that name later gets an empty repository. While Move to trash is on, the tables the app collected stay in the catalog unless you also choose to delete them
+(the checkbox in the delete dialog, `--delete-tables` in the CLI, `delete_tables` in the API and MCP); while it is off, they are deleted with the app unless you pass `--keep-tables` (`keep_tables` in MCP, `delete_tables=false` in the API);
+until an admin deletes a kept table, an app created later with the same name cannot declare a table of the same name. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
 
 ## Running jobs on a schedule
@@ -617,6 +645,9 @@ agnes app list sales dashboard                  # find apps by name or descripti
 agnes app list --label q3                       # apps you labelled "q3"
 agnes app label <slug> --add q3 --remove old    # your private labels on an app (--clear empties them)
 agnes app labels                                # every label you use, with how many apps carry it
+agnes app trash <slug>                          # move an app to trash (where your admin allows it)
+agnes app list --scope trash                        # the apps in trash
+agnes app restore <slug>                        # bring an app back from trash
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)

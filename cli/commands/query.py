@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import time
+from enum import StrEnum
 from typing import Optional
 
 import typer
@@ -29,6 +30,12 @@ _AUTO_SNAPSHOT_TTL = "24h"
 _VALID_SCOPES = ("auto", "local", "server")
 
 
+class OutputFormat(StrEnum):
+    table = "table"
+    json = "json"
+    csv = "csv"
+
+
 _LocalDbMissing = LocalDbMissing
 _LocalTableMiss = LocalTableMiss
 
@@ -43,9 +50,9 @@ def query_command(
         "--scope",
         help="Where to run: auto (local first, fall back to server), local, server \\[default: auto]",
     ),
-    fmt: str = typer.Option("table", "--format", "-f", help="Output format: table, json, csv"),
+    fmt: OutputFormat = typer.Option(OutputFormat.table, "--format", "-f", help="Output format: table, json, csv"),
     json_flag: bool = typer.Option(False, "--json", help="Shortcut for --format json"),
-    limit: int = typer.Option(1000, "--limit", help="Max rows to return"),
+    limit: int = typer.Option(1000, "--limit", min=1, help="Max rows to return"),
     stdin: bool = typer.Option(False, "--stdin", help='Read SQL from stdin as JSON {"sql": "..."}'),
     auto_snapshot: bool = typer.Option(
         False,
@@ -79,7 +86,7 @@ def query_command(
                 err=True,
             )
             raise typer.Exit(1)
-        fmt = "json"
+        fmt = OutputFormat.json
 
     if dry_run and auto_snapshot:
         typer.echo("Error: --auto-snapshot cannot be combined with --dry-run.", err=True)
@@ -661,9 +668,15 @@ def _output(columns: list, rows: list, fmt: str):
             for i, row in enumerate(rows, 1):
                 console.print(f"─── row {i} ───", style="dim")
                 for header, val in zip(headers, row):
-                    console.print(Text.assemble(
-                        "  ", header, " " * (pad - header.cell_len), " : ", terminal_text(val),
-                    ))
+                    console.print(
+                        Text.assemble(
+                            "  ",
+                            header,
+                            " " * (pad - header.cell_len),
+                            " : ",
+                            terminal_text(val),
+                        )
+                    )
             return
         table = Table()
         for header in headers:

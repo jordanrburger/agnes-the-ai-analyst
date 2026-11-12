@@ -11,6 +11,7 @@ standalone (no bridge table), audit-only stamping of
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,37 @@ def test_create_then_get(repo):
     assert row["created_by"] == "alice@example.com"
     assert row["resolved_at"] is None
     assert row["created_domain_id"] is None
+
+
+def test_pending_deduplicated_per_requester(repo):
+    def suggest(_):
+        return repo.create_or_get_pending(name="Finance", created_by="alice")
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(suggest, range(4)))
+    assert len({sid for sid, _ in results}) == 1
+    assert sorted(created for _, created in results) == [False, False, False, True]
+    other_id, created = repo.create_or_get_pending(name="Finance", created_by="bob")
+    assert created is True
+    assert other_id != results[0][0]
+    repo.resolve(results[0][0], status="rejected", resolved_by="admin")
+    new_id, created = repo.create_or_get_pending(name="Finance", created_by="alice")
+    assert created is True
+    assert new_id != results[0][0]
+
+
+@pytest.mark.parametrize("requester", [{}, {"created_by": None}])
+def test_pending_deduplicated_without_requester(repo, requester):
+    def suggest(_):
+        return repo.create_or_get_pending(name="Ops", **requester)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(suggest, range(4)))
+    assert len({sid for sid, _ in results}) == 1
+    assert sorted(created for _, created in results) == [False, False, False, True]
+    again, created = repo.create_or_get_pending(name="Ops", created_by=None)
+    assert (again, created) == (results[0][0], False)
+    assert len([r for r in repo.list() if r["name"] == "Ops"]) == 1
 
 
 def test_count_pending(repo):

@@ -34,14 +34,14 @@
   margin: 0;
   font-size: var(--fs-14, 14px);
   font-weight: var(--fw-600, 600);
-  line-height: 1.35;
+  line-height: var(--lhr-14, 1.35);
   color: var(--ds-text-primary);
 }
 
 .section-empty__line {
   margin: 0;
   font-size: var(--fs-13, 13px);
-  line-height: 1.45;
+  line-height: var(--lhr-13, 1.45);
   color: var(--ds-text-muted);
 }
 
