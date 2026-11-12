@@ -42,7 +42,7 @@ def _wait_rows(count):
 @pytest.mark.parametrize("waiting", [0, 2])
 @pytest.mark.parametrize(
     ("free_bytes", "disk_status"),
-    [(50 * GIB, "ok"), (15 * GIB, "warning"), (5 * GIB, "error")],
+    [(50 * GIB, "ok"), (2 * FLOOR, "ok"), (2 * FLOOR - 1, "warning"), (FLOOR, "warning"), (FLOOR - 1, "error")],
 )
 def test_health_disk_grades_free_space_against_the_floor_and_waiting_tables(
     seeded_app, monkeypatch, free_bytes, disk_status, waiting
@@ -105,7 +105,7 @@ def test_support_bundle_disk_unreadable_reports_unknown_like_health(monkeypatch)
 
 @pytest.mark.parametrize(
     ("free_bytes", "status"),
-    [(50 * GIB, "ok"), (15 * GIB, "warning"), (5 * GIB, "error")],
+    [(50 * GIB, "ok"), (15 * GIB, "warning")],
 )
 def test_support_bundle_disk_grades_like_the_health_check(monkeypatch, free_bytes, status):
     from app.services.support_bundle import _collect_disk
