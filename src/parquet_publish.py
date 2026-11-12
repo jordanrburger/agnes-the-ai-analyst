@@ -127,6 +127,15 @@ def _owner_lock_path(tmp: Path) -> Path:
     return tmp.with_name(f"{tmp.name}{_OWNER_LOCK_SUFFIX}")
 
 
+def _fd_is_path(fd: int, path: Path) -> bool:
+    try:
+        on_disk = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    held = os.fstat(fd)
+    return (on_disk.st_dev, on_disk.st_ino) == (held.st_dev, held.st_ino)
+
+
 def _staged_lock_path(lock_path: Path) -> Path:
     return lock_path.with_name(f"{lock_path.name}.{secrets.token_hex(_TEMP_TOKEN_BYTES)}{_STAGED_SUFFIX}")
 
@@ -226,14 +235,6 @@ def atomic_publish_finalize(tmp: Path | str, dest: Path | str) -> Path:
 
 @contextmanager
 def atomic_publish(dest: Path | str) -> Iterator[Path]:
-    """Publish *dest* so no reader ever observes a partial file.
-
-    On a clean exit, the temp is committed onto *dest* via
-    `atomic_publish_finalize` (``chmod 0o644`` then ``os.replace`` — atomic
-    within a filesystem). On any exception raised inside the ``with`` block,
-    the temp is removed and the exception propagates; *dest* is left exactly
-    as it was before the call.
-    """
     dest = Path(dest)
     tmp = claim_publish_temp(dest)
     try:
@@ -435,6 +436,8 @@ def _reclaim_if_owner_gone(tmp: Path, lock_path: Path) -> bool:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return False
+        if not _fd_is_path(fd, lock_path):
+            return False
         try:
             tmp.unlink()
             removed = True
@@ -458,7 +461,7 @@ def _reclaim_staged_lock(staged: Path, modified_before: float) -> None:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        if os.fstat(fd).st_mtime < modified_before:
+        if _fd_is_path(fd, staged) and os.fstat(fd).st_mtime < modified_before:
             staged.unlink(missing_ok=True)
     finally:
         os.close(fd)

@@ -1,23 +1,3 @@
-"""`src.parquet_publish` — the shared atomic-publish protocol every extract-layout
-parquet writer routes through: temp path -> chmod 0644 -> os.replace.
-
-Extracted out of `connectors/jira/transform.py::write_parquet_atomic` (#1354) so
-the ten other publish sites #1359 found (Keboola, BigQuery, MCP, `src/ingest`)
-share one implementation instead of re-growing the two defects that helper was
-written to prevent: a shared (non-per-process) temp name racing two writers
-(#1274), and a published file silently dropping to mode 0600 (#203). See
-`src/parquet_publish.py`'s module docstring for the full incident history and
-why this lives in `src/` rather than under any one `connectors/` package.
-
-Modeled on `tests/test_jira_atomic_parquet_writes.py`: a failure stub that
-never touches the filesystem before raising would pass against completely
-unfixed code too (the destination was never non-atomically written to begin
-with), which is not a test of anything. `_boom` below emits the footerless
-bytes a `SIGKILL`'d writer leaves AT WHATEVER PATH THE CALLER CHOSE, then
-raises — so a broken implementation (e.g. one that forgot to stage through a
-temp at all) fails these tests, and a correct one does not.
-"""
-
 import os
 from pathlib import Path
 
@@ -120,9 +100,6 @@ def test_two_concurrent_writers_do_not_clobber_each_others_temp(tmp_path, monkey
     assert dest.read_bytes() == b"B-CONTENT"
     assert tmp_a.read_bytes() == b"A-IN-FLIGHT", "writer B's publish touched writer A's temp"
 
-    # Writer A now fails. Its own cleanup must remove only ITS OWN temp — the
-    # #1274 bug was the loser's cleanup deleting the winner's (already-published)
-    # file/temp.
     monkeypatch.setattr(os, "getpid", lambda: 11111)
     with pytest.raises(RuntimeError):
         with pub.atomic_publish(dest) as tmp_a2:
