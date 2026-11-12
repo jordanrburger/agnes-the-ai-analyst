@@ -97,14 +97,13 @@ def _log_blocks(body: str) -> List[str]:
 
 def test_every_access_log_redacts_the_edge_assertion() -> None:
     unredacted: Dict[str, List[str]] = {}
-    seen = 0
     for path in _CONFIGS:
         for address, body in _site_blocks(path.read_text()):
-            for block in _log_blocks(body):
-                seen += 1
-                if "request>headers>Cf-Access-Jwt-Assertion replace REDACTED" not in block:
-                    unredacted.setdefault(path.name, []).append(address)
-    assert seen == 6
+            blocks = _log_blocks(body)
+            if not blocks or any(
+                "request>headers>Cf-Access-Jwt-Assertion replace REDACTED" not in block for block in blocks
+            ):
+                unredacted.setdefault(path.name, []).append(address)
     assert not unredacted, (
         "the edge identity assertion is a bearer credential until it expires and "
         f"these access logs would record it in full: {unredacted}. Use "
