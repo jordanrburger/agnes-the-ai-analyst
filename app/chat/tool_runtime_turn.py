@@ -384,11 +384,15 @@ class TurnState:
 
     def audit_call(self, name: str, arguments: dict[str, Any], started: float, ok: bool) -> None:
         from app.chat.audit import hash_args, write_audit
+        from src.artifacts.recent_opens import is_private_history_tool
 
+        details: dict[str, Any] = {"session_id": self.turn.session_id, "tool": tool_label(name)}
+        if not is_private_history_tool(name):
+            details["args_hash"] = hash_args(arguments)
         write_audit(
             user_email=self.turn.caller_email,
             action="chat.tool_call",
-            details={"session_id": self.turn.session_id, "tool": tool_label(name), "args_hash": hash_args(arguments)},
+            details=details,
             duration_ms=int((time.monotonic() - started) * 1000),
             result="success" if ok else "error",
         )

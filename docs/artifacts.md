@@ -3240,6 +3240,77 @@ list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list
 `personal_agent_settings_update` (changes, approved in chat). Audit: `artifact.follow.add`,
 `artifact.follow.remove`, `personal_agent.settings.update`.
 
+## Recently opened
+
+Behind the rollout switch `artifact_recently_opened`, each signed-in person keeps
+their own history of the artifacts they opened in a browser, in
+`artifact_recent_opens` (one row per person and artifact, Postgres only). Only that
+person sees it; there is no owner, manager or admin view, and it never feeds
+readership, visits, product events, usage telemetry, webhooks, exports or a
+handover.
+
+**What counts as an open.** On the reader host, `_record_read` records a `page` or
+`review` read of the document, a version or a Page (as the containing artifact)
+once the stored object was fetched, independent of `readership_enabled`, only when
+the reader cookie came from an interactive sign-in (`binding.org.k` is `session`;
+a PAT-backed or provenance-less cookie, a PAT bearer, an embed code, view-as, a
+deactivated person, an agent, a `Sec-Purpose`/`Purpose: prefetch` request, a raw
+or Markdown download and the Space index never record). The artifact page in the
+web app calls `POST /api/artifacts/{artifact_id}/opened` once per navigation after
+the page loaded; it records only for an interactive browser session. Recording is
+best-effort: a failure is logged and the response is unchanged.
+
+**Ordering and races.** One upsert per open, under a shared per-person advisory
+lock and a 2 s statement / 1 s lock timeout: a row moves only when the new open is
+more than 60 seconds newer (so ordering is approximate within a minute and an
+older, delayed open never overwrites a newer one), and an open is stored only when
+it started after the person's last clear (`user_preferences.recent_opens_cleared_at`,
+set in the same transaction that deletes the rows under the exclusive lock).
+
+**Retention.** The server keeps `retention.artifact_recent_opens_days` (default
+90, 1 to 3650). Unlike the other retention keys, `0` is not forever: `0` or any
+value that is not a positive whole number in `instance.yaml` reads as the default
+90 (with a warning in the log), a value above 3650 as 3650, and the admin write
+path refuses them with `422`. A person may choose a shorter time
+(`user_preferences.recent_opens_retention_days`); saving it deletes older rows in
+the same transaction, so a longer choice later never brings them back. The list
+filters by the effective window and first prunes the caller's expired rows; the
+daily `retention-prune` sweep prunes everyone, re-checking each row's window in
+the delete itself. One window is accepted: if an admin lowers the server value and
+raises it again before the next daily prune, a person who did not open their list in
+between keeps the entries the lower value would have removed.
+
+**The list.** Newest first with a keyset cursor. An item the person can still open
+(the same rule as the Artifacts list, or the same public link it was opened through,
+still live) carries its current title, owner and links; any other item carries only
+the title seen at the open. Being listed is not a permission: every open is
+authorised again. The person reads and changes it with their own session, PAT
+or MCP connector. Their own personal artifact agent only reads it, through
+`artifact_recent`, in its own conversation (recognised server-side from the
+conversation's live, not deleted and not paused agent and the person's live
+binding) or on its agent session, limited to the agent's current authority; the
+page is selected in one query that already applies the Artifacts list rule, so
+the cursor only ever points at an entry it may see. Every other agent, an
+ordinary chat conversation, an ordinary PAT with the stack surface, view-as,
+restricted principals, service and Storage API credentials are refused.
+
+Privacy of the history beyond the table: recording failures are logged by error
+class only; the `artifact_recent` read writes no MCP audit row, and remove,
+clear and settings keep their REST audit (count or value only) with an MCP row
+that carries no argument hash; chat tool audit rows and tool spans of the four
+tools carry no argument hash; exported model content omits their arguments and
+results even when content export is on; access logs drop the query string of
+`/api/me/recent-artifacts`. An open is recorded only with the request's start
+time; a request without it records nothing.
+
+Surfaces: `GET|DELETE /api/me/recent-artifacts`, `POST
+/api/me/recent-artifacts/remove`, `GET|PUT /api/me/recent-artifacts/settings`,
+`POST /api/artifacts/{artifact_id}/opened`; CLI `agnes artifact recent
+[remove|clear|retention]`; MCP `artifact_recent`, `artifact_recent_remove`,
+`artifact_recent_clear`, `artifact_recent_settings`. Audit: `artifact.recent.clear`
+(count only), `artifact.recent.remove` (no artifact id), `artifact.recent.settings_update`;
+reading is not audited and recording writes no audit row.
+
 ## Personal artifact agent
 
 Each person who follows an artifact gets a **personal agent**, an ordinary agent

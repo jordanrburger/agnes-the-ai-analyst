@@ -4514,6 +4514,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_recently_opened",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-12",
+        config_keys=("features", "artifact_recently_opened"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
+            "browser (the reader page or the artifact page), visible only to that person through "
+            "`GET /api/me/recent-artifacts`, `agnes artifact recent` and the `artifact_recent` assistant tool. "
+            "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
+            "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
+            "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
+        ),
+    ),
+    Switch(
         name="artifact_live_cursors",
         purpose="rollout",
         issue=7230,
