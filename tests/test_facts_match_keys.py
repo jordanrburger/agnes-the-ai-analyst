@@ -132,3 +132,22 @@ def test_suggestions_pick_the_role_that_closes_splits():
     assert found[1]["conflict_examples"] == [
         {"attr": "employee_id", "pair": ["person:emil-frost", "person:frost-emil"]}
     ]
+
+
+def test_person_shape_accepts_names_in_any_script():
+    from src.facts.merge_plan import _person_shaped
+
+    for name in [
+        "Petr Šimeček",
+        "Jean-Luc Picard",
+        "Siobhan O'Brien",
+        "Gabriel García Márquez",
+        "Иван Петров",
+        "王 小明",
+        "Nakamura, Quinn",
+        "A. Fontaine",
+        "Dara O’Neill",
+    ]:
+        assert _person_shaped(name), name
+    for name in ["AACH-5126001", "Project P-0622", "Alpine", "Grade A Merino Blend Extra Soft", "-x Smith"]:
+        assert not _person_shaped(name), name

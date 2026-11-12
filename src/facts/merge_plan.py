@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -20,7 +21,6 @@ from src.facts.match_keys import (
     TypeIdentity,
     match_keys,
     slug,
-    tokens,
 )
 from src.facts.resolution import (
     DEFAULT_MAX_BLOCK,
@@ -288,6 +288,7 @@ _PERSON_SHAPE_SHARE = 0.9
 _PERSON_MAX_TOKENS = 4
 _ROLE_ORDER = (IDENTIFIER, ALIAS, PERSON_NAME)
 _SUGGESTION_EXAMPLES = 3
+_NAME_JOINERS = re.compile("[-'\u2019]")
 
 
 def _fact_attrs(conn) -> dict[str, dict[str, Any]]:
@@ -406,10 +407,14 @@ def _scalar_values(value: Any) -> list[str]:
     ]
 
 
+def _person_word(word: str) -> bool:
+    parts = _NAME_JOINERS.split(word.removesuffix("."))
+    return all(part.isalpha() for part in parts)
+
+
 def _person_shaped(raw: Any) -> bool:
-    text = str(raw or "").replace(",", " ")
-    words = tokens(text)
-    return 2 <= len(words) <= _PERSON_MAX_TOKENS and all(word.isalpha() for word in words)
+    words = str(raw or "").replace(",", " ").split()
+    return 2 <= len(words) <= _PERSON_MAX_TOKENS and all(_person_word(word) for word in words)
 
 
 def _candidates(
