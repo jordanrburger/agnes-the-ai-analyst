@@ -63,6 +63,7 @@ import {
 import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
 import { ReachCard } from './ReachCard'
 import { SharingEditor } from './SharingEditor'
+import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { SharingSummary } from './SharingSummary'
 import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
@@ -320,6 +321,7 @@ export function useArtifactDetailPage(
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
+  const [shareOpen, setShareOpen] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [commentRulesDirty, setCommentRulesDirty] = useState(false)
   const [dataDirty, setDataDirty] = useState(false)
@@ -629,7 +631,13 @@ export function useArtifactDetailPage(
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
         ...(can.owner && !can.trashed
-          ? [{ label: 'Share…', onSelect: () => openSection('pd-access') }]
+          ? [
+              {
+                label: 'Share…',
+                onSelect: () =>
+                  context.quick_share_enabled ? setShareOpen(true) : openSection('pd-access'),
+              },
+            ]
           : []),
         ...(context.settings_redesign_enabled && can.manage && !can.trashed
           ? [{ label: 'Settings…', onSelect: () => openSection('lifecycle') }]
@@ -741,7 +749,11 @@ export function useArtifactDetailPage(
         ) : undefined,
         secondaryAction:
           editAction ??
-          (artifact.url && !contextPending ? (
+          (context.quick_share_enabled && can.owner && !can.trashed ? (
+            <Button variant="secondary" onClick={() => setShareOpen(true)}>
+              Share
+            </Button>
+          ) : artifact.url && !contextPending ? (
             <Button
               variant="secondary"
               onClick={() => void copyArtifactLink(openUrl ?? artifact.url ?? '')}
@@ -1291,6 +1303,7 @@ export function useArtifactDetailPage(
                     client={client}
                     artifactId={artifactId}
                     requests={requests.data ?? []}
+                    quickShare={context.quick_share_enabled}
                   />
                 ),
               },
@@ -1534,6 +1547,18 @@ export function useArtifactDetailPage(
             error={problem}
             onCancel={() => setPrompt(null)}
             onConfirm={(value) => password.mutate(value)}
+          />
+        )}
+        {page.data.context.quick_share_enabled && (
+          <ArtifactShareDialog
+            open={shareOpen}
+            client={client}
+            artifact={page.data.artifact}
+            context={page.data.context}
+            brand={instanceName}
+            requests={requests.data ?? []}
+            onClose={() => setShareOpen(false)}
+            onMoreOptions={() => openSection('pd-access')}
           />
         )}
         {compare && versions.data && (

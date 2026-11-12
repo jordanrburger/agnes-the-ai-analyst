@@ -1321,12 +1321,103 @@
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The role an approval grants: \"reader\", \"commenter\" or \"editor\" (or \"read\", \"contribute\", \"manage\"). Omitted: Reader. A role other than Reader needs the rollout switch `artifact_quick_share`.",
+            "title": "Level"
           }
         },
         "required": [
           "decision"
         ],
         "title": "AccessRequestDecision",
+        "type": "object"
+      },
+      "AccessRequestDetail": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "granted_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted Level"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "requester": {
+            "$ref": "#/components/schemas/AccessRequester"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "declined",
+              "resolved",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "requester",
+          "message",
+          "status",
+          "created_at"
+        ],
+        "title": "AccessRequestDetail",
         "type": "object"
       },
       "AccessRequestItem": {
@@ -19640,6 +19731,12 @@
           },
           "public_links": {
             "title": "Public Links",
+            "type": "boolean"
+          },
+          "quick_share_enabled": {
+            "default": false,
+            "description": "Share opens the share dialog and access requests are answered with a role (rollout switch `artifact_quick_share`).",
+            "title": "Quick Share Enabled",
             "type": "boolean"
           },
           "reach": {
@@ -145301,7 +145398,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.45.0"
+    "version": "2026.46.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -189327,9 +189424,74 @@
         ]
       }
     },
+    "/api/artifacts/access-requests/{request_id}": {
+      "get": {
+        "description": "One access request, for its artifact's owner or an Admin: the page an\nowner's request email links to. Any status, so a request answered\nelsewhere says so. `404 not_found` for anyone else and while the rollout\nswitch `artifact_quick_share` is off.",
+        "operationId": "get_access_request_api_artifacts_access_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Access Request",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/access-requests/{request_id}/decision": {
       "post": {
-        "description": "Approve or decline the request (owner or Admin).\n\n`approve` grants the requester Reader access: it adds one grant and keeps\nevery other. `decline` tells the requester once, neutrally, with no\nreviewer identity. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids\nthe grant.",
+        "description": "Approve or decline the request (owner or Admin).\n\n`approve` grants the requester the role in `level` (Reader when omitted):\nit adds one grant and keeps every other. `422 invalid_level` for an\nunknown role, `422 level_not_available` for a role other than Reader\nwhile `artifact_quick_share` is off. `decline` tells the requester once, neutrally, with no\nreviewer identity. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids\nthe grant.",
         "operationId": "decide_access_request_api_artifacts_access_requests__request_id__decision_post",
         "parameters": [
           {

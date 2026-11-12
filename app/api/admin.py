@@ -11120,6 +11120,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Takes effect on the next page load."
             ),
         },
+        "artifact_quick_share": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_quick_share", False),
+            "hint": (
+                "Artifact Share dialog with roles, and answering an access request with a role, also from the "
+                "owner's request email. OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_watch_manager_events": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_watch_manager_events", False),
