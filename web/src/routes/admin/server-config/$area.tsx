@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import { BrandPreview } from '../../../features/admin-server-config/BrandPreview'
 import { ThemePreview } from '../../../features/admin-server-config/ThemePreview'
 import {
+  AI_AREA_ABOUT,
   answers,
   consequence,
   groupNote,
@@ -24,6 +25,11 @@ import {
 import { READ_ONLY_REASON } from '../../../features/admin-server-config/access'
 import { AreaConnections } from '../../../features/admin-server-config/connections'
 import { AiProviderList } from '../../../features/admin-server-config/aiProviders/AiProviderList'
+import {
+  afterGroup,
+  chatModelItems,
+  isChatSetting,
+} from '../../../features/admin-server-config/aiProviders/chatModels'
 import { redesignOn } from '../../../features/admin-server-config/aiProviders/model'
 import { TransferActions } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
@@ -61,40 +67,45 @@ function ServerConfigAreaRoute() {
       header={(data) => {
         const meta = data.areas.find((a) => a.id === area)
         const summary = overview.data?.areas[area]?.summary
+        const about = providerList ? AI_AREA_ABOUT : meta?.about
         return {
           eyebrow: 'Instance settings',
           title: meta?.name ?? area,
-          subtitle: summary ? `${meta?.about ?? ''} Now: ${summary}.` : meta?.about,
+          subtitle: summary ? `${about ?? ''} Now: ${summary}.` : about,
         }
       }}
       nav={(data) => navFor(data, overview.data, area)}
       settings={() =>
-        items
-          .filter(
+        afterGroup(
+          items.filter(
             (i) =>
               i.area === area &&
               i.key !== 'ai.api_key' &&
               !CARD_SETTINGS[i.key] &&
-              !(providerList && PROVIDER_LIST_SETTINGS.includes(i.key)),
-          )
-          .map((i) => ({
-            ...i,
-            warning: i.warning ?? warningFor(overview.data, i.key),
-            options:
-              i.key === 'ai.model' && models.data
+              !(providerList && (PROVIDER_LIST_SETTINGS.includes(i.key) || isChatSetting(i.key))),
+          ),
+          'AI provider',
+          providerList
+            ? chatModelItems(items, overview.data?.ai_chat, overview.data?.chat_model)
+            : [],
+        ).map((i) => ({
+          ...i,
+          warning: i.warning ?? warningFor(overview.data, i.key),
+          options:
+            i.key === 'ai.model' && models.data
+              ? withCurrent(
+                  models.data.models.map((m) => modelOption(m.id)),
+                  i.value,
+                )
+              : i.key === 'personal_agent.model' && chatModels.data
                 ? withCurrent(
-                    models.data.models.map((m) => modelOption(m.id)),
+                    chatModels.data.models.map((m) => modelOption(m.id)),
                     i.value,
                   )
-                : i.key === 'personal_agent.model' && chatModels.data
-                  ? withCurrent(
-                      chatModels.data.models.map((m) => modelOption(m.id)),
-                      i.value,
-                    )
-                  : i.options,
-            implicitValue:
-              i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
-          }))
+                : i.options,
+          implicitValue:
+            i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
+        }))
       }
       preview={
         area === 'look'
@@ -125,7 +136,7 @@ function ServerConfigAreaRoute() {
       }
       restart={restart}
       historyHref={`${HISTORY_HREF}?area=${area}`}
-      search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
+      search={{ index: (d) => searchIndex(d, overview.data), synonyms: SYNONYMS, answers }}
       inUse={(item, view) => inUse(item.key, view)}
       consequence={consequence}
       groupNote={(group) => groupNote(group, saved)}

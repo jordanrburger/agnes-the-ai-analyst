@@ -234,6 +234,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "imported_first": original_dates.imported_first(pub),
         "confluence_import_enabled": bool(switch_value("confluence_import")),
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
+        "quick_share_enabled": bool(switch_value("artifact_quick_share")),
         "space_reader_enabled": reader_enabled(),
         "is_space": is_space,
         "has_pages": has_pages,

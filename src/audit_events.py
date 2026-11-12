@@ -4640,6 +4640,17 @@ CATALOG: dict[str, AuditEvent] = {
         "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
         "approvals were voided and consents that do not allow succession lapsed.",
     ),
+    "workflow.job_grant": AuditEvent(
+        "workflow.job_grant",
+        "mutation",
+        "An admin granted an instance workflow the one service app job it may start, bound to the app's "
+        "service account at that moment.",
+    ),
+    "workflow.job_revoke": AuditEvent(
+        "workflow.job_revoke",
+        "mutation",
+        "An admin revoked an instance workflow's job grant; new runs can no longer start the job.",
+    ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",
         "mutation",

@@ -173,6 +173,12 @@ user sees there, and when to send them.
   version and its original quote shown as present, repeated or gone in the
   version being viewed. It exists only while the `artifact_knowledge_spaces`
   and `artifact_space_reader` switches are on.
+- `/artifacts/access-requests/{request_id}` — answering one access request:
+  who asks, their message, a Reader / Commenter / Editor choice and *Share* or
+  *Decline*. Opened from the owner's request email (*Share as …*, *Decline*),
+  the Inbox item or the chat message; opening it changes nothing, only the
+  button does. Only the artifact's owner or an Admin who can share it sees it,
+  and only while the `artifact_quick_share` switch is on (otherwise not found).
 - `/artifacts/{id}/ask` — "Ask Agnes" for one artifact: the document
   framed on the left, a companion chat grounded in it on the right. Opened
   from the artifact's *Ask* button or the reader menu's *Ask Agnes*; only

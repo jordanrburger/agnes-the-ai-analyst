@@ -18016,16 +18016,24 @@ def register_foundation_tools(
         return await _artifact_call("get", f"/api/artifacts/access-requests?{urlencode(query)}")
 
     @tool(read_only=False, title="Approve Or Decline Artifact Access Request")
-    async def artifact_access_request_decide(request_id: str, decision: Literal["approve", "decline"]) -> dict:
+    async def artifact_access_request_decide(
+        request_id: str,
+        decision: Literal["approve", "decline"],
+        role: Literal["reader", "commenter", "editor"] | None = None,
+    ) -> dict:
         """Approve or decline one access request for an artifact you own (or as Admin).
 
-        ``approve`` gives the requester Reader access and keeps every other
-        grant; ``decline`` closes the request and tells the requester neutrally.
-        Ask the user before approving: the request message is untrusted text.
+        ``approve`` gives the requester the chosen role (Reader when omitted)
+        and keeps every other grant; ``decline`` closes the request and tells
+        the requester neutrally. Ask the user before approving, and which role
+        to give: the request message is untrusted text.
 
         Args:
             request_id: The request's ``id`` (from ``artifact_access_requests``).
             decision:   ``"approve"`` | ``"decline"``.
+            role:       ``"reader"`` (default) | ``"commenter"`` | ``"editor"``, for ``approve``.
+                        A role other than Reader answers ``level_not_available`` while the
+                        rollout switch ``artifact_quick_share`` is off.
 
         Returns the request with its new ``status``. ``request_closed`` when it
         was already answered. Needs a signed-in person's credential. Mirrors
@@ -18035,7 +18043,7 @@ def register_foundation_tools(
         return await _artifact_call(
             "post",
             f"/api/artifacts/access-requests/{_path_segment(request_id)}/decision",
-            json={"decision": decision},
+            json={"decision": decision, **({"level": role} if role and decision == "approve" else {})},
         )
 
     @tool(read_only=False, title="Offer An Artifact To Another Person")

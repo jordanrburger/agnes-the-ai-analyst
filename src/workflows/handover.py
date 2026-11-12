@@ -22,7 +22,10 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
             raise WorkflowError("no such workflow")
         if workflow["owner_user_id"] != user_id:
             raise NotEligible("only the workflow's owner hands it over")
-        if not rights.user_is_active(new_owner_user_id):
+        from src.repositories import users_repo
+        from src.service_accounts import is_person
+
+        if not rights.user_is_active(new_owner_user_id) or not is_person(users_repo().get_by_id(new_owner_user_id)):
             raise WorkflowError("the new owner has to be an active person")
 
     def check(pub: dict[str, Any]) -> None:

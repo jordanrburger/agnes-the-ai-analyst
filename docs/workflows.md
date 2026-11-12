@@ -946,7 +946,8 @@ telemetry, run events and the signed webhook trigger
 |---|---|---|
 | `GET /api/workflows` | `404 feature_disabled` | Instance Workflows only |
 | Routes under `/api/workflows/{id}` gated today | `404` | an Instance Workflow only; any other `404` |
-| Create, `dsl`, `validate`, `bpmn-drafts`, `/api/workflow-tasks*`, `/api/workflow-approvals*`, the reply mailbox | `404` | `404` |
+| Create, `dsl`, `validate` with `instance: true` | `404` | allowed (an Instance Workflow) |
+| Create, `dsl`, `validate` without it, `bpmn-drafts`, `/api/workflow-tasks*`, `/api/workflow-approvals*`, the reply mailbox | `404` | `404` |
 | `agnes workflow` | follows REST | follows REST |
 | `workflow_*` MCP tools that author or start runs | hidden | hidden |
 | `/workflows`, `/workflows/{id}` pages and the menu entry | not found, hidden | shown |
@@ -960,12 +961,60 @@ and the run-view MCP tools, all by artifact access. A workflow is still an
 Artifact, so artifact lists, search and inbox notices follow artifact access.
 
 An Instance Workflow is one whose owner is the Agnes system identity
-(`agnes@system.local`, a system user). Until that identity exists, engine only
-shows admins an empty list. Engine only does not stop people's own active
+(`agnes@system.local`, a system user; see [Instance workflows](#instance-workflows)).
+Engine only does not stop people's own active
 workflows: turning `agent_workflows` off on an instance with workflows keeps
 them running, with their owners able only to pause them and read runs. Pause
 them first if they should stop. Approvals and tasks of such workflows wait
 until they expire, since their routes answer `404`.
+
+## Instance workflows
+
+Decided by the workflows owner as request T1 (TEAG-411; amends D3 for instance
+workflows only), built behind `agent_workflows_engine`. An Instance Workflow
+keeps the instance working, such as a sync a service app runs every few
+minutes.
+
+- **Execution identity.** It is owned by and runs as `agnes@system.local`
+  (kind `system`, never a person, no sign-in, no token). The identity is
+  created on the first `POST /api/workflows` with `instance: true`.
+- **Its only authority.** It may start the one service app job its Job Grant
+  names (`app.run_job`); the job runs with its service account's rights when
+  it starts. The validator refuses, on create, version save, restore and at
+  activation, any other step (agent, human, nested workflow, `by`, control
+  steps, another action), a trigger other than a schedule or a plain manual
+  start, any binding, consents, `watch` and an approval other than `none`
+  (`instance_definition_refused`). The authority check refuses any other
+  action at run time (`instance_action_refused`).
+- **Who operates it.** An admin acting as a person (own session or personal
+  token, not an agent, a chat credential or a system account, and with reach
+  to private content in super admin mode) may activate, deactivate, pause,
+  resume, start or test-run it, cancel its runs and save versions. The role is
+  `instance_admin` (`src/workflows/operators.py`, decided once in
+  `resolve_operator`); the database re-checks under the workflow lock that the
+  owner is the Agnes identity and the actor is still an admin. Pause and
+  deactivate work also with the switch off; the rest need it on, and the
+  schedules of Instance Workflows are skipped while it is off.
+- **Records.** Runs carry `owner_user_id` = Agnes; the activation carries
+  `activated_by` = the admin who activated it; audit entries carry the admin
+  as the actor and `by: instance_admin`. Nothing reads whether `activated_by`
+  is still active, so the workflow keeps running when that admin leaves.
+- **Job Grant.** `PUT /api/workflows/{id}/job-grant {app, job}` and `DELETE`
+  (admins; `agnes workflow grant-job` / `revoke-job`; audit
+  `workflow.job_grant`, `workflow.job_revoke`), one per workflow, stored in
+  `workflow_job_grants` with the service account the app was bound to.
+  `src/workflows/job_grants.py` `check_job_start(artifact_id, app_id, job)`
+  answers `not_instance_workflow`, `job_not_granted`,
+  `service_account_changed` (the app is now bound to another account or to
+  none) or `service_account_inactive`; the action reads it before each start,
+  so revoking the grant or deactivating the account stops new runs.
+- **Refused.** Handing an Instance Workflow to anyone, or any workflow to
+  Agnes or to a non-person, through the workflow handover, the admin
+  ownership transfer or the bulk reassign (`instance_workflow_owner_fixed`,
+  `workflow_owner_not_person`); deputies and consents (owner-only, and nobody
+  signs in as Agnes).
+- **Alerts.** The watcher sends nothing to Agnes; admin alerts come from the
+  service problem feed (TEAG-1344 slice W19).
 
 ## Not built yet
 

@@ -356,6 +356,7 @@ __all__ = [
     "workflow_event_webhooks_repo",
     "workflow_triggers_repo",
     "workflow_retention_repo",
+    "workflow_job_grants_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
@@ -1347,6 +1348,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_retention": {
         PG: ("src.repositories.workflow_retention_pg", "WorkflowRetentionPgRepository"),
+    },
+    "workflow_job_grants": {
+        PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
     },
     "workflow_watch": {
         PG: ("src.repositories.workflow_watch_pg", "WorkflowWatchPgRepository"),
@@ -2618,6 +2622,10 @@ def workflow_triggers_repo() -> Any:
 
 def workflow_retention_repo() -> Any:
     return _build("workflow_retention")
+
+
+def workflow_job_grants_repo() -> Any:
+    return _build("workflow_job_grants")
 
 
 def report_action_runs_repo() -> Any:

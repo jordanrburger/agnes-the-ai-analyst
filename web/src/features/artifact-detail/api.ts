@@ -40,6 +40,7 @@ export type ContextGraph = components['schemas']['ArtifactContextResponse']
 export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
 export type AccessRequestItem = components['schemas']['AccessRequestItem']
+export type AccessRequestDetail = components['schemas']['AccessRequestDetail']
 export type ReadsResponse = components['schemas']['ArtifactReadsResponse']
 export type VisitsResponse = components['schemas']['ArtifactVisitsResponse']
 export type Visit = components['schemas']['ArtifactVisit']
@@ -87,6 +88,7 @@ export const KEYS = {
   graph: (id: string) => ['artifact-detail', id, 'graph'] as const,
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
   accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
+  accessRequest: (requestId: string) => ['artifact-access-request', requestId] as const,
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
   visits: (id: string) => ['artifact-detail', id, 'visits'] as const,
   webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
@@ -269,11 +271,17 @@ export const artifactDetailApi = (api: ApiClient) => ({
       if (page.length < ACCESS_REQUEST_PAGE) return all
     }
   },
-  decideAccessRequest: (requestId: string, decision: 'approve' | 'decline') =>
+  decideAccessRequest: (requestId: string, decision: 'approve' | 'decline', level?: string) =>
     unwrap(
       api.POST('/api/artifacts/access-requests/{request_id}/decision', {
         params: { path: { request_id: requestId } },
-        body: { decision },
+        body: level && decision === 'approve' ? { decision, level } : { decision },
+      }),
+    ),
+  accessRequest: (requestId: string) =>
+    unwrap(
+      api.GET('/api/artifacts/access-requests/{request_id}', {
+        params: { path: { request_id: requestId } },
       }),
     ),
   reads: (id: string): Promise<ReadsResponse> =>

@@ -240,7 +240,7 @@ const MODEL_REFUSALS: Record<string, string> = {
   ai_provider_model_still_pinned:
     'An agent still uses one of these models. Change that agent’s model first, then try again.',
   ai_provider_model_still_default:
-    'A chat model setting in the Server area still uses one of these models. Change it first, then try again.',
+    'A setting under Chat models still uses one of these models. Change it first, then try again.',
   ai_provider_model_still_routed:
     'A model route still sends calls to one of these models. Change or remove that route first, then try again.',
   ai_provider_claude_only_workload:
