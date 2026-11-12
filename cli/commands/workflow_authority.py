@@ -196,7 +196,10 @@ def workflow_grant_job(
 
 @workflow_app.command("revoke-job", rich_help_panel="Admin")
 def workflow_revoke_job(artifact_id: str = _WORKFLOW):
-    """Revoke an instance workflow's job grant (admins). New runs can no longer start the job."""
+    """Revoke an instance workflow's job grant (admins).
+
+    New runs can no longer start the job.
+    """
     resp = api_delete(f"/api/workflows/{artifact_id}/job-grant")
     if resp.status_code != 204:
         _fail(resp)

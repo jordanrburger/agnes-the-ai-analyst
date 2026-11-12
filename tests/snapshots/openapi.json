@@ -50189,6 +50189,12 @@
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
           },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "yaml": {
             "anyOf": [
               {
@@ -138446,6 +138452,12 @@
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
           },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "note": {
             "anyOf": [
               {
@@ -142541,6 +142553,12 @@
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
           },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "title": {
             "anyOf": [
               {
@@ -142805,6 +142823,74 @@
           "paused_reason"
         ],
         "title": "WorkflowHandoverOut",
+        "type": "object"
+      },
+      "WorkflowJobGrantBody": {
+        "properties": {
+          "app": {
+            "description": "The service app's slug.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "App",
+            "type": "string"
+          },
+          "job": {
+            "description": "The job's name in the app's jobs.json.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Job",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "job"
+        ],
+        "title": "WorkflowJobGrantBody",
+        "type": "object"
+      },
+      "WorkflowJobGrantOut": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "granted_by": {
+            "title": "Granted By",
+            "type": "string"
+          },
+          "job_name": {
+            "title": "Job Name",
+            "type": "string"
+          },
+          "service_account_id": {
+            "title": "Service Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "app_id",
+          "app_slug",
+          "job_name",
+          "service_account_id",
+          "granted_by",
+          "granted_at"
+        ],
+        "title": "WorkflowJobGrantOut",
         "type": "object"
       },
       "WorkflowListItem": {
@@ -143219,6 +143305,25 @@
             "default": false,
             "title": "Deputy View",
             "type": "boolean"
+          },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by Agnes, operated by admins.",
+            "title": "Instance",
+            "type": "boolean"
+          },
+          "job_grant": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The one service app job an instance workflow may start; null when none.",
+            "title": "Job Grant"
           },
           "needs_reactivation": {
             "default": false,
@@ -267763,6 +267868,18 @@
         "operationId": "get_dsl_api_workflows_dsl_get",
         "parameters": [
           {
+            "description": "Read it for an instance workflow (admins only).",
+            "in": "query",
+            "name": "instance",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Read it for an instance workflow (admins only).",
+              "title": "Instance",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -269142,6 +269259,137 @@
           }
         },
         "summary": "Handover",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/job-grant": {
+      "delete": {
+        "description": "Revoke the instance workflow's job grant (admins). New runs can no longer start the job.",
+        "operationId": "revoke_job_api_workflows__artifact_id__job_grant_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Job",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "put": {
+        "description": "Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant.",
+        "operationId": "grant_job_api_workflows__artifact_id__job_grant_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowJobGrantBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowJobGrantOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Grant Job",
         "tags": [
           "workflows"
         ]

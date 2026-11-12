@@ -37820,6 +37820,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/job-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Grant Job
+         * @description Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant.
+         */
+        put: operations["grant_job_api_workflows__artifact_id__job_grant_put"];
+        post?: never;
+        /**
+         * Revoke Job
+         * @description Revoke the instance workflow's job grant (admins). New runs can no longer start the job.
+         */
+        delete: operations["revoke_job_api_workflows__artifact_id__job_grant_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/pause": {
         parameters: {
             query?: never;
@@ -55993,6 +56017,12 @@ export interface components {
             definition?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Instance
+             * @description An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.
+             * @default false
+             */
+            instance: boolean;
             /**
              * Yaml
              * @description The workflow as YAML text. Send this or definition.
@@ -86439,6 +86469,12 @@ export interface components {
             definition?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Instance
+             * @description An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.
+             * @default false
+             */
+            instance: boolean;
             /** Note */
             note?: string | null;
             /**
@@ -87832,6 +87868,12 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
+             * Instance
+             * @description An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.
+             * @default false
+             */
+            instance: boolean;
+            /**
              * Title
              * @description Defaults to the workflow's name.
              */
@@ -87924,6 +87966,39 @@ export interface components {
             new_owner_user_id: string;
             /** Paused Reason */
             paused_reason: string;
+        };
+        /** WorkflowJobGrantBody */
+        WorkflowJobGrantBody: {
+            /**
+             * App
+             * @description The service app's slug.
+             */
+            app: string;
+            /**
+             * Job
+             * @description The job's name in the app's jobs.json.
+             */
+            job: string;
+        };
+        /** WorkflowJobGrantOut */
+        WorkflowJobGrantOut: {
+            /** App Id */
+            app_id: string;
+            /** App Slug */
+            app_slug: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /** Granted By */
+            granted_by: string;
+            /** Job Name */
+            job_name: string;
+            /** Service Account Id */
+            service_account_id: string;
         };
         /** WorkflowListItem */
         WorkflowListItem: {
@@ -88067,6 +88142,19 @@ export interface components {
              * @default false
              */
             deputy_view: boolean;
+            /**
+             * Instance
+             * @description An instance workflow: owned by Agnes, operated by admins.
+             * @default false
+             */
+            instance: boolean;
+            /**
+             * Job Grant
+             * @description The one service app job an instance workflow may start; null when none.
+             */
+            job_grant?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Needs Reactivation
              * @default false
@@ -171382,7 +171470,10 @@ export interface operations {
     };
     get_dsl_api_workflows_dsl_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Read it for an instance workflow (admins only). */
+                instance?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -172327,6 +172418,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WorkflowHandoverOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_job_api_workflows__artifact_id__job_grant_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowJobGrantBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowJobGrantOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_job_api_workflows__artifact_id__job_grant_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
