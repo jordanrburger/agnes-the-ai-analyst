@@ -120,12 +120,14 @@ selection.
 
 ### Choosing the model yourself
 
-When your administrator allows a model choice, you can hold one of your web
-conversations to a model from the list they set. The conversation then
-answers on that model, without automatic model choice, until you clear the
-choice; cleared, {{ brand }} picks the model again. A change applies to your
-next message, and you cannot change the model while an answer is being
-written.
+When your administrator allows a model choice, the message box shows the
+model next to the Send button. Open it to hold the conversation to a model
+from the list your administrator set, or pick **Automatic** to let
+{{ brand }} pick the model again. You can choose before your first message
+and change between messages; a change applies to your next message, and you
+cannot change the model while an answer is being written. A conversation
+held to a model answers on it, without automatic model choice, until you
+clear the choice.
 
 An agent with an explicitly chosen model always uses that model, so its
 conversations offer no choice. Slack and Telegram conversations offer none
@@ -135,6 +137,8 @@ Changing the model in the middle of a conversation can cost more. For a few
 minutes after an answer the provider keeps the conversation ready for the
 next message at a reduced price; another model cannot use that, so the first
 message after a change sends the whole conversation again at full price.
+When you change the model inside that time, {{ brand }} asks first and you
+can keep the current model.
 
 From a terminal, `agnes chat sessions model <chat_id>` lists the models you
 may choose, `agnes chat sessions model <chat_id> <model>` chooses one and

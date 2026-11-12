@@ -2689,6 +2689,15 @@ chat:
   message after a change resends the whole conversation at full price.
   `GET /api/chat/models` reports the window as `cache_seconds` (300), so a
   client can warn before a change inside it.
+- **In the web chat.** The composer shows the model next to Send
+  (`web/src/features/chat/ModelPicker.tsx`): the listed models and
+  *Automatic*. A choice made before the first message is set on the
+  conversation right after it is created and before that message is sent;
+  if that is refused, the message is not sent and stays in the composer. A
+  change while the last reply is younger than `cache_seconds` asks first,
+  with the cost in the dialog. The control is disabled while a reply is
+  running, and for an agent that pins a model it shows that model with no
+  choice (`GET /api/v1/agents?view=picker` carries the pinned `model`).
 - Slack, Telegram and agent API conversations take no choice.
 
 ## Operator setup details
