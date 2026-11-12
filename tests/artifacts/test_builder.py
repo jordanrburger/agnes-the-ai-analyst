@@ -111,6 +111,47 @@ class TestBuildFromMarkdown:
         assert "style=" not in result.html
         assert "{width=50%}" in result.html
 
+    def test_embed_suffix_marks_inline_titled_and_reference_links_and_is_removed(self):
+        result = build_from_markdown(
+            "[Demo](https://youtu.be/dQw4w9WgXcQ){embed} tail\n\n"
+            '[Titled](https://youtu.be/dQw4w9WgXcQ "x"){embed}\n\n'
+            "[Ref][r]{embed}\n\n[r]: https://vimeo.com/76979871\n"
+        )
+        assert '<a href="https://youtu.be/dQw4w9WgXcQ" data-agnes-embed="">Demo</a> tail' in result.html
+        assert '<a href="https://youtu.be/dQw4w9WgXcQ" title="x" data-agnes-embed="">Titled</a>' in result.html
+        assert '<a href="https://vimeo.com/76979871" data-agnes-embed="">Ref</a>' in result.html
+        assert "{embed}" not in result.html
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "[t](https://youtu.be/dQw4w9WgXcQ)\\{embed}",
+            "[t](https://youtu.be/dQw4w9WgXcQ)&#123;embed}",
+            "<https://youtu.be/dQw4w9WgXcQ>{embed}",
+            "![a](x.png){embed}",
+            "plain {embed}",
+            "`[t](https://youtu.be/dQw4w9WgXcQ){embed}`",
+            "[t](https://youtu.be/dQw4w9WgXcQ) {embed}",
+        ],
+    )
+    def test_embed_suffix_stays_literal_text_where_it_does_not_follow_a_link(self, source):
+        result = build_from_markdown(source + "\n")
+        assert "data-agnes-embed" not in result.html
+        assert "{embed}" in result.html
+
+    def test_embed_suffix_on_page_and_media_links_is_removed_without_a_marker(self):
+        from src.artifacts.builder import _render_fragment
+
+        media = "agnes-asset:" + "a" * 64
+        html, _ = _render_fragment(
+            f"[P](agnes-page:home){{embed}} [M]({media}){{embed}}\n",
+            page_links="n0nce",
+            media=lambda hashes: {found: "video" for found in hashes},
+        )
+        assert "agnes-media-player" in html
+        assert "data-agnes-embed" not in html
+        assert "{embed}" not in html
+
     def test_mermaid_fence_becomes_pre_mermaid(self):
         md = "```mermaid\ngraph TD;\nA-->B;\n```\n"
         result = build_from_markdown(md)

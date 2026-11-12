@@ -364,6 +364,7 @@ def make_markdown(
     md.use(tasklists_plugin, enabled=True)
     md.use(anchors_plugin, max_level=ANCHOR_MAX_LEVEL)
     _install_mermaid_fence(md)
+    md.core.ruler.after("inline", "embed_links", _embed_link_rule)
     if math:
         math_markdown.install(md)
     if sized_images:
@@ -506,6 +507,32 @@ def _image_width_rule(state: Any) -> None:
                 continue
             image.attrSet("style", f"width:{int(match.group(1))}%")
             following.content = following.content[match.end() :]
+
+
+EMBED_SUFFIX = "{embed}"
+
+
+def _embed_link_rule(state: Any) -> None:
+    for block in state.tokens:
+        if block.type != "inline" or not block.children:
+            continue
+        children = block.children
+        opened = None
+        for idx, child in enumerate(children):
+            if child.type == "link_open":
+                opened = child
+                continue
+            if child.type != "link_close" or opened is None:
+                continue
+            link, opened = opened, None
+            following = children[idx + 1] if idx + 1 < len(children) else None
+            if link.info == "auto" or following is None or following.type != "text":
+                continue
+            if not following.content.startswith(EMBED_SUFFIX):
+                continue
+            following.content = following.content[len(EMBED_SUFFIX) :]
+            if not str(link.attrGet("href") or "").lower().startswith("agnes-page:"):
+                link.attrSet("data-agnes-embed", "")
 
 
 def _install_mermaid_fence(md: MarkdownIt) -> None:
