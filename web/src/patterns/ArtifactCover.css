@@ -182,9 +182,38 @@
 .artifact-card__body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  padding: 12px 14px 14px;
+  padding: 14px;
+}
+
+.artifact-card__body [data-card-title] {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.artifact-card__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.artifact-card__lead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--ds-text-muted);
+}
+
+.artifact-card__facts {
+  min-width: 0;
+  color: var(--ds-text-muted);
+  font-size: 12.5px;
+  line-height: 18px;
 }
 
 .artifact-card__meta {
@@ -221,7 +250,7 @@
 .artifact-card__owner {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 

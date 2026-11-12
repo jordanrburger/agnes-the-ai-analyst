@@ -175,6 +175,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "gate.js": ("artifacts/gate.js", "application/javascript; charset=utf-8"),
     "embed-gate.js": ("artifacts/embed-gate.js", "application/javascript; charset=utf-8"),
     "embed-diff.js": ("artifacts/embed-diff.js", "application/javascript; charset=utf-8"),
+    "preview-scheme.js": ("artifacts/preview-scheme.js", "application/javascript; charset=utf-8"),
     "visual-diff.js": ("artifacts/visual-diff.js", "application/javascript; charset=utf-8"),
     "review.css": ("artifacts/review.css", "text/css; charset=utf-8"),
     "menu.css": ("artifacts/menu.css", "text/css; charset=utf-8"),
@@ -3137,7 +3138,14 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def version_embed(
-    request: Request, share_id: str, number: int, c: str = "", vs: str = "", ask: str = "", inert: str = ""
+    request: Request,
+    share_id: str,
+    number: int,
+    c: str = "",
+    vs: str = "",
+    ask: str = "",
+    inert: str = "",
+    scheme: str = "",
 ) -> Response:
     """One version as a preview the MAIN Agnes origin may frame.
 
@@ -3196,7 +3204,10 @@ def version_embed(
         ctx,
         number,
     )
-    body = _with_head_snippet(stream, _ai_snippet(ctx, number))
+    head = _ai_snippet(ctx, number)
+    if inert == "1" and scheme in pages.PREVIEW_SCHEMES:
+        head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
+    body = _with_head_snippet(stream, head)
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
         body = _chain(body, diff_tail)

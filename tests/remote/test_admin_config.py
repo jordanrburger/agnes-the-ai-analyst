@@ -281,6 +281,7 @@ SWEEP: dict[str, SweptFlag] = {
     "sharepoint_parent_scope_proposal": SweptFlag(("features", "sharepoint_parent_scope_proposal")),
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
     "quick_search": SweptFlag(("features", "quick_search")),
+    "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
     "teams_bot": SweptFlag(
         ("teams", "enabled"),
         (StatusProbe("admin", "/api/admin/teams-secrets", (404,), (200,), off_code="teams_bot_disabled"),),
@@ -389,6 +390,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
     "keboola_export_full_refresh": SweptFlag(("features", "keboola_export_full_refresh")),
+    "ai_settings_redesign": SweptFlag(("features", "ai_settings_redesign")),
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "service_accounts_v2": SweptFlag(

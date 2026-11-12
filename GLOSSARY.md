@@ -1390,10 +1390,6 @@ _Avoid_: Verdict (alone), access result
 The record that an Agnes account signed in through the External SSO Sign-in as one person of the identity provider (for Microsoft Entra ID: the tenant and the person's object ID). It belongs to the account, so the person's tokens and other sign-in methods carry it too.
 _Avoid_: SSO binding, external identity, Binding (unqualified)
 
-**Required identity**:
-The Linked identity a table access policy demands of every reader it filters, named by provider and tenant (`entra_oidc:<tenant ID>`). A reader without a matching Linked identity is refused with the fix to sign in with SSO instead of being filtered; an admin bypass is not affected.
-_Avoid_: Identity requirement, SSO-only table
-
 ## Administration
 
 How an admin shapes the instance itself, apart from who may reach what.
@@ -2036,8 +2032,12 @@ _Avoid_: custom price, price override, price mapping
 An estimate of what one kind of AI work would have cost on another model, from the tokens it actually used recently, each kind of token at the other model's rate. It is labelled an estimate, never a measurement.
 _Avoid_: cost forecast, cost simulation, projection
 
+**Main Provider**:
+The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat does not use it: chat's Claude calls go to the provider the Chat area names, with the chat key.
+_Avoid_: default provider, primary provider
+
 **Named Provider**:
-An AI provider an admin adds by name next to the instance's own, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
 
 **LLM Gateway**:

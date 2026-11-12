@@ -93,9 +93,10 @@ class MemoryDomainSuggestionsRepository:
         return [self._row_to_dict(r) for r in rows]
 
     def count_pending(self) -> int:
-        return self.conn.execute(
+        row = self.conn.execute(
             "SELECT COUNT(*) FROM memory_domain_suggestions WHERE status = 'pending'"
-        ).fetchone()[0]
+        ).fetchone()
+        return int(row[0]) if row else 0
 
     def resolve(
         self, sid: str, *,

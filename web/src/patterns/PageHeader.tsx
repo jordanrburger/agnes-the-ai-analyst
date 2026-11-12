@@ -5,6 +5,7 @@ import { KindTile, type KindTileProps } from './KindTile'
 import { hueFor, monogram, monogramInk } from './LogoOrMonogram'
 import { useLogoPlate } from './logoPlate'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import { initialsAvatarsOn, PersonAvatar } from './PersonAvatar'
 import { usePaneHost, usePaneTitleTag } from './PaneHost'
 import { SignInStatus } from './SignInStatus'
 import { StatusMark } from './StatusMark'
@@ -89,6 +90,17 @@ function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia
         aria-hidden
       >
         <img src={src} alt="" onLoad={onLoad} onError={() => setFailed(true)} />
+      </span>
+    )
+  }
+  if (shape === 'avatar' && initialsAvatarsOn()) {
+    return (
+      <span className="page-header__media" data-media="avatar" data-shape={shape} aria-hidden>
+        <PersonAvatar
+          aria-hidden
+          user={{ name, email: seed?.includes('@') ? seed : undefined }}
+          size={48}
+        />
       </span>
     )
   }

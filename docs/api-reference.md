@@ -1319,10 +1319,12 @@ group the caller does not own is `404 group_not_found`.
 
 `POST /api/users/lookup` needs the `read:user-lookup` job right and the
 `service_accounts_v2` switch. Body `{by: "id" | "email" | "identity", identity?,
-values}` (at most 1 000 values; `identity` is a linked identity such as
-`entra_oidc:<tenant GUID>` when `by` is `identity`). Answers `{matches:
+values}` (at most 1 000 values; `identity` is a linked identity,
+`<provider type>:<the SSO provider's tenant or issuer>`, such as
+`okta_oidc:https://example.okta.com`, when `by` is `identity`; every SSO provider
+type works, and only `entra_oidc` compares tenant and subjects ignoring case). Answers `{matches:
 {<value>: <user id>}}` for each value that matched one active person exactly
-(email and identity subjects case-insensitive); nothing else about the person.
+(email case-insensitive; identity subjects as above); nothing else about the person.
 Audited as `user.lookup` with the counts, never the values.
 
 Writes are audited per group as `user_group.*` actions with `source: owner`; a
