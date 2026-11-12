@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -43,6 +44,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
 from connectors.mcp.bounded_session import BoundedClientSession
+from connectors.mcp.run_sessions import RunSessions
 
 if TYPE_CHECKING:
     from src.wallet.access_network import PinnedConnection
@@ -1116,6 +1118,43 @@ def _source_fingerprint(source: Dict[str, Any], pinned: Optional[PinnedConnectio
     return fingerprint(source)
 
 
+def _reuse_slot(
+    source: Dict[str, Any], url: str, caller_user_id: Optional[str], caller_agent_id: Optional[str]
+) -> Tuple[Any, ...]:
+    from src.mcp_source_health import fingerprint
+
+    return (source.get("id"), fingerprint(source), url, caller_user_id, caller_agent_id)
+
+
+def _credential_generation(headers: Dict[str, str]) -> str:
+    material = json.dumps(sorted(headers.items()), separators=(",", ":"))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+@asynccontextmanager
+async def _open_remote(transport: str, url: str, headers: Dict[str, str], probe: Any) -> AsyncIterator[ClientSession]:
+    probe.phase = "connect"
+    if transport == "http":
+        async with (
+            httpx2.AsyncClient(
+                headers=headers or None,
+                timeout=_STREAMABLE_HTTP_TIMEOUT,
+                event_hooks={"response": [probe.on_response]},
+            ) as http_client,
+            streamable_http_client(url, http_client=http_client, max_sse_event_size=None) as (read, write),
+            BoundedClientSession(read, write) as session,
+        ):
+            probe.phase = "handshake"
+            await session.initialize()
+            yield session
+        return
+    async with sse_client(url, headers=headers or None) as (read, write):
+        async with BoundedClientSession(read, write) as session:
+            probe.phase = "handshake"
+            await session.initialize()
+            yield session
+
+
 @asynccontextmanager
 async def _open_session(
     source: Dict[str, Any],
@@ -1126,6 +1165,7 @@ async def _open_session(
     inner: Optional[httpx2.AsyncBaseTransport] = None,
     probe: Optional[_Probe] = None,
     reader_credential_only: bool = False,
+    sessions: Optional[RunSessions] = None,
 ) -> AsyncIterator[ClientSession]:
     """Open an MCP session for the given source row (see mcp_sources schema).
 
@@ -1236,26 +1276,17 @@ async def _open_session(
             raise ReaderCredentialRequired(str(source.get("id") or ""))
         probe.remember_headers(headers)
 
-        probe.phase = "connect"
-        if transport == "http":
-            async with (
-                httpx2.AsyncClient(
-                    headers=headers or None,
-                    timeout=_STREAMABLE_HTTP_TIMEOUT,
-                    event_hooks={"response": [probe.on_response]},
-                ) as http_client,
-                streamable_http_client(url, http_client=http_client, max_sse_event_size=None) as (read, write),
-                BoundedClientSession(read, write) as session,
-            ):
-                probe.phase = "handshake"
-                await session.initialize()
-                yield session
-        else:  # sse
-            async with sse_client(url, headers=headers or None) as (read, write):
-                async with BoundedClientSession(read, write) as session:
-                    probe.phase = "handshake"
-                    await session.initialize()
-                    yield session
+        if sessions is not None:
+            async with sessions.checkout(
+                _reuse_slot(source, url, caller_user_id, caller_agent_id),
+                _credential_generation(headers),
+                lambda relay: _open_remote(transport, url, headers, relay),
+                probe,
+            ) as reused:
+                yield reused
+            return
+        async with _open_remote(transport, url, headers, probe) as session:
+            yield session
         return
 
     raise NotImplementedError(f"transport {transport!r} not supported (expected stdio | http | sse)")
@@ -1339,6 +1370,7 @@ async def call_tool_async(
     before_call: Optional[Callable[[], Awaitable[None]]] = None,
     reader_credential_only: bool = False,
     max_text_bytes: Optional[int] = None,
+    sessions: Optional[RunSessions] = None,
 ) -> ToolCallResult:
     """Forward a single ``tool_name`` call to the upstream MCP described
     by ``source``.
@@ -1360,6 +1392,7 @@ async def call_tool_async(
             inner=inner,
             probe=probe,
             reader_credential_only=reader_credential_only,
+            sessions=sessions if pinned is None else None,
         ) as session:
             _capture_instructions(source, session, pinned)
             if before_call is not None:

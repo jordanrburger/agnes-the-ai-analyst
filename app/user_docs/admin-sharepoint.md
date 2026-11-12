@@ -235,6 +235,14 @@ them, while the browser pages still show an admin everything.
   relationship is recorded. A column header that names some other relation,
   such as a competitor, records none. Documents already read get the rule only
   when you read them again.
+- **Coverage manifest** in Instance settings (off by default) records, for each
+  document extraction reads, what it said that no kept fact holds: table rows
+  no fact ties, and amounts, ids and person names no fact holds. It stores
+  positions in the document and counts, never the document's text, and it
+  costs no model call, and it is kept under the document's own access rule.
+  This release shows admins counts only. The run's report counts documents flagged, rows untied and flags
+  by kind, and the extraction page shows documents flagged and rows untied
+  next to the facts count.
 
 ## Keeping it current
 

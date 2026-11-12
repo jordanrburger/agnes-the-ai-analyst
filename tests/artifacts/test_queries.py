@@ -465,6 +465,17 @@ def test_missing_rows_are_empty_is_stored_only_when_true_so_older_bundles_keep_t
     assert parse_manifest(stored).fetches[0].missing_rows_are_empty is True
 
 
+def test_total_path_is_stored_only_when_declared_so_page_paging_bundles_keep_their_hash():
+    paging = {"page_arg": "page", "per_page_arg": "perPage", "start": 1}
+    base = _fetch_validate(_bundle(fetches=[_fetch(paging=paging, max_pages=5)]))
+    assert "total_path" not in json.loads(base.to_json())["fetches"][0]["paging"]
+    hinted = _fetch_validate(_bundle(fetches=[_fetch(paging={**paging, "total_path": "total_count"}, max_pages=5)]))
+    stored = json.loads(hinted.to_json())
+    assert stored["fetches"][0]["paging"]["total_path"] == "total_count"
+    assert hinted.hash != base.hash
+    assert parse_manifest(stored).hash == hinted.hash
+
+
 def test_the_hash_moves_when_a_fetch_argument_moves():
     base = _fetch_validate(_bundle())
     moved = _fetch_validate(_bundle(fetches=[_fetch(arguments={"q": "is:closed", "perPage": 50})]))
@@ -511,6 +522,14 @@ def test_fetches_without_a_gate_or_with_the_switch_off_are_refused_before_their_
         (_fetch(paging={"page_arg": "page", "per_page_arg": "size"}, max_pages=2), "positive integer in arguments"),
         (_fetch(paging={"page_arg": "page", "per_page_arg": "perPage", "start": -1}, max_pages=2), "paging.start"),
         (_fetch(paging={"page_arg": "page", "per_page_arg": "perPage", "x": 1}, max_pages=2), "paging.x"),
+        (
+            _fetch(paging={"page_arg": "page", "per_page_arg": "perPage", "total_path": "a..b"}, max_pages=2),
+            "paging.total_path",
+        ),
+        (
+            _fetch(paging={"cursor_arg": "after", "next_cursor_path": "c", "total_path": "n"}, max_pages=2),
+            "paging.total_path is not a cursor paging field",
+        ),
         (_fetch(paging={"size": 1}, max_pages=2), "needs cursor_arg"),
         (_fetch(paging={"page_arg": "page", "per_page_arg": "perPage"}, max_pages=11), "max_pages must be"),
         (_fetch(max_pages=True), "max_pages must be"),

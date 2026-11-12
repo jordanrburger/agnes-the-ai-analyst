@@ -534,7 +534,10 @@ own name (`list_issues`), not the prefixed name you call it by in chat
   sets `cursor_arg` itself on each next page; leave it out of `arguments`.
 - **Page paging** — `"paging": {"page_arg": "page", "per_page_arg":
   "perPage", "start": 1}` with `perPage` set in `arguments`; paging stops
-  on a short or empty page. Leave `page` out of `arguments`.
+  on a short or empty page. Leave `page` out of `arguments`. When the
+  answer carries the total row count (GitHub search: `total_count`), add
+  `"total_path": "total_count"` and Agnes asks for the later pages in
+  parallel; the numbers come back faster and stay the same.
 - `max_pages` is required with paging (instance default cap 10). Hitting it
   keeps the rows but marks the numbers incomplete, so size the page and the
   filter to fit: prefer a narrower query (open issues, one repository, last
@@ -575,7 +578,7 @@ A bundle with fetches is the object form of `queries.json`, sent whole as
    "rows_path": "items",
    "columns": [{"name": "number", "path": "number", "type": "BIGINT", "required": true},
                {"name": "author", "path": "user.login", "type": "VARCHAR"}],
-   "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1},
+   "paging": {"page_arg": "page", "per_page_arg": "perPage", "start": 1, "total_path": "total_count"},
    "max_pages": 10, "incomplete_path": "incomplete_results", "missing_rows_are_empty": true,
    "dedupe_on": "number"}],
  "queries": [
@@ -614,7 +617,29 @@ The reader status bar, which Agnes always shows whatever the `reader_menu`
 setting, already says `Connect <source> to see these numbers.` (with a
 `Connect <source>` link Agnes builds), `No access to <source> for these
 numbers.`, `Daily limit reached for these numbers.` and `Numbers may be
-incomplete.`; say the same next to the panel it concerns:
+incomplete.`; say the same next to the panel it concerns.
+
+A run over fetches can take tens of seconds. The status bar already shows
+`Fetching numbers from <sources>: N of M sources done, P pages received`
+and then `Computing numbers…`; inside the panel, show the same progress
+instead of a bare "Loading…". `Agnes.onProgress(fn)` (or the
+`agnes:data-progress` document event, `event.detail`) hands you
+`{state: "running", phase: "fetching" | "computing", fetches: [{name,
+source, pages_received, pages_expected, state}]}` about once a second while
+the refresh waits, and `{state: "idle"}` once it has settled:
+
+```js
+document.addEventListener("agnes:data-progress", (event) => {
+  const p = event.detail;
+  const el = document.querySelector("#issues-loading");
+  if (p.state !== "running") return;
+  if (p.phase === "computing") { el.textContent = "Computing numbers…"; return; }
+  const pages = p.fetches.reduce((n, f) => n + f.pages_received, 0);
+  el.textContent = `Fetching numbers: ${pages} pages received`;
+});
+```
+
+Then the completeness note:
 
 ```js
 function fetchNote(result) {

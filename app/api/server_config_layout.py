@@ -1606,6 +1606,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
         "readers together.",
     },
+    "artifacts.limits.max_fetch_page_concurrency": {
+        "label": "Parallel MCP tool calls per refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most MCP tool calls one reader's refresh makes at once, across all its fetches and pages, "
+        "1 to 10.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
@@ -2756,6 +2764,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Reads a table row as a statement, so a row naming both ends of an "
         "ontology relationship yields that relationship, quoting the row.",
+        "control": "toggle",
+    },
+    "extraction.facts.coverage_manifest_enabled": {
+        "label": "Coverage manifest",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Records, for each extracted document, the table rows and the amounts, ids and "
+        "names no kept fact holds, as positions only, and counts them in the run report.",
         "control": "toggle",
     },
     "extraction.facts.table_part_rows": {
