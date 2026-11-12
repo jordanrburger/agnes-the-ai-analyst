@@ -2465,6 +2465,68 @@ chat:
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
 
+## LLM provider: the main provider
+
+`chat.llm.provider: main` sends chat's Claude calls to the instance's main AI
+provider, the one the `ai:` section describes and Agnes's own AI calls use, so
+an admin sets up one provider and one key instead of two:
+
+```yaml
+ai:
+  provider: anthropic        # or vertex
+chat:
+  llm:
+    provider: main
+```
+
+- **Main provider Anthropic:** the broker forwards to the first-party API with
+  the main AI key, resolved the way Agnes's own calls resolve it (the key saved
+  on `/admin/server-config` or with `agnes admin ai-key set`, else
+  `ai.api_key`), read on every call, so a new main key applies from chat's next
+  call. The chat key (`ANTHROPIC_API_KEY`) is never used and may stay stored.
+  The sandbox CLI stays in first-party mode.
+- **Main provider Vertex:** chat runs in Vertex mode exactly as
+  `chat.llm.provider: vertex` does (see above), with `ai.vertex.project_id` and
+  `ai.vertex.region` in place of `chat.llm.vertex.*`, resolved as for Agnes's
+  own calls (`ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` when they are
+  unset, region `global` last), signed with the server's Google credentials.
+- **Any other main provider** (`openai_compat`, `openai`, `google`) serves no
+  Claude model over the Anthropic Messages format every chat engine needs, so
+  it is refused: on save (`422 chat_main_provider_not_claude`, also when a save
+  changes `ai.provider` away from Claude while chat follows it) and at boot,
+  where chat does not start. There is no fallback to another credential.
+- **Also refused:** beside `chat.llm.auth: workload_identity`
+  (`chat_main_provider_workload_identity`) or a set `LLM_DISPATCHER_URL`
+  (`chat_main_provider_dispatcher`), on save and at boot. A main provider
+  with no key (Anthropic) or no Google Cloud project (Vertex) keeps chat from
+  starting; while chat is running, a call without a main key answers
+  `503 chat_main_provider_no_key` and nothing goes upstream.
+- **Rollout:** setting `main` through `POST /api/admin/server-config` or
+  `agnes admin config apply` needs the `ai_settings_redesign` switch on
+  (`422 chat_main_provider_switch_off`). An instance that already has `main`
+  saved keeps it when the switch is turned off later: the switch gates setting
+  it and the settings page, not what the stored value means. Unset still means
+  `anthropic` with the chat key; no default changed.
+- **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
+  after Agnes restarts. While chat follows the main provider, a change of
+  `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat
+  after the next restart; the main key itself is read per call. Until that
+  restart the settings overview lists it under what needs attention
+  (`chat_main_restart`), and the save's confirmation says so.
+- **Everything that uses chat's credential follows it:** auto-titles, **Test
+  chat**, the readiness card (`follows_main: true`, a `main_ai_key` entry
+  instead of `anthropic_api_key`), and the server calls that use the chat
+  credentials (`src/llm_client_select.py`). The `llm_calls` ledger records
+  the real upstream (`anthropic` or `vertex`). Saving `main` asks for no
+  subprocessor acknowledgement: the instance already sends data to its main
+  provider.
+
+In the AI area of `/admin/server-config` (with `ai_settings_redesign` on),
+**Use the main provider…** on the **Chat's provider** card switches chat over,
+and **Give chat its own provider…** on the **Main provider** card switches it
+back to unset. The overview's `ai_chat_main` says whether chat follows the main
+provider and, when it can't, why.
+
 ## LLM provider: a named provider's model (Copilot engine)
 
 On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a

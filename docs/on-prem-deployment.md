@@ -1492,8 +1492,10 @@ Prerequisites, all yours to provide:
    save](CONFIGURATION.md#copilot-model-routing), then applies the returned
    process restart targets. No VM recreation or per-user model setup is needed.
 4. **A model credential on the Agnes server** — `ANTHROPIC_API_KEY`, or Vertex
-   credentials if you set `chat.llm.provider: vertex`. Chat refuses to spawn
-   without one. This is server-side, not in the sandbox: the sandbox's only
+   credentials if you set `chat.llm.provider: vertex`, or none of its own with
+   `chat.llm.provider: main`, where chat uses the main AI provider's key or
+   Google Cloud project ([`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider)).
+   Chat refuses to spawn without one. This is server-side, not in the sandbox: the sandbox's only
    network dependency is the broker.
 5. **The profiles actually started.** `apps` for the sidecar, and
    `chat-docker-egress` as well if you choose `docker_egress_mode: allowlist`.
@@ -1552,6 +1554,9 @@ needs no egress to the model provider. The gateway's host must be in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the gateway must serve the Claude model ids
 chat asks for, and the feature sits behind the `chat_llm_gateway` switch; see
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
+With `chat.llm.provider: main`, chat uses the instance's main AI provider (the
+`ai:` section) when that is Anthropic or Vertex, with its key or its Google
+Cloud project, so one credential serves both.
 `chat.llm.provider` accepts nothing else and refuses an unknown value at boot.
 On the Copilot chat engine, an agent that pins a model an `openai_compat` named
 provider lists runs on that provider's `base_url` instead, behind the

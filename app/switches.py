@@ -5876,9 +5876,14 @@ SWITCHES: tuple[Switch, ...] = (
             "`copilot_model_choice` switches), offering only the models chat can run and showing the others "
             "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
             "The area's summary names what Agnes's own work and chat run on. "
-            "`GET /api/admin/server-config/overview` adds `ai_providers` and `ai_chat`. The forms save through the "
-            "same `POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do "
-            "not change. Off: the AI and Server areas as before and both fields are null. Read on every request."
+            "The list also lets chat use the main provider: **Use the main provider** saves `chat.llm.provider: "
+            "main` (chat's Claude calls then go to an Anthropic or Vertex main provider with its key or its "
+            "`ai.vertex` project, after a restart) and **Give chat its own provider** unsets it; saving `main` is "
+            "refused while this switch is off (`chat_main_provider_switch_off`), but an instance that already has it "
+            "keeps it when the switch is turned off later. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers`, `ai_chat` and `ai_chat_main`. The forms "
+            "save through the same `POST /api/admin/server-config` and key routes as before. Off: the AI and Server "
+            "areas as before and the three fields are null. Read on every request."
         ),
     ),
     Switch(
