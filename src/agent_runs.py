@@ -205,8 +205,6 @@ FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     ),
 }
 
-CONVERSATION_FIX_CODES = frozenset({"wait_exhausted", "tool_budget_stalled"})
-
 
 def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, Any] | None:
     """The one next step for a run that failed or is waiting, or None.
@@ -243,7 +241,7 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     if action is not None:
         kind, label, section = action
         href = builder(section) if kind == "section" else None
-        if kind == "retry" and row.get("error_code") in CONVERSATION_FIX_CODES and session:
+        if kind == "retry" and row.get("error_code") in ("wait_exhausted", "tool_budget_stalled") and session:
             return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
         return {"kind": kind, "label": label, "href": href}
     if session:

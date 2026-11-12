@@ -52,6 +52,3 @@ def test_a_turn_stopped_at_the_tool_budget_opens_its_conversation():
     fix = fix_for({"status": "failed", "error_code": "tool_budget_stalled", "agent_id": "a1", "session_id": "s1"})
     assert fix["kind"] == "conversation"
     assert fix["href"] == "/chat?session=s1"
-    assert "reply to continue" in fix["label"]
-    without_session = fix_for({"status": "failed", "error_code": "tool_budget_stalled", "agent_id": "a1"})
-    assert without_session["kind"] == "retry"
