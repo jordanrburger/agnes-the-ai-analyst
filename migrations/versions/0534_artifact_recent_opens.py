@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0533_artifact_recent_opens"
-down_revision: str | Sequence[str] | None = "0532_drop_required_identity"
+revision: str = "0534_artifact_recent_opens"
+down_revision: str | Sequence[str] | None = "0533_workflow_job_grants"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

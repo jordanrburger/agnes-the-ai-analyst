@@ -60,7 +60,7 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/me/recent-artifacts/settings": (
-        "artifact_recent_opens_repo() is PG-only (0533_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
+        "artifact_recent_opens_repo() is PG-only (0534_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
     ),
     "GET /api/admin/artifacts/deactivated-owners": (
         "artifacts_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers the typed 501"
