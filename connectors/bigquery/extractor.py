@@ -1023,6 +1023,7 @@ def materialize_query(
 
     parquet_path = data_dir / f"{table_id}.parquet"
     tmp_path = claim_publish_temp(parquet_path)
+    published = False
     lock_path = data_dir / f"{table_id}.parquet.lock"
 
     proc_lock = _get_table_lock(table_id)
@@ -1139,6 +1140,7 @@ def materialize_query(
                     tmp_path.unlink(missing_ok=True)
                     raise
             atomic_publish_finalize(tmp_path, parquet_path)
+            published = True
             if lineage is not None:
                 lineage.after_publish(source_bases.record())
 
@@ -1187,7 +1189,8 @@ def materialize_query(
             # the next reclaim. Leaving it in place is intentional.
     finally:
         try:
-            discard_publish_temp(tmp_path)
+            if not published:
+                discard_publish_temp(tmp_path)
         finally:
             proc_lock.release()
 

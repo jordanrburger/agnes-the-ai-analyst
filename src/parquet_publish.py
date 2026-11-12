@@ -149,6 +149,7 @@ def _hold_owner_lock(tmp: Path) -> int:
         staged = _staged_lock_path(lock_path)
         fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o644)
         try:
+            os.fchmod(fd, 0o644)
             fcntl.flock(fd, fcntl.LOCK_EX)
             os.link(staged, lock_path)
             staged.unlink(missing_ok=True)
@@ -242,16 +243,10 @@ def atomic_publish(dest: Path | str) -> Iterator[Path]:
     tmp = claim_publish_temp(dest)
     try:
         yield tmp
-        atomic_publish_finalize(tmp, dest)
-        # Inside the guard, not in an `else:`. `atomic_publish_finalize` already
-        # cleans up after its own failure, so this is belt-and-braces — but it
-        # keeps THIS function's stated contract ("on any exception the temp is
-        # removed and *dest* is left exactly as it was") true on its own terms,
-        # rather than resting on an internal detail of another function that a
-        # later change could move. The extra unlink is a no-op (`missing_ok`).
     except BaseException:
         discard_publish_temp(tmp)
         raise
+    atomic_publish_finalize(tmp, dest)
 
 
 def partition_dir_supersedes_flat(flat: Path | str, table_dir: Path | str) -> bool:
