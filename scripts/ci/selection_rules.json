@@ -162,6 +162,11 @@
       ]
     },
     {
+      "name": "recorded durations",
+      "paths": [".test_durations"],
+      "tests": ["tests/test_test_lanes.py"]
+    },
+    {
       "name": "other workflows",
       "paths": [".github/workflows/**"],
       "tests": ["tests/test_*workflow*.py", "tests/test_uv_lock_authoritative.py"]
@@ -298,7 +303,16 @@
     "tests/test_test_value_ratchet.py",
     "tests/test_super_admin_surface_guard.py",
     "tests/test_vertex_model_regions.py",
-    "tests/test_no_safety_evasion_copy.py"
+    "tests/test_no_safety_evasion_copy.py",
+    "tests/test_audit_catalog.py",
+    "tests/test_config_key_env_var_agreement.py",
+    "tests/test_runtime_docs_ship.py",
+    "tests/test_semantic_effective_reads.py",
+    "tests/test_single_bigquery_project_resolver_guard.py",
+    "tests/test_sql_limit_interpolation_guard.py",
+    "tests/test_admin_elevation.py::test_no_new_read_path_asks_is_user_admin_instead_of_admin_reach",
+    "tests/test_cli_auth_status.py::test_the_server_and_cli_literal_cannot_silently_drift",
+    "tests/test_connection_specs_fields.py::TestResolverUsesDefaultOnlyMatchesTheCode::test_the_flag_matches_what_the_connectors_do"
   ],
   "test_tree_data": {
     "harness_roots": ["tests"],

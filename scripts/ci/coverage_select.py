@@ -269,7 +269,9 @@ class Selector:
             self.sel.full.append(f"{len(changes)} changed files, over the {MAX_CHANGED_FILES} the selector maps")
             return self.sel
         if any(is_python_source(c.path) or is_python_source(c.old_path) for c in changes):
-            self.sel.add_fixed("whole-tree guards", {p for p in load_rules()["whole_tree_guards"] if p in listing})
+            guards = load_rules()["whole_tree_guards"]
+            self.sel.add_fixed("whole-tree guards", {p for p in guards if p in listing})
+            self.sel.tests.update(p for p in guards if "::" in p and p.split("::", 1)[0] in listing)
         for change in changes:
             self.select_rules(change)
             self.select_change(change)
@@ -423,7 +425,7 @@ class Selector:
             self.sel.full.append(f"{path}: a file every test depends on")
             return
         if inert_file(path):
-            self.sel.note(path, "data no test reads: selects nothing")
+            self.sel.note(path, "data only its path rule reads")
             return
         manifest = section_triggers_full(
             path,

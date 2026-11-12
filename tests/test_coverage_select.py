@@ -571,12 +571,19 @@ def test_a_python_change_selects_the_named_whole_tree_guards_and_no_other_source
             "src/mod.py": "X = 1\n",
             "tests/test_backend_split_guard.py": "def test_guard(): pass\n",
             "tests/test_other_scanner.py": "def test_scan():\n    list(Path('.').rglob('*.py'))\n",
+            "tests/test_cli_auth_status.py": "def test_the_server_and_cli_literal_cannot_silently_drift(): pass\n\n\n"
+            "def test_status(): pass\n",
         },
     )
     head = _commit(repo_dir, {"src/mod.py": "X = 2\n"})
     selection = _select(repo_dir, base, head, None)
     assert "tests/test_backend_split_guard.py" in selection.files
     assert "tests/test_other_scanner.py" not in selection.files
+    assert (
+        "tests/test_cli_auth_status.py::test_the_server_and_cli_literal_cannot_silently_drift"
+        in selection.pytest_args()
+    )
+    assert "tests/test_cli_auth_status.py" not in selection.files
 
 
 def test_the_pairwise_roundtrip_runs_only_when_a_migration_changes(tmp_path):
