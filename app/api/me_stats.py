@@ -75,6 +75,8 @@ class SelfSessionRow(BaseModel):
     primary_model: str | None = None
     processed: bool
     download_url: str | None = None
+    sensitivity: str | None = None
+    held_by_you: bool = False
 
 
 class SelfSessionsResponse(BaseModel):
@@ -82,6 +84,7 @@ class SelfSessionsResponse(BaseModel):
     offset: int
     limit: int
     rows: list[SelfSessionRow]
+    sensitivity_enabled: bool = False
 
 
 class TokenDay(BaseModel):
@@ -429,12 +432,40 @@ def list_self_sessions(
         else:
             row["download_url"] = None
 
+    sensitivity_enabled = _attach_sensitivity(page)
     return {
         "total": total,
         "offset": offset,
         "limit": limit,
         "rows": page,
+        "sensitivity_enabled": sensitivity_enabled,
     }
+
+
+def _attach_sensitivity(rows: list[dict]) -> bool:
+    from app.auth.session_sensitivity import held_back_threads
+    from app.instance_config import get_session_sensitivity_config
+    from src.repositories import RequiresPostgresBackend, session_classification_repo
+
+    if get_session_sensitivity_config() is None:
+        return False
+    thread_ids = [str(row["session_id"]) for row in rows if row.get("session_id")]
+    try:
+        held = held_back_threads("analyst", thread_ids)
+        repo = session_classification_repo()
+        decisions = repo.effective_decisions("analyst", list(held))
+        owned = {
+            thread: bool(data.get("owner_restricted"))
+            for thread, data in repo.rows_for_threads("analyst", list(held)).items()
+        }
+    except RequiresPostgresBackend:
+        return False
+    for row in rows:
+        thread = str(row.get("session_id") or "")
+        if thread in held:
+            row["sensitivity"] = decisions.get(thread, "pending")
+            row["held_by_you"] = owned.get(thread, False)
+    return True
 
 
 @router.get("/summary", response_model=ActivitySummaryResponse)

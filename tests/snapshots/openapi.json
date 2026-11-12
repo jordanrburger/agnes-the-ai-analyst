@@ -105057,6 +105057,11 @@
             ],
             "title": "Ended At"
           },
+          "held_by_you": {
+            "default": false,
+            "title": "Held By You",
+            "type": "boolean"
+          },
           "input_tokens": {
             "anyOf": [
               {
@@ -105104,6 +105109,17 @@
           "processed": {
             "title": "Processed",
             "type": "boolean"
+          },
+          "sensitivity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity"
           },
           "session_file": {
             "title": "Session File",
@@ -105215,6 +105231,11 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "sensitivity_enabled": {
+            "default": false,
+            "title": "Sensitivity Enabled",
+            "type": "boolean"
           },
           "total": {
             "title": "Total",

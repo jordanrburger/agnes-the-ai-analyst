@@ -74717,6 +74717,11 @@ export interface components {
             download_url?: string | null;
             /** Ended At */
             ended_at?: string | null;
+            /**
+             * Held By You
+             * @default false
+             */
+            held_by_you: boolean;
             /** Input Tokens */
             input_tokens?: number | null;
             /** Mcp Calls */
@@ -74727,6 +74732,8 @@ export interface components {
             primary_model?: string | null;
             /** Processed */
             processed: boolean;
+            /** Sensitivity */
+            sensitivity?: string | null;
             /** Session File */
             session_file: string;
             /** Session Id */
@@ -74754,6 +74761,11 @@ export interface components {
             offset: number;
             /** Rows */
             rows: components["schemas"]["SelfSessionRow"][];
+            /**
+             * Sensitivity Enabled
+             * @default false
+             */
+            sensitivity_enabled: boolean;
             /** Total */
             total: number;
         };

@@ -1442,7 +1442,8 @@ sessions whose decision is `normal`. When a super admin (or an admin with super
 admin mode off) opens or downloads the transcript of a held-back session that is not
 their own, that read is audited as `session_analysis.restricted_read`.
 
-A person can hold one of their own sessions back with
+A person can hold one of their own sessions back with the Hold back button in the Sessions table of
+`/me/activity` (`GET /api/me/stats/sessions` adds `sensitivity`, `held_by_you` and `sensitivity_enabled`) or with
 `agnes hold-session` (`--session <id>`, default the running Claude Code or Codex session; `--release` undoes it), which calls `PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`; `false`
 releases it). The hold only adds to the decision: it never lowers the model's or a
 super admin's. The route needs only a signed-in caller because it acts on the

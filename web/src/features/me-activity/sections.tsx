@@ -1,5 +1,11 @@
 import { Avatar, Badge, Button, Select } from '@keboola/design'
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
@@ -35,6 +41,8 @@ import {
   type SelfSessionRow,
   type SelfTokens,
 } from './api'
+import { errorDetail } from '../../api/errors'
+import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
 
@@ -612,7 +620,18 @@ function sessionTools(row: SelfSessionRow): number {
   return (row.tool_calls ?? 0) + (row.mcp_calls ?? 0) + (row.subagent_dispatches ?? 0)
 }
 
-const sessionColumns: Column<SelfSessionRow>[] = [
+const HELD_LABELS: Record<string, string> = {
+  restricted: 'Restricted',
+  not_saved: 'Not saved',
+  pending: 'Not checked yet',
+}
+
+function sessionColumns(
+  sensitivityEnabled: boolean,
+  onHold: (row: SelfSessionRow, restricted: boolean) => void,
+  busy: boolean,
+): Column<SelfSessionRow>[] {
+  const columns: Column<SelfSessionRow>[] = [
   { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
   { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
   { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.user_messages ?? 0) },
@@ -629,6 +648,46 @@ const sessionColumns: Column<SelfSessionRow>[] = [
     cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
   },
 ]
+  if (!sensitivityEnabled) return columns
+  return [
+    ...columns,
+    {
+      id: 'privacy',
+      header: 'Who can read it',
+      cell: (row) =>
+        row.sensitivity ? (
+          <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+            <Badge variant="pill" color="purple-inverse">
+              {HELD_LABELS[row.sensitivity] ?? 'Held back'}
+            </Badge>
+            {row.held_by_you && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={busy}
+                onClick={() => onHold(row, false)}
+              >
+                Release my hold
+              </Button>
+            )}
+          </span>
+        ) : row.session_id ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={busy}
+            onClick={() => onHold(row, true)}
+          >
+            Hold back
+          </Button>
+        ) : (
+          '—'
+        ),
+    },
+  ]
+}
 
 function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
   const [page, setPage] = useState({ days, offset: 0 })
@@ -639,13 +698,31 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
     queryFn: () => meActivityApi(api).sessions(days, offset),
     placeholderData: keepPreviousData,
   })
+  const queryClient = useQueryClient()
+  const hold = useMutation({
+    mutationFn: ({ row, restricted }: { row: SelfSessionRow; restricted: boolean }) =>
+      meActivityApi(api).holdSession(row.session_id ?? '', restricted),
+    onSuccess: (_, { restricted }) => {
+      toast.success(
+        restricted
+          ? 'Session held back: only you and a super admin can read it.'
+          : 'Your hold is released.',
+      )
+      void queryClient.invalidateQueries({ queryKey: ['me-activity', 'sessions'] })
+    },
+    onError: (error) => toast.error(`Could not change the session: ${errorDetail(error)}`),
+  })
   const total = sessions.data?.total ?? 0
   const paging = sessions.isPlaceholderData
   return (
     <>
       <Lead>{`Every session from your Claude Code workspace in the last ${days} days.`}</Lead>
       <IndexBody
-        columns={sessionColumns}
+        columns={sessionColumns(
+          sessions.data?.sensitivity_enabled ?? false,
+          (row, restricted) => hold.mutate({ row, restricted }),
+          hold.isPending,
+        )}
         rows={sessions.data?.rows}
         rowKey={(row) => row.session_file}
         state={listState(sessions.isError, sessions.data?.rows)}

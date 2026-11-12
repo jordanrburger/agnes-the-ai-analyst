@@ -20,3 +20,4 @@
   A transcript upload that carries no session id is refused to an admin who cannot read
   restricted sessions while scoring is on.
   The Analyst sessions list marks a held-back session with a Restricted, Not saved or Not checked yet badge, and an override on the Sensitivity view is made through a Change decision dialog.
+  A person can also hold a session back, or release their hold, from the Sessions table of their activity page.

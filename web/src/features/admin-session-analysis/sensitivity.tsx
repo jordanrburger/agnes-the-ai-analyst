@@ -177,7 +177,7 @@ function HeldTable({ client, report }: { client: SessionAnalysisApi; report: Sen
     <>
       <IndexBody<HeldSession>
         columns={heldColumns(
-          (row) => setPending({ row, choice: availableChoices(row)[0].value }),
+          (row) => setPending({ row, choice: availableChoices(row)[0]?.value ?? 'normal' }),
           report.can_override,
         )}
         rows={report.held}

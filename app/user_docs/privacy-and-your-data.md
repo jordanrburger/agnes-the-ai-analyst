@@ -224,7 +224,8 @@ telemetry of it.
 
 When your administrator has turned on session sensitivity, Agnes scores each
 analysed session and holds back the ones that look confidential or personal.
-To hold one of your own sessions back yourself, run:
+To hold one of your own sessions back yourself, use Hold back in the Sessions
+table of [your activity](/me/activity?view=sessions) (Release my hold undoes it), or run:
 
 ```
 agnes hold-session --session <id>

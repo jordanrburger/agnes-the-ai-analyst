@@ -254,7 +254,7 @@ export function sessionColumns(opts: {
           {r.sensitivity && (
             <>
               {' '}
-              <Badge variant="pill" color="orange-inverse">
+              <Badge variant="pill" color="purple-inverse">
                 {HELD_LABELS[r.sensitivity] ?? 'Held back'}
               </Badge>
             </>
