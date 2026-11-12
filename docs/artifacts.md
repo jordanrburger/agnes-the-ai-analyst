@@ -653,6 +653,15 @@ resolved instant with its zone. A full ISO time with an offset is sent as given.
 `public_link_ends_at`; MCP accepts only an ISO instant with an offset, a date
 alone is refused. `share`, `show` and `settings` print the ends ("ends 2026-12-31
 00:00 CET", "ended on ...") and `--json` carries them.
+An end-only `--group everyone` (no `--level`; MCP `group_id="everyone"` without
+`level`) never adds an Everyone share: it ends the Everyone access the artifact
+has, through the artifact settings when only the Everyone audience is on, through
+the share when an Everyone share is on (one stored end covers both), and is
+refused when neither is. Without a level, MCP also accepts a group already on the
+artifact that the caller cannot share into, so its end can be shortened; the
+server refuses a later end for such a group. The chat's Undo on an
+`artifact_share` change carries each target's end before and after and puts the
+earlier end back.
 
 Reads report the dates: the sharing state lists `ends_at` and `ended` per
 person and per group (`group_ends`, with `everyone` for the Everyone

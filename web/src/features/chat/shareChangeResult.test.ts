@@ -62,4 +62,42 @@ describe('share change undo', () => {
     expect(shareChangeOf(shared(undefined))).toBeNull()
     expect(shareChangeOf(shared({ ...undo, restorable: false }))?.restorable).toBe(false)
   })
+
+  it('lists an end-only change and puts each earlier end back without touching roles', () => {
+    const old = '2026-11-30T00:00:00Z'
+    const next = '2026-12-31T00:00:00Z'
+    const ops = { id: 'g-ops', before: 'contribute', after: 'contribute' }
+    const everyone = { id: 'everyone', name: 'Everyone', before: null, after: null }
+    const dana = { email: 'dana@x.com', before: 'read', after: 'read' }
+    const change = shareChangeOf(
+      shared({
+        artifact_id: 'a1',
+        groups: [
+          { ...ops, ends_before: old, ends_after: next },
+          { ...everyone, ends_before: null, ends_after: next },
+        ],
+        users: [{ ...dana, ends_before: null, ends_after: next }],
+      }),
+    )!
+    expect(change.groups.map((g) => g.key)).toEqual(['g-ops', 'everyone'])
+    expect(change.users.map((u) => u.key)).toEqual(['dana@x.com'])
+    const current = {
+      ...now,
+      users: [{ ...now.users[1], ends_at: next }, now.users[0]],
+      group_ends: {
+        'g-ops': { ends_at: next, ended: false },
+        everyone: { ends_at: next, ended: false },
+      },
+    }
+    expect(revertShares(current, change)).toEqual({
+      confirm_broad_share: false,
+      expected_share_generation: 7,
+      group_ends_at: { 'g-ops': old, everyone: null },
+      users: [
+        { email: 'dana@x.com', level: 'read', ends_at: null },
+        { email: 'Pavel@x.com', level: 'read' },
+      ],
+    })
+    expect(revertShares({ ...current, group_ends: {} }, change)).toBe('changed')
+  })
 })

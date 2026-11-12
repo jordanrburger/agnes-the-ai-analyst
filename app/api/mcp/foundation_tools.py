@@ -2694,7 +2694,8 @@ def _with_share_undo(
         return after
     names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
     groups = [group_id] if group_id and group_id != "everyone" else []
-    return {**after, "undo": share_undo(artifact_id, before, after, groups, users or [], names)}
+    undo = share_undo(artifact_id, before, after, groups, users or [], names, everyone=group_id == "everyone")
+    return {**after, "undo": undo}
 
 
 def _access_end_arg(name: str, value: str | None) -> tuple[bool, str | None]:
@@ -14928,8 +14929,14 @@ def register_foundation_tools(
                              the end. After it, access stops on every path
                              (reading, comments, search, links, agents); the
                              artifact's owner is unaffected. ``group_id``
-                             ``"everyone"`` sets the end of the Everyone
-                             audience. Omit it to leave ends untouched. To give
+                             ``"everyone"`` without ``level`` sets the end of
+                             the Everyone access the artifact has (its
+                             Everyone audience or an Everyone share; refused
+                             when it has neither, and never adds a share).
+                             Without ``level``, a group already on the
+                             artifact can be named by id even when it is not
+                             in ``available_groups``, to shorten its end.
+                             Omit it to leave ends untouched. To give
                              different people different ends, call once per
                              end. Setting, extending or removing an end for
                              Everyone or the public link needs the person's
@@ -14940,7 +14947,7 @@ def register_foundation_tools(
         Returns ``{"resource_type", "resource_id", "visibility",
         "group_ids", "pending_group_ids", "levels", "users"}``, plus
         ``undo`` (each group and person this call changed, with its level
-        before and after) where the chat offers an Undo, and ``group_ends``
+        and end before and after) where the chat offers an Undo, and ``group_ends``
         plus per-person ``ends_at``/``ended`` where an end is set. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
@@ -14956,17 +14963,61 @@ def register_foundation_tools(
             stored = "read"
         artifact_id = await _artifact_id(artifact_id)
         users = [await _share_person_email(ref) for ref in users] if users else users
+        end_only = stored is None
         resolved_group: str | None = None
+        unresolved: ValueError | None = None
         available: list[dict] = []
         if group_id:
             available = await _fetch_share_groups()
-            resolved_group = _resolve_share_group_ids([group_id], available)[0]
+            if end_only and group_id.strip().lower() == "everyone":
+                resolved_group = "everyone"
+            else:
+                try:
+                    resolved_group = _resolve_share_group_ids([group_id], available)[0]
+                except ValueError as e:
+                    if not end_only:
+                        raise
+                    unresolved = e
         async with _self_call_client() as c:
             sr = await c.get(
                 f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(sr)
             state = sr.json()
+            if unresolved is not None:
+                on_artifact = {
+                    *(state.get("group_ids") or []),
+                    *(state.get("levels") or {}),
+                    *(state.get("group_ends") or {}),
+                }
+                if str(group_id).strip() not in on_artifact:
+                    raise unresolved
+                resolved_group = str(group_id).strip()
+            if end_only and resolved_group == "everyone" and "everyone" not in (state.get("group_ids") or []):
+                ar = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                _raise_for_status_with_detail(ar)
+                row = ar.json()
+                if row.get("visibility") != "instance" or row.get("instance_audience") != "everyone":
+                    raise ValueError(
+                        "this artifact has no Everyone access to end: neither the Everyone audience nor an "
+                        "Everyone share is on it"
+                    )
+                if users:
+                    raise ValueError("the Everyone audience end is set on its own: call again for the people in users")
+                pr = await c.patch(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}",
+                    json={"everyone_ends_at": end_value},
+                    headers=headers_fn(),
+                    timeout=30,
+                )
+                _raise_for_status_with_detail(pr)
+                ar = await c.get(
+                    f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                _raise_for_status_with_detail(ar)
+                return _with_share_undo(artifact_id, state, ar.json(), resolved_group, None, available)
             body: dict[str, Any] = {}
             if resolved_group is not None:
                 group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved_group]))
