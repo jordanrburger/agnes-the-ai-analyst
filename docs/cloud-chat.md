@@ -2505,7 +2505,9 @@ chat:
   `agnes admin config apply` needs the `ai_settings_redesign` switch on
   (`422 chat_main_provider_switch_off`). With the switch off `main` does not
   run: turning the switch off while chat follows the main provider is refused
-  with the same code (give chat its own provider and restart first), chat does
+  with the same code (give chat its own provider and restart first; the
+  refusal also holds while the running chat still follows it before that
+  restart), chat does
   not start on an instance file that has both, and the broker answers
   `503 chat_main_provider_switch_off`. Unset still means `anthropic` with the
   chat key; no default changed.

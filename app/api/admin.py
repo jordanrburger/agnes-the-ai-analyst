@@ -1147,19 +1147,29 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
         main_kind,
         refusal,
         refusal_message,
+        running_route,
     )
     from app.instance_config import coerce_flag_value
     from app.switches import switch_value
 
     before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
-    if _chat_llm_provider(after_llm) != PROVIDER:
-        return
-    before_kind, after_kind = main_kind(_ai_block(before)), main_kind(_ai_block(prospective))
-    introducing = _chat_llm_provider(before_llm) != PROVIDER
+    following = _chat_llm_provider(after_llm) == PROVIDER
     raw_features = prospective.get("features")
     features = raw_features if isinstance(raw_features, dict) else {}
     was_on = bool(switch_value(SWITCH))
     stays_on = coerce_flag_value(features[SWITCH], False) if SWITCH in features else was_on
+    running = running_route()
+    if was_on and not stays_on and not following and running is not None and running.follows_main:
+        raise _ai_routing_refusal(
+            SWITCH_OFF,
+            f"features.{SWITCH}",
+            "Chat still runs on the main provider until Agnes restarts, and that needs this switch on. Restart "
+            "Agnes first, then turn it off.",
+        )
+    if not following:
+        return
+    before_kind, after_kind = main_kind(_ai_block(before)), main_kind(_ai_block(prospective))
+    introducing = _chat_llm_provider(before_llm) != PROVIDER
     if not stays_on and introducing:
         raise _ai_routing_refusal(SWITCH_OFF, "chat.llm.provider", refusal_message(SWITCH_OFF, after_kind))
     if not stays_on and was_on:
