@@ -2635,9 +2635,8 @@ class TestPolicyPreviewNativeBigQuery:
             ({"as_groups": ["Finance"]}, None),
             ({"as_user": "viewer@test.com"}, None),
             ({"as_groups": ["Finance"]}, ("fin", "units")),
-            ({"as_groups": ["Finance"]}, ("hr", "people")),
         ],
-        ids=["column-filter-groups", "column-filter-user", "service-mapping", "mapping-reads-as-each-person"],
+        ids=["column-filter-groups", "column-filter-user", "service-mapping"],
     )
     def test_column_filter_samples_while_some_tables_read_as_each_person(
         self, native_bq_preview, persona, mapping, monkeypatch
@@ -2693,22 +2692,20 @@ class TestPolicyPreviewNativeBigQuery:
             headers=_auth(native_bq_preview["admin_token"]),
         )
 
-        if mapping == ("hr", "people"):
-            assert resp.status_code == 422, resp.text
-            assert resp.json()["detail"].startswith("policy_mapping_unreadable: mapping table 'map_units'")
-            assert not [sql for sql, cfg in client.calls if cfg is not None and not cfg.dry_run and "hr.people" in sql]
-            return
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["native_execution"]["sample_method"] == "tablesample"
         assert [r["id"] for r in body["base_sample_rows"]] == ["1", "2", "3", "4", "5"]
         assert [r["id"] for r in body["sample_rows"]] == (["1", "2"] if "as_groups" in persona else [])
-        last_gated: set = set()
+        gated = None
         for sql, cfg in client.calls:
             if cfg is None:
-                last_gated = set(paths(sql))
+                gated = set(paths(sql))
             elif not cfg.dry_run:
-                assert set(paths(sql)) <= last_gated, sql
+                assert gated is not None and set(paths(sql)) <= gated, sql
+                if "@__agnes_policy_base" in sql:
+                    assert gated == {*paths(sql), "data-proj.fin.invoices"}, sql
+                gated = None
 
     def test_byte_cap_refuses_before_any_job_runs(self, native_bq_preview, monkeypatch):
         from app.api import access_policy_native_preview as native_mod

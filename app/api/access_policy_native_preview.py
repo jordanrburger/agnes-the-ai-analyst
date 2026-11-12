@@ -268,7 +268,7 @@ class NativePolicyPreview:
         if self.filter_column is None:
             return "", self.native_sql, ""
         if self.shadowed_sql is not None:
-            return self._shadow(f"SELECT * FROM {self.path}{self._source_where()}"), self.shadowed_sql, ""
+            return self._shadow(self.full_probe_sql()), self.shadowed_sql, ""
         return "", self.native_sql, self._source_where()
 
     def _shadow(self, source: str) -> str:
@@ -308,9 +308,6 @@ class NativePolicyPreview:
 
     def shadowed_sample_sql(self) -> str:
         return self._shadowed_sample(f"SELECT * FROM UNNEST(@{BASE_SAMPLE_PARAMETER})")
-
-    def shadowed_sample_gate_sql(self) -> str:
-        return self._shadowed_sample(f"SELECT * FROM {self.path}{self._source_where()}")
 
     def _dry_run(self, sql: str, query_parameters: list | None = None) -> Any:
         from connectors.bigquery.access import dry_run_query_job
@@ -581,7 +578,7 @@ class NativePolicyPreview:
                     self._query_parameters(persona, [base_param]),
                     max_bytes=max_bytes,
                     sink=sink,
-                    gate=(self.shadowed_sample_gate_sql(), self._query_parameters(persona)),
+                    gate=(self._shadowed_sample(self.full_probe_sql()), self._query_parameters(persona)),
                 )
             )
         elif window is not None:
