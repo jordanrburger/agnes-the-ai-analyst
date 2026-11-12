@@ -83,7 +83,38 @@ half-width and how often the 95% interval holds the true value, for the admin an
 .venv/bin/python -m scripts.eval.coverage validate --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --out <results>/validation
 ```
 
-VALIDATION_RESULTS
+Results with seed 7 (`validation.md` holds every cell). Each range runs over the admin and the six readers; bias is in
+points.
+
+| Design | Docs | Largest bias | Coverage, fact / attribute / edge | Coverage, entity mention / exists | Coverage, split |
+|---|---:|---:|---|---|---|
+| proportional 400, no take-all | 401 | 1.1 | 0.91–0.95 / **0.30–0.95** / 0.95–0.96 | **0.66–0.82** / **0.62–0.76** | **0.59–0.70** |
+| proportional 200 + take-all rule | 244 | 0.13 | 0.93–0.96 / 0.85–1.00 / 0.93–0.97 | 0.94–0.96 / 0.94–0.95 | 0.94–0.96 |
+| proportional 400 + take-all rule | 445 | 0.07 | 0.94–0.96 / 0.96–1.00 / 0.94–0.96 | 0.94–0.96 / 0.94–0.96 | 0.96–0.98 |
+| proportional 800 + take-all rule | 844 | 0.05 | 0.94–0.96 / 0.98–1.00 / 0.94–0.96 | 0.94–0.99 / 0.93–1.00 | 0.99–1.00 |
+| proportional 400 + every price list (card 1) | 497 | 0.10 | 0.94–0.95 / 0.96–1.00 / 0.95–0.96 | 0.94–0.95 / 0.94–0.96 | 0.97–0.98 |
+
+- The estimator is unbiased in every cell, with or without the take-all stratum. Without it, intervals under-cover:
+  the misses cluster in a few long price lists that a sample usually skips. For the four readers outside Ops, attribute
+  recall's interval holds the truth only 30–52% of the time at 400 documents: their attribute recall is about 98.5%,
+  and most of the attribute misses they can see sit in those lists.
+- The content rule (table parts, or 10 or more table rows) takes 45 documents whole and does as well as taking all 97
+  price lists, which needs knowing the document kind in advance.
+- At 445 documents the half-widths are 1.2–1.7 points for fact recall, 0.4–0.9 for attributes, 2.7–3.9 for edges,
+  1.1–2.1 for entity recall and 1.3 for the split rate.
+
+**Two-phase correction** (fact recall, 445 documents, B labels 25% of them and misses 5% of facts; 200 draws, 300 bootstrap
+replicates):
+
+| A misses, of facts the extractor found / missed | A alone: bias, coverage | Corrected: bias, sd, coverage | A–B agreement |
+|---|---|---|---:|
+| 3% / 3% | −0.02, 0.95 | 0.00, 0.60, 0.98 | 0.96 |
+| 3% / 15% | +0.77, **0.69** | −0.01, 0.75, 0.96 | 0.96 |
+| 3% / 30% | +1.66, **0.18** | −0.08, 0.86, 0.96 | 0.95 |
+
+**False merges** (synthetic merges of random same-type nodes on the stage1r graph, which has none of its own; 1,000 draws):
+the pair-check estimate is unbiased within 0.03 points at true rates of 0–5.3%, and the one-sided 95% bound holds in
+93–100% of draws. The 93% cell (10 merges, 1,500 checks) is noise at a rate where the exact coverage is 0.950.
 
 ## The paid labeller-error test
 
@@ -91,4 +122,31 @@ The estimator assumes the labeller finds what the document states. Whether a mod
 misses what the extractor misses, is the open question; the two-phase correction covers it in production, and Test B can
 measure it directly against truth.
 
-PAID_TEST
+Run the labeller over the 445-document design and score it against truth. It measures the labeller's recall and
+precision per fact type, its miss rate on facts the Haiku extractor found and on those it missed, the odds ratio of the
+two, and what it lists as unrepresentable (Test B's store-review `rating` and `sales` facts have no ontology slot).
+
+```bash
+.venv/bin/python -m scripts.eval.coverage label --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --design ~/agnes-reports/test-b/coverage/plan445.json --model claude-opus-5-5 --batch --max-usd 25 --submit --api-key-env ANTHROPIC_API_KEY --out ~/agnes-reports/test-b/coverage/label-opus
+```
+
+```bash
+.venv/bin/python -m scripts.eval.coverage label-collect --out ~/agnes-reports/test-b/coverage/label-opus
+```
+
+```bash
+.venv/bin/python -m scripts.eval.coverage label-score --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --labels ~/agnes-reports/test-b/coverage/label-opus
+```
+
+```bash
+.venv/bin/python -m scripts.eval.coverage estimate --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --design ~/agnes-reports/test-b/coverage/plan445.json --labels ~/agnes-reports/test-b/coverage/label-opus
+```
+
+445 documents in 463 requests (three long price lists split into parts): 1.29M input tokens and about 1.52M output
+tokens, including 1,500 thinking tokens per request. Opus 5.5 batch: **$17.80 expected, $21.93 worst case, cap $25**.
+An optional Sonnet 5.5 arm costs $8.90 expected, $10.97 worst case, cap $12. The estimate assumes no prompt caching, so
+the bill is likely lower. Only `label --submit` is paid; collecting, scoring and estimating are free.
+
+Before spending, the label path was checked with perfect labels built from truth for the same 445 documents: every rate
+estimated from them equals the truth-based estimate, and `label-score` gives labeller recall and precision 1.0 over 5,542
+facts.

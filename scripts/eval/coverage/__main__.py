@@ -11,7 +11,15 @@ from typing import Any
 
 import numpy as np
 
-from scripts.eval.company_build import Fixture, SavedBuild, document_work, load_fixture, pinned_build, table_part_limits
+from scripts.eval.company_build import (
+    BuildRefused,
+    Fixture,
+    SavedBuild,
+    document_work,
+    load_fixture,
+    pinned_build,
+    table_part_limits,
+)
 from scripts.eval.coverage.design import (
     DEFAULT_TAKE_ALL_ROWS,
     TAKE_ALL,
@@ -50,7 +58,9 @@ from scripts.eval.coverage.validate import (
     simulate_two_phase,
 )
 from scripts.eval.extraction_sample import document_kind
-from scripts.eval.lock import Lock, load_lock, verify_lock
+from scripts.eval.checks import CheckRefused
+from scripts.eval.credentials import CredentialMissing
+from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock
 
 DEFAULT_LOCK = Path("tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock")
 TWO_PHASE_SCENARIOS = ((0.03, 0.03, 0.05), (0.03, 0.15, 0.05), (0.03, 0.30, 0.05))
@@ -509,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run: Callable[[argparse.Namespace], int] = args.run
         return run(args)
-    except (DesignError, LabelRefused, ValueError) as exc:
+    except (DesignError, LabelRefused, CheckRefused, LockMismatch, CredentialMissing, BuildRefused, ValueError) as exc:
         print(f"coverage: {exc}", file=sys.stderr)
         return 2
 
