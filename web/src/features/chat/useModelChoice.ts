@@ -34,7 +34,13 @@ export const useModelChoice = ({
     staleTime: 60_000,
   })
   const [held, setHeld] = useState<Held | null>(null)
+  const pending = useRef<Held | null>(null)
+  const hold = (next: Held | null) => {
+    pending.current = next
+    setHeld(next)
+  }
   const [asking, setAsking] = useState<{ model: string | null } | null>(null)
+  const [made, setMade] = useState<string | null>(null)
   const ended = useRef({ chatId, at: 0 })
   const applying = useRef<{ id: string; done: Promise<void> } | null>(null)
   useEffect(() => {
@@ -45,21 +51,22 @@ export const useModelChoice = ({
   }, [streaming, chatId])
 
   const refuse = (error: unknown) => {
-    setHeld(null)
+    hold(null)
     toast.error(refusalCopy(errorCode(error)))
   }
   const save = useMutation({
     mutationFn: ({ id, model }: { id: string; model: string | null }) => client.setModel(id, model),
     meta: { success: { inPlace: true } },
-    onMutate: ({ id, model }) => setHeld({ chatId: id, model, applied: true }),
+    onMutate: ({ id, model }) => hold({ chatId: id, model, applied: true }),
     onError: refuse,
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
   })
 
   const models = offered.data?.models ?? []
   const failed = offered.isError && offered.data === undefined
-  const locked = (chatId === null ? agentModel : row?.agent_model) ?? null
-  const eligible = chatId === null || (row?.surface === 'web' && Boolean(row.agent_id))
+  const fresh = chatId === null || (chatId === made && row === undefined)
+  const locked = (fresh ? agentModel : row?.agent_model) ?? null
+  const eligible = fresh || (row?.surface === 'web' && Boolean(row.agent_id))
   const current =
     locked === null && held?.chatId === chatId
       ? held.model
@@ -83,7 +90,7 @@ export const useModelChoice = ({
     pick: (model: string | null) => {
       if (model === current) return
       if (chatId === null) {
-        setHeld({ chatId: null, model, applied: false })
+        hold({ chatId: null, model, applied: false })
         return
       }
       if (cacheIsWarm(lastReplyAt(), Date.now(), offered.data?.cache_seconds ?? 0)) {
@@ -97,23 +104,30 @@ export const useModelChoice = ({
       setAsking(null)
     },
     cancel: () => setAsking(null),
-    apply: (id: string, created: boolean): Promise<void> => {
+    adopt: (id: string) => {
+      const waiting = pending.current
+      if (waiting?.chatId === null) hold({ ...waiting, chatId: id })
+      setMade(id)
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+    },
+    apply: (id: string): Promise<void> => {
       if (applying.current?.id === id) return applying.current.done
-      if (!held || held.applied || held.model === null) return Promise.resolve()
-      if (held.chatId === null ? !created : held.chatId !== id) return Promise.resolve()
+      const waiting = pending.current
+      if (!waiting || waiting.applied || waiting.model === null || waiting.chatId !== id)
+        return Promise.resolve()
       if (locked !== null) {
-        setHeld(null)
+        hold(null)
         return Promise.resolve()
       }
-      const model = held.model
+      const model = waiting.model
       const done = client
         .setModel(id, model)
-        .then(() => setHeld({ chatId: id, model, applied: true }))
+        .then(() => hold({ chatId: id, model, applied: true }))
         .catch((error: unknown) => {
           applying.current = null
           if ([401, 403].includes(errorStatus(error))) throw error
           const code = errorCode(error)
-          setHeld(isRefusal(code) ? null : { chatId: id, model, applied: false })
+          hold(isRefusal(code) ? null : { chatId: id, model, applied: false })
           toast.error(`${refusalCopy(code)} ${NOT_SENT}`)
           throw new ModelChoiceRefused()
         })

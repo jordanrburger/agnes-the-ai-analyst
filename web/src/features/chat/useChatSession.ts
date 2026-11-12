@@ -107,7 +107,8 @@ export interface ChatSessionOptions {
   memoryOff: () => boolean
   pickedAgent: () => string | null
   onAgentRefused: () => void
-  applyModel?: (chatId: string, created: boolean) => Promise<void>
+  adoptModel?: (chatId: string) => void
+  applyModel?: (chatId: string) => Promise<void>
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
   openSocket?: OpenSocket
@@ -243,6 +244,7 @@ export const useChatSession = ({
   memoryOff,
   pickedAgent,
   onAgentRefused,
+  adoptModel,
   applyModel,
   onRestoreContext,
   onFrame: onFrameOption,
@@ -303,6 +305,7 @@ export const useChatSession = ({
     memoryOff,
     pickedAgent,
     onAgentRefused,
+    adoptModel,
     applyModel,
     onRestoreContext,
     onFrame: onFrameOption,
@@ -367,6 +370,7 @@ export const useChatSession = ({
       memoryOff,
       pickedAgent,
       onAgentRefused,
+      adoptModel,
       applyModel,
       onRestoreContext,
       onFrame: onFrameOption,
@@ -1163,6 +1167,7 @@ export const useChatSession = ({
     if (agent && agent === live.current.embeddedAgent && live.current.agentConversations) {
       const mainId = await openMainConversation(live.current.client, agent)
       if (mainId) {
+        live.current.adoptModel?.(mainId)
         created.current = mainId
         live.current.chatId = mainId
         live.current.journeys.end('chat_new')
@@ -1187,6 +1192,7 @@ export const useChatSession = ({
     const id = session.id
     if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)
     if (warm) preparationTarget.current = id
+    live.current.adoptModel?.(id)
     created.current = id
     live.current.chatId = id
     setToolsNotes((prev) => ({ ...prev, [session.id]: session }))
@@ -1216,10 +1222,9 @@ export const useChatSession = ({
       context: ComposerContext = EMPTY_CONTEXT,
     ) => {
       let id: string
-      const created = live.current.chatId === null
       try {
         id = await ensureChat()
-        await live.current.applyModel?.(id, created)
+        await live.current.applyModel?.(id)
         await carryUploads(uploads, extras, id)
       } catch (error: unknown) {
         const typed = stripLines(text, extras.uploads)

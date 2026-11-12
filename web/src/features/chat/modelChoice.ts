@@ -17,6 +17,19 @@ export const modelLabel = (model: string | null) => model ?? AUTOMATIC_LABEL
 export const cacheIsWarm = (lastReplyAt: number, now: number, seconds: number) =>
   lastReplyAt > 0 && seconds > 0 && now - lastReplyAt < seconds * 1000
 
+export const HISTORY_PAGE_LIMIT = 500
+
+export const lastAnswerAt = (
+  messages: readonly { role: string; createdAt?: string }[],
+  newest: string | null | undefined,
+) =>
+  messages.length >= HISTORY_PAGE_LIMIT && newest
+    ? newest
+    : messages.reduce<string | undefined>(
+        (at, message) => (message.role === 'assistant' ? (message.createdAt ?? at) : at),
+        undefined,
+      )
+
 export const switchTitle = (wanted: string | null) => `Switch to ${modelLabel(wanted)}?`
 
 export const SWITCH_BODY =

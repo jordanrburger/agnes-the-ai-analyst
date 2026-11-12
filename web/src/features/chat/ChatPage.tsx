@@ -130,6 +130,7 @@ import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
 import { useModelChoice, type ModelChoice } from './useModelChoice'
 import { ModelPicker } from './ModelPicker'
+import { lastAnswerAt } from './modelChoice'
 import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
@@ -456,7 +457,8 @@ export const ChatPage = ({
     memoryOff: () => memoryRef.current?.wantsOff() ?? false,
     pickedAgent: () => agentPickRef.current?.key ?? embeddedAgent,
     onAgentRefused: () => agentPickRef.current?.refuse(),
-    applyModel: (id, created) => modelRef.current?.apply(id, created) ?? Promise.resolve(),
+    adoptModel: (id) => modelRef.current?.adopt(id),
+    applyModel: (id) => modelRef.current?.apply(id) ?? Promise.resolve(),
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
       appPreview.onFrame(frame)
@@ -706,12 +708,9 @@ export const ChatPage = ({
         embeddedProfile ??
         agents.data?.find((a) => a.is_default === true)
       )?.model ?? null,
-    lastAnswerAt: session.state.items.reduce<string | undefined>(
-      (at, item) =>
-        item.kind === 'message' && item.message.role === 'assistant'
-          ? (item.message.createdAt ?? at)
-          : at,
-      undefined,
+    lastAnswerAt: lastAnswerAt(
+      session.state.items.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
+      row?.last_message_at,
     ),
     streaming: session.state.turnInFlight,
     off: readOnly || paused || agentsPending,
