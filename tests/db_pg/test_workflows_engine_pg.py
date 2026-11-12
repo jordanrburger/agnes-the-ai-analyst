@@ -702,8 +702,14 @@ def test_pruning_keeps_open_newest_and_unresolved_runs_and_every_run_keeps_its_a
     monkeypatch.setattr(instance_config, "get_agent_workflows_works", lambda: True)
     monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: None)
     assert prune_workflow_runs()["pruned"] == 0
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("DELETE FROM audit_log WHERE action = 'workflow.run.finish' AND params ->> 'run_id' = :id"),
+            {"id": old},
+        )
     monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: 30)
-    assert prune_workflow_runs()["pruned"] == 1
+    swept = prune_workflow_runs()
+    assert (swept["recorded"], swept["pruned"]) == (1, 1)
     runs = workflow_runs_repo()
     assert runs.get(old) is None
     assert all(runs.get(r) is not None for r in (unresolved, newest, open_run))

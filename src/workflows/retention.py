@@ -21,13 +21,21 @@ def prune_workflow_runs(now: datetime | None = None) -> dict[str, Any]:
         return {"pruned": 0, "skipped": True, "days": 0}
     all_before = moment - timedelta(days=days) if days is not None else None
     instance_before = moment - timedelta(days=INSTANCE_DEFAULT_DAYS) if days is None else None
-    pruned = workflow_retention_repo().prune_finished_runs(
-        all_before=all_before,
-        instance_before=instance_before,
-        instance_owner_id=instance_owner_id() if instance_before is not None else None,
-    )
+    from src.workflows.run_record import record_finished_run
+
+    repo = workflow_retention_repo()
+    window = {
+        "all_before": all_before,
+        "instance_before": instance_before,
+        "instance_owner_id": instance_owner_id() if instance_before is not None else None,
+    }
+    unrecorded = repo.unrecorded_runs(**window)
+    for run_id in unrecorded:
+        record_finished_run(run_id)
+    pruned = repo.prune_finished_runs(**window)
     return {
         "pruned": pruned,
+        "recorded": len(unrecorded),
         "skipped": False,
         "days": days if days is not None else f"instance:{INSTANCE_DEFAULT_DAYS}",
     }

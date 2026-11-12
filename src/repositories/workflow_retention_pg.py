@@ -12,15 +12,15 @@ MAX_BATCHES = 50
 _OPEN = "('queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown')"
 _TERMINAL = "('rejected', 'failed', 'cancelled', 'succeeded')"
 
-_DELETE = f"""
+_ELIGIBLE = f"""
 WITH ranked AS (
     SELECT r.id, r.artifact_id, r.state, r.finished_at, r.owner_user_id,
            row_number() OVER (PARTITION BY r.artifact_id, r.mode ORDER BY r.created_at DESC, r.id DESC) AS newest
     FROM workflow_runs r
     WHERE r.parent_run_id IS NULL
 ),
-victims AS (
-    SELECT k.id FROM ranked k
+eligible AS (
+    SELECT k.id, k.artifact_id, k.finished_at FROM ranked k
     WHERE k.newest > :keep
       AND k.state IN {_TERMINAL}
       AND k.finished_at IS NOT NULL
@@ -53,20 +53,41 @@ victims AS (
       AND NOT EXISTS (
         SELECT 1 FROM workflow_event_outbox e WHERE e.root_run_id = k.id AND e.state = 'queued'
       )
-      AND EXISTS (
-        SELECT 1 FROM audit_log a
-        WHERE a.resource = k.artifact_id AND a.action = 'workflow.run.finish' AND a.params ->> 'run_id' = k.id
-      )
-    ORDER BY k.finished_at
-    LIMIT :batch
 )
-DELETE FROM workflow_runs WHERE id IN (SELECT id FROM victims)
 """
+_RECORDED = (
+    "EXISTS (SELECT 1 FROM audit_log a WHERE a.resource = g.artifact_id AND a.action = 'workflow.run.finish' "
+    "AND a.params ->> 'run_id' = g.id)"
+)
+_UNRECORDED = f"{_ELIGIBLE} SELECT g.id FROM eligible g WHERE NOT {_RECORDED} ORDER BY g.finished_at LIMIT :batch"
+_DELETE = (
+    f"{_ELIGIBLE}, victims AS (SELECT g.id FROM eligible g WHERE {_RECORDED} ORDER BY g.finished_at LIMIT :batch) "
+    "DELETE FROM workflow_runs WHERE id IN (SELECT id FROM victims)"
+)
 
 
 class WorkflowRetentionPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
+
+    @staticmethod
+    def _params(all_before: datetime | None, instance_before: datetime | None, instance_owner_id: str | None) -> dict:
+        return {
+            "keep": KEEP_NEWEST_PER_WORKFLOW,
+            "all_before": all_before,
+            "instance_before": instance_before,
+            "instance_owner": instance_owner_id,
+            "batch": BATCH,
+        }
+
+    def unrecorded_runs(
+        self, *, all_before: datetime | None, instance_before: datetime | None, instance_owner_id: str | None
+    ) -> list[str]:
+        if all_before is None and (instance_before is None or instance_owner_id is None):
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(_UNRECORDED), self._params(all_before, instance_before, instance_owner_id))
+            return [str(row[0]) for row in rows]
 
     def prune_finished_runs(
         self,
@@ -81,14 +102,7 @@ class WorkflowRetentionPgRepository:
         for _ in range(MAX_BATCHES):
             with self._engine.begin() as conn:
                 deleted = conn.execute(
-                    sa.text(_DELETE),
-                    {
-                        "keep": KEEP_NEWEST_PER_WORKFLOW,
-                        "all_before": all_before,
-                        "instance_before": instance_before,
-                        "instance_owner": instance_owner_id,
-                        "batch": BATCH,
-                    },
+                    sa.text(_DELETE), self._params(all_before, instance_before, instance_owner_id)
                 ).rowcount
             pruned += int(deleted or 0)
             if not deleted or deleted < BATCH:
