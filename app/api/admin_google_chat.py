@@ -53,6 +53,7 @@ class GoogleChatStatus(BaseModel):
     has_key: bool
     usable: bool
     client_email: str | None = None
+    key_id: str | None = None
 
 
 class GoogleChatTestBody(BaseModel):
@@ -73,8 +74,10 @@ def require_google_chat_enabled() -> None:
 
 
 def _status() -> GoogleChatStatus:
-    has_key, usable, client_email = secrets.key_status()
-    return GoogleChatStatus(enabled=secrets.enabled(), has_key=has_key, usable=usable, client_email=client_email)
+    has_key, usable, client_email, key_id = secrets.key_status()
+    return GoogleChatStatus(
+        enabled=secrets.enabled(), has_key=has_key, usable=usable, client_email=client_email, key_id=key_id
+    )
 
 
 @router.get("", response_model=GoogleChatStatus)

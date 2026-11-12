@@ -402,7 +402,7 @@ function GoogleChatCard({ api }: { api: ApiClient }) {
         onRetry={() => void state.refetch()}
       />
     )
-  const { has_key, usable, client_email } = state.data
+  const { has_key, usable, client_email, key_id } = state.data
   const refresh = () => queryClient.invalidateQueries({ queryKey })
   const status: { tone: ConnectionTone; text: string } = !has_key
     ? { tone: 'off', text: 'Not set up' }
@@ -414,7 +414,7 @@ function GoogleChatCard({ api }: { api: ApiClient }) {
     <TrackedConnectionCard
       id="card-google-chat-section"
       ready={has_key && usable}
-      config={fingerprint(has_key, usable, client_email)}
+      config={fingerprint(has_key, usable, client_email, key_id)}
       title="Google Chat"
       about="Sends people direct messages in Google Chat as your organization's Agnes Chat app. Replies are not read."
       status={status}
