@@ -646,6 +646,32 @@ audience), and the artifact carries `public_link_ends_at`, `everyone_ends_at`
 and their `_ended` flags. The artifacts list's access label and the access
 summary count only targets that have not ended.
 
+#### The worker and the reminder
+
+The worker kind `artifacts-access-ends` runs every five minutes (Postgres
+only; a no-op while `artifacts.enabled` is off). It has two parts, and neither
+changes any access, which stays read-time (above).
+
+- **Recording.** Each end date that has passed and is not recorded yet is
+  claimed and written as one `artifact.access.ended` audit row in a single
+  transaction, so a date is audited exactly once per schedule; a date the owner
+  replaces or removes before a tick is recorded by that write. Oldest first, at
+  most 200 per run; a row that fails is marked (`last_error`) and tried after
+  the clean ones.
+- **Reminder.** `artifacts.access_end_reminder_hours` (default 72, `0` is off,
+  editable in Server config and read on every run) before a date that is still
+  in the future, the artifact's current owner, looked up when it is sent, gets
+  one message by email and Telegram (else Slack) plus an inbox item: the
+  title, which access ends (the public link, everyone, a group or a person),
+  the date in UTC and a **Review access** link to `/artifacts/{id}#pd-access`.
+  It is claimed before it is sent, so it goes at most once per date and is not
+  retried; a failed channel is recorded in `last_error` and never stops the
+  others. A date that has already passed gets no reminder, a date set inside
+  the window is reminded on the next run, and a changed date is a new schedule
+  with its own record and reminder. With workspace usage telemetry on, a
+  reminder and a recorded end are `agnes.artifact.lifecycle` events
+  (`access.ending`, `access.ended`).
+
 ### Focused settings and live lifecycle
 
 With `features.artifact_settings_redesign` enabled, the artifact menu opens a focused Settings panel for Lifecycle, For readers and Ask Agnes. Each form keeps its own explicit Save and closing or switching a dirty section requires discarding its pending edits. Share links to the spacious inline Sharing section: audience, people and groups form one draft with one Save sharing action. Adding a recipient preserves the audience and all other grants; narrowing the audience is an independent explicit choice. The sidebar describes saved access while the form previews proposed access. Copy feedback identifies the saved audience when edits are pending. Comment rules remain in a separate Comment settings section.
@@ -7524,7 +7550,7 @@ resource is `service.name=agnes`, `service.version`,
 | `agnes.artifact.assist` | an editor assistant turn: `proposal` when a proposal passed validation and was returned, `accepted` or `rejected` when the editor reports what the person did with it. Replies, errors and failed turns are not exported. Only while `artifact_web_editor` is on | `agnes.assist.turn_id`, `agnes.assist.action` = `rewrite`/`shorten`/`formal`/`message`/`comment`/`slides`/`summary`/`diagram`, `agnes.assist.from_comment`, `agnes.assist.followup` (the turn refined an earlier proposal), `agnes.assist.stage` = `proposal`/`accepted`/`rejected` (and `invalid` for a diagram the server check refused). `agnes.assist.routed` = `rewrite`/`insert` on the proposal event of a message the assistant routed (a routed diagram is the `diagram` action). A working copy of a not-yet-published artifact has no artifact: the record carries no `agnes.artifact.*` attribute and counts as `static` for `scope`. Never the model, the text or an error message |
 | `agnes.artifact.comment` | new comment, reply, status change | `agnes.comment.action` = `create`/`reply`/`status.<status>` |
 | `agnes.artifact.sharing` | a sharing change committed that changed something (a group granted, revoked or re-levelled, a person added, removed, raised or lowered); a re-sent identical share is not an event | `agnes.sharing.groups_count`, `agnes.sharing.people_count` (with identity: `agnes.sharing.added_user_emails`) |
-| `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired` |
+| `agnes.artifact.lifecycle` | status or expiry change, expiry reminder sent | `agnes.lifecycle.action` = `status.<status>`/`expiry.set`/`expiry.cleared`/`expiry.expiring`/`expiry.expired`/`access.ending`/`access.ended` |
 | `agnes.artifact.data_refresh` | a completed live-data refresh (one an agent or other restricted principal requested carries no personal identity) | `agnes.data.mode` = `shared`/`viewer`, `agnes.data.ok` |
 | `agnes.artifact.usage.daily` | daily at 00:15 UTC for the previous UTC day, per artifact and per data mode it had activity under (an artifact switched between live and static that day gets one record per mode; `agnes.artifact.data_mode` is the mode the activity happened under, and scope applies to it) | `agnes.usage.day`, `agnes.usage.opens`, `agnes.usage.unique_users`, `agnes.usage.anonymous_opens`, `agnes.usage.agent_opens`, `agnes.usage.data_refreshes`, `agnes.usage.comments`, `agnes.usage.versions`; with identity, `agnes.usage.users` (emails). One record per artifact, day and mode, however often the job runs; its `agnes.event.id` is derived from all three |
 
