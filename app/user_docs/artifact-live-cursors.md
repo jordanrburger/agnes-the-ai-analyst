@@ -48,4 +48,4 @@ The owner or an Editor can turn live cursors off for one artifact: on the
 artifact's page, open **Collaboration permissions** and untick **Live
 cursors**. From the CLI: `agnes artifact settings <id>
 --no-live-cursors`. Readers who have the document open stop seeing cursors
-within half a minute.
+within a minute and a quarter (75 seconds).

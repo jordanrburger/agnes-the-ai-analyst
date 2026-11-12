@@ -44,7 +44,7 @@ import duckdb
 from connectors.bigquery.extractor import MaterializeBudgetError
 from connectors.databricks.client import ArrowResult, DatabricksStatementClient
 from src.identifier_validation import validate_identifier
-from src.parquet_publish import atomic_publish_finalize, atomic_publish_temp_path
+from src.parquet_publish import atomic_publish_finalize, claim_publish_temp, discard_publish_temp
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -296,16 +296,6 @@ def materialize_query(
     data_dir = out_path / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     parquet_path = data_dir / f"{table_id}.parquet"
-    # Per-process temp + chmod + os.replace, via the shared publish protocol
-    # (#1359). The previous `{table_id}.parquet.tmp` was shared across
-    # processes, so two writers could os.replace each other's in-flight file
-    # while the loser's cleanup deleted the winner's temp (#1274), and the
-    # bare os.replace preserved whatever mode ParquetWriter created under the
-    # ambient umask (#203).
-    tmp_path = atomic_publish_temp_path(parquet_path)
-    if tmp_path.exists():
-        tmp_path.unlink()
-
     effective_timeout = statement_timeout_s if statement_timeout_s and statement_timeout_s > 0 else 900.0
     result = client.execute_to_arrow_batches(
         sql,
@@ -321,19 +311,19 @@ def materialize_query(
             limit=max_bytes or 0,
         )
 
+    tmp_path = claim_publish_temp(parquet_path)
     try:
+        tmp_path.unlink(missing_ok=True)
         rows = _write_batches_to_parquet(result, tmp_path)
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink()
+        h = hashlib.md5()
+        with open(tmp_path, "rb") as f:
+            for chunk in iter(lambda: f.read(8192), b""):
+                h.update(chunk)
+        parquet_hash = h.hexdigest()
+        size_bytes = tmp_path.stat().st_size
+    except BaseException:
+        discard_publish_temp(tmp_path)
         raise
-
-    h = hashlib.md5()
-    with open(tmp_path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
-    parquet_hash = h.hexdigest()
-    size_bytes = tmp_path.stat().st_size
     atomic_publish_finalize(tmp_path, parquet_path)
 
     _register_materialized_parquet(

@@ -90,11 +90,13 @@ _FETCH_KEYS = frozenset(
         "columns",
         "paging",
         "incomplete_path",
+        "missing_rows_are_empty",
         "max_pages",
         "dedupe_on",
     }
 )
 _COLUMN_KEYS = frozenset({"name", "path", "type", "required"})
+_DOCUMENT_KEYS = frozenset({"schema", "queries", "fetches"})
 _CURSOR_KEYS = frozenset({"cursor_arg", "next_cursor_path", "has_more_path"})
 _PAGE_KEYS = frozenset({"page_arg", "per_page_arg", "start"})
 _ABSENT = object()
@@ -252,6 +254,7 @@ class Fetch:
     paging: dict[str, Any] | None = None
     incomplete_path: str | None = None
     dedupe_on: str | None = None
+    missing_rows_are_empty: bool = False
 
     @property
     def tool_ref(self) -> str:
@@ -273,6 +276,8 @@ class Fetch:
             out["incomplete_path"] = self.incomplete_path
         if self.dedupe_on is not None:
             out["dedupe_on"] = self.dedupe_on
+        if self.missing_rows_are_empty:
+            out["missing_rows_are_empty"] = True
         return out
 
 
@@ -509,7 +514,14 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             raise InvalidQueries(
                 [], message=f"queries.json schema {schema!r} is not supported (expected {SCHEMA_VERSION})"
             )
-        items = raw.get("queries") or []
+        unknown = sorted(str(key) for key in raw if key not in _DOCUMENT_KEYS)
+        if unknown and not trusted:
+            raise InvalidQueries(
+                [], message=f"{unknown[0]} is not a queries.json field; a document has schema, queries and fetches"
+            )
+        if "queries" not in raw:
+            raise InvalidQueries([], message="a queries.json document needs queries: a list, [] for none")
+        items = raw["queries"]
         raw_fetches = raw["fetches"] if "fetches" in raw else _ABSENT
     else:
         raise InvalidQueries([], message="queries must be a list of queries or a queries.json document")
@@ -809,6 +821,8 @@ def _fetch_error(item: Any, page_cap: int) -> str | None:
         not isinstance(item["incomplete_path"], str) or not PATH_RE.fullmatch(item["incomplete_path"])
     ):
         return "incomplete_path must be a dotted path to a true/false value in the tool's result"
+    if "missing_rows_are_empty" in item and not isinstance(item["missing_rows_are_empty"], bool):
+        return "missing_rows_are_empty must be true or false"
     if "paging" in item:
         error = _paging_error(item["paging"], arguments)
         if error is not None:
@@ -914,6 +928,7 @@ def _build_fetch(item: dict[str, Any]) -> Fetch:
         paging=canonical_paging,
         incomplete_path=item.get("incomplete_path"),
         dedupe_on=item.get("dedupe_on"),
+        missing_rows_are_empty=item.get("missing_rows_are_empty") is True,
     )
 
 

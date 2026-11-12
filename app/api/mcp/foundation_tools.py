@@ -2686,6 +2686,8 @@ def _with_share_undo(
     group_id: str | None,
     users: list[str] | None,
     available: list[dict],
+    *,
+    with_everyone: bool = False,
 ) -> dict:
     from app.artifacts.share_undo import share_undo
     from app.chat.share_request import enabled
@@ -2694,7 +2696,37 @@ def _with_share_undo(
         return after
     names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
     groups = [group_id] if group_id and group_id != "everyone" else []
-    return {**after, "undo": share_undo(artifact_id, before, after, groups, users or [], names)}
+    undo = share_undo(
+        artifact_id, before, after, groups, users or [], names, everyone=with_everyone and group_id == "everyone"
+    )
+    return {**after, "undo": undo}
+
+
+def _share_changed_since(r: httpx.Response) -> bool:
+    if r.status_code != 409:
+        return False
+    try:
+        return r.json().get("detail") == "share_changed_since"
+    except (ValueError, AttributeError):
+        return False
+
+
+def _access_end_arg(name: str, value: str | None) -> tuple[bool, str | None]:
+    if value is None:
+        return False, None
+    text = value.strip()
+    if text.lower() == "none":
+        return True, None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        moment = None
+    if moment is None or moment.tzinfo is None or len(text) <= 10:
+        raise ValueError(
+            f"{name} must be an ISO 8601 instant with a UTC offset, e.g. 2026-12-31T00:00:00+01:00 "
+            "(a date alone or a time without an offset is refused), or 'none' to remove the end"
+        )
+    return True, text
 
 
 def _share_state_dict(state: dict, available: list[dict]) -> dict:
@@ -8817,7 +8849,9 @@ def register_foundation_tools(
             bucket: Source bucket (Keboola), dataset (BigQuery), or schema (Databricks/Snowflake).
             source_table: Raw table/view name in the bucket/dataset/schema. Defaults to ``name`` if omitted.
             query_mode: ``local`` | ``remote`` | ``materialized``. Defaults to ``materialized`` for
-                Databricks/Snowflake, ``remote`` for BigQuery, and ``local`` for Keboola/Jira/Local.
+                Databricks/Snowflake, ``remote`` for BigQuery, and ``local`` for Jira/Local; for Keboola
+                the server decides. A Keboola ``local`` table above the instance's row threshold comes
+                back with ``warnings``.
             source_query: Optional SQL/materialize query. Omit for full-table auto-generation.
             description: Optional table description; pass "" to clear a stored one, omit to keep it.
             dry_run: If true, call ``/api/admin/register-table/precheck`` instead (validation only).
@@ -8834,16 +8868,17 @@ def register_foundation_tools(
                 query_mode = "remote"
             elif source_type in ("databricks", "snowflake"):
                 query_mode = "materialized"
-            else:
+            elif source_type != "keboola":
                 query_mode = "local"
         payload: dict[str, Any] = {
             "name": name,
             "source_type": source_type,
             "bucket": bucket,
             "source_table": source_table,
-            "query_mode": query_mode,
             "description": description,
         }
+        if query_mode:
+            payload["query_mode"] = query_mode
         if source_query:
             payload["source_query"] = source_query
         if enforcement_mode:
@@ -13935,7 +13970,7 @@ def register_foundation_tools(
         title: str | None = None,
         visibility: Literal["instance", "public"] | None = None,
         design_system: str | None = None,
-        queries: list[dict] | None = None,
+        queries: list[dict] | dict | None = None,
         actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
@@ -13989,6 +14024,11 @@ def register_foundation_tools(
                               and refresh results — see the
                               ``artifact-live-data`` skill for how to write
                               this and render freshness in the document.
+                              With the ``artifact_mcp_live_data`` switch on,
+                              the object form ``{"schema": 1, "fetches":
+                              [...], "queries": [...]}`` adds MCP tool
+                              fetches, read by queries with ``"over":
+                              "fetches"`` (viewer data mode only).
             data_settings:   Optional live-data settings applied at creation,
                               through the same gate as
                               ``artifact_data_settings``: ``{"data_mode":
@@ -14111,7 +14151,7 @@ def register_foundation_tools(
         note: str | None = None,
         design_system: str | None = None,
         clear_design_system: bool = False,
-        queries: list[dict] | None = None,
+        queries: list[dict] | dict | None = None,
         actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
@@ -14173,6 +14213,7 @@ def register_foundation_tools(
                               unchanged — also while ``data_mode`` is
                               ``none`` and ``artifact_data`` shows no
                               queries; ``[]`` removes the queries; a list
+                              (or the object form with ``fetches``)
                               replaces them.
             actions:         Optional report actions, as on
                               ``artifact_create``. Omitted (or null), the
@@ -14869,8 +14910,9 @@ def register_foundation_tools(
     async def artifact_share(
         artifact_id: str,
         group_id: str | None = None,
-        level: Literal["read", "contribute", "manage", "reader", "commenter", "editor"] = "read",
+        level: Literal["read", "contribute", "manage", "reader", "commenter", "editor"] | None = None,
         users: list[str] | None = None,
+        ends_at: str | None = None,
     ) -> dict:
         """Give a group and/or specific people a role on an artifact — Reader, Commenter or Editor; owner or Admin only.
 
@@ -14892,6 +14934,8 @@ def register_foundation_tools(
                              ``"contribute"``/``"commenter"`` |
                              ``"manage"``/``"editor"`` — applies to
                              ``group_id`` and every email in ``users``.
+                             When only ``ends_at`` changes, omit it to keep
+                             each target's current role.
             users:          Emails to grant direct access to, at ``level``.
                              Each must resolve to one active human user.
                              Where sharing from chat is on, a full name
@@ -14900,63 +14944,137 @@ def register_foundation_tools(
                              and pass their email.
                              At least one of ``group_id``/``users`` is
                              required.
+            ends_at:        When the access of every group and person named in
+                             THIS call ends: an ISO 8601 instant WITH a UTC
+                             offset, e.g. ``"2026-12-31T00:00:00+01:00"`` (a
+                             date alone is refused), or ``"none"`` to remove
+                             the end. After it, access stops on every path
+                             (reading, comments, search, links, agents); the
+                             artifact's owner is unaffected. ``group_id``
+                             ``"everyone"`` without ``level`` sets the end of
+                             the Everyone access the artifact has (its
+                             Everyone audience or an Everyone share; refused
+                             when it has neither, and never adds a share).
+                             Without ``level``, a group already on the
+                             artifact can be named by id even when it is not
+                             in ``available_groups``, to shorten its end.
+                             Omit it to leave ends untouched. To give
+                             different people different ends, call once per
+                             end. Setting, extending or removing an end for
+                             Everyone or the public link needs the person's
+                             approval when you act for them: ask first. An end
+                             later than the current one, or none, is checked
+                             like adding that share.
 
         Returns ``{"resource_type", "resource_id", "visibility",
         "group_ids", "pending_group_ids", "levels", "users"}``, plus
         ``undo`` (each group and person this call changed, with its level
-        before and after) where the chat offers an Undo. Mirrors
+        and end before and after) where the chat offers an Undo, and ``group_ends``
+        plus per-person ``ends_at``/``ended`` where an end is set. Mirrors
         ``PUT /api/sharing/artifact/{id}`` and ``agnes artifact share``.
         """
         from app.artifacts.access import normalize_level
 
-        stored = normalize_level(level)
-        if stored is None:
+        stored = normalize_level(level) if level is not None else None
+        if level is not None and stored is None:
             raise ValueError("level must be one of read/contribute/manage or reader/commenter/editor")
         if not group_id and not users:
             raise ValueError("group_id or users is required")
+        end_given, end_value = _access_end_arg("ends_at", ends_at)
+        if stored is None and not end_given:
+            stored = "read"
         artifact_id = await _artifact_id(artifact_id)
         users = [await _share_person_email(ref) for ref in users] if users else users
+        end_only = stored is None
         resolved_group: str | None = None
+        unresolved: ValueError | None = None
         available: list[dict] = []
         if group_id:
             available = await _fetch_share_groups()
-            resolved_group = _resolve_share_group_ids([group_id], available)[0]
+            if end_only and group_id.strip().lower() == "everyone":
+                resolved_group = "everyone"
+            else:
+                try:
+                    resolved_group = _resolve_share_group_ids([group_id], available)[0]
+                except ValueError as e:
+                    if not end_only:
+                        raise
+                    unresolved = e
         async with _self_call_client() as c:
             sr = await c.get(
                 f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(sr)
             state = sr.json()
+            if unresolved is not None:
+                on_artifact = {
+                    *(state.get("group_ids") or []),
+                    *(state.get("levels") or {}),
+                    *(state.get("group_ends") or {}),
+                }
+                if str(group_id).strip() not in on_artifact:
+                    raise unresolved
+                resolved_group = str(group_id).strip()
+            if end_only and resolved_group == "everyone" and "everyone" not in (state.get("group_ids") or []):
+                ar = await c.get(
+                    f"{base_url}/api/artifacts/{_path_segment(artifact_id)}", headers=headers_fn(), timeout=30
+                )
+                _raise_for_status_with_detail(ar)
+                row = ar.json()
+                if row.get("visibility") != "instance" or row.get("instance_audience") != "everyone":
+                    raise ValueError(
+                        "this artifact has no Everyone access to end: neither the Everyone audience nor an "
+                        "Everyone share is on it"
+                    )
             body: dict[str, Any] = {}
-            if resolved_group is not None:
+            if end_only and resolved_group == "everyone":
+                body["group_ends_at"] = {"everyone": end_value}
+            elif resolved_group is not None:
                 group_ids = list(dict.fromkeys([*(state.get("group_ids") or []), resolved_group]))
                 levels = dict(state.get("levels") or {})
                 if stored == "read":
                     levels.pop(resolved_group, None)
-                else:
+                elif stored is not None:
                     levels[resolved_group] = stored
                 body["group_ids"] = group_ids
                 body["levels"] = levels
+                if end_given:
+                    body["group_ends_at"] = {resolved_group: end_value}
             if users:
                 # Keyed case-insensitively: re-granting the same person via
                 # a different email case must overwrite their one entry,
                 # never add a second one.
                 existing = {u["email"].lower(): u["email"] for u in (state.get("users") or []) if u.get("email")}
                 levels_by_email = {u["email"].lower(): u["level"] for u in (state.get("users") or []) if u.get("email")}
+                targeted = set()
                 for email in users:
                     key = email.lower()
                     existing[key] = key
-                    levels_by_email[key] = stored
-                body["users"] = [{"email": email, "level": levels_by_email[key]} for key, email in existing.items()]
+                    levels_by_email[key] = stored or levels_by_email.get(key, "read")
+                    targeted.add(key)
+                body["users"] = [
+                    {
+                        "email": email,
+                        "level": levels_by_email[key],
+                        **({"ends_at": end_value} if end_given and key in targeted else {}),
+                    }
+                    for key, email in existing.items()
+                ]
+            if end_only and state.get("share_generation") is not None:
+                body["expected_share_generation"] = state["share_generation"]
             r = await c.put(
                 f"{base_url}/api/sharing/artifact/{_path_segment(artifact_id)}",
                 json=body,
                 headers=headers_fn(),
                 timeout=30,
             )
+            if _share_changed_since(r):
+                raise ValueError(
+                    "the artifact's sharing changed while this call ran, so nothing was written: call artifact_share again"
+                )
             _raise_for_status_with_detail(r)
             result = r.json()
-        return _with_share_undo(artifact_id, state, result, resolved_group, users, available)
+        return _with_share_undo(artifact_id, state, result, resolved_group, users, available, with_everyone=True)
 
     # -----------------------------------------------------------------
     # Live data, readership and webhooks (wave 2, spec 2026-09-22) — see
@@ -14977,7 +15095,10 @@ def register_foundation_tools(
         "snapshots": {<name>: {"columns", "rows", "row_count",
         "refreshed_at", ...} | null}}``. ``snapshots`` is populated only in
         ``"shared"`` data mode — a ``"viewer"``-mode result belongs to one
-        signed-in reader's own refresh and has no single value here. Mirrors
+        signed-in reader's own refresh and has no single value here. With
+        MCP tool fetches, ``fetches`` lists them and each query over fetches
+        carries your own ``complete``, ``completeness``, ``stale``,
+        ``run_date`` and ``refusal``. Mirrors
         ``GET /api/artifacts/{id}/data`` and ``agnes artifact data``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -17255,6 +17376,8 @@ def register_foundation_tools(
         chat_enabled: bool | None = None,
         chat_agent: str | None = None,
         chat_suggested_questions: list[str] | None = None,
+        everyone_ends_at: str | None = None,
+        public_link_ends_at: str | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
 
@@ -17342,6 +17465,20 @@ def register_foundation_tools(
                                    are offered none, setting a non-empty
                                    list is ``409 artifact_chat_disabled``,
                                    and clearing is still allowed.
+            everyone_ends_at:     When the Everyone audience's access ends: an
+                                   ISO 8601 instant WITH a UTC offset, e.g.
+                                   ``"2026-12-31T00:00:00+01:00"`` (a date alone
+                                   is refused), or ``"none"`` to remove the end.
+                                   After it, signed-in users who only had access
+                                   through Everyone lose it on every path; the
+                                   owner is unaffected. Owner or Admin. Setting,
+                                   extending or removing it needs the person's
+                                   approval when you act for them: ask first.
+            public_link_ends_at:  Same, for the public link; needs
+                                   ``visibility="public"`` in the same call.
+                                   The link stops working after it (the owner
+                                   still opens the artifact); the same approval
+                                   applies.
 
         Returns the updated artifact row (with ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
@@ -17400,10 +17537,19 @@ def register_foundation_tools(
         if chat_suggested_questions is not None:
             # A list, possibly empty (which clears); the server validates it.
             fields["chat_suggested_questions"] = list(chat_suggested_questions)
+        everyone_given, everyone_value = _access_end_arg("everyone_ends_at", everyone_ends_at)
+        link_given, link_value = _access_end_arg("public_link_ends_at", public_link_ends_at)
+        if everyone_given:
+            fields["everyone_ends_at"] = everyone_value
+        if link_given and visibility != "public":
+            raise ValueError("public_link_ends_at needs visibility='public' in the same call")
         result: dict | None = None
         if visibility is not None:
+            visibility_body: dict[str, Any] = {"visibility": visibility}
+            if link_given:
+                visibility_body["ends_at"] = link_value
             result = await _artifact_call(
-                "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json={"visibility": visibility}
+                "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json=visibility_body
             )
         if fields:
             result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
@@ -17421,9 +17567,13 @@ def register_foundation_tools(
         Returns ``{"visibility", "audience", "group_ids", "groups": [{"id", "name"}],
         "levels": {<group id>: "contribute"|"manage"}, "pending_group_ids",
         "available_groups", "users": [{"user_id", "email", "name",
-        "level"}]}`` — ``contribute`` is the Commenter role, ``manage``
+        "level", "ends_at", "ended"}], "group_ends": {<group id or
+        "everyone">: {"ends_at", "ended"}}}`` — ``contribute`` is the Commenter role, ``manage``
         the Editor role; a group or person absent from ``levels``/``users``
-        is a Reader. ``audience`` is ``"everyone"`` when every signed-in
+        is a Reader. ``ends_at`` is when that access stops (null: no end) and
+        ``ended`` says it already has; the public link's and the Everyone
+        audience's ends are ``public_link_ends_at``/``everyone_ends_at`` of
+        ``artifact_get``. ``audience`` is ``"everyone"`` when every signed-in
         account can open it, ``"public_link"`` when anyone with the link can
         (not workspace access), else null. Mirrors
         ``GET /api/sharing/artifact/{id}`` and ``agnes artifact share``
@@ -17436,6 +17586,7 @@ def register_foundation_tools(
             **_share_state_dict(state, available),
             "levels": dict(state.get("levels") or {}),
             "users": state.get("users") or [],
+            "group_ends": state.get("group_ends") or {},
         }
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Sharing")

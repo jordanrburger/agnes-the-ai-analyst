@@ -529,7 +529,10 @@ def register_table(
     source_table: str = typer.Option("", help="Source table name in the bucket/dataset/schema"),
     query_mode: str | None = typer.Option(
         None,
-        help="Query mode: local | remote | materialized (default: local for keboola/jira/local, materialized for databricks/snowflake, remote for bigquery)",
+        help=(
+            "Query mode: local | remote | materialized (default: decided by the server for keboola, "
+            "materialized for databricks/snowflake, remote for bigquery, local otherwise)"
+        ),
     ),
     query: str = typer.Option(
         "",
@@ -631,9 +634,12 @@ def register_table(
 
     Modes:
     - **local** (Keboola): batch pull, parquet on disk. Requires
-      `--bucket` + `--source-table`.
+      `--bucket`; `--source-table` defaults to the registered `name`.
+    - **materialized** (Keboola): Storage API export to parquet. Requires
+      `--bucket`; `--source-table` defaults to the registered `name`. Without
+      `--query-mode` the server picks the Keboola mode.
     - **remote** (BigQuery): view only, queries go to BQ. Requires
-      `--bucket` + `--source-table`.
+      `--bucket`; `--source-table` defaults to the registered `name`.
     - **materialized** (BigQuery): server-side scheduled SQL → parquet.
       Requires `--query` (inline or `@file.sql`) AND `--bucket` (BQ
       dataset of the destination identifier). `--source-table` defaults
@@ -643,8 +649,9 @@ def register_table(
       empty `--bucket` here registers the row but breaks subsequent
       schema/describe calls.
 
-    `--dry-run` goes through /precheck (BQ remote only — for materialized
-    rows, dry-run is a no-op since the SQL itself is the contract).
+    `--dry-run` goes through /precheck and registers nothing: BigQuery remote
+    rows are looked up in BigQuery, Keboola rows are checked against Storage,
+    other materialized rows are only validated.
     """
     from pathlib import Path
 
@@ -653,7 +660,7 @@ def register_table(
             query_mode = "remote"
         elif source_type in ("databricks", "snowflake"):
             query_mode = "materialized"
-        else:
+        elif source_type != "keboola":
             query_mode = "local"
 
     # Resolve --query @file.sql shorthand.
@@ -717,9 +724,10 @@ def register_table(
         "source_type": source_type,
         "bucket": bucket,
         "source_table": source_table or name,
-        "query_mode": query_mode,
         "description": description,
     }
+    if query_mode is not None:
+        payload["query_mode"] = query_mode
     # Omit empty optional fields so the server-side validator doesn't see
     # `source_query=""` on a remote/local row (which would trigger the
     # "source_query forbidden" branch).
@@ -780,6 +788,8 @@ def register_table(
             data = resp.json()
             t = data.get("table") or {}
             typer.echo("[DRY RUN] precheck OK")
+            for warning in data.get("warnings") or []:
+                typer.echo(f"  Warning: {warning}")
             typer.echo(f"  name:         {t.get('name')}")
             typer.echo(f"  source_type:  {t.get('source_type')}")
             typer.echo(f"  bucket:       {t.get('bucket')}")
@@ -818,6 +828,8 @@ def register_table(
             body = resp.json()
         except Exception:
             body = {}
+        for warning in body.get("warnings") or []:
+            typer.echo(f"  Warning: {warning}")
         if body.get("status") == "registered_unverified":
             typer.echo(
                 f"  Note: no {source_type} connection is configured on this instance — "
@@ -840,7 +852,7 @@ def register_table(
         # Hint #1 only fires for `local` and `materialized` (the modes
         # that actually produce a parquet); 202-async path covers a
         # different signal, so don't double-message there.
-        if query_mode in ("local", "materialized") and resp.status_code != 202:
+        if query_mode in (None, "local", "materialized") and resp.status_code != 202:
             typer.echo(
                 "  Next: run `agnes setup first-sync` to materialize the parquet (or wait for the scheduler tick)."
             )

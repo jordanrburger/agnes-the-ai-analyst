@@ -82,7 +82,7 @@ dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static ap
     tags "Ephemeral"
 }
 
-coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis and in-process implementations; Redis is what makes a role split and multi-replica chat possible. Job leases are not here: they live in the jobs table." "Redis | in-process" {
+coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL keys and counters behind one contract. A default instance is one app process on the in-process implementation, with no Redis; in-process coordination is process-local. Redis is used only by the opt-in shapes whose processes must share it: the extraction worker lane and the mtier role-split profile, the one shipped shape with more than one web process. Job leases are not here: they live in the jobs table." "in-process | Redis" {
     tags "Infrastructure"
 }
 

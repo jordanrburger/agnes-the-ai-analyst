@@ -93,6 +93,20 @@ three kinds of table:
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
 
+A Keboola **Whole table (Storage API export)** (`materialized`) is exported
+by Keboola to parquet on every sync, which stays fast for tables of tens of
+millions of rows; the Add source flow and the Register panel pick it by
+default. **Direct extract
+(extension)** (`local`) is for incremental, partitioned and filtered tables; a
+plain full refresh there reads the table row by row through the DuckDB Keboola
+extension, so registering a large table that way returns a warning. The row
+count that triggers it is the `Warn when a large Keboola table is registered as
+Direct extract` setting on [Instance settings](/admin/server-config). With the
+`Read Keboola Direct extract tables through the Storage API export` setting on,
+a Direct extract full refresh uses the export as well, so there is no warning,
+and a full-refresh table with a bucket and no row filters registered through the
+API or `agnes admin register-table` without a query mode becomes a Whole table.
+
 A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
 floating point, so large values can lose digits. When the `Mark partitioned
 Keboola tables whose numbers lose precision` setting on
@@ -679,6 +693,33 @@ keeps its last numbers. Higher limits load reports faster but use more
 memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
+
+**Report numbers from connected tools.** A report that shows each reader
+their own data can also take numbers from an MCP tool, such as Linear's
+issue list or GitHub's pull request search, called as each reader with
+their own sign-in. It is off until you do two things in
+[Instance settings](/admin/server-config):
+
+1. Turn on the feature switch `artifact_mcp_live_data`.
+2. Add each tool reports may call to **MCP tools reports may fetch from**
+   (`artifacts.mcp_fetch_tools`), written `source/tool`, for example
+   `linear/list_issues`: the source's name in {{ brand }} and the tool's own
+   name. The list starts empty, so no tool is allowed until you add one.
+
+A listed tool is used only while it is a tool in passthrough mode (called
+live, not materialized into tables), enabled, and recorded
+as read-only on its source's page in [MCP sources](/admin/mcp-sources) (or
+with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
+enabled source where each person signs in with their own account. A tool that can change data is
+refused even for admins. Reports that already use a tool stop showing its
+numbers the next time they are opened after you remove it from the list,
+disable it, or turn the switch off. The limits are in the same place:
+**MCP tool fetches per report** (default 10), **Pages per MCP tool fetch**
+(10), **Rows per MCP tool fetch** (10,000), **Largest MCP tool fetch**
+(5 MiB), **Largest MCP tool fetches per refresh** (20 MiB) and **MCP tool
+calls per report per day** (20,000, every page counted, for all readers
+together). Each call also counts against the reader's own tool-call
+limits and the connected service's rate limits.
 
 On a Postgres-backed instance a query over a built-in table such as
 `agnes_audit` runs on its own copy of the rows it may read, so a few parallel

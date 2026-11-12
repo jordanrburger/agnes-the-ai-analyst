@@ -22,6 +22,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import distribution_signed_urls_mode
 from app.job_correlation import stamp_request_id
 from app.utils import get_data_dir as _get_data_dir
+from src import disk_guard
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.distribution import cached_mirror_index
 from src.object_store import ObjectStore, object_store
@@ -323,6 +324,37 @@ def _skip_bigquery_materialize_in_passthrough(
     )
 
 
+def _begin_disk_guard_pass() -> disk_guard.LowDisk | None:
+    from connectors.keboola.storage_api import get_temp_root
+
+    return disk_guard.begin_pass(_get_data_dir(), get_temp_root())
+
+
+def _record_disk_wait(state, sync_key: str, sync_kind: str, state_row: dict | None, low: disk_guard.LowDisk) -> None:
+    reason, wait_until, wait_state = disk_guard.wait_record(state_row, low, datetime.now(UTC))
+    state.set_skipped(sync_key, reason, key_kind=sync_kind, wait_until=wait_until, wait_state=wait_state)
+
+
+def _waiting_keys_not_released(registry_rows: list, synced_table_names: set) -> frozenset[str]:
+    registry_by_name = {r["name"]: r for r in registry_rows}
+    released = {resolve_sync_state_key_and_kind(name, registry_by_name.get(name))[0] for name in synced_table_names}
+    return frozenset(disk_guard.waiting_keys(sync_state_repo().get_all_states()) - released)
+
+
+def _hold_keboola_rows_for_disk(table_configs: list, state_repo, low: disk_guard.LowDisk) -> list[str]:
+    held = [tc for tc in table_configs if _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local"]
+    held_ids = {id(tc) for tc in held}
+    table_configs[:] = [tc for tc in table_configs if id(tc) not in held_ids]
+    names: list[str] = []
+    for tc in held:
+        name = tc.get("name") or tc.get("id")
+        sync_key, sync_kind = resolve_sync_state_key_and_kind(name, tc)
+        state_row = fetch_sync_state_row_for_registry_row(tc, state_repo.get_table_state)
+        _record_disk_wait(state_repo, sync_key, sync_kind, state_row, low)
+        names.append(name)
+    return names
+
+
 def _run_materialized_pass(
     conn: duckdb.DuckDBPyConnection,
     bq,
@@ -532,6 +564,10 @@ def _run_materialized_pass(
 
     mode_resolver: ModeResolver | None = None
 
+    disk_guard_on = disk_guard.enabled()
+    low_disk = _begin_disk_guard_pass()
+    waiting_keys = disk_guard.waiting_keys(state.get_all_states()) if disk_guard_on else set()
+
     for row in registry.list_all():
         if row.get("query_mode") != "materialized":
             continue
@@ -570,7 +606,8 @@ def _run_materialized_pass(
             # bounded-frequency request (not a routine per-tick skip), so an
             # operator later looking at `GET /api/admin/registry` for "why
             # didn't this sync" sees the real reason instead of a stale row.
-            state.set_skipped(sync_key, "source_filter", key_kind=sync_kind)
+            if sync_key not in waiting_keys:
+                state.set_skipped(sync_key, "source_filter", key_kind=sync_kind)
             continue
 
         # `explicitly_targeted` is True once we know this row survived the
@@ -579,7 +616,8 @@ def _run_materialized_pass(
         explicitly_targeted = target_set is not None
         if explicitly_targeted and not (ref_name in target_set or row.get("id") in target_set):
             summary["skipped"].append({"table": ref_name, "reason": "not_in_target"})
-            state.set_skipped(sync_key, "not_in_target", key_kind=sync_kind)
+            if sync_key not in waiting_keys:
+                state.set_skipped(sync_key, "not_in_target", key_kind=sync_kind)
             continue
 
         # #2606: resolve the ROW, not a bare keyed read. This is the
@@ -611,9 +649,20 @@ def _run_materialized_pass(
         # useful — e.g. before its `query_mode`/`source_query` were fixed)
         # would silently skip every re-sync attempt within the schedule
         # window, no matter how many times an operator retriggered it.
-        if not explicitly_targeted and not is_table_due(schedule, last_iso):
+        waiting_row = disk_guard_on and disk_guard.is_waiting(state_row)
+        if not explicitly_targeted and not waiting_row and not is_table_due(schedule, last_iso):
             summary["skipped"].append({"table": ref_name, "reason": "due_check"})
             continue
+
+        if disk_guard_on:
+            if not explicitly_targeted and disk_guard.wait_pending(state_row, datetime.now(UTC)):
+                summary["skipped"].append({"table": ref_name, "reason": "wait_timer"})
+                continue
+            if low_disk is not None:
+                _record_disk_wait(state, sync_key, sync_kind, state_row, low_disk)
+                summary["skipped"].append({"table": ref_name, "reason": "waiting_for_disk"})
+                summary.setdefault("waiting_for_disk", []).append(ref_name)
+                continue
 
         if row_source_type == "bigquery":
             try:
@@ -664,7 +713,7 @@ def _run_materialized_pass(
                 # purpose — THIS is where "did it change" is decided for a
                 # materialized row. A targeted trigger bypasses it, as it
                 # bypasses `_drop_unchanged_keboola_rows`.
-                if not explicitly_targeted:
+                if not explicitly_targeted and not waiting_row:
                     unchanged = kb_change_check.unchanged(row, state_row, keboola_access, keboola_urls.get(conn_id))
                     if unchanged is not None:
                         summary["skipped"].append({"table": ref_name, "reason": "unchanged_upstream"})
@@ -1067,6 +1116,7 @@ data_dir = Path(os.environ.get("DATA_DIR", "./data"))
 # scratch, so this group's swap does not clobber the previous group's
 # tables. See app.api.sync._invoke_keboola_extractor_subprocess.
 merge = "--merge" in sys.argv
+export_full_refresh = "--export-full-refresh" in sys.argv
 
 def _leave(code):
     logging.shutdown()
@@ -1075,7 +1125,14 @@ def _leave(code):
     os._exit(code)
 
 try:
-    result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
+    result = run(
+        str(data_dir / "extracts" / "keboola"),
+        configs,
+        url,
+        token,
+        merge=merge,
+        export_full_refresh=export_full_refresh,
+    )
 except SystemExit as exc:
     _leave(exc.code if isinstance(exc.code, int) else 1)
 except Exception:
@@ -1089,6 +1146,10 @@ _leave(compute_exit_code(result, len(configs)))
     ]
     if merge:
         cmd.append("--merge")
+    from app.switches import switch_value
+
+    if switch_value("keboola_export_full_refresh"):
+        cmd.append("--export-full-refresh")
 
     print(f"[SYNC] Starting extractor subprocess for {len(table_configs)} tables", file=_sys.stderr, flush=True)
 
@@ -1391,9 +1452,11 @@ def _drop_unchanged_keboola_rows(table_configs: list, state_repo) -> list[dict]:
             return []
 
         failed_names: set[str] = set()
+        disk_guard_on = disk_guard.enabled()
         for tc in candidates:
             state = fetch_sync_state_row_for_registry_row(tc, state_repo.get_table_state)
-            if state and state.get("status") == "error" and tc.get("name"):
+            held_for_disk = disk_guard_on and disk_guard.is_waiting(state)
+            if state and (state.get("status") == "error" or held_for_disk) and tc.get("name"):
                 failed_names.add(tc["name"])
 
         skipped: list[dict] = []
@@ -1807,6 +1870,7 @@ def _run_sync(
     # the sweep ran and found nothing to download, rather than looking like a
     # tick where nothing was due.
     skipped_unchanged: list[dict] = []
+    waiting_for_disk: list[str] = []
     any_local_due = False
 
     try:
@@ -1829,6 +1893,21 @@ def _run_sync(
         except Exception as _sweep_exc:  # pragma: no cover - defensive
             print(
                 f"[SYNC] orphaned-scratch sweep skipped: {_sweep_exc}",
+                file=_sys.stderr,
+                flush=True,
+            )
+
+        try:
+            from connectors.keboola.storage_api import scratch_max_age_seconds
+            from src.parquet_publish import sweep_orphaned_publish_temps
+
+            sweep_orphaned_publish_temps(
+                Path(data_dir) / "extracts",
+                staged_max_age_seconds=scratch_max_age_seconds(),
+            )
+        except Exception as _sweep_exc:
+            print(
+                f"[SYNC] orphaned publish-temp sweep skipped: {_sweep_exc}",
                 file=_sys.stderr,
                 flush=True,
             )
@@ -1939,6 +2018,10 @@ def _run_sync(
                     table_configs = table_registry_repo().list_local(effective_source_type)
                 except Exception as e:
                     logger.warning("Auto-discovery failed: %s", e)
+
+        low_disk = _begin_disk_guard_pass()
+        if low_disk is not None:
+            waiting_for_disk.extend(_hold_keboola_rows_for_disk(table_configs, sync_state_repo(), low_disk))
 
         # CRITICAL: don't early-return when local-mode tables are empty.
         # `list_local("bigquery")` is always empty on BQ-only deployments
@@ -2235,6 +2318,8 @@ def _run_sync(
         from src.orchestrator import SyncOrchestrator
 
         orch = SyncOrchestrator()
+        if disk_guard.enabled():
+            orch.sync_state_skip_keys = _waiting_keys_not_released(registry_rows, synced_table_names)
         views = orch.rebuild()
         print(
             f"[SYNC] Orchestrator rebuild: {{{', '.join(f'{k}: {len(v)}' for k, v in views.items())}}}",
@@ -2411,6 +2496,9 @@ def _run_sync(
             result_sink["errors"] = list(collected_errors)
             result_sink["synced_tables"] = sorted(synced_table_names)
             result_sink["skipped_unchanged"] = list(skipped_unchanged)
+            waiting = waiting_for_disk + list((mat_summary_result or {}).get("waiting_for_disk") or [])
+            if waiting:
+                result_sink["waiting_for_disk"] = waiting
         _sync_lock.release()
 
 

@@ -58,6 +58,7 @@ _REASONS: dict[str, str] = {
     "personal_agent_budget": "Your artifact agent ran out of budget",
     "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
+    "artifact_access_end": "You own this artifact",
     "workflow_task": "A workflow step is waiting for your answer",
     "workflow_approval": "A workflow action is waiting for your approval",
     "artifact_code_review": "You own this artifact",

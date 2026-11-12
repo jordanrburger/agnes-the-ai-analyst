@@ -1074,6 +1074,15 @@ FIELDS: dict[str, _Field] = {
         "Attempts to set a different number of days are then "
         "refused.",
     },
+    "artifacts.access_end_reminder_hours": {
+        "label": "Remind owners before an access end",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How many hours before an access end date on an artifact its owner "
+        "is reminded. 0 turns the reminder off.",
+    },
     "artifacts.usage_telemetry.enabled": {
         "label": "Send artifact usage telemetry",
         "area": "integrations",
@@ -3241,6 +3250,18 @@ FIELDS: dict[str, _Field] = {
         "row in Tables naming those columns. Off by default.",
         "control": "toggle",
     },
+    "features.keboola_export_full_refresh": {
+        "label": "Read Keboola Direct extract tables through the Storage API export",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
+        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
+        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
+        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.native_table_definition_push": {
         "label": "Use the native Keboola table definition",
         "area": "integrations",
@@ -3894,6 +3915,17 @@ FIELDS: dict[str, _Field] = {
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
     },
+    "data_source.keboola.local_rows_warning_threshold": {
+        "label": "Warn when a large Keboola table is registered as Direct extract",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
+        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
+        "read through the export. "
+        "0 turns the warning off. Default 5,000,000.",
+    },
     "data_source.databricks.host": {
         "label": "Databricks workspace URL",
         "area": "data",
@@ -4536,7 +4568,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Storage",
         "tier": "advanced",
         "help": "A table sync waits and retries by itself instead of failing when the data disk is below "
-        "the disk floor. Only the settings exist so far: turning this on changes nothing yet. Off by default.",
+        "the disk floor. Only the Keboola table sync and the materialized sync are held back so far. Off by default.",
         "control": "toggle",
     },
     "disk_guard.floor_gib": {

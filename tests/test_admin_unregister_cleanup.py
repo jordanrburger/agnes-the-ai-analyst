@@ -125,11 +125,6 @@ def test_delete_materialized_bq_row_removes_parquet(
     parquet_path.parent.mkdir(parents=True, exist_ok=True)
     parquet_path.write_bytes(b"PAR1\x00fake-parquet-content")
     # Stale temps from a materialize killed mid-COPY, in BOTH spellings.
-    # The per-process one is what a writer actually produces since #1359 —
-    # built through the real helper rather than hand-spelled, so this test
-    # cannot go on passing if the naming convention moves again (it used to
-    # seed only the legacy fixed name, which no writer had produced for a
-    # while, and therefore asserted nothing).
     from src.parquet_publish import atomic_publish_temp_path
 
     live_tmp = atomic_publish_temp_path(parquet_path)
@@ -150,7 +145,7 @@ def test_delete_materialized_bq_row_removes_parquet(
 
     assert not parquet_path.exists(), "DELETE should remove the materialized parquet"
     assert not live_tmp.exists(), (
-        "DELETE must clean up the per-process temp a real writer leaves behind — "
+        "DELETE must clean up the publish temp a real writer leaves behind — "
         "otherwise a hard-killed multi-GB export lingers on the volume forever"
     )
     assert not legacy_tmp.exists(), "DELETE should still clean up the pre-#1359 fixed-name temp"

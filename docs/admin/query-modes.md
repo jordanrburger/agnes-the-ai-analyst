@@ -153,8 +153,8 @@ The export asks for parquet and falls back to CSV automatically on projects whos
 
 | Option | `query_mode` | What it stores |
 |---|---|---|
-| Whole table (extension) | `materialized` | full export, no `source_query` |
-| Direct extract (Storage API) | `local` | the sync-strategy path (full refresh / incremental / partitioned) with `where_filters` |
+| Whole table (Storage API export) | `materialized` | full export, no `source_query` |
+| Direct extract (extension) | `local` | the sync-strategy path (full refresh / incremental / partitioned) with `where_filters`; a plain full refresh reads through the DuckDB Keboola extension, or through the Storage API parquet export when the `keboola_export_full_refresh` switch is on |
 | Filtered export (Storage API) | `materialized` | the JSON filter spec above, in `source_query` |
 | Live (remote) | `remote` | nothing syncs — see below |
 

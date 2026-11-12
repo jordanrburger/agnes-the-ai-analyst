@@ -5,6 +5,7 @@ import fcntl
 import logging
 import os
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,12 @@ from src.identifier_validation import (
     validate_identifier,
     validate_quoted_identifier,
 )
-from src.parquet_publish import atomic_publish, atomic_publish_finalize, atomic_publish_temp_path
+from src.parquet_publish import (
+    atomic_publish,
+    atomic_publish_finalize,
+    claim_publish_temp,
+    discard_publish_temp,
+)
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -260,14 +266,17 @@ def _warn_on_coerced_nulls(src_parquet: Path, typed_parquet: str, cast_columns) 
 
 
 _TIMESTAMP_ZONE_GAP = r"\s+(Z|[+-][0-9]{2}(?::?[0-9]{2})?)\s*$"
+_UTC_HTTP_DATE_FORMATS = "['%a, %d %b %Y %H:%M:%SZ', '%a, %d %b %Y %H:%M:%S.%fZ', '%a, %d %b %Y %H:%M:%S.%nZ']"
 
 
 def _timestamp_cast_sql(quoted_column: str, target) -> str:
     normalised = f"regexp_replace(trim({quoted_column}), '{_TIMESTAMP_ZONE_GAP}', '\\1')"
+    http_date = f"TRY_CAST(TRY_STRPTIME({normalised}, {_UTC_HTTP_DATE_FORMATS}) AS TIMESTAMP)"
     if target.tz:
-        return f"TRY_CAST({normalised} AS TIMESTAMPTZ)"
+        return f"COALESCE(TRY_CAST({normalised} AS TIMESTAMPTZ), TRY_CAST({http_date} AS TIMESTAMPTZ))"
     return (
-        f"COALESCE(TRY_CAST(TRY_CAST({normalised} AS TIMESTAMPTZ) AS TIMESTAMP), TRY_CAST({normalised} AS TIMESTAMP))"
+        f"COALESCE(TRY_CAST(TRY_CAST({normalised} AS TIMESTAMPTZ) AS TIMESTAMP), TRY_CAST({normalised} AS TIMESTAMP), "
+        f"{http_date})"
     )
 
 
@@ -490,6 +499,7 @@ def materialize_query(
     keboola_url: str | None = None,
     keboola_token: str | None = None,
     output_dir: Path,
+    persist_inner_view: bool = True,
 ) -> dict:
     """Materialize a Keboola Storage table to a local parquet via Storage API.
 
@@ -627,16 +637,6 @@ def materialize_query(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     parquet_path = output_dir / f"{table_id}.parquet"
-    # Published atomically (#1359) via `atomic_publish_temp_path` +
-    # `atomic_publish_finalize` — the manual two-step form, since this
-    # function's several branches (slice consolidation, empty placeholder,
-    # CSV path, one retry) all write into the same temp before the single
-    # commit at the end, too spread out to nest inside `atomic_publish`'s
-    # `with` block. Per-process naming replaces the previous shared
-    # `<id>.parquet.tmp` name, which raced two writers (#1274); the final
-    # commit chmods 0644, which a restrictive umask needs (#203).
-    tmp_parquet = atomic_publish_temp_path(parquet_path)
-
     # Per-call temp dir for the intermediate file (CSV or parquet) —
     # separates concurrent exports cleanly without the os.chdir() race
     # the kbcstorage SDK has. ``ignore_cleanup_errors=True`` keeps
@@ -656,6 +656,7 @@ def materialize_query(
         dir=get_temp_root(),
         ignore_cleanup_errors=True,
     )
+    tmp_parquet = claim_publish_temp(parquet_path)
     try:
         with _tmp_ctx as tmpdir, hold_scratch_owner_lock(tmpdir):
             full_table_id = f"{bucket}.{source_table}"
@@ -851,7 +852,7 @@ def materialize_query(
         # one cleanup point every failure path needs, replacing the
         # per-branch `except Exception: tmp_parquet.unlink(); raise` this
         # used to duplicate.
-        tmp_parquet.unlink(missing_ok=True)
+        discard_publish_temp(tmp_parquet)
         raise
     finally:
         warn_if_scratch_survived(_tmp_ctx.name)
@@ -859,20 +860,23 @@ def materialize_query(
     # Row count from the parquet, not from `stats["rows"]` — Storage API
     # sometimes omits totalRowsCount on small results, and the parquet is
     # the authoritative count we'll be serving downstream anyway.
-    safe_tmp = str(tmp_parquet).replace("'", "''")
-    cnt_conn = _open_consolidation_conn()
     try:
-        row_count = cnt_conn.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp}')").fetchone()[0]
-    finally:
-        cnt_conn.close()
+        safe_tmp = str(tmp_parquet).replace("'", "''")
+        cnt_conn = _open_consolidation_conn()
+        try:
+            row_count = cnt_conn.execute(f"SELECT COUNT(*) FROM read_parquet('{safe_tmp}')").fetchone()[0]
+        finally:
+            cnt_conn.close()
 
-    # Streaming MD5 — bounded memory regardless of parquet size.
-    h = hashlib.md5()
-    with open(tmp_parquet, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
-    md5 = h.hexdigest()
-    size = tmp_parquet.stat().st_size
+        h = hashlib.md5()
+        with open(tmp_parquet, "rb") as f:
+            for chunk in iter(lambda: f.read(8192), b""):
+                h.update(chunk)
+        md5 = h.hexdigest()
+        size = tmp_parquet.stat().st_size
+    except BaseException:
+        discard_publish_temp(tmp_parquet)
+        raise
 
     atomic_publish_finalize(tmp_parquet, parquet_path)
 
@@ -887,13 +891,14 @@ def materialize_query(
     # and after the extractor pass (`_run_sync` order: extractor subprocess →
     # materialized pass → rebuild), whose `_create_meta_table` DROP would
     # otherwise wipe the row we just wrote.
-    _persist_materialized_inner_view(
-        extract_db_path=output_dir.parent / "extract.duckdb",
-        table_id=table_id,
-        parquet_path=parquet_path,
-        rows=row_count,
-        size_bytes=size,
-    )
+    if persist_inner_view:
+        _persist_materialized_inner_view(
+            extract_db_path=output_dir.parent / "extract.duckdb",
+            table_id=table_id,
+            parquet_path=parquet_path,
+            rows=row_count,
+            size_bytes=size,
+        )
 
     return {
         "table_id": table_id,
@@ -1334,6 +1339,7 @@ def run(
     keboola_url: str,
     keboola_token: str,
     merge: bool = False,
+    export_full_refresh: bool = False,
 ) -> dict[str, Any]:
     """Cross-process-locked entry point — see :func:`_run_locked` for the
     extraction contract itself (args, ``merge`` semantics, return value).
@@ -1345,7 +1351,14 @@ def run(
     docstring for why that lock has to be cross-process (#2624/#2711).
     """
     with _extract_write_lock(Path(output_dir)):
-        return _run_locked(output_dir, table_configs, keboola_url, keboola_token, merge=merge)
+        return _run_locked(
+            output_dir,
+            table_configs,
+            keboola_url,
+            keboola_token,
+            merge=merge,
+            export_full_refresh=export_full_refresh,
+        )
 
 
 def _run_locked(
@@ -1354,6 +1367,7 @@ def _run_locked(
     keboola_url: str,
     keboola_token: str,
     merge: bool = False,
+    export_full_refresh: bool = False,
 ) -> dict[str, Any]:
     """Extract tables from Keboola into output_dir using DuckDB extension.
 
@@ -1415,9 +1429,19 @@ def _run_locked(
 
     try:
         # Try DuckDB Keboola extension
-        use_extension = _try_attach_extension(conn, keboola_url, keboola_token)
+        extension_attempted = not export_full_refresh or any(tc.get("query_mode") == "remote" for tc in table_configs)
+        use_extension = extension_attempted and _try_attach_extension(conn, keboola_url, keboola_token)
         if use_extension:
             attached_aliases.append(_KBC_GLOBAL_ALIAS)
+
+        def ensure_extension() -> bool:
+            nonlocal use_extension, extension_attempted
+            if not extension_attempted:
+                extension_attempted = True
+                use_extension = _try_attach_extension(conn, keboola_url, keboola_token)
+                if use_extension:
+                    attached_aliases.append(_KBC_GLOBAL_ALIAS)
+            return use_extension
 
         if merge:
             # Merge mode: keep foreign `_meta` rows (previous credential
@@ -1682,7 +1706,18 @@ def _run_locked(
             try:
                 pq_path = str(data_dir / f"{table_name}.parquet")
 
-                if resolved_filters:
+                if export_full_refresh:
+                    extracted_via = _extract_full_refresh_via_export(
+                        conn,
+                        tc,
+                        pq_path,
+                        keboola_url,
+                        keboola_token,
+                        where_filters=resolved_filters,
+                        ensure_extension=ensure_extension,
+                    )
+                elif resolved_filters:
+                    extracted_via = "legacy Storage API"
                     _extract_via_legacy(
                         tc,
                         pq_path,
@@ -1691,6 +1726,7 @@ def _run_locked(
                         where_filters=resolved_filters,
                     )
                 elif use_extension:
+                    extracted_via = "extension"
                     try:
                         _extract_via_extension(conn, tc, pq_path, keboola_url, keboola_token)
                     except Exception as ext_err:
@@ -1718,7 +1754,7 @@ def _run_locked(
                 rows_log = conn.execute(
                     f"SELECT count(*) FROM read_parquet('{pq_path.replace(chr(39), chr(39) * 2)}')"
                 ).fetchone()[0]
-                logger.info("Extracted %s via extension: %d rows", table_name, rows_log)
+                logger.info("Extracted %s via %s: %d rows", table_name, extracted_via, rows_log)
 
             except Exception as e:
                 logger.error("Failed to extract %s: %s", table_name, e)
@@ -1911,6 +1947,63 @@ def _extract_via_extension(
                     source_table,
                     e,
                 )
+
+
+def _with_resolved_source(tc: dict[str, Any]) -> dict[str, Any]:
+    bucket = tc.get("bucket") or ""
+    source_table = tc.get("source_table") or tc["name"]
+    if not bucket and "." in (tc.get("id") or ""):
+        bucket, source_table = tc["id"].rsplit(".", 1)
+    return {**tc, "bucket": bucket, "source_table": source_table}
+
+
+def _extract_via_storage_export(
+    tc: dict[str, Any],
+    pq_path: str,
+    keboola_url: str,
+    keboola_token: str,
+    where_filters: list[dict[str, Any]] | None = None,
+) -> None:
+    import json
+
+    from connectors.keboola.storage_api import KeboolaStorageClient
+
+    target = Path(pq_path)
+    materialize_query(
+        target.stem,
+        bucket=tc["bucket"],
+        source_table=tc["source_table"],
+        source_query=json.dumps({"where_filters": where_filters}) if where_filters else None,
+        storage_client=KeboolaStorageClient(url=keboola_url, token=keboola_token),
+        output_dir=target.parent,
+        persist_inner_view=False,
+    )
+
+
+def _extract_full_refresh_via_export(
+    conn: duckdb.DuckDBPyConnection,
+    tc: dict[str, Any],
+    pq_path: str,
+    keboola_url: str,
+    keboola_token: str,
+    *,
+    where_filters: list[dict[str, Any]] | None,
+    ensure_extension: Callable[[], bool],
+) -> str:
+    tc = _with_resolved_source(tc)
+    try:
+        _extract_via_storage_export(tc, pq_path, keboola_url, keboola_token, where_filters=where_filters)
+        return "Storage API export"
+    except Exception as export_err:
+        if where_filters or not ensure_extension():
+            raise
+        logger.warning(
+            "Keboola Storage API export failed for %s (%s); falling back to the extension",
+            tc["name"],
+            export_err,
+        )
+    _extract_via_extension(conn, tc, pq_path, keboola_url, keboola_token)
+    return "extension"
 
 
 def _legacy_worker(tc_pq, keboola_url: str, keboola_token: str):
@@ -2133,7 +2226,15 @@ if __name__ == "__main__":
 
     logger.info("Extracting %d tables from %s", len(tables), url)
     data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-    result = run(str(data_dir / "extracts" / "keboola"), tables, url, token)
+    from app.switches import switch_value
+
+    result = run(
+        str(data_dir / "extracts" / "keboola"),
+        tables,
+        url,
+        token,
+        export_full_refresh=bool(switch_value("keboola_export_full_refresh")),
+    )
     logger.info("Extraction complete: %s", result)
 
     code = compute_exit_code(result, len(tables))
