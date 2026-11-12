@@ -135,12 +135,17 @@ def _chat_jwt_secret_ok(chat_config) -> bool:
 
 
 def _chat_follows_main_ok(chat_config) -> bool:
-    from app.chat.llm_main import dispatcher_set, refusal, refusal_message
+    from app.chat.llm_main import dispatcher_set, refusal, refusal_message, switch_on
     from connectors.llm.vertex_provider import invalid_vertex_setting
 
     log = logging.getLogger("app.main")
     kind = getattr(chat_config, "main_kind", "")
-    code = refusal(kind, llm_auth=getattr(chat_config, "llm_auth", "api_key"), dispatcher=dispatcher_set())
+    code = refusal(
+        kind,
+        llm_auth=getattr(chat_config, "llm_auth", "api_key"),
+        dispatcher=dispatcher_set(),
+        switch=switch_on(),
+    )
     if code:
         log.error("chat.llm.provider=main: %s (%s). Refusing to spawn ChatManager", refusal_message(code, kind), code)
         return False

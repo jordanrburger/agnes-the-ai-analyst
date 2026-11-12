@@ -1155,18 +1155,22 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     if _chat_llm_provider(after_llm) != PROVIDER:
         return
     before_kind, after_kind = main_kind(_ai_block(before)), main_kind(_ai_block(prospective))
+    introducing = _chat_llm_provider(before_llm) != PROVIDER
+    raw_features = prospective.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+    was_on = bool(switch_value(SWITCH))
+    stays_on = coerce_flag_value(features[SWITCH], False) if SWITCH in features else was_on
+    if not stays_on and introducing:
+        raise _ai_routing_refusal(SWITCH_OFF, "chat.llm.provider", refusal_message(SWITCH_OFF, after_kind))
+    if not stays_on and was_on:
+        raise _ai_routing_refusal(
+            SWITCH_OFF,
+            f"features.{SWITCH}",
+            "Chat uses the main provider, which needs this switch on. Give chat its own provider first, restart "
+            "Agnes, then turn it off.",
+        )
     if before_llm == after_llm and before_kind == after_kind:
         return
-    introducing = _chat_llm_provider(before_llm) != PROVIDER
-    if introducing:
-        raw_features = prospective.get("features")
-        features = raw_features if isinstance(raw_features, dict) else {}
-        switch_key = "ai_settings_redesign"
-        switch_on = (
-            coerce_flag_value(features[switch_key], False) if switch_key in features else bool(switch_value(SWITCH))
-        )
-        if not switch_on:
-            raise _ai_routing_refusal(SWITCH_OFF, "chat.llm.provider", refusal_message(SWITCH_OFF, after_kind))
     code = refusal(after_kind, llm_auth=str(after_llm.get("auth") or "api_key"), dispatcher=dispatcher_set())
     if not code:
         return

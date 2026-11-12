@@ -2503,14 +2503,19 @@ chat:
   `503 chat_main_provider_no_key` and nothing goes upstream.
 - **Rollout:** setting `main` through `POST /api/admin/server-config` or
   `agnes admin config apply` needs the `ai_settings_redesign` switch on
-  (`422 chat_main_provider_switch_off`). An instance that already has `main`
-  saved keeps it when the switch is turned off later: the switch gates setting
-  it and the settings page, not what the stored value means. Unset still means
-  `anthropic` with the chat key; no default changed.
+  (`422 chat_main_provider_switch_off`). With the switch off `main` does not
+  run: turning the switch off while chat follows the main provider is refused
+  with the same code (give chat its own provider and restart first), chat does
+  not start on an instance file that has both, and the broker answers
+  `503 chat_main_provider_switch_off`. Unset still means `anthropic` with the
+  chat key; no default changed.
 - **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
   after Agnes restarts. While chat follows the main provider, a change of
   `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat
-  after the next restart; the main key itself is read per call. Until that
+  after the next restart; the main key itself is read per call. The server
+  calls that share chat's credential outside the broker (agent avatars, the
+  artifacts code review) use the route chat started with, so they change at
+  that restart too. Until that
   restart the settings overview lists it under what needs attention
   (`chat_main_restart`), and the save's confirmation says so.
 - **Everything that uses chat's credential follows it:** auto-titles, **Test

@@ -429,6 +429,12 @@ async def generate_title(
         return None
     import asyncio
 
+    if follows_main:
+        from app.chat.llm_main import switch_on
+
+        if not switch_on():
+            _warn_no_credential(RuntimeError("chat follows the main AI provider, but its rollout switch is off"))
+            return None
     if follows_main and llm_provider == "vertex" and (vertex is None or not all(vertex)):
         _warn_no_credential(RuntimeError("chat follows a Vertex main provider without a project and region"))
         return None

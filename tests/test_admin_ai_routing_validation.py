@@ -349,11 +349,15 @@ def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(see
     assert refused({"chat": main, **switch_on})[:2] == (422, "chat_main_provider_dispatcher")
     monkeypatch.delenv("LLM_DISPATCHER_URL")
     assert refused({"chat": main, **switch_on}) == (200, "", "")
-    assert refused({"features": {"ai_settings_redesign": False}}) == (200, "", "")
+    assert refused({"features": {"ai_settings_redesign": False}}) == (
+        422,
+        "chat_main_provider_switch_off",
+        "features.ai_settings_redesign",
+    )
     assert refused({"chat": {"llm": {"auth": "api_key"}}}) == (200, "", "")
     assert refused({"ai": {"provider": "openai_compat", "base_url": "https://gw.example.com/v1"}}) == (
         422,
         "chat_main_provider_not_claude",
         "ai.provider",
     )
-    assert refused({"chat": {"llm": {"provider": None}}}) == (200, "", "")
+    assert refused({"chat": {"llm": {"provider": None}}, "features": {"ai_settings_redesign": False}}) == (200, "", "")

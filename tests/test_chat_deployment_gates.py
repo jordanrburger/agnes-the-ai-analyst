@@ -177,10 +177,11 @@ def _main_cfg(**overrides):
 
 
 @pytest.mark.parametrize(
-    ("overrides", "dispatcher", "ok"),
+    ("overrides", "dispatcher", "switch", "ok"),
     [
-        ({}, "", True),
-        ({"llm_provider": "vertex", "main_kind": "vertex"}, "", False),
+        ({}, "", True, True),
+        ({}, "", False, False),
+        ({"llm_provider": "vertex", "main_kind": "vertex"}, "", True, False),
         (
             {
                 "llm_provider": "vertex",
@@ -190,16 +191,18 @@ def _main_cfg(**overrides):
             },
             "",
             True,
+            True,
         ),
-        ({"llm_provider": "main", "main_kind": "openai"}, "", False),
-        ({"llm_provider": "main", "main_kind": "openai_compat"}, "", False),
-        ({"llm_auth": "workload_identity"}, "", False),
-        ({}, "http://dispatcher:8600", False),
+        ({"llm_provider": "main", "main_kind": "openai"}, "", True, False),
+        ({"llm_provider": "main", "main_kind": "openai_compat"}, "", True, False),
+        ({"llm_auth": "workload_identity"}, "", True, False),
+        ({}, "http://dispatcher:8600", True, False),
     ],
 )
-def test_chat_main_provider_boots_only_on_a_claude_main_provider(monkeypatch, overrides, dispatcher, ok):
+def test_chat_main_provider_boots_only_on_a_claude_main_provider(monkeypatch, overrides, dispatcher, switch, ok):
     from app.main import _chat_llm_provider_ok
 
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: switch)
     monkeypatch.setenv("TESTING", "1")
     monkeypatch.setenv("LLM_DISPATCHER_URL", dispatcher)
     assert _chat_llm_provider_ok(_main_cfg(**overrides)) is ok

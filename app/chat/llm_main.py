@@ -75,7 +75,31 @@ def dispatcher_set() -> bool:
     return bool(os.environ.get("LLM_DISPATCHER_URL", "").strip())
 
 
-def refusal(kind: str, *, llm_auth: str, dispatcher: bool) -> str | None:
+def switch_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH))
+
+
+def running_route() -> ChatLlmRoute | None:
+    from app.chat.manager import get_current_chat_manager
+
+    manager = get_current_chat_manager()
+    config = getattr(manager, "config", None) if manager is not None else None
+    if config is None:
+        return None
+    return ChatLlmRoute(
+        provider=str(getattr(config, "llm_provider", "") or "anthropic"),
+        follows_main=bool(getattr(config, "follows_main", False)),
+        main_kind=str(getattr(config, "main_kind", "") or ""),
+        vertex_project_id=str(getattr(config, "vertex_project_id", "") or ""),
+        vertex_region=str(getattr(config, "vertex_region", "") or ""),
+    )
+
+
+def refusal(kind: str, *, llm_auth: str, dispatcher: bool, switch: bool = True) -> str | None:
+    if not switch:
+        return SWITCH_OFF
     if kind not in CLAUDE_KINDS:
         return NOT_CLAUDE
     if (llm_auth or "api_key").strip().lower() == "workload_identity":
@@ -114,8 +138,9 @@ def refusal_message(code: str, kind: str) -> str:
         return "The main provider has no Google Cloud project yet. Set it first."
     if code == SWITCH_OFF:
         return (
-            "Chat can follow the main provider only while “Show AI providers as one list” is on "
-            f"(the {SWITCH} switch). Turn it on under Advanced settings in the AI area first."
+            "Chat can use the main provider only while “Show AI providers as one list” is on "
+            f"(the {SWITCH} switch). Turn it on under Advanced settings in the AI area, or give chat its own "
+            "provider."
         )
     return code
 

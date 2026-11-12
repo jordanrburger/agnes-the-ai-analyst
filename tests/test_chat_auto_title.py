@@ -329,6 +329,7 @@ def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monke
 @pytest.mark.parametrize(("main_key", "expected"), [("sk-ant-main-KEY", "Main title"), ("", None)])
 def test_generate_title_following_the_main_provider_uses_its_key_never_the_chat_key(monkeypatch, main_key, expected):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: True)
     monkeypatch.setattr("app.chat.llm_main.main_anthropic_key", lambda: main_key)
     captured = {}
 

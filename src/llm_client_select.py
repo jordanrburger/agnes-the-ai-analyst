@@ -81,8 +81,10 @@ def resolve_credentials(
 
 
 def _main_credentials(llm_provider: str, vertex: tuple[str, str] | None) -> LlmCredentials:
-    from app.chat.llm_main import main_anthropic_key
+    from app.chat.llm_main import main_anthropic_key, switch_on
 
+    if not switch_on():
+        raise LlmCredentialsUnavailable("chat follows the main AI provider, but its rollout switch is off")
     if llm_provider == "vertex":
         if vertex is None or not all(vertex):
             raise LlmCredentialsUnavailable("chat follows a Vertex main provider without a project and region")
@@ -96,13 +98,17 @@ def _main_credentials(llm_provider: str, vertex: tuple[str, str] | None) -> LlmC
 
 
 def instance_credentials() -> LlmCredentials:
-    from app.chat.llm_main import PROVIDER, chat_llm_route
+    from app.chat.llm_main import PROVIDER, chat_llm_route, running_route
     from app.instance_config import get_value
 
     llm = get_value("chat", "llm", default={})
     llm = llm if isinstance(llm, dict) else {}
     following = str(llm.get("provider") or "").strip().lower() == PROVIDER
-    route = chat_llm_route(llm, get_value("ai", default={}) if following else {})
+    running = running_route()
+    if running is not None and (following or running.follows_main):
+        route = running
+    else:
+        route = chat_llm_route(llm, get_value("ai", default={}) if following else {})
     return resolve_credentials(
         llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
         llm_provider=route.provider,

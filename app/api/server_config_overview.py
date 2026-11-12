@@ -368,11 +368,11 @@ _GATEWAY_READINESS = ("chat_llm_gateway_switch", "chat_gateway_base_url", "chat_
 
 
 def _chat_main_refusal(cfg: SimpleNamespace) -> str | None:
-    from app.chat.llm_main import dispatcher_set, refusal, refusal_message
+    from app.chat.llm_main import dispatcher_set, refusal, refusal_message, switch_on
 
     if not cfg.follows_main:
         return None
-    code = refusal(cfg.main_kind, llm_auth=cfg.llm_auth, dispatcher=dispatcher_set())
+    code = refusal(cfg.main_kind, llm_auth=cfg.llm_auth, dispatcher=dispatcher_set(), switch=switch_on())
     return refusal_message(code, cfg.main_kind) if code else None
 
 

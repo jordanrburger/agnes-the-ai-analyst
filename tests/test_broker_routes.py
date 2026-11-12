@@ -1395,6 +1395,7 @@ def main_chat_config(broker_app, e2e_env, monkeypatch):
     _reset_ephemeral_key_for_tests()
     system_secrets_repo().upsert("ai/api_key", "sk-ant-main-KEY")
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _UrlCapturingClient)
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: True)
     yield configure
     broker_app.state.chat_config = prev
     _reset_ephemeral_key_for_tests()
@@ -1409,9 +1410,13 @@ def test_main_provider_sends_the_main_key_never_the_chat_key(broker_app, main_ch
     assert (sent.get("x-api-key"), sent.get("authorization")) == ("sk-ant-main-KEY", None)
 
 
-def test_main_provider_refuses_without_a_key_or_claude_and_never_falls_back(broker_app, main_chat_config):
+def test_main_provider_refuses_without_a_key_or_claude_and_never_falls_back(broker_app, main_chat_config, monkeypatch):
     from src.repositories import system_secrets_repo
 
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: False)
+    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_main_switch_off")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_main_provider_switch_off")
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: True)
     main_chat_config(llm_provider="main", main_kind="openai")
     r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_main_openai")
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_main_provider_not_claude")
