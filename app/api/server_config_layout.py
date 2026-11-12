@@ -3159,6 +3159,16 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.data_app_trash_enabled": {
+        "label": "Move apps to trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
+        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
+        "Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_owner_alerts_enabled": {
         "label": "Owner alerts for apps",
         "area": "integrations",
@@ -4408,6 +4418,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.data_sync_cancel": {
+        "label": "Cancel a running data sync",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
+        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
+        "control": "toggle",
+    },
     "features.google_group_source": {
         "label": "Manage Google group sync here",
         "area": "access",
@@ -5064,6 +5083,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "deployments",
         "help": "How many past deployments one hosted app keeps a history row for.",
+    },
+    "data_apps.trash_retention_days": {
+        "label": "Days an app stays in trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
+        "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
     },
     "artifacts.enabled": {
         "label": "Artifacts on",

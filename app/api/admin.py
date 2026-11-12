@@ -3269,6 +3269,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
+        "trash_retention_days": (0, 3650),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -3278,7 +3279,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
-                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
+                "data_apps.trash_retention_days and "
                 "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
@@ -4786,6 +4788,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
+        ("trash_retention_days",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
         ("deploy_wait_seconds",),
@@ -6385,6 +6388,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 50,
             "hint": "Deployments kept per app in its history (newest first); older ones are pruned on each new deploy.",
+        },
+        "trash_retention_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Days an app stays in trash before a daily cleanup deletes it permanently (0-3650; 0 = never). "
+                "The cleanup frees the app's slug and never deletes the data the app collected. Only runs "
+                "while Move to trash for apps is on. Read on every run, so a save applies without a restart."
+            ),
         },
     },
     "observability": {
@@ -10457,6 +10469,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default: staged before every instance gets it."
             ),
         },
+        "data_app_trash_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_app_trash_enabled", False),
+            "hint": (
+                "Move to trash for apps: move an app to trash instead of deleting it, restore it, or delete "
+                "it permanently, over the web, REST, the CLI and MCP. Needs a Postgres-backed instance. "
+                "OFF by default: staged before every instance gets it."
+            ),
+        },
         "data_app_owner_alerts_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "data_app_owner_alerts_enabled", False),
@@ -10638,6 +10659,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "data_sync_cancel": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_sync_cancel", False),
+            "hint": (
+                "Admins can cancel a queued or running data sync from Admin, Sync or with "
+                "`agnes admin sync-cancel`. The next scheduled sync starts as usual; the Admin guide says what data a "
+                "cancelled run keeps. "
+                "OFF by default. Takes effect immediately."
             ),
         },
         "google_group_source": {

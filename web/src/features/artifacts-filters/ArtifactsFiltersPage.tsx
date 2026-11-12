@@ -89,6 +89,7 @@ import {
 } from './ContentSystems'
 import { AppPreview } from './AppPreview'
 import { dataAppsApi } from '../data-apps-index/api'
+import { dataAppDetailApi } from '../data-app-detail/api'
 import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
 import {
   APP,
@@ -290,6 +291,7 @@ export interface ArtifactsFiltersPageProps {
   isAdmin: boolean
   instanceName: string
   instanceSettings?: ArtifactSettings
+  appTrash?: boolean
   newArtifactRequest?: number
   canChat?: boolean
   agentProfiles: boolean
@@ -318,6 +320,7 @@ export function ArtifactsFiltersPage({
   isAdmin,
   instanceName,
   instanceSettings,
+  appTrash = false,
   newArtifactRequest = 0,
   canChat = false,
   agentProfiles,
@@ -474,11 +477,18 @@ export function ArtifactsFiltersPage({
   const appsMerged = instanceSettings?.apps === true
   const appsPlace = appsMerged && ['all', 'mine', 'shared', 'instance'].includes(place)
   const appsClient = useMemo(() => dataAppsApi(client), [client])
+  const appDetailApi = useMemo(() => dataAppDetailApi(client), [client])
   const apps = useQuery({
     queryKey: ['data-apps'],
-    queryFn: appsClient.list,
+    queryFn: () => appsClient.list(),
     staleTime: 30_000,
     enabled: appsMerged,
+  })
+  const trashedApps = useQuery({
+    queryKey: ['data-apps', 'trashed'],
+    queryFn: () => appsClient.list(true),
+    staleTime: 30_000,
+    enabled: appTrash && place === 'trash',
   })
   const tags: TagCount[] = useMemo(
     () => mergeTagCounts(allPlace.data?.my_labels ?? [], apps.data?.apps ?? []),
@@ -494,8 +504,10 @@ export function ArtifactsFiltersPage({
         ? (apps.data?.apps ?? [])
             .filter((app) => appInPlace(place, app, me) && appMatches(app, search.q))
             .map(appToRow)
-        : [],
-    [apps.data, appsPlace, place, me, search.q],
+        : appTrash && place === 'trash'
+          ? (trashedApps.data?.apps ?? []).filter((app) => appMatches(app, search.q)).map(appToRow)
+          : [],
+    [apps.data, trashedApps.data, appsPlace, appTrash, place, me, search.q],
   )
   const placeTabs: Place[] = [
     'all',
@@ -703,8 +715,11 @@ export function ArtifactsFiltersPage({
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
   const total = rows.length
-  const appsFailed = appsPlace && apps.isError && apps.data === undefined
-  const loading = list.isPending || (appsPlace && apps.isPending)
+  const trashAppsPlace = appTrash && place === 'trash'
+  const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
+  const appsFailed = (appsPlace && apps.isError && apps.data === undefined) || trashAppsFailed
+  const loading =
+    list.isPending || (appsPlace && apps.isPending) || (trashAppsPlace && trashedApps.isPending)
   const settled = !loading && !list.isPlaceholderData
   const failed = (list.isError && !list.isFetchNextPageError) || appsFailed
   const listError = list.error
@@ -954,9 +969,13 @@ export function ArtifactsFiltersPage({
     onError: fail,
   })
   const restore = useMutation({
-    mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: () => {
-      toast.success('Restored as a draft')
+    mutationFn: async (row: ArtifactRowData) => {
+      if (row.app) await appDetailApi.restore(row.app.slug)
+      else await api.restore(row.id)
+    },
+    onSuccess: (_d, row) => {
+      toast.success(row.app ? 'Restored from trash' : 'Restored as a draft')
+      if (row.app) void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
       return refresh()
     },
     onError: fail,
@@ -1309,7 +1328,8 @@ export function ArtifactsFiltersPage({
         The artifact list could not be loaded.{' '}
         <ButtonInline
           onClick={() => {
-            if (appsFailed) void apps.refetch()
+            if (appsPlace && apps.isError) void apps.refetch()
+            if (trashAppsFailed) void trashedApps.refetch()
             void refresh()
           }}
         >

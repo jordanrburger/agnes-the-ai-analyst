@@ -1464,6 +1464,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_secret_unset",
     "data_app_readiness",
     "data_app_stop",
+    "data_app_trash",
+    "data_app_restore",
     "data_app_delete",
     "data_app_deployments_list",
     "data_app_deployment_get",
@@ -1730,6 +1732,8 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_secret_unset",
     "data_app_readiness",
     "data_app_stop",
+    "data_app_trash",
+    "data_app_restore",
     "data_app_delete",
     "data_app_deployments_list",
     "data_app_deployment_get",
@@ -12233,6 +12237,7 @@ def register_foundation_tools(
         query: str = "",
         view: Literal["mine", "shared", "all", "instance"] = "all",
         label: str = "",
+        trashed: bool = False,
     ) -> dict:
         """List data apps you can see (RBAC-filtered).
 
@@ -12258,8 +12263,9 @@ def register_foundation_tools(
                   ``"shared"`` (reachable through a grant only) or
                   ``"instance"`` (every app, admins only; same as ``all`` for an admin).
             label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
+            trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
-        Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label]``.
+        Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=&trashed=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label] [--scope]``.
         This tool is registered even when ``data_apps.enabled`` is off (the
         static MCP tool list has no per-instance filtering), so it returns a
         friendly ``data_apps_disabled`` payload (not an error) in that case,
@@ -12270,6 +12276,7 @@ def register_foundation_tools(
             **({"q": query} if query else {}),
             **({"view": view} if view != "all" else {}),
             **({"label": label} if label else {}),
+            **({"trashed": "true"} if trashed else {}),
         } or None
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/data-apps", headers=headers_fn(), params=params, timeout=30)
@@ -13663,14 +13670,53 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def data_app_trash(slug: str) -> dict:
+        """Move a hosted or linked app to trash - owner/Admin only.
+
+        The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"slug", "trashed_at"}``. Mirrors ``POST /api/data-apps/{slug}/trash`` and ``agnes app trash``.
+        Answers ``data_app_trash_disabled`` while Move to trash is off on this instance.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/trash", headers=headers_fn(), timeout=120
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_restore(slug: str) -> dict:
+        """Restore an app from trash - owner/Admin only.
+
+        The app comes back with its code, settings, collaborators and sharing, stopped until it is deployed.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"slug", "trashed_at": null}``. Mirrors ``POST /api/data-apps/{slug}/restore`` and ``agnes app restore``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/restore", headers=headers_fn(), timeout=120
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=False, destructive=True)
-    async def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
+    async def data_app_delete(
+        slug: str, confirm_slug: str, keep_tables: bool = False, delete_tables: bool = False
+    ) -> dict:
         """Permanently delete a hosted or linked app - IRREVERSIBLE - owner/Admin only.
 
         Stops the container, revokes its credentials, deletes its drafts, files
         and secrets, the git repository Agnes hosts for it with its whole
-        history and its sharing, and removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true,
-        and then stay in the catalog for an admin. A linked app only loses
+        history and its sharing, and removes the registry row; the tables the app collected stay in the catalog for an
+        admin or are deleted with it, as set below. A linked app only loses
         its registry row and collaborators: the groups that can open it are
         kept and get it back only if an MCP server lists it again under the
         same slug; an app linked again by hand starts shared with nobody.
@@ -13681,18 +13727,24 @@ def register_foundation_tools(
         Args:
             slug:         The app's slug.
             confirm_slug: The same slug again, as an explicit confirmation.
-            keep_tables:  Keep the tables the app collected (default false).
+            delete_tables: Also delete the tables the app collected.
+            keep_tables:  Keep the tables the app collected. With neither set, the instance decides: they stay in
+                          the catalog while Move to trash is on and are deleted while it is off.
 
         Returns ``{"status": "deleted"}``. Mirrors
-        ``DELETE /api/data-apps/{slug}[?delete_tables=]`` and ``agnes app delete [--keep-tables]``.
+        ``DELETE /api/data-apps/{slug}[?delete_tables=]`` and ``agnes app delete [--delete-tables|--keep-tables]``.
         """
         if confirm_slug != slug:
             raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
+        if delete_tables and keep_tables:
+            raise ValueError("data_app_delete refused: pass only one of delete_tables and keep_tables")
         async with _self_call_client() as c:
             r = await c.request(
                 "DELETE",
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
-                params={"delete_tables": "false"} if keep_tables else None,
+                params={"delete_tables": "true" if delete_tables else "false"}
+                if (delete_tables or keep_tables)
+                else None,
                 headers=headers_fn(),
                 timeout=120,
             )
@@ -17190,7 +17242,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, title="List Or Delete Idle Apps")
-    async def admin_data_apps_gc(idle_days: int = 90, delete: bool = False) -> dict:
+    async def admin_data_apps_gc(idle_days: int = 90, delete: bool = False, trash: bool = False) -> dict:
         """Preview, or delete, hosted apps nobody has used for a while (admin only).
 
         Without ``delete`` this only lists the apps that match (a dry run).
@@ -17202,15 +17254,18 @@ def register_foundation_tools(
         Args:
             idle_days: Apps not used for at least this many days (7 to 3650, default 90).
             delete: Delete the matches instead of listing them.
+            trash: Work on the apps that stayed in trash longer than ``data_apps.trash_retention_days`` instead;
+                   the data they collected is kept.
 
         Returns ``{"dry_run", "idle_days", "candidates", "deleted", "failed"}``.
-        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc``.
+        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc [--trash]``.
         """
+        scope = {"trash": True} if trash else {"idle_days": idle_days}
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/admin/data-apps/gc",
                 headers=headers_fn(),
-                json={"idle_days": idle_days, "dry_run": True},
+                json={**scope, "dry_run": True},
                 timeout=300,
             )
             if _is_data_apps_disabled_response(r):
@@ -17223,7 +17278,7 @@ def register_foundation_tools(
                 f"{base_url}/api/admin/data-apps/gc",
                 headers=headers_fn(),
                 json={
-                    "idle_days": idle_days,
+                    **scope,
                     "dry_run": False,
                     "confirm": True,
                     "slugs": [item["slug"] for item in preview["candidates"]],
@@ -17643,7 +17698,7 @@ def register_foundation_tools(
         if resolved and resolved != "everyone" and not available and share_undo_enabled():
             try:
                 available = await _fetch_share_groups()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("artifact_unshare: group names for the Undo could not be read", exc_info=True)
         result = await _artifact_call("put", f"/api/sharing/artifact/{_path_segment(artifact_id)}", json=body)
         return _with_share_undo(artifact_id, state, result, resolved, users, available)

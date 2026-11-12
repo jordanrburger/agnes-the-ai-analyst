@@ -263,6 +263,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_sync_cancel",
+        purpose="rollout",
+        issue=6955,
+        introduced="2026-11-12",
+        config_keys=("features", "data_sync_cancel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admins can cancel a queued or running data sync from /admin/sync, `agnes admin sync-cancel` or "
+            "POST /api/sync/cancel: the job is marked cancelled, the Keboola extractor's process group is "
+            "stopped (SIGTERM, then SIGKILL) and the run's temporary build is removed; what the extract keeps is "
+            "described under /api/sync/cancel in the API reference. Off: POST /api/sync/cancel answers 404 and a running sync cannot be stopped."
+        ),
+    ),
+    Switch(
         name="session_topic_name_fit_check",
         purpose="rollout",
         issue=4330,
@@ -2234,6 +2253,25 @@ SWITCHES: tuple[Switch, ...] = (
             "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
             "list, over REST, the CLI and MCP. Needs a Postgres-backed instance. Off by default: "
             "staged before every instance gets it."
+        ),
+    ),
+    Switch(
+        name="data_app_trash",
+        purpose="rollout",
+        issue=6609,
+        introduced="2026-11-06",
+        config_keys=("features", "data_app_trash_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Move to trash for apps: an owner or admin can move an app to trash instead of deleting it, "
+            "restore it, or delete it permanently, over the web, REST, the CLI and MCP. A trashed app is "
+            "stopped, keeps its code and its slug stays reserved. Needs a Postgres-backed instance. "
+            "Off by default: staged before every instance gets it."
         ),
     ),
     Switch(
