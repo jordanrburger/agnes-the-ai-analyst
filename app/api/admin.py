@@ -9501,6 +9501,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "call per document."
                     ),
                 },
+                "table_relationships_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "table_relationships_enabled"), False),
+                    "hint": (
+                        "Reads a table row as a statement: a row naming the source and target of an "
+                        "ontology relationship type yields that relationship, quoting the row (the "
+                        "extraction_facts_table_relationships switch). Off: no relationship from a row."
+                    ),
+                },
                 "table_part_rows": {
                     "kind": "int",
                     "default": 50,
