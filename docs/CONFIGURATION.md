@@ -559,7 +559,8 @@ Dry-run reports the same size-based skip.
 
 The `disk_guard` section holds the settings of the disk guard, which holds a
 table sync back while the data disk is below the disk floor. The rollout switch
-`features.disk_guard` is off by default and nothing reads these values yet.
+`features.disk_guard` is off by default; with it on, the Keboola table sync and
+the materialized sync read these values.
 Every key is read on every call and editable in `/admin/server-config`
 without a restart; an invalid stored value falls back to its default.
 

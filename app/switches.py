@@ -4149,8 +4149,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Disk guard: a table sync waits (shown as waiting for disk) instead of failing when the data disk is "
-            "below the disk floor, and retries by itself. Its settings are the disk_guard section. Only the switch "
-            "and the settings exist so far: turning it on changes nothing yet."
+            "below the disk floor, and retries by itself. Its settings are the disk_guard section. Only the "
+            "Keboola table sync and the materialized sync are held back so far; the free space is compared "
+            "with the floor, not with the size of the table."
         ),
     ),
     Switch(
