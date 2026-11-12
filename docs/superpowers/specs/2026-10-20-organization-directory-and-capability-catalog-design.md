@@ -1,13 +1,23 @@
 # Organization directory and capability catalog — design
 
-Status: draft for review, 2026-10-20. Written after reviewing PR #4789 (org
+Status: base design, written 2026-10-20 after reviewing PR #4789 (org
 snapshot import for the Activity center leaderboard). That PR's push endpoint
 survives as one import source of the directory described here; its data model
 (fixed `tribe`/`team` columns, a manager as free text, full replace per
 source, matching only people who already have an account) does not, for the
-reasons in §12. Nothing here is built yet. Every open decision is listed in
-§10 with a recommendation, so the document can be read as a map first and a
-spec second.
+reasons in §12. Every open decision is listed in §10 with a recommendation, so
+the document can be read as a map first and a spec second.
+
+Since 2026-11-12 the organizational structure plan of 2026-11-06 (§3.8 there)
+builds on this design and amends it: the Catalog became the People section,
+D6 narrowed to an accountable person, a backup and the orphan queue, and a
+Capability gained Help Records. What was built from both, behind the rollout
+switches `people`, `directory_sync` and `capabilities`, is in
+[PR #7185](https://github.com/keboola/agnes-the-ai-analyst/pull/7185); the
+automated import with safety checks is
+[#5642](https://github.com/keboola/agnes-the-ai-analyst/issues/5642). Where
+this document and the shipped behaviour differ, the user guide pages
+`people.md` and `admin-directory.md` describe what Agnes does.
 
 ## 1. In plain words
 
