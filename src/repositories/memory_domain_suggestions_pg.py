@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+_PENDING_LOCK_NAMESPACE = 912
+
 
 class MemoryDomainSuggestionsPgRepository:
     """Postgres twin of ``MemoryDomainSuggestionsRepository``."""
@@ -69,10 +71,8 @@ class MemoryDomainSuggestionsPgRepository:
     ) -> tuple[str, bool]:
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text(
-                    "SELECT pg_advisory_xact_lock(hashtext(:created_by), hashtext(:name))"
-                ),
-                {"created_by": created_by or "", "name": name},
+                sa.text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
+                {"ns": _PENDING_LOCK_NAMESPACE, "key": f"{created_by or ''}:{name}"},
             )
             existing = conn.execute(
                 sa.text(
