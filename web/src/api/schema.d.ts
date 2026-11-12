@@ -15906,6 +15906,13 @@ export interface paths {
          *
          *     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
          *     be the current share id (``_embed_read_ctx``).
+         *
+         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page):
+         *     each number must be a live version of that live Page, the code is bound
+         *     to the Page as well, and only ``purpose="embed"`` is allowed
+         *     (``422 page_embed_plain_only``). The home Page is the artifact itself, so
+         *     it is minted without ``page_id``; an unknown, moved or trashed Page, or
+         *     Pages switched off, is ``404 page_not_found``.
          */
         post: operations["mint_embed_codes_api_artifacts__artifact_id__embed_codes_post"];
         delete?: never;
@@ -57063,6 +57070,8 @@ export interface components {
         };
         /** EmbedCodesBody */
         EmbedCodesBody: {
+            /** Page Id */
+            page_id?: string | null;
             /**
              * Purpose
              * @default embed
@@ -81440,6 +81449,13 @@ export interface components {
             group_label?: string | null;
             /** Id */
             id: string;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /** Request Access Url */
+            request_access_url?: string | null;
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -123821,6 +123837,7 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string;
+                include_locked?: boolean;
             };
             header?: {
                 authorization?: string | null;

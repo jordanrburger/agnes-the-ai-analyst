@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.artifacts.secrets import embed_code_key
+from tests.db_pg import test_artifacts_reader_pg as _reader
+
+HOST = _reader.HOST
+OWNER = _reader.OWNER
+client = _reader.client
+config = _reader.config
+published = _reader.published
+reader_space = _reader.reader_space
+
+MAIN_URL = "https://agnes.example.com"
+HTML = {"Accept": "text/html,application/xhtml+xml"}
+JOURNAL = "<!doctype html><html><body><h1>Journal</h1><p>First journal draft.</p></body></html>"
+JOURNAL_2 = "<!doctype html><html><body><h1>Journal</h1><p>Second journal draft.</p></body></html>"
+COMPANION = "# Journal\n\nCompanion text."
+BINDING = {"origin": {"k": "session"}, "admin": OWNER, "issued_ms": 1}
+
+
+@pytest.fixture
+def world(published, reader_space, pg_engine_at_head, monkeypatch):
+    from src.artifacts.pages import ArtifactPagesService
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+
+    repo = ArtifactPagesPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: repo)
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: repo)
+    monkeypatch.setenv("PUBLIC_URL", MAIN_URL)
+    monkeypatch.setattr(
+        "app.artifacts.reader_auth.code_binding_user",
+        lambda binding, user_id: {"id": user_id} if binding == BINDING else None,
+    )
+    pages = ArtifactPagesService(published["service"], repo)
+    member = published["artifact"]
+    page = pages.create(
+        actor={"id": OWNER}, artifact_id=member["id"], title="Journal", html=JOURNAL, markdown_source=COMPANION
+    )
+    pages.publish(
+        actor={"id": OWNER},
+        artifact_id=member["id"],
+        page_id=page["id"],
+        html=JOURNAL_2,
+        markdown_source=COMPANION,
+        base_version=1,
+    )
+    other = pages.create(
+        actor={"id": OWNER}, artifact_id=member["id"], title="Other", html=JOURNAL, markdown_source=COMPANION
+    )
+    return {
+        "pages": pages,
+        "member": member,
+        "page": page["id"],
+        "other": other["id"],
+        "share": member["share_id"],
+        "service": published["service"],
+    }
+
+
+def _ticket(world, code, *, number=1, page_id=None, **extra):
+    from app.coordination.factory import coordination
+
+    payload = {
+        "artifact_id": world["member"]["id"],
+        "share_id": world["share"],
+        "number": number,
+        "user_id": OWNER,
+        "host": HOST,
+        "read_only": True,
+        "binding": BINDING,
+        "purpose": "embed",
+        **extra,
+    }
+    if page_id is not None:
+        payload["page_id"] = page_id
+    coordination().kv_set(embed_code_key(code), json.dumps(payload), ttl_s=60)
+    return code
+
+
+def _embed(client, world, page_id, number, code):
+    return client.get(f"/p/{world['share']}/pages/{page_id}/v/{number}/embed?c={code}", headers=HTML)
+
+
+def _is_gate(response) -> bool:
+    return response.status_code == 401 and 'src="/_static/embed-gate.js"' in response.text
+
+
+def test_a_page_code_renders_that_page_version_as_a_framable_preview(client, world):
+    first = _embed(client, world, world["page"], 1, _ticket(world, "p1", page_id=world["page"]))
+    assert first.status_code == 200, first.text
+    assert "First journal draft" in first.text
+    second = _embed(client, world, world["page"], 2, _ticket(world, "p2", number=2, page_id=world["page"]))
+    assert "Second journal draft" in second.text
+    csp = second.headers["content-security-policy"]
+    assert csp.startswith("sandbox allow-scripts") and "allow-same-origin" not in csp
+    assert "connect-src 'none'" in csp
+    assert f"frame-ancestors {MAIN_URL}" in csp
+    assert "x-frame-options" not in second.headers
+    assert "set-cookie" not in second.headers
+    assert "data-token" not in second.text and "reader-menu.js" not in second.text
+
+
+def test_a_page_code_is_single_use(client, world):
+    code = _ticket(world, "once", page_id=world["page"])
+    assert _embed(client, world, world["page"], 1, code).status_code == 200
+    assert _is_gate(_embed(client, world, world["page"], 1, code))
+
+
+def test_a_page_code_opens_only_its_own_page_and_version(client, world):
+    assert _is_gate(_embed(client, world, world["other"], 1, _ticket(world, "a", page_id=world["page"])))
+    assert _is_gate(_embed(client, world, world["page"], 2, _ticket(world, "b", page_id=world["page"])))
+    plain = _ticket(world, "plain")
+    assert _is_gate(_embed(client, world, world["page"], 1, plain))
+    page_code = _ticket(world, "page-on-home", page_id=world["page"])
+    assert _is_gate(client.get(f"/p/{world['share']}/v/1/embed?c={page_code}", headers=HTML))
+
+
+def test_a_page_code_does_not_count_as_a_read(client, world, monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr("app.api.artifacts_reader._record_read", lambda *a, **kw: calls.append(kw))
+    assert _embed(client, world, world["page"], 1, _ticket(world, "r", page_id=world["page"])).status_code == 200
+    assert calls == []
+
+
+def test_a_trashed_page_embeds_nothing(client, world):
+    world["pages"].trash(actor={"id": OWNER}, artifact_id=world["member"]["id"], page_id=world["page"])
+    response = _embed(client, world, world["page"], 1, _ticket(world, "t", page_id=world["page"]))
+    assert response.status_code == 404
+
+
+@pytest.fixture
+def main(shared_app, world, monkeypatch):
+    from app.auth.dependencies import get_current_user
+
+    member = world["member"]
+    monkeypatch.setattr(
+        "app.api.artifacts._embed_read_ctx", lambda request, user, ref, purpose: (user, member, "owner")
+    )
+    monkeypatch.setattr("app.artifacts.reader_auth.origin_binding", lambda request, uid: BINDING)
+    shared_app.dependency_overrides[get_current_user] = lambda: {"id": OWNER, "email": "owner@example.com"}
+    yield TestClient(shared_app, base_url=MAIN_URL)
+    shared_app.dependency_overrides.pop(get_current_user, None)
+
+
+def _mint(main, world, body):
+    return main.post(f"/api/artifacts/{world['member']['id']}/embed-codes", json=body)
+
+
+def test_mint_for_a_page_binds_each_code_to_the_page(client, main, world):
+    from app.coordination.factory import coordination
+
+    response = _mint(main, world, {"versions": [1, 2], "page_id": world["page"]})
+    assert response.status_code == 200, response.text
+    codes = response.json()["codes"]
+    stored = json.loads(coordination().kv_get(embed_code_key(codes["2"])))
+    assert stored["page_id"] == world["page"] and stored["number"] == 2
+    assert "Second journal draft" in _embed(client, world, world["page"], 2, codes["2"]).text
+
+
+def test_mint_without_a_page_stores_no_page(main, world):
+    from app.coordination.factory import coordination
+
+    code = _mint(main, world, {"versions": [1]}).json()["codes"]["1"]
+    assert "page_id" not in json.loads(coordination().kv_get(embed_code_key(code)))
+
+
+def test_mint_refuses_unknown_trashed_and_home_pages_and_versions(main, world):
+    from src.artifacts.pages import home_page_id
+
+    assert _mint(main, world, {"versions": [1], "page_id": "nope"}).status_code == 404
+    home = home_page_id(world["member"]["id"])
+    assert _mint(main, world, {"versions": [1], "page_id": home}).status_code == 404
+    missing = _mint(main, world, {"versions": [9], "page_id": world["page"]})
+    assert missing.status_code == 404 and missing.json()["detail"]["error"] == "version_not_found"
+    world["pages"].trash(actor={"id": OWNER}, artifact_id=world["member"]["id"], page_id=world["page"])
+    assert _mint(main, world, {"versions": [1], "page_id": world["page"]}).status_code == 404
+
+
+def test_mint_for_a_page_is_plain_preview_only(main, world):
+    response = _mint(main, world, {"versions": [1], "page_id": world["page"], "purpose": "ask"})
+    assert response.status_code == 422
+    assert _mint(main, world, {"versions": [1], "page_id": "bad id!"}).status_code == 422
