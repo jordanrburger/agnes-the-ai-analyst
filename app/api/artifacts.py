@@ -188,6 +188,16 @@ def _content_of(html: str | None, markdown: str | None, markdown_source: str | N
     return {"markdown": markdown}
 
 
+class ArtifactErrorDetail(BaseModel):
+    error: str
+    message: str
+    hint: str | None = None
+
+
+class ArtifactErrorResponse(BaseModel):
+    detail: ArtifactErrorDetail
+
+
 class DataSettingsUpdate(BaseModel):
     data_mode: Literal["none", "shared", "viewer"] | None = None
     data_identity_user_id: str | None = None
@@ -2027,6 +2037,7 @@ def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_s
     response_model_exclude_unset=True,
     responses={
         400: {
+            "model": ArtifactErrorResponse,
             "description": (
                 "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the "
                 "instance floor `artifacts.limits.min_refresh_interval_s`."

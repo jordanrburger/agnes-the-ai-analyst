@@ -44625,6 +44625,19 @@ export interface components {
              */
             label: string;
         };
+        /** ArtifactErrorDetail */
+        ArtifactErrorDetail: {
+            /** Error */
+            error: string;
+            /** Hint */
+            hint?: string | null;
+            /** Message */
+            message: string;
+        };
+        /** ArtifactErrorResponse */
+        ArtifactErrorResponse: {
+            detail: components["schemas"]["ArtifactErrorDetail"];
+        };
         /** ArtifactFacetAgent */
         ArtifactFacetAgent: {
             /** Agent Id */
@@ -121363,7 +121376,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
