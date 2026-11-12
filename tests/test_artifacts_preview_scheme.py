@@ -88,8 +88,12 @@ const sheets = [
   { media: list('(prefers-color-scheme: dark)'), get cssRules() { throw new Error('cross-origin'); } },
 ];
 const listeners = {};
+const inserted = [];
+function Sheet() {}
+Sheet.prototype.insertRule = function (rule) { inserted.push(rule); return 0; };
 const asked = [];
 global.window = {
+  CSSStyleSheet: Sheet,
   addEventListener(k, f) { listeners[k] = f; },
   matchMedia(q) { asked.push(q); return { matches: q === '(min-width: 0px)', media: q }; },
   getComputedStyle() { return { colorScheme: DECLARED }; },
@@ -114,7 +118,8 @@ def _run(client, scheme: str, declared: str = "light dark") -> dict:
         + client.get("/_static/preview-scheme.js").text
         + "\nlisteners.load && listeners.load();\n"
         + "const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;\n"
-        + "console.log(JSON.stringify({ dark, scheme: document.documentElement.style.colorScheme || null, media: ["
+        + "new Sheet().insertRule('@media (prefers-color-scheme: dark) { body { color: white } }');\n"
+        + "console.log(JSON.stringify({ dark, inserted, scheme: document.documentElement.style.colorScheme || null, media: ["
         + "sheets[0].cssRules[0].media.mediaText, sheets[0].cssRules[1].media.mediaText,"
         + "sheets[0].cssRules[2].cssRules[0].media.mediaText, sheets[1].media.mediaText] }));"
     )
@@ -126,6 +131,7 @@ def test_a_light_pin_turns_dark_rules_off_and_light_rules_on(reader_client):
     got = _run(reader_client, "light")
     assert got["scheme"] == "light"
     assert got["dark"] is False
+    assert got["inserted"] == ["@media (max-width: 0px) and (min-width: 1px) { body { color: white } }"]
     assert got["media"] == [
         "(max-width: 0px) and (min-width: 1px)",
         "screen and (min-width: 0px)",

@@ -134,3 +134,26 @@ def test_code_review_of_a_missing_version_is_404(state_backend, seeded_app_both,
     # No viewer mode: the check does not apply, and nothing was requested.
     status = c.get(f"/api/artifacts/{pub['id']}/code-review", headers=tok).json()
     assert status["applies"] is False and status["state"] is None
+
+
+def test_a_review_is_claimed_before_older_background_work_and_a_rerun_keeps_its_job(
+    state_backend, seeded_app_both, fake_store
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts.code_review import JOB_KIND
+    from src.repositories import artifacts_repo, jobs_repo
+
+    c = seeded_app_both["client"]
+    tok, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    jobs_repo().enqueue("client-session-projection", {"session_id": "s-0"})
+    _approve_author("analyst1")
+    pub = c.post("/api/artifacts", json={"html": HTML}, headers=tok).json()
+    c.put(f"/api/artifacts/{pub['id']}/data-settings", json={"data_mode": "viewer"}, headers=tok)
+    run = artifacts_repo().get_version(pub["id"], 1)["code_review_run"]
+
+    rerun = c.post(f"/api/artifacts/{pub['id']}/code-review/rerun", json={}, headers=admin)
+    assert rerun.status_code == 200, rerun.text
+    assert artifacts_repo().get_version(pub["id"], 1)["code_review_run"] == run
+
+    claimed = jobs_repo().claim_next(kinds=["client-session-projection", JOB_KIND], worker_id="t")
+    assert claimed["kind"] == JOB_KIND and claimed["payload_json"]["run"] == run
