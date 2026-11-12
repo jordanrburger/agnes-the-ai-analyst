@@ -412,6 +412,8 @@ def test_a_computer_with_saved_logins_loads_the_filler_extension_into_the_browse
     monkeypatch.setenv("AGNES_COMPUTER_LOGINS", "1")
     monkeypatch.setenv("AGNES_COMPUTER_ID", "c1")
     monkeypatch.setenv("AGNES_COMPUTER_LOGIN_TOKEN", "tok")
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:9/agnes-api")
+    monkeypatch.setenv("AGNES_REAL_SERVER", "http://agnes.test")
     args = runner._agnes_mcp_servers()["browser"]["args"]
     config = json.loads((home / ".agnes-browser-config.json").read_text())
     launch = config["browser"]["launchOptions"]

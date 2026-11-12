@@ -712,7 +712,7 @@ def _vault_extension_config(home: str) -> str | None:
 
     computer_id = os.environ.get("AGNES_COMPUTER_ID", "").strip()
     token = os.environ.get("AGNES_COMPUTER_LOGIN_TOKEN", "").strip()
-    server = os.environ.get("AGNES_SERVER", "").strip()
+    server = (os.environ.get("AGNES_REAL_SERVER") or os.environ.get("AGNES_SERVER") or "").strip()
     source = Path(_LOGINS_EXTENSION_SOURCE)
     if not (computer_id and token and server) or not (source / "manifest.json").is_file():
         print("computer logins: the filler extension or its credential is missing", file=sys.stderr, flush=True)
