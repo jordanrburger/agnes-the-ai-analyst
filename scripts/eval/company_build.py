@@ -1095,13 +1095,16 @@ def extract_all(
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
             budget.settle("extract", 0.0, float(saved.get("cost_usd") or 0.0))
         else:
+            from scripts.eval.extraction_sample import RecordingExtractor
+
             work = document_work(document, limits)
             estimate = reserve_calls(budget, "extract", max(1, len(work.parts or ())))
             before = extractor.usage_snapshot()
             truncated_before = extractor.truncated_replies
+            recorder = RecordingExtractor(extractor)
             cost = estimate
             try:
-                result = extract_one(extractor, work)
+                result = extract_one(recorder, work)
             finally:
                 after = extractor.usage_snapshot()
                 cost = call_cost_usd(
@@ -1128,6 +1131,7 @@ def extract_all(
                 },
                 "usage": {k: after[k] - before[k] for k in after},
                 "cost_usd": cost,
+                "replies": [call | {"reply": reply} for call, reply in zip(recorder.calls, recorder.replies)],
             }
             checkpoint.parent.mkdir(parents=True, exist_ok=True)
             checkpoint.write_text(json.dumps(saved, sort_keys=True), encoding="utf-8")
