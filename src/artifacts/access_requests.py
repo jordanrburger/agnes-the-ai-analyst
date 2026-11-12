@@ -431,6 +431,15 @@ def approval_level(raw: str | None) -> str:
     return level
 
 
+def _may_grant(artifact: dict, user: Any) -> bool:
+    from app.api.sharing import _admin_shares_for_others
+
+    owner = artifact.get("owner_user_id")
+    if str(owner) == str(user["id"]):
+        return True
+    return _admin_shares_for_others(user, "artifact", str(artifact["id"]), owner)
+
+
 def get_for_decider(request_id: str, user: Any) -> dict:
     from src.repositories import users_repo
 
@@ -442,7 +451,7 @@ def get_for_decider(request_id: str, user: Any) -> dict:
     if row is None:
         raise NotFound("request not found")
     artifact = _artifacts().get(row["artifact_id"])
-    if artifact is None or not _may_decide(artifact, user):
+    if artifact is None or not _may_decide(artifact, user) or not _may_grant(artifact, user):
         raise NotFound("request not found")
     requester = users_repo().get_by_id(row["requester_user_id"]) or {}
     return {

@@ -926,6 +926,16 @@ _REQUEST_ROLES = {
 }
 
 
+def _quick_share_enabled() -> bool:
+    try:
+        from src.artifacts.access_requests import quick_share_enabled
+
+        return quick_share_enabled()
+    except Exception:
+        logger.debug("action approval preview: quick share switch lookup failed", exc_info=True)
+        return False
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
     from app.chat import approval_preview as ap
 
@@ -953,6 +963,8 @@ def _access_request_decide(ctx: _Ctx) -> None:
     ctx.target()
     if row:
         ctx.fact("Their message", _str(row.get("message")))
+    if decision == "approve" and role != "Reader" and not _quick_share_enabled():
+        ctx.refuse(f"Only Reader can be given when answering a request here, so {role} will be refused.")
     if decision != "approve" and isinstance(role_arg, str) and role_arg:
         ctx.fact("Role", f"{role}, not given: only an approval gives a role")
     if decision == "approve":

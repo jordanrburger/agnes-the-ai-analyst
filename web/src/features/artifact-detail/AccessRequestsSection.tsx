@@ -28,11 +28,13 @@ export function AccessRequestsSection({
   const decide = useMutation({
     mutationFn: (change: Decision) =>
       client.decideAccessRequest(change.id, change.decision, quickShare ? change.level : undefined),
-    onSuccess: (_result, change) => {
+    onSuccess: (result, change) => {
       toast.success(
-        change.decision === 'approve'
-          ? `Shared with ${change.name} as ${requestRoleLabel(change.level)}`
-          : 'Request declined',
+        result.status === 'resolved'
+          ? `${change.name} already had access, so nothing was changed`
+          : change.decision === 'approve'
+            ? `Shared with ${change.name} as ${requestRoleLabel(result.granted_level)}`
+            : 'Request declined',
       )
       void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
