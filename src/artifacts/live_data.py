@@ -940,7 +940,16 @@ class LiveDataService:
         deferred = str(current.get("refreshed_at") or "") > attempt
         if catalog_newer and not deferred:
             with self.data_repo.engine.begin() as conn:
-                self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
+                self.data_repo.lock_viewer_cache(conn, key)
+                published = (self._viewer_entry_at(key) or {}).get("results") or {}
+                protected = {
+                    str(entry["result_id"])
+                    for entry in published.values()
+                    if isinstance(entry, dict) and entry.get("result_id")
+                }
+                self._retain_viewer_results(
+                    conn, artifact, viewer, results, enforcement_mode, ttl_s, protected=protected
+                )
         if deferred and batch is None:
             return {
                 "generation": 0,
@@ -1088,7 +1097,15 @@ class LiveDataService:
             return list(pool.map(lambda ctx, query: ctx.run(held, query), contexts, queries))
 
     def _retain_viewer_results(
-        self, conn: Any, artifact: dict, viewer: dict, results: dict[str, Any], enforcement_mode: str, ttl_s: int
+        self,
+        conn: Any,
+        artifact: dict,
+        viewer: dict,
+        results: dict[str, Any],
+        enforcement_mode: str,
+        ttl_s: int,
+        *,
+        protected: set[str] | frozenset[str] = frozenset(),
     ) -> None:
         index = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX)
         ledger_key = f"artvr-ledger:{artifact['id']}:{self._viewer_id(viewer)}"
@@ -1114,7 +1131,7 @@ class LiveDataService:
         per_query: dict[str, int] = {}
         for item in reversed(ledger):
             seen = per_query.get(item["query"], 0)
-            if item["expires"] > now.timestamp() and seen < keep:
+            if item["expires"] > now.timestamp() and (seen < keep or item["id"] in protected):
                 per_query[item["query"]] = seen + 1
                 kept.append(item)
             else:
