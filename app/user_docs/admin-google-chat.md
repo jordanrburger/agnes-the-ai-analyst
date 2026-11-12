@@ -124,5 +124,5 @@ other notifications are unchanged.
 | `chat_forbidden` | Check the Chat app configuration (step 2) and that the app is installed. |
 | `key_invalid` | Store a new key from the service account (step 1). |
 | `not_in_directory` | Your {{ brand }} email address is not a user of your Workspace. |
-| `identity_mismatch` | The Workspace user for the email address changed. Run the test with `--rebind` for yourself, or `forget-binding` for someone else. |
+| `identity_mismatch` | The Workspace user for the email address changed (Agnes checks this again at least every hour). Run the test with `--rebind` for yourself, or `forget-binding` for someone else. |
 | `unavailable` | {{ brand }} cannot reach Google; check outbound HTTPS to the three addresses above. |

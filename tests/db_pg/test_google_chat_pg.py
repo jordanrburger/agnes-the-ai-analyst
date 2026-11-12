@@ -154,6 +154,41 @@ def test_an_unreadable_key_never_settles_a_personal_agent_row_as_skipped(google,
     assert google.calls == []
 
 
+def test_a_reassigned_email_is_caught_by_the_hourly_directory_check(google):
+    import sqlalchemy as sa
+
+    from src.google_chat.sender import send_dm
+    from src.repositories import google_chat_bindings_repo
+
+    assert send_dm(PERSON, "first").sent
+    google.directory = {**google.directory, "id": "222"}
+    google.calls.clear()
+    assert send_dm(PERSON, "within the hour").sent
+    assert google.calls == [("POST", "chat.googleapis.com")]
+
+    with google_chat_bindings_repo()._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE google_chat_bindings SET verified_at = verified_at - interval '2 hours'"))
+    posts = len(google.posts)
+
+    result = send_dm(PERSON, "after the hour")
+
+    assert (result.status, result.reason) == ("failed", "identity_mismatch")
+    assert len(google.posts) == posts
+
+
+def test_an_expired_missing_dm_window_no_longer_marks_the_person_unreachable(google):
+    from datetime import UTC, datetime, timedelta
+
+    from src.google_chat.sender import send_dm, status_for
+    from src.repositories import google_chat_bindings_repo
+
+    google.dm_status = 404
+    assert send_dm(PERSON, "x").reason == "dm_not_found"
+    assert status_for(PERSON) == "not_reachable"
+    assert google_chat_bindings_repo().mark_dm_missing(_binding(), datetime.now(UTC) - timedelta(seconds=1))
+    assert status_for(PERSON) == "ready"
+
+
 def test_identity_must_carry_the_agnes_email(google):
     from src.google_chat.sender import send_dm
 

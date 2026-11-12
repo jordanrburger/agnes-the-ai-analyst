@@ -392,15 +392,29 @@ class TestGoogleChatSmoke:
         monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
         _reset_ephemeral_key_for_tests()
         try:
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+
+            pem = (
+                rsa.generate_private_key(public_exponent=65537, key_size=2048)
+                .private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                )
+                .decode()
+            )
             path = "/api/admin/google-chat/service-account-key"
             key = {
                 "type": "service_account",
                 "client_email": "agnes-chat@example.iam.gserviceaccount.com",
-                "private_key": "secret-material",
+                "private_key": pem,
                 "token_uri": "https://oauth2.googleapis.com/token",
             }
             bad = c.put(path, json={"value": json.dumps({**key, "token_uri": "https://evil.test/token"})}, headers=h)
-            assert bad.status_code == 422 and "secret-material" not in bad.text
+            assert bad.status_code == 422 and pem not in bad.text
+            not_pem = c.put(path, json={"value": json.dumps({**key, "private_key": "secret-material"})}, headers=h)
+            assert not_pem.status_code == 422 and "secret-material" not in not_pem.text
             assert c.put(path, json={"value": json.dumps(key)}, headers=h).status_code == 200
             r = c.get("/api/admin/google-chat", headers=h)
             assert r.json() == {
@@ -409,7 +423,7 @@ class TestGoogleChatSmoke:
                 "usable": True,
                 "client_email": "agnes-chat@example.iam.gserviceaccount.com",
             }
-            assert "secret-material" not in r.text
+            assert "PRIVATE KEY" not in r.text
             assert c.delete(path, headers=h).status_code == 204
             assert c.get("/api/admin/google-chat", headers=h).json()["has_key"] is False
             gone = c.delete("/api/admin/google-chat/bindings/no-such-user", headers=h)

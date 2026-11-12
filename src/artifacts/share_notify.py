@@ -90,8 +90,6 @@ def send_user_email(user: dict, subject: str, text: str, html_body: str) -> bool
 
 
 def _chat_linked(user_id: str, *, google_chat: bool = False) -> bool | None:
-    """Whether the user has a Telegram, Slack or Google Chat link a message could reach;
-    ``None`` when the links could not be read (unknown, not absent)."""
     from src.artifacts import watches as w
 
     try:
@@ -114,11 +112,6 @@ def _send_google_chat(user_id: str, text: str) -> str:
 
 
 def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: str | None = None) -> str:
-    """``text`` to the user's linked Telegram, else their linked Slack, else Google Chat.
-
-    Returns ``sent``, ``not_linked`` (no surface linked — not a
-    failure) or ``failed`` (logged). Never raises. Plain text, as
-    ``watch_delivery`` sends its own messages."""
     from app.artifacts.watch_delivery import send_slack, send_telegram
 
     for sender in (send_telegram, send_slack):

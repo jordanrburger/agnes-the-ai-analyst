@@ -29,6 +29,7 @@ NOT_LINKED_REASONS = frozenset(
     }
 )
 DM_MISSING_FOR = timedelta(minutes=5)
+REVERIFY_AFTER = timedelta(hours=1)
 MAX_CHARS = 4000
 
 
@@ -119,7 +120,12 @@ def _deliver(user_id: str, email: str, key: StoredKey, text: str, request_id: st
     if rebind:
         repo.delete(user_id)
     binding = repo.get(user_id)
-    if binding is None or binding["email"] != email.casefold() or binding["key_fingerprint"] != key.fingerprint:
+    if (
+        binding is None
+        or binding["email"] != email.casefold()
+        or binding["key_fingerprint"] != key.fingerprint
+        or binding["verified_at"] <= datetime.now(UTC) - REVERIFY_AFTER
+    ):
         binding = _bind(repo, user_id, email, key, binding)
     chat_token = client.access_token(key, client.CHAT_SCOPE)
     space = binding.get("space") or _find_space(repo, binding, chat_token, bypass_cache=rebind)
@@ -200,6 +206,12 @@ def status_for(user_id: str) -> PersonState | None:
         binding = google_chat_bindings_repo().get(user_id)
     except Exception:
         return "ready"
-    if binding is not None and binding.get("dm_missing_until") and not binding.get("space"):
+    missing_until = binding.get("dm_missing_until") if binding is not None else None
+    if (
+        binding is not None
+        and missing_until is not None
+        and not binding.get("space")
+        and missing_until > datetime.now(UTC)
+    ):
         return "not_reachable"
     return "ready"

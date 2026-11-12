@@ -57,11 +57,24 @@ def parse_key(raw: str) -> dict[str, Any]:
         value = info.get(field)
         if not isinstance(value, str) or not value.strip():
             raise InvalidServiceAccountKey(f'the key has no "{field}"')
+    _require_rsa_private_key(info["private_key"])
     if info.get("token_uri") != TOKEN_URI:
         raise InvalidServiceAccountKey(f'the key\'s "token_uri" must be {TOKEN_URI}')
     if "universe_domain" in info and info.get("universe_domain") != UNIVERSE_DOMAIN:
         raise InvalidServiceAccountKey(f'the key\'s "universe_domain" must be {UNIVERSE_DOMAIN}')
     return info
+
+
+def _require_rsa_private_key(pem: str) -> None:
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    try:
+        key = load_pem_private_key(pem.encode("utf-8"), password=None)
+    except (ValueError, TypeError) as exc:
+        raise InvalidServiceAccountKey('the key\'s "private_key" is not an unencrypted PEM private key') from exc
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise InvalidServiceAccountKey('the key\'s "private_key" is not an RSA key')
 
 
 def store_key(raw: str) -> StoredKey:

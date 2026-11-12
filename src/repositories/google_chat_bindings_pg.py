@@ -32,10 +32,16 @@ class GoogleChatBindingsPgRepository:
                            ON CONFLICT (user_id) DO UPDATE SET
                              directory_id = EXCLUDED.directory_id,
                              email = EXCLUDED.email,
-                             space = NULL,
+                             space = CASE
+                               WHEN google_chat_bindings.directory_id = EXCLUDED.directory_id
+                                AND google_chat_bindings.key_fingerprint = EXCLUDED.key_fingerprint
+                               THEN google_chat_bindings.space END,
                              key_fingerprint = EXCLUDED.key_fingerprint,
                              verified_at = EXCLUDED.verified_at,
-                             dm_missing_until = NULL
+                             dm_missing_until = CASE
+                               WHEN google_chat_bindings.directory_id = EXCLUDED.directory_id
+                                AND google_chat_bindings.key_fingerprint = EXCLUDED.key_fingerprint
+                               THEN google_chat_bindings.dm_missing_until END
                            WHERE google_chat_bindings.email <> EXCLUDED.email
                               OR google_chat_bindings.directory_id = EXCLUDED.directory_id
                            RETURNING *"""
@@ -48,9 +54,7 @@ class GoogleChatBindingsPgRepository:
         return dict(row) if row else None
 
     def set_space(self, binding: dict[str, Any], space: str) -> bool:
-        return self._update_bound(
-            binding, "space = :s, dm_missing_until = NULL, verified_at = :now", {"s": space, "now": datetime.now(UTC)}
-        )
+        return self._update_bound(binding, "space = :s, dm_missing_until = NULL", {"s": space})
 
     def clear_space(self, binding: dict[str, Any]) -> bool:
         return self._update_bound(binding, "space = NULL", {})
