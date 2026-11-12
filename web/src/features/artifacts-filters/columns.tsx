@@ -978,7 +978,9 @@ export function columns(
 
 function cardStatus(row: ArtifactRowData): ReactNode {
   if (row.app) {
-    if (isUnpublished(row.app)) return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    if (!row.app.trashed_at && isUnpublished(row.app)) {
+      return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    }
     const mark = appStatus(row.app)
     return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
   }

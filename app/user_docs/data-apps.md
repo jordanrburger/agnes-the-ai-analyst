@@ -272,8 +272,9 @@ the app as described under Collecting data below.
 
 Only the owner and admins see an app in trash, in the Trash view of Artifacts (admins also
 see it in Admin → Apps, marked "In trash"). **Restore from trash** on the app, or
-**Restore** in the list's ⋯ menu, brings it back stopped, with its code, settings, collaborators and
-sharing; deploy it to start it again. The tables the app collected stay in the
+**Restore** in the list's ⋯ menu, brings it back as it was, with its code, settings, collaborators and
+sharing. An app that was running comes back stopped; deploy it to start it again, and an
+app that was never deployed is still not published. The tables the app collected stay in the
 catalog and stay readable while it is in trash, but it cannot add rows. An app
 left in trash is deleted permanently after 30 days unless your admin changed
 that in the server settings (`data_apps.trash_retention_days`, 0 keeps apps in
