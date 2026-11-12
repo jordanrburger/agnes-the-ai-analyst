@@ -564,6 +564,34 @@ CallFn = Callable[..., Awaitable[Any]]
 BudgetFn = Callable[[str, int], bool]
 AdmitFn = Callable[[dict[str, Any]], Any]
 Clock = Callable[[], float]
+ProgressFn = Callable[[str, int, int | None, str], None]
+PROGRESS_RUNNING = "running"
+PROGRESS_DONE = "done"
+PROGRESS_FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class _Report:
+    sink: ProgressFn | None
+    name: str
+
+    def __call__(self, pages: int, expected: int | None, state: str = PROGRESS_RUNNING) -> None:
+        if self.sink is None:
+            return
+        try:
+            self.sink(self.name, pages, expected, state)
+        except Exception:
+            logger.warning("mcp fetch %s: could not report progress", self.name, exc_info=True)
+
+
+def _expected_pages(
+    spec: _Spec, pages: int, first_page: int | None, last_hinted: int | None, last_allowed: int | None
+) -> int | None:
+    if not spec.paging:
+        return 1
+    if first_page is None or last_hinted is None or last_allowed is None:
+        return None
+    return max(pages, min(last_hinted, last_allowed) - first_page + 1)
 
 
 @dataclass
@@ -757,8 +785,10 @@ async def _fetch_one(
     admit: AdmitFn,
     resolve_tool: Callable[[str, str], str | None],
     context_factory: Callable[[Any, Any], Any],
+    report: _Report | None = None,
 ) -> FetchResult:
     name = str(fetch.get("name") or "")
+    report = report or _Report(None, name)
     declared = _declared_columns(fetch)
     try:
         digest = fetch_digest(fetch, run_date, state.limits)
@@ -825,6 +855,7 @@ async def _fetch_one(
                     data = await ahead[page_number]
                     del ahead[page_number]
                 pages += 1
+                report(pages, _expected_pages(spec, pages, first_page, last_hinted, last_allowed))
                 page_rows, empty_answer = _page_rows(spec, data)
                 if not isinstance(page_rows, list):
                     raise FetchSpecError(
@@ -866,6 +897,7 @@ async def _fetch_one(
                         last_hinted = _last_hinted_page(
                             spec, paging, data, first_page, int(page_args[paging["per_page_arg"]])
                         )
+                        report(pages, _expected_pages(spec, pages, first_page, last_hinted, last_allowed))
                     page_number += 1
             _check_deadline(state)
     except FetchSpecError as exc:
@@ -968,8 +1000,22 @@ def _run_sessions() -> Any:
     return RunSessions()
 
 
-def _spawn(fetches: list[dict[str, Any]], principal: Any, **kwargs: Any) -> list[asyncio.Task]:
-    return [asyncio.create_task(_fetch_one(fetch, principal, **kwargs)) for fetch in fetches]
+async def _tracked(fetch: dict[str, Any], principal: Any, report: _Report, **kwargs: Any) -> FetchResult:
+    result = await _fetch_one(fetch, principal, report=report, **kwargs)
+    if result.ok:
+        report(result.pages, result.pages, PROGRESS_DONE)
+    else:
+        report(result.pages, None, PROGRESS_FAILED)
+    return result
+
+
+def _spawn(
+    fetches: list[dict[str, Any]], principal: Any, progress: ProgressFn | None = None, **kwargs: Any
+) -> list[asyncio.Task]:
+    return [
+        asyncio.create_task(_tracked(fetch, principal, _Report(progress, str(fetch.get("name") or "")), **kwargs))
+        for fetch in fetches
+    ]
 
 
 async def run_fetches(
@@ -989,6 +1035,7 @@ async def run_fetches(
     resolve_tool: Callable[[str, str], str | None] | None = None,
     context_factory: Callable[[Any, Any], Any] | None = None,
     sessions: Any = None,
+    progress: ProgressFn | None = None,
 ) -> FetchRun:
     if admit is None:
         raise AdmissionRequired("run_fetches needs an admission check; it never runs fetches unchecked")
@@ -1016,6 +1063,7 @@ async def run_fetches(
         tasks = _spawn(
             fetches,
             principal,
+            progress,
             run_date=run_date,
             state=state,
             semaphore=semaphore,

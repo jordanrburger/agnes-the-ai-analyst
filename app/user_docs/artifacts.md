@@ -1435,6 +1435,11 @@ nobody else sees your numbers. This works only in a report that shows each
 reader their own data, and only with tools your admin has approved as
 read-only. Anyone opening the report through a public link sees no numbers.
 
+While the report is asking your tools, its status bar shows how far it has
+got, for example **Fetching numbers from Linear and GitHub: 1 of 2 sources
+done, 9 pages received**, then **Computing numbers…** while it works out
+the figures. The line goes away when the numbers arrive.
+
 The report's status bar tells you when something stands in the way, whether
 or not the report shows its document menu:
 
