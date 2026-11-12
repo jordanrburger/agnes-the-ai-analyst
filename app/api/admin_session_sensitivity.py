@@ -103,6 +103,10 @@ def set_override(
         raise HTTPException(status_code=400, detail="only analyst sessions are classified")
     if not session_classification_repo().set_override(source, thread_id, body.decision, str(user["id"])):
         raise HTTPException(status_code=404, detail="no classification stored for this session")
+    if body.decision in ("restricted", "not_saved"):
+        from src.session_purge import withdraw_held_signals
+
+        withdraw_held_signals([thread_id])
     log_safe(
         user_id=user.get("id"),
         action="session_analysis.sensitivity_override",

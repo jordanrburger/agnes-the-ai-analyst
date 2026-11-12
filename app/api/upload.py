@@ -639,6 +639,10 @@ def mark_session_restricted(
     if get_session_sensitivity_config() is None:
         raise HTTPException(status_code=404, detail={"error": "session_sensitivity_disabled"})
     changed = session_classification_repo().set_owner_restricted("analyst", session_id, str(user["id"]), body.restricted)
+    if changed and body.restricted:
+        from src.session_purge import withdraw_held_signals
+
+        withdraw_held_signals([session_id])
     log_safe(
         user_id=user["id"],
         action="session.restricted_by_owner",

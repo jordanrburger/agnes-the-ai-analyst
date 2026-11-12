@@ -254,6 +254,22 @@ def purge_session_analysis(thread_ids: Sequence[str]) -> PurgeReport:
     return report
 
 
+def withdraw_held_signals(thread_ids: Sequence[str]) -> PurgeReport:
+    from src.repositories import improvement_proposals_repo, memory_signals_repo
+
+    report = PurgeReport()
+    keys = [(ANALYST_SOURCE, thread_id) for thread_id in dict.fromkeys(thread_ids) if thread_id]
+    if not keys:
+        return report
+    report.memory_signals += _attempt(report, "memory_signals", lambda: memory_signals_repo().delete_threads(keys))
+    report.proposal_evidence += _attempt(
+        report,
+        "improvement_proposal_evidence",
+        lambda: improvement_proposals_repo().delete_evidence_for_threads(keys),
+    )
+    return report
+
+
 def purge_released_session_analysis(client_session_ids: Sequence[str]) -> PurgeReport:
     report = PurgeReport()
     ids = [thread_id for thread_id in dict.fromkeys(client_session_ids) if thread_id]

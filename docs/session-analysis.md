@@ -1445,7 +1445,18 @@ their own, that read is audited as `session_analysis.restricted_read`.
 A person can hold one of their own sessions back with
 `PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`; `false`
 releases it). The hold only adds to the decision: it never lowers the model's or a
-super admin's. To erase a session instead, use `agnes mark-private`.
+super admin's. The route needs only a signed-in caller because it acts on the
+caller's own sessions: the repository refuses a session attributed to someone else
+and the answer is 404. It answers 404 `session_sensitivity_disabled` while the
+`session_sensitivity` switch is off, and it is audited as `session.restricted_by_owner`.
+Releasing a hold on a session that never had a decision returns it to "no decision
+yet", which stays held back until the model scores it. To erase a session instead,
+use `agnes mark-private`.
+
+When a session becomes held back (the model's decision, a super admin's override or
+its owner's hold), the memory signals and proposal evidence already captured from it
+are deleted; its facets stay, filtered from every aggregate while it is held.
+A `not_saved` session whose owner is unknown cannot be erased and stays held.
 
 ## Known limitations
 

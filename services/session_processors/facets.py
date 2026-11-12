@@ -573,6 +573,10 @@ def store_classification(facets: Facets, config: SensitivityConfig) -> str:
         prompt_version=facets.prompt_version,
         conversation_end=facets.record.conversation_end,
     )
+    if decision != NORMAL:
+        from src.session_purge import withdraw_held_signals
+
+        withdraw_held_signals([facets.record.thread_id])
     return decision
 
 

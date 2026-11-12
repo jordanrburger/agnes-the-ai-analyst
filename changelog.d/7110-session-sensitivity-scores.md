@@ -11,8 +11,9 @@
   can override one session's decision. The Session analysis page has a Sensitivity view with the same counts, the held-back sessions and the override. Categories, definitions, actions and
   thresholds are set in `session_analysis.sensitivity` in `instance.yaml`. Sessions
   analysed with it on are re-analysed once.
-  A session with no decision yet is held back like a restricted one while scoring is on,
-  and held-back sessions are left out of the facets, topics, taxonomy and memory signals.
+  A session with no decision yet is held back like a restricted one while scoring is on.
+  Held-back sessions are left out of the facets, topics, taxonomy and memory signals, and
+  signals already captured from a session are deleted when it becomes held.
   A super admin's read of a held-back transcript is audited as
   `session_analysis.restricted_read`. A person can hold one of their own sessions back with
   `PUT /api/upload/restricted-sessions/{session_id}`; it only adds to the decision and answers 404 while the switch is off.
