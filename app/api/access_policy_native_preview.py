@@ -267,12 +267,13 @@ class NativePolicyPreview:
     def _relation(self) -> tuple[str, str, str]:
         if self.filter_column is None:
             return "", self.native_sql, ""
-        quoted = f"`{self.filter_column}`"
         if self.shadowed_sql is not None:
-            source = f"SELECT * FROM {self.path} WHERE {quoted} IS NOT NULL"
-            ctes = ", ".join(f"`{n}` AS ({source})" for n in (self.view_name, *self.alias_names))
-            return f"WITH {ctes} ", self.shadowed_sql, ""
-        return "", self.native_sql, f" WHERE {quoted} IS NOT NULL"
+            return self._shadow(f"SELECT * FROM {self.path}{self._source_where()}"), self.shadowed_sql, ""
+        return "", self.native_sql, self._source_where()
+
+    def _shadow(self, source: str) -> str:
+        ctes = ", ".join(f"`{n}` AS ({source})" for n in (self.view_name, *self.alias_names))
+        return f"WITH {ctes} "
 
     def _source_where(self) -> str:
         return f" WHERE `{self.filter_column}` IS NOT NULL" if self.filter_column else ""
@@ -299,10 +300,17 @@ class NativePolicyPreview:
         sample = f" TABLESAMPLE SYSTEM ({percent:g} PERCENT)" if percent is not None else ""
         return f"SELECT * FROM {self.path}{sample}{self._source_where()} LIMIT {int(self.sample_limit)}"
 
+    def _shadowed_sample(self, source: str) -> str:
+        return (
+            f"{self._shadow(source)}SELECT * FROM ({self.shadowed_sql}) AS __agnes_policy_preview__ "
+            f"LIMIT {int(self.sample_limit)}"
+        )
+
     def shadowed_sample_sql(self) -> str:
-        base = f"SELECT * FROM UNNEST(@{BASE_SAMPLE_PARAMETER})"
-        ctes = ", ".join(f"`{n}` AS ({base})" for n in (self.view_name, *self.alias_names))
-        return f"WITH {ctes} SELECT * FROM ({self.shadowed_sql}) AS __agnes_policy_preview__ LIMIT {int(self.sample_limit)}"
+        return self._shadowed_sample(f"SELECT * FROM UNNEST(@{BASE_SAMPLE_PARAMETER})")
+
+    def shadowed_sample_gate_sql(self) -> str:
+        return self._shadowed_sample(f"SELECT * FROM {self.path}{self._source_where()}")
 
     def _dry_run(self, sql: str, query_parameters: list | None = None) -> Any:
         from connectors.bigquery.access import dry_run_query_job
@@ -312,14 +320,23 @@ class NativePolicyPreview:
         except Exception as exc:
             raise NativePreviewFailed(exc) from exc
 
-    def _run(self, sql: str, query_parameters: list, *, max_bytes: int, sink: dict[str, Any]) -> Any:
+    def _run(
+        self,
+        sql: str,
+        query_parameters: list,
+        *,
+        max_bytes: int,
+        sink: dict[str, Any],
+        gate: tuple[str, list] | None = None,
+    ) -> Any:
         from connectors.bigquery.access import run_bq_query_to_arrow
         from src.source_access import bq_references
         from src.source_access.refusals import SourceAccessRefusal
 
+        gate_sql, gate_parameters = gate or (sql, query_parameters)
         try:
             bq_references.assert_service_statement(
-                self.user, self.bq, sql, labels=self.labels, query_parameters=query_parameters
+                self.user, self.bq, gate_sql, labels=self.labels, query_parameters=gate_parameters
             )
             table, job_info = run_bq_query_to_arrow(
                 self.bq,
@@ -564,6 +581,7 @@ class NativePolicyPreview:
                     self._query_parameters(persona, [base_param]),
                     max_bytes=max_bytes,
                     sink=sink,
+                    gate=(self.shadowed_sample_gate_sql(), self._query_parameters(persona)),
                 )
             )
         elif window is not None:
