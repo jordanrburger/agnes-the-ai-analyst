@@ -152,6 +152,8 @@ def _publish(artifact_id: str, state: dict[str, Any], now: datetime) -> None:
     if event in ("failed", "blocked") and classify(state.get("code")) == "ignored":
         return
     outage = _outage(state) if event != "none" else None
+    if outage is None and state["paused_reason"] == "failure_threshold" and not _outage_open(artifact_id):
+        outage = _outage(state)
     if outage is not None:
         _report(OUTAGE_SOURCE, artifact_id, [outage], state)
     if _outage_open(artifact_id) and now - state["fresh_since"] > freshness_limit():

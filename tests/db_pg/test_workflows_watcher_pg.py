@@ -1119,3 +1119,16 @@ def test_an_older_run_that_succeeds_after_a_newer_failure_closes_the_alert(svc, 
     assert _drive(slow, Scripted(outputs={"assess": {"ok": True}})).state == "succeeded"
     watcher.sweep(datetime.now(UTC))
     assert _alerts(pg_engine) == [] and _paused(artifact_id) is None
+
+
+def test_a_pause_whose_alert_could_not_be_sent_is_alerted_by_the_sweep(svc, pg_engine, monkeypatch):
+    from app.services import service_problems
+
+    artifact_id, activation = _instance(svc, pg_engine)
+    real = service_problems.report_problems
+    monkeypatch.setattr(service_problems, "report_problems", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    _count_runs(activation, 1)
+    assert _paused(artifact_id) == "failure_threshold" and _alerts(pg_engine) == []
+    monkeypatch.setattr(service_problems, "report_problems", real)
+    watcher.sweep(datetime.now(UTC))
+    assert [a["title"].split(": ", 1)[1][:6] for a in _alerts(pg_engine)] == ["Paused"]

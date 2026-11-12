@@ -123,13 +123,14 @@ class WorkflowWatchPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT w.artifact_id FROM workflows w WHERE w.owner_user_id = :owner AND EXISTS ("
+                    "SELECT w.artifact_id FROM workflows w WHERE w.owner_user_id = :owner AND (("
+                    "w.paused_at IS NOT NULL AND w.paused_reason = 'failure_threshold') OR EXISTS ("
                     "SELECT 1 FROM workflow_runs r WHERE r.artifact_id = w.artifact_id AND r.parent_run_id IS NULL "
                     "AND r.mode = 'live' AND r.state IN ('failed', 'blocked', 'outcome_unknown') "
                     "AND r.error_at > COALESCE(w.failure_streak_reset_at, '-infinity'::timestamptz) "
                     "AND r.error_at > COALESCE((SELECT MAX(s.finished_at) FROM workflow_runs s "
                     "WHERE s.artifact_id = w.artifact_id AND s.parent_run_id IS NULL AND s.mode = 'live' "
-                    "AND s.state = 'succeeded'), '-infinity'::timestamptz)) "
+                    "AND s.state = 'succeeded'), '-infinity'::timestamptz))) "
                     "UNION SELECT split_part(n.target_id, ':', 2) FROM notifications n "
                     "WHERE n.kind = 'service_problem' AND n.resolved_at IS NULL "
                     "AND split_part(n.target_id, ':', 1) = ANY(CAST(:sources AS VARCHAR[])) "
