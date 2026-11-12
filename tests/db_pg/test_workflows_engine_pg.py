@@ -699,6 +699,7 @@ def test_pruning_keeps_open_newest_and_unresolved_runs_and_every_run_keeps_its_a
             {"id": unresolved},
         )
     monkeypatch.setattr(workflow_retention_pg, "KEEP_NEWEST_PER_WORKFLOW", 1)
+    monkeypatch.setattr(instance_config, "get_agent_workflows_works", lambda: True)
     monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: None)
     assert prune_workflow_runs()["pruned"] == 0
     monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: 30)

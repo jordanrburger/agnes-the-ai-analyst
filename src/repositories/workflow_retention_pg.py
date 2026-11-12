@@ -14,8 +14,8 @@ _TERMINAL = "('rejected', 'failed', 'cancelled', 'succeeded')"
 
 _DELETE = f"""
 WITH ranked AS (
-    SELECT r.id, r.state, r.finished_at, r.owner_user_id,
-           row_number() OVER (PARTITION BY r.artifact_id ORDER BY r.created_at DESC, r.id DESC) AS newest
+    SELECT r.id, r.artifact_id, r.state, r.finished_at, r.owner_user_id,
+           row_number() OVER (PARTITION BY r.artifact_id, r.mode ORDER BY r.created_at DESC, r.id DESC) AS newest
     FROM workflow_runs r
     WHERE r.parent_run_id IS NULL
 ),
@@ -46,6 +46,16 @@ victims AS (
       AND NOT EXISTS (
         SELECT 1 FROM workflow_step_runs s JOIN workflow_runs c ON c.id = s.run_id
         WHERE c.root_run_id = k.id AND (s.decision ->> 'stop_unconfirmed') = 'true'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM workflow_watch_items w WHERE w.run_id = k.id AND w.handled_at IS NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM workflow_event_outbox e WHERE e.root_run_id = k.id AND e.state = 'queued'
+      )
+      AND EXISTS (
+        SELECT 1 FROM audit_log a
+        WHERE a.resource = k.artifact_id AND a.action = 'workflow.run.finish' AND a.params ->> 'run_id' = k.id
       )
     ORDER BY k.finished_at
     LIMIT :batch

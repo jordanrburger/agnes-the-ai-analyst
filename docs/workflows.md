@@ -441,13 +441,18 @@ workflows (owned by `agnes@system.local`) 30 days and people's workflows forever
   success;
 - no open run is nested in it, seeds from it or replays it;
 - it holds no budget reservation that is still `reserved` or `unknown`;
-- no step of it keeps `stop_unconfirmed`.
+- no step of it keeps `stop_unconfirmed`;
+- the watcher has handled its watch item and no run event to the owner's webhook is still queued;
+- its `workflow.run.finish` audit record exists (a run whose record was not written stays).
+
+The 50 newest are counted per mode, so test runs never push live runs out. Nothing is pruned while workflows are
+switched off.
 
 Every root run that ends writes the audit event `workflow.run.finish` (`src/workflows/run_record.py`), at the one
 place it becomes terminal (`Coordinator.conclude` or `finalize_cancel`): the run, mode, trigger, workflow version,
 the identity it ran as (`execution_user_id`), the admin or owner who activated it (`activated_by`), who started it,
-the result and error, the start and end, and the provider references of what it sent (for `app.run_job`, the job
-run id). It lives in the audit log under the audit log's own retention. A replay of a pruned run is refused as
+the result and error, the start and end, and the provider references of every write it sent (for `app.run_job`,
+the job run id). It lives in the audit log under the audit log's own retention. A replay of a pruned run is refused as
 `run_not_found`.
 
 ## Agent steps

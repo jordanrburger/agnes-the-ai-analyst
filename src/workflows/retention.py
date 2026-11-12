@@ -11,7 +11,9 @@ def prune_workflow_runs(now: datetime | None = None) -> dict[str, Any]:
     from src.repositories import use_pg, workflow_retention_repo
     from src.workflows.exposure import instance_owner_id
 
-    if not use_pg():
+    from app.instance_config import get_agent_workflows_works
+
+    if not use_pg() or not get_agent_workflows_works():
         return {"pruned": 0, "skipped": True}
     moment = now or datetime.now(UTC)
     days = get_workflow_runs_retention_days()

@@ -6,17 +6,18 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 ACTION = "workflow.run.finish"
-MAX_REFS = 20
 
 
 def _refs(invocations: list[dict[str, Any]]) -> list[dict[str, str]]:
     found: list[dict[str, str]] = []
     for invocation in invocations:
+        if invocation.get("effect") != "write":
+            continue
         for receipt in invocation.get("receipts") or []:
             ref = receipt.get("provider_ref")
             if ref:
                 found.append({"contract": str(invocation["contract_name"]), "ref": str(ref)})
-    return found[:MAX_REFS]
+    return found
 
 
 def record_finished_run(root_run_id: str) -> None:
