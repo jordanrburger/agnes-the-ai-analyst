@@ -923,7 +923,8 @@ class LiveDataService:
         # by a timer, so a stalled holder cannot lose it mid-write.
         with self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
-            catalog_newer = str((self._viewer_entry_at(key) or {}).get("refreshed_at") or "") > attempt
+            newer = self._viewer_entry_at(key)
+            catalog_newer = str((newer or {}).get("refreshed_at") or "") > attempt
             # Cached, never stored: a viewer-mode result belongs to one
             # reader, and an object in the bucket is one bug away from
             # belonging to all of them. Kept for two cadences, not one: the
@@ -935,9 +936,10 @@ class LiveDataService:
                 self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
                 self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
             fetched = batch.commit(conn, finished) if batch is not None else {}
-        validated = self._viewer_cached if batch is None else self._viewer_cached_catalog
-        current = (validated(artifact, viewer) if catalog_newer else None) or {}
-        deferred = str(current.get("refreshed_at") or "") > attempt
+        current = (self._valid_viewer_catalog(artifact, newer) if catalog_newer else None) or {}
+        deferred = bool(current)
+        if deferred and batch is None:
+            current = self._with_fetched(artifact, viewer, current) or current
         if catalog_newer and not deferred:
             with self.data_repo.engine.begin() as conn:
                 self.data_repo.lock_viewer_cache(conn, key)
@@ -2067,7 +2069,9 @@ class LiveDataService:
         return f"artdata:{artifact['id']}:{self._viewer_id(viewer)}:g{generation}:{mode}:{manifest.hash}"
 
     def _viewer_cached(self, artifact: dict, viewer: dict | None) -> dict | None:
-        cached = self._viewer_cached_catalog(artifact, viewer)
+        return self._with_fetched(artifact, viewer, self._viewer_cached_catalog(artifact, viewer))
+
+    def _with_fetched(self, artifact: dict, viewer: dict | None, cached: dict | None) -> dict | None:
         manifest = self.manifest(artifact)
         if not viewer or not getattr(manifest, "fetches", None):
             return cached
@@ -2096,7 +2100,9 @@ class LiveDataService:
     def _viewer_cached_catalog(self, artifact: dict, viewer: dict | None) -> dict | None:
         if not viewer:
             return None
-        cached = self._viewer_entry_at(self._viewer_cache_key(artifact, viewer))
+        return self._valid_viewer_catalog(artifact, self._viewer_entry_at(self._viewer_cache_key(artifact, viewer)))
+
+    def _valid_viewer_catalog(self, artifact: dict, cached: dict | None) -> dict | None:
         if cached is None:
             return None
         if cached.get("enforcement_mode") != "passthrough":
