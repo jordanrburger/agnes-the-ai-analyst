@@ -48,22 +48,22 @@
   var SELECTION_DEBOUNCE_MS = 350;
 
   var style = document.createElement("style");
-  style.textContent = VIEWER ?
-    "mark[" + ATTR + "]{background:rgba(250,204,21,.28);color:inherit;" +
+  style.textContent = ":root{--pub-hl:250,204,21;--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0}" + (VIEWER ?
+    "mark[" + ATTR + "]{background:rgba(var(--pub-hl),.28);color:inherit;" +
     "border-radius:2px;cursor:pointer;transition:background .2s}" +
-    "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(250,204,21,.5);outline:none}" +
-    "mark[" + ATTR + "].pub-active,mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.6)}" +
-    "@media (prefers-color-scheme: dark){mark[" + ATTR + "]{background:rgba(250,204,21,.16);" +
-    "box-shadow:inset 0 -2px 0 rgba(250,204,21,.55)}" +
-    "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(250,204,21,.26)}" +
-    "mark[" + ATTR + "].pub-active,mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.34);" +
-    "box-shadow:inset 0 -2px 0 rgba(250,204,21,.9)}}" :
+    "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(var(--pub-hl),.5);outline:none}" +
+    "mark[" + ATTR + "].pub-active,mark[" + ATTR + "].pub-revealed{background:rgba(var(--pub-hl),.6)}" +
+    "@media (prefers-color-scheme: dark){mark[" + ATTR + "]{background:rgba(var(--pub-hl),.16);" +
+    "box-shadow:inset 0 -2px 0 rgba(var(--pub-hl),.55)}" +
+    "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(var(--pub-hl),.26)}" +
+    "mark[" + ATTR + "].pub-active,mark[" + ATTR + "].pub-revealed{background:rgba(var(--pub-hl),.34);" +
+    "box-shadow:inset 0 -2px 0 rgba(var(--pub-hl),.9)}}" :
     "mark[" + ATTR + "]{background:rgba(250,204,21,.35);color:inherit;" +
     "outline:2px solid rgba(245,158,11,1);outline-offset:1px;border-radius:2px;" +
     "cursor:pointer}" +
     "mark[" + ATTR + "]:hover{background:rgba(250,204,21,.62)}" +
     "mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.85);" +
-    "outline-width:3px;transition:background .3s}";
+    "outline-width:3px;transition:background .3s}");
   (document.head || document.documentElement).appendChild(style);
 
   function post(message) {
@@ -431,9 +431,9 @@
     button.setAttribute("aria-label", "Comment on the selected text");
     button.style.cssText =
       "all:initial;position:absolute;z-index:2147483647;box-sizing:border-box;" +
-      "padding:6px 12px;border-radius:999px;background:#12142a;color:#fff;" +
+      "padding:6px 12px;border-radius:999px;background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));" +
       "font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;" +
-      "box-shadow:0 4px 14px rgba(0,0,0,.18);";
+      "box-shadow:0 4px 14px rgba(var(--pub-shade),.18);";
     var above = rect.top - 40;
     var top = (above > 4 ? above : rect.bottom + 8) + window.scrollY;
     var left = Math.max(8, Math.min(rect.right + window.scrollX - 40,

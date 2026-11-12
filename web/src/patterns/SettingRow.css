@@ -29,7 +29,7 @@
 .setting-row__label {
   margin: 0;
   font-size: var(--ds-fs-body, 14px);
-  font-weight: var(--ds-fw-medium, 500);
+  font-weight: var(--fw-500, 500);
   color: var(--ds-text-primary);
 }
 
@@ -71,7 +71,7 @@
 .setting-group__title {
   margin: 0 0 var(--space-1);
   font-size: var(--ds-fs-caption, 12px);
-  font-weight: var(--ds-fw-medium, 500);
+  font-weight: var(--fw-500, 500);
   color: var(--ds-text-muted);
 }
 

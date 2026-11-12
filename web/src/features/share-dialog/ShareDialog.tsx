@@ -274,6 +274,7 @@ export function ShareDialog({
       setBusy(false)
       if (!ok) return
       setSavedAll(true)
+      if (hadExtras && state.data) onSaved({ state: state.data, queued: false })
       toast(
         cleared ? pluralWord(cleared, 'Decline cleared.', 'Declines cleared.') : 'Changes saved.',
         'success',

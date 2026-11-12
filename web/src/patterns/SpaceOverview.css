@@ -21,7 +21,7 @@
 .space-overview__title {
   margin: 0;
   font-size: var(--fs-22, 22px);
-  font-weight: var(--ds-fw-semibold, 600);
+  font-weight: var(--fw-600, 600);
   letter-spacing: -0.01em;
   color: var(--ds-text-primary);
   text-wrap: balance;
@@ -94,7 +94,7 @@
 }
 
 .space-overview__name a {
-  font-weight: var(--ds-fw-semibold, 600);
+  font-weight: var(--fw-600, 600);
   color: var(--ds-text-primary);
   text-decoration: none;
 }
@@ -109,7 +109,7 @@
   justify-content: center;
   width: 100%;
   height: 100%;
-  background: var(--ds-surface-sunken, var(--ds-surface-muted));
+  background: var(--ds-surface-sunken);
   color: var(--ds-text-muted);
 }
 
@@ -136,7 +136,7 @@
 }
 
 .space-overview__locked-title {
-  font-weight: var(--ds-fw-semibold, 600);
+  font-weight: var(--fw-600, 600);
 }
 
 .space-overview__more {

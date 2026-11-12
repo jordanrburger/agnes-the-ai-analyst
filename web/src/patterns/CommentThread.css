@@ -36,7 +36,7 @@
 
 .comment-thread__author {
   flex: none;
-  font-weight: var(--ds-fw-semibold, 600);
+  font-weight: var(--fw-600, 600);
   color: var(--ds-text-primary);
 }
 

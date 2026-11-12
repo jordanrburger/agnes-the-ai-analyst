@@ -46,15 +46,18 @@ describe('ArtifactFrame', () => {
       />,
     )
     await waitFor(() => expect(container.querySelector('iframe')).toBeTruthy())
-    const frame = container.querySelector('iframe') as HTMLIFrameElement
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent('message', {
-          data: { type: 'agnes-artifact-embed-gate', reason: 'password' },
-          source: frame.contentWindow,
-        }),
-      )
+    await waitFor(() => {
+      const frame = container.querySelector('iframe')
+      if (frame)
+        act(() => {
+          window.dispatchEvent(
+            new MessageEvent('message', {
+              data: { type: 'agnes-artifact-embed-gate', reason: 'password' },
+              source: frame.contentWindow,
+            }),
+          )
+        })
+      expect(screen.getByText(/password-protected/)).toBeTruthy()
     })
-    expect(await screen.findByText(/password-protected/)).toBeTruthy()
   })
 })

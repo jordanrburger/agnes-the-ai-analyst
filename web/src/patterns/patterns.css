@@ -3126,7 +3126,7 @@ button.sidenav__item {
   background: var(--ds-surface-sunken);
 }
 .settings-sheet__pane .setting-row__label {
-  font-weight: var(--ds-fw-medium, 500);
+  font-weight: var(--fw-500, 500);
 }
 @media (max-width: 767px) {
   .settings-sheet {
