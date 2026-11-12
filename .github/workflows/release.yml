@@ -279,9 +279,9 @@ jobs:
           # Retry up to 5 times if another CI run took our N.
           TAG_CLAIMED=false
           for ATTEMPT in 1 2 3 4 5; do
-            REMOTE_TAGS=$(git ls-remote --tags --refs origin)
+            REMOTE_TAGS=$(git ls-remote --tags --refs origin "*-${YEAR_MONTH}.*")
             # Use max(N) not count — safe even if tags are deleted
-            MAX_N=$(printf '%s\n' "$REMOTE_TAGS" | awk -v ym="$YEAR_MONTH" '{ sub(".*refs/tags/", "") } index($0, "-" ym ".") { sub(".*\\.", ""); print }' | sort -n | tail -1)
+            MAX_N=$(printf '%s\n' "$REMOTE_TAGS" | sed 's/.*\.//' | sort -n | tail -1)
             N=$(( ${MAX_N:-0} + 1 ))
             VERSION="${YEAR_MONTH}.${N}"
             TAG="${CHANNEL}-${VERSION}"
