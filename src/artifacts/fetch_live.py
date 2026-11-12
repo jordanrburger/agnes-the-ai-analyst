@@ -288,6 +288,7 @@ class Context:
     fence: int = 0
     deadline: float = 0.0
     run_id: str = field(default_factory=lambda: uuid4().hex)
+    progress: Any = None
 
     def meta(self) -> dict[str, Any]:
         return {
@@ -464,9 +465,51 @@ def _admitted_one(fetch: Any) -> list[Any] | Failure:
         return _admission_failure(exc, [fetch])
 
 
-def _execute(ctx: Context) -> dict[str, dict]:
+def _source_names(manifest: Any) -> list[tuple[str, str]]:
+    names: dict[str, str] = {}
+    try:
+        from src.repositories import mcp_sources_repo
+
+        sources = mcp_sources_repo()
+        for fetch in manifest.fetches:
+            if fetch.source not in names:
+                row = sources.get_by_name(fetch.source) or {}
+                names[fetch.source] = str(row.get("display_name") or fetch.source)
+    except Exception:
+        log.warning("artifacts: could not name the sources of a fetch run", exc_info=True)
+    return [(fetch.name, names.get(fetch.source, fetch.source)) for fetch in manifest.fetches]
+
+
+def _recorder(ctx: Context, lease: str | None) -> Any:
+    if lease is None:
+        return None
+    try:
+        from src.artifacts.fetch_progress import Recorder
+
+        return Recorder(
+            ctx.live.cache,
+            lease,
+            run_id=ctx.run_id,
+            fence=ctx.fence,
+            fetches=_without_memo(lambda: _source_names(ctx.manifest)),
+            ttl_s=_timeout_s(ctx.live) + LEASE_MARGIN_S,
+        )
+    except Exception:
+        log.warning("artifacts: could not start recording the progress of a fetch run", exc_info=True)
+        return None
+
+
+def progress_for(live: Any, artifact: dict, manifest: Any, viewer: dict) -> dict[str, Any]:
+    from src.artifacts import fetch_progress
+
+    return fetch_progress.read(live.cache, _lease_name(plan(live, artifact, manifest, viewer)))
+
+
+def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
     from src.artifacts.mcp_fetch import run_fetches
 
+    ctx.progress = _recorder(ctx, lease)
+    recorder = ctx.progress
     run = _without_memo(
         lambda: _run_async(
             run_fetches(
@@ -478,9 +521,12 @@ def _execute(ctx: Context) -> dict[str, dict]:
                 admit=_admit_fn(ctx.manifest),
                 limits=ctx.live.limits,
                 clock=_clock,
+                progress=recorder.update if recorder is not None else None,
             )
         )
     )
+    if recorder is not None:
+        recorder.computing()
     return _entries(ctx, run)
 
 
@@ -618,6 +664,8 @@ class Batch:
         if self.ctx is None or self.lease is None or self._released.is_set():
             return
         self._released.set()
+        if self.ctx.progress is not None:
+            self.ctx.progress.close()
         cache = self.ctx.live.cache
         cache.lease_release(self.lease, self.ctx.run_id)
         try:
@@ -700,7 +748,7 @@ def run(
         if done is not None:
             batch.release()
             return Batch(done, ctx)
-        batch.entries = _execute(ctx)
+        batch.entries = _execute(ctx, lease)
     except BaseException:
         batch.release()
         raise
