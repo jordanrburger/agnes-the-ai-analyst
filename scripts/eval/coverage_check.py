@@ -73,6 +73,7 @@ def load_inputs(lock_path: Path, *, table_relationships: bool) -> Inputs:
     prompt, origin = resolve_extraction_prompt()
     if origin != "builtin":
         raise SecondPassRefused(f"the extraction prompt in force is the {origin} one; a second pass uses the default")
+    table_relationships = table_relationships or bool(lock.raw.get("extraction_table_relationships"))
     models = ontology_models(build.ontology_text)
     system = build_system_prompt(prompt, render_ontology(models), table_relationships=table_relationships)
     return Inputs(lock, fixture, build, models, system, model, table_part_limits(lock))

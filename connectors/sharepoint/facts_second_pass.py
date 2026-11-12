@@ -324,12 +324,15 @@ class SecondPass:
     cap: SpendCap
 
     def prepare(self, result: _DocResult) -> Prepared:
+        from connectors.sharepoint.facts_prompt import prompt_fingerprint
+
         work = result.work
         text = coverage.document_text(work)
         manifest = coverage.coverage_manifest(text, result.nodes, result.edges)
         plan = plan_units(text, manifest, result.nodes, self.holders)
         state: dict[str, Any] = {
             "status": "not_needed",
+            "prompt_fingerprint": prompt_fingerprint(self.system_prompt),
             "units": len(plan.units),
             "unit_offsets": [],
             "gap_candidates": list(plan.gaps),
