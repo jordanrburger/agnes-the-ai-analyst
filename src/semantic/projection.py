@@ -183,7 +183,48 @@ def _resolve_generic_table_row(table_ref: str, lookup: dict) -> dict | None:
     return table_registry_repo().get_by_name(name)
 
 
-def resolve_dataset_table(dataset: dict, source: str, conn=None) -> str | None:
+def dataset_links_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_dataset_links"))
+
+
+def load_dataset_links() -> dict[tuple[str, str], str]:
+    if not dataset_links_enabled():
+        return {}
+    from src.repositories import RequiresPostgresBackend, semantic_dataset_links_repo
+
+    try:
+        return semantic_dataset_links_repo().lookup()
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _link_key(model_id: str, dataset: dict) -> tuple[str, str]:
+    return (model_id, str(dataset.get("name") or "").casefold())
+
+
+def _linked_table_id(dataset: dict, model_id: str | None, links: dict | None) -> str | None:
+    if not model_id:
+        return None
+    if links is None:
+        links = load_dataset_links()
+    table_id = links.get(_link_key(model_id, dataset))
+    if not table_id:
+        return None
+    from src.repositories import table_registry_repo
+
+    return table_id if table_registry_repo().get(table_id) else None
+
+
+def resolve_dataset_table(
+    dataset: dict,
+    source: str,
+    conn=None,
+    *,
+    model_id: str | None = None,
+    links: dict | None = None,
+) -> str | None:
     """The ``table_registry.id`` a dataset resolves to, or ``None`` when it
     can't be resolved — source-agnostic, used by both the metric-binding
     leg of :func:`project_document` (via :func:`_table_binder`) and
@@ -222,8 +263,17 @@ def resolve_dataset_table(dataset: dict, source: str, conn=None) -> str | None:
     ``app.auth.scheduler_token.ensure_scheduler_user``) — actual repo access
     goes through the ``*_repo()`` factory, never a raw connection, so a
     Postgres-backed instance resolves correctly too.
+
+    ``model_id`` is the stored ``semantic_models.id`` of the model the dataset
+    belongs to. With the ``semantic_dataset_links`` switch on, an admin-set
+    link for ``(model_id, dataset name)`` to a still-registered table wins
+    over every automatic match; ``links`` is a pre-loaded
+    :func:`load_dataset_links` result for callers walking many datasets.
     """
     del conn
+    linked = _linked_table_id(dataset, model_id, links)
+    if linked:
+        return linked
     table_ref = dataset.get("source") or dataset.get("name") or ""
     if not table_ref:
         return None
@@ -264,7 +314,54 @@ def resolve_dataset_table(dataset: dict, source: str, conn=None) -> str | None:
     return row["id"] if row else None
 
 
-def _column_table_id(dataset: dict, source: str) -> str:
+UNMAPPED_REASONS = ("no_source", "not_db_schema_table", "no_registered_table", "link_target_missing")
+
+
+def _unmapped_reason(dataset: dict, stale_link: bool) -> str:
+    if stale_link:
+        return "link_target_missing"
+    source = str(dataset.get("source") or "").strip()
+    if not source:
+        return "no_source"
+    if len(source.split(".")) < 2:
+        return "not_db_schema_table"
+    return "no_registered_table"
+
+
+def dataset_table_status(
+    dataset: dict,
+    source: str,
+    *,
+    model_id: str | None = None,
+    links: dict | None = None,
+) -> dict:
+    """Where one dataset stands against the table registry: ``linked`` with the
+    table id and how it got there (``manual`` link or ``automatic`` match), or
+    ``unmapped`` with one of :data:`UNMAPPED_REASONS`."""
+    from src.repositories import table_registry_repo
+
+    name = str(dataset.get("name") or "")
+    if links is None:
+        links = load_dataset_links()
+    stale_link = False
+    manual_id = links.get(_link_key(model_id, dataset)) if model_id else None
+    if manual_id:
+        if table_registry_repo().get(manual_id):
+            return {"dataset": name, "status": "linked", "table_id": manual_id, "via": "manual", "reason": None}
+        stale_link = True
+    table_id = resolve_dataset_table(dataset, source)
+    if table_id:
+        return {"dataset": name, "status": "linked", "table_id": table_id, "via": "automatic", "reason": None}
+    return {
+        "dataset": name,
+        "status": "unmapped",
+        "table_id": None,
+        "via": None,
+        "reason": _unmapped_reason(dataset, stale_link),
+    }
+
+
+def _column_table_id(dataset: dict, source: str, model_id: str | None = None, links: dict | None = None) -> str:
     """The ``column_metadata`` table-id key one dataset's fields write
     under — :func:`resolve_dataset_table`'s result, falling back to the raw
     ``dataset.source``/``.name`` on a miss, EXCEPT for ``source == 'manual'``
@@ -297,8 +394,8 @@ def _column_table_id(dataset: dict, source: str) -> str:
     """
     raw_table_id = dataset.get("source") or dataset.get("name") or ""
     if source == _MANUAL_DOCUMENT_SOURCE:
-        return raw_table_id
-    return resolve_dataset_table(dataset, source) or raw_table_id
+        return _linked_table_id(dataset, model_id, links) or raw_table_id
+    return resolve_dataset_table(dataset, source, model_id=model_id, links=links) or raw_table_id
 
 
 def _table_binder():
@@ -356,6 +453,24 @@ def _table_binder():
         if row is None and generic_lookup:
             row = _resolve_generic_table_row(table_id, generic_lookup)
         return view_name_for_registry_row(row) if row else None
+
+    return resolve
+
+
+def _registry_view_name(table_id: str) -> str | None:
+    from src.registry_view_name import view_name_for_registry_row
+    from src.repositories import table_registry_repo
+
+    row = table_registry_repo().get(table_id)
+    return view_name_for_registry_row(row) if row else None
+
+
+def _link_aware_binder(binder, link_views: dict[str, str]):
+    if not link_views:
+        return binder
+
+    def resolve(table_id: str) -> str | None:
+        return link_views.get(table_id) or (binder(table_id) if binder else None)
 
     return resolve
 
@@ -802,10 +917,12 @@ def project_document(
     model_prefixes: set[str] = set()
     seen_model_keys: set[str] = set()
     stored_model_candidates = _stored_model_candidates(source, source_ref)
+    dataset_links = load_dataset_links()
 
     for model in document_json.get("semantic_model") or []:
         model_name = model.get("name") or ""
         model_key = _model_key(model)
+        stored_model_id = _stored_model_id(stored_model_candidates, model)
         if model_key in seen_model_keys:
             # Two models sharing an id component. With a stable upstream
             # identifier this cannot happen; without one (a hand-authored
@@ -847,10 +964,16 @@ def project_document(
         # cost class, not a new one.
         grain_by_table: dict[str, str | None] = {}
         synonyms_by_table: dict[str, list[str] | None] = {}
+        link_views: dict[str, str] = {}
         for d in model.get("datasets") or []:
             raw_key = d.get("source") or d.get("name") or ""
             keys = {raw_key} if raw_key else set()
-            resolved_key = resolve_dataset_table(d, source)
+            linked_id = _linked_table_id(d, stored_model_id, dataset_links)
+            linked_view = _registry_view_name(linked_id) if linked_id else None
+            if linked_view:
+                for alias in {raw_key, str(d.get("name") or "")} - {""}:
+                    link_views[alias] = linked_view
+            resolved_key = resolve_dataset_table(d, source, model_id=stored_model_id, links=dataset_links)
             if resolved_key:
                 keys.add(resolved_key)
             if not keys:
@@ -879,7 +1002,7 @@ def project_document(
             # exercised against.
             table_id = metric_payload.get("dataset") or metric_payload.get("table") or ""
             bound = (
-                _bind_metric(resolved.sql, table_id, binder, kb_lookups, rel_lookup)
+                _bind_metric(resolved.sql, table_id, _link_aware_binder(binder, link_views), kb_lookups, rel_lookup)
                 if resolved.locally_runnable
                 else None
             )
@@ -941,7 +1064,7 @@ def project_document(
             # `_column_table_id` keys this the same way `prune_model` and
             # `_sibling_column_claims` do — see its docstring for why
             # `source == 'manual'` is never resolved.
-            table_id = _column_table_id(dataset, source)
+            table_id = _column_table_id(dataset, source, stored_model_id, dataset_links)
             field_names = written_columns_by_table.setdefault(table_id, set())
             for column in dataset.get("fields") or []:
                 column_name = column.get("name")
@@ -1085,7 +1208,9 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
     # `None` (read failure) skips the column prune entirely: stale leftover
     # rows beat deleting a sibling's live ones. Metric/glossary prunes are
     # unaffected either way — their rows carry the model-id prefix.
-    sibling_claims = _sibling_column_claims(source, source_ref, {_model_key(m) for m in models})
+    dataset_links = load_dataset_links()
+    stored_model_candidates = _stored_model_candidates(source, source_ref)
+    sibling_claims = _sibling_column_claims(source, source_ref, {_model_key(m) for m in models}, dataset_links)
     if sibling_claims is None:
         logger.warning(
             "Semantic projection (%s/%s): skipping the column prune on model delete — sibling claims "
@@ -1098,8 +1223,9 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
         report.metrics_pruned += _prune_metrics(source, source_ref, set(), scope_prefixes={prefix})
         report.glossary_pruned += _prune_glossary(source, source_ref, set(), scope_prefixes={prefix})
 
+        stored_model_id = _stored_model_id(stored_model_candidates, model)
         written_by_table = {
-            _column_table_id(dataset, source): set()
+            _column_table_id(dataset, source, stored_model_id, dataset_links): set()
             for dataset in model.get("datasets") or []
             if isinstance(dataset, dict)
         }
@@ -1119,7 +1245,7 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
 
 
 def _sibling_column_claims(
-    source: str, source_ref: str | None, exclude_model_keys: set[str]
+    source: str, source_ref: str | None, exclude_model_keys: set[str], dataset_links: dict | None = None
 ) -> dict[str, set[str]] | None:
     """``table_id -> field names`` still claimed by the OTHER currently-stored
     valid models of this ``(source, source_ref)`` scope — the column prune's
@@ -1170,7 +1296,7 @@ def _sibling_column_claims(
             for dataset in model.get("datasets") or []:
                 if not isinstance(dataset, dict):
                     continue
-                table_id = _column_table_id(dataset, source)
+                table_id = _column_table_id(dataset, source, row["id"], dataset_links)
                 names = claims.setdefault(table_id, set())
                 for column in dataset.get("fields") or []:
                     if isinstance(column, dict) and column.get("name"):
