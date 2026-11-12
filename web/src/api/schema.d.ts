@@ -130798,7 +130798,9 @@ export interface operations {
     };
     list_alert_deliveries_api_data_apps__slug__alerts_deliveries_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: {
                 authorization?: string | null;
             };
