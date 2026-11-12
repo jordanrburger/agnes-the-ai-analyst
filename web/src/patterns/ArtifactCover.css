@@ -128,9 +128,9 @@
   -webkit-line-clamp: 2;
   color: var(--ac-ink);
   font-family: 'Manrope', var(--ds-font);
-  font-size: 17px;
+  font-size: var(--fs-17, 17px);
   font-weight: 600;
-  line-height: 1.25;
+  line-height: var(--lhr-17, 1.25);
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
@@ -189,26 +189,33 @@
 
 .artifact-card__meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 14px;
   min-width: 0;
   overflow: hidden;
   color: var(--ds-text-muted);
-  font-size: 12.5px;
-  line-height: 18px;
-  white-space: nowrap;
+  font-size: var(--fs-12-5, 12.5px);
+  line-height: var(--lh-12-5, 18px);
 }
 
 .artifact-card__part {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  white-space: nowrap;
 }
 
 .artifact-card__part:first-child {
-  flex-shrink: 1;
   min-width: 0;
+}
+
+.artifact-card__dot {
+  position: absolute;
+  left: -9px;
 }
 
 .artifact-card__owner {

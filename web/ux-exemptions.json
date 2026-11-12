@@ -78,6 +78,10 @@
       "kind": "reversible",
       "reason": "Let Agnes pick replaces the agent's look inside the look dialog; the person can upload or pick another look at any time."
     },
+    "features/artifact-detail/AddArtifactsDialog.tsx": {
+      "kind": "undo",
+      "reason": "Unticking an artifact removes it from the space only when you save; the row says \"Will be removed\" first and the toast offers Undo, which puts it back in its old place and group."
+    },
     "features/artifact-detail/KnowledgeSection.tsx": {
       "kind": "reversible",
       "reason": "Removes a related-artifact link; neither artifact changes and the link can be added again."
@@ -85,6 +89,10 @@
     "features/artifact-detail/LinkReach.tsx": {
       "kind": "reversible",
       "reason": "Clears the link password as part of saving the reach the person chose; a password can be set again."
+    },
+    "features/artifact-detail/SpaceSection.tsx": {
+      "kind": "undo",
+      "reason": "Remove from space only drops the membership, never the artifact; the toast offers Undo, which puts it back in its old place and group."
     },
     "features/artifact-detail/WatchSection.tsx": {
       "kind": "reversible",
@@ -97,6 +105,10 @@
     "features/artifact-watches/WatchList.tsx": {
       "kind": "reversible",
       "reason": "Stops the person's own watch on one artifact; Watch on that artifact starts it again."
+    },
+    "features/artifacts-filters/AddToSpaceDialog.tsx": {
+      "kind": "undo",
+      "reason": "Unticking a space removes the artifact from it only when you save; the row says \"Will be removed\" first and the toast offers Undo, which adds it back."
     },
     "features/artifacts-filters/ArtifactsFiltersPage.tsx": {
       "kind": "undo",
@@ -1587,6 +1599,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/artifact-detail/AddArtifactsDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search finds artifacts inside the Add artifacts dialog, which closes when you save."
+    },
     "features/artifact-detail/DecisionsSection.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1623,7 +1639,7 @@
     },
     "features/artifact-detail/SpaceSection.tsx": {
       "kind": "debt",
-      "count": 2,
+      "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/artifact-editor/DesignSystemPicker.tsx": {
@@ -1646,6 +1662,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/artifacts-filters/AddToSpaceDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search filters the spaces inside the Add to space dialog, which closes when you save."
     },
     "features/artifacts-filters/SearchBox.tsx": {
       "kind": "url-backed",

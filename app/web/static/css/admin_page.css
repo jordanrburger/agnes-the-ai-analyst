@@ -86,6 +86,7 @@
     gap: 6px;
     margin: 0 0 10px;
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     font-weight: var(--fw-600, 600);
     color: var(--ds-text-secondary);
     text-decoration: none;
@@ -101,6 +102,7 @@ button.apg-back {
     padding: 0;
     font: inherit;
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     font-weight: var(--fw-600, 600);
     cursor: pointer;
 }
@@ -132,13 +134,13 @@ button.apg-back {
     border: 1px solid var(--ds-border);
     border-radius: var(--ds-radius-btn);
     font-size: var(--fs-13, 13px);
-    line-height: 1.45;
+    line-height: var(--lhr-13, 1.45);
     color: var(--ds-text-secondary);
 }
 .apg-strip[hidden] { display: none; }
 .apg-strip b,
 .apg-strip strong { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
-.apg-strip code { font-size: var(--fs-12, 12px); }
+.apg-strip code { font-size: var(--fs-12, 12px); line-height: var(--lhr-12); }
 
 /* The SENTENCE is the strip's flexible child, and its basis is ZERO. Without
    that, a long sentence wraps BELOW its own leading glyph, leaving the glyph
@@ -169,6 +171,7 @@ button.apg-back {
     align-items: center;
     justify-content: center;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-800, 800);
     background: var(--ds-accent-info-bg);
     color: var(--ds-accent-info-ink);
@@ -182,7 +185,7 @@ button.apg-back {
     gap: 12px;
     flex: 0 0 auto;
 }
-.apg-strip__end a { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); }
+.apg-strip__end a { font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); font-weight: var(--fw-600, 600); }
 
 /* Two states worth tinting, in the accent vocabulary the `.flash` family
    and the status pills already use — so "needs attention" reads the same
@@ -230,6 +233,7 @@ button.apg-back {
 .apg-sechead__title {
     margin: 0;
     font-size: var(--fs-15, 15px);
+    line-height: var(--lhr-15, 32px);
     font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
@@ -237,6 +241,7 @@ button.apg-back {
    it doesn't jitter as it updates, and never in a box of its own. */
 .apg-sechead__count {
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
 }
@@ -261,7 +266,7 @@ button.apg-back {
 .apg-sec-desc {
     margin: 0 0 14px;
     font-size: var(--fs-13, 13px);
-    line-height: 1.5;
+    line-height: var(--lhr-13, 1.5);
     color: var(--ds-text-secondary);
     max-width: 68ch;
 }
@@ -286,6 +291,7 @@ button.apg-back {
 .apg-timerange { display: inline-flex; flex-direction: column; gap: 2px; }
 .apg-timerange__label {
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-600, 600);
     text-transform: var(--tt-label, uppercase);
     letter-spacing: var(--ls-label, 0.4px);
@@ -349,7 +355,7 @@ button.apg-back {
     font: inherit;
     font-size: var(--fs-12-5, 12.5px);
     font-weight: var(--fw-600, 600);
-    line-height: 1.4;
+    line-height: var(--lhr-12-5, 1.4);
     cursor: pointer;
 }
 .apg-menu__btn:hover,
@@ -389,6 +395,7 @@ button.apg-back {
     background: none;
     font: inherit;
     font-size: var(--fs-13-5, 13.5px);
+    line-height: var(--lhr-13-5);
     font-weight: var(--fw-500, 500);
     color: var(--ds-text-primary);
     text-align: left;
@@ -411,6 +418,7 @@ button.apg-back {
     margin-left: auto;
     padding-left: 16px;
     font-size: var(--fs-11-5, 11.5px);
+    line-height: var(--lhr-11-5);
     font-weight: var(--fw-600, 600);
     color: var(--ds-text-muted);
 }
@@ -425,7 +433,7 @@ button.apg-back {
 .apg-menu__note {
     padding: 6px 10px 4px;
     font-size: var(--fs-11-5, 11.5px);
-    line-height: 1.45;
+    line-height: var(--lhr-11-5, 1.45);
     color: var(--ds-text-muted);
     white-space: normal;
     max-width: 260px;
@@ -436,6 +444,7 @@ button.apg-back {
 .apg-foot {
     margin-top: 16px;
     font-size: var(--fs-12-5, 12.5px);
+    line-height: var(--lhr-12-5);
     color: var(--ds-text-secondary);
 }
 
@@ -466,6 +475,7 @@ button.apg-back {
     align-items: center;
     color: var(--ds-text-muted);
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
     user-select: none;
 }
 /* Where the pipeline ends and a lens that merely belongs to the section
@@ -516,6 +526,7 @@ button.apg-back {
     cursor: pointer;
     font: inherit;
     font-size: var(--fs-13-5, 13.5px);
+    line-height: var(--lhr-13-5);
     font-weight: var(--fw-600, 600);
     color: var(--ds-text-secondary);
     text-align: left;
@@ -534,6 +545,7 @@ button.apg-back {
     align-items: center;
     justify-content: center;
     font-size: var(--fs-15, 15px);
+    line-height: var(--lhr-15);
     font-weight: var(--fw-700, 700);
     background: var(--ds-surface-sunken);
     color: var(--ds-text-secondary);

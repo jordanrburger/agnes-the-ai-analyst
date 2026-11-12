@@ -393,7 +393,9 @@ and whose second parent is on `main`, and it changes no file outside
 
 - The Devin approval bridge (`devin-clean-approves.yml`) keeps an approval it
   gave on one of those earlier heads instead of withdrawing it until Devin
-  analyses the bot's head, unless Devin's latest verdict lists issues. Without
+  analyses the bot's head, as long as Devin has posted no verdict since that
+  approval, that verdict lists no security issue, and every Devin thread is
+  still resolved. Without
   this, a renumber during Devin's auto-review spend limit left the pull request
   unapproved for good. The bridge runs the script from its own workflow commit,
   never from the pull request.

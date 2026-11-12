@@ -20,6 +20,7 @@ from src.workflows.approval_policy import parse_policy
 from src.workflows.engine import status as S
 from src.workflows.engine.evaluate import (
     EvaluationError,
+    Expansion,
     Scope,
     evaluate,
     evaluates,
@@ -431,12 +432,18 @@ class Walk:
                 return self.fail_step(sr, decision.get("last_error") or "no attempts are left")
             sr = updated
             decision = dict(sr["decision"] or {})
-        resolved = {
-            "task": resolve(body.get("task"), scope),
-            "input": resolve(body.get("input") or {}, scope),
-        }
-        if kind == "agent":
-            resolved["task"], resolved["task_values"] = resolve_untrusted(body.get("task"), scope)
+        expansion = Expansion(scope)
+        task_values: list[str] | None = None
+        try:
+            if kind == "agent":
+                task, task_values = resolve_untrusted(body.get("task"), scope, expansion)
+            else:
+                task = resolve(body.get("task"), scope, expansion)
+            resolved = {"task": task, "input": resolve(body.get("input") or {}, scope, expansion)}
+        except EvaluationError as exc:
+            return self.fail_step(sr, str(exc))
+        if task_values is not None:
+            resolved["task_values"] = task_values
             resolved["human_sources"] = sorted(
                 {
                     ref.root
@@ -500,8 +507,7 @@ class Walk:
         return self.fail_step(sr, "the executor returned an unknown result")
 
     def deadline_for(self, body: dict[str, Any], now: datetime) -> datetime | None:
-        minutes = (body.get("budget") or {}).get("minutes")
-        return now + timedelta(minutes=int(minutes)) if minutes else None
+        return S.deadline_after(now, (body.get("budget") or {}).get("minutes"))
 
     def executor_done(
         self,
@@ -619,7 +625,10 @@ class Walk:
         executor = self.co.registry.action_executor(contract.name)
         if executor is None:
             return S.blocked(f"no executor is installed for {contract.name}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
-        resolved = {"input": resolve(body.get("input") or {}, scope)}
+        try:
+            resolved = {"input": resolve(body.get("input") or {}, scope)}
+        except EvaluationError as exc:
+            return self.fail_step(sr, str(exc))
         keys: list[str] = []
         if "dedupe_by" in body:
             try:

@@ -827,6 +827,7 @@ reds. Quarantine keeps it running and visible without letting it gate.
   and the entry removed, or the entry is renewed with a new reason.
 - **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
   refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
+  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the issue.
 - **vitest:** not covered; a flaky vitest test is listed in the linked issue and
   retried by hand until the owner decides.
 ## Sync-map
@@ -997,7 +998,7 @@ type checking that blocks covers the typed core (`scripts/typecheck-core.sh`).
 Only needed if your change touches `web/`. Node >= 22 with corepack
 (`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
 `pnpm --dir web install`. The one command that mirrors CI is
-`pnpm --dir web check` (`@keboola/agent-precheck` for oxfmt + oxlint, the
+`pnpm --dir web check` (oxfmt + oxlint, the
 Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
 the fixes). The post-edit hook runs eslint and oxlint `--fix` + oxfmt on every edited
 `web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook
