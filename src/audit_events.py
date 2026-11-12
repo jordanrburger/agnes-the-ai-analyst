@@ -628,6 +628,7 @@ CATALOG: dict[str, AuditEvent] = {
         "store.upload.security_blocked", "mutation", "A store upload was blocked by a security check."
     ),
     "sync.trigger": AuditEvent("sync.trigger", "mutation", "A manual sync was triggered."),
+    "sync.cancel": AuditEvent("sync.cancel", "mutation", "An admin cancelled a queued or running data sync."),
     "unregister_table": AuditEvent("unregister_table", "mutation", "A table was unregistered."),
     "update_table": AuditEvent("update_table", "mutation", "A table's registration was updated."),
     "usage.prune": AuditEvent("usage.prune", "mutation", "Admin-triggered pruning of usage session data."),

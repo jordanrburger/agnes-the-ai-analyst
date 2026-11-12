@@ -267,6 +267,7 @@ function AdminTablesRoute() {
     void refresh()
     const { text, tone } = registerMessage(outcome)
     toast(text, tone)
+    for (const warning of outcome.warnings) toast(warning, 'warning')
     if (outcome.failed.length === 0) setRegistering(null)
   }
 

@@ -11797,6 +11797,33 @@ fanned out into group members' installs and cannot be uninstalled
 
 ### `/api/sync` — Data sync (CLI)
 
+- /api/sync/cancel — admin only. Cancels a queued or running `data-refresh`
+  job: body `{"job_id": "..."}`, or no body to cancel every live data sync.
+  Returns `{status: "cancelled", cancelled: [{job_id, was}], message}`
+  (`was` is the status read just before the cancel); the job row ends
+  `failed` with `error: "cancelled_by_admin"`. A running Keboola extractor's
+  process group is stopped (SIGTERM, then SIGKILL) at the worker's next
+  heartbeat (a third of `AGNES_DATA_REFRESH_LEASE_S`, so within about two
+  minutes with the default 300 s lease);
+  a materialized query, custom connector or table profile already running
+  finishes first and the rest of the run is skipped (the event is checked
+  between items). Tables the run had not reached keep their previous
+  `extract.duckdb` rows and parquet files, and the run's temporary extract
+  build, scratch directories and the parquet publish temps of the killed
+  processes are removed. The cancel is observed at the next heartbeat, so a run
+  that finishes before then completes normally, notifications included. Exception: a full sweep over
+  several Keboola connections rebuilds the extract from scratch with the first
+  connection (`merge=False`), so cancelling it after that group leaves the
+  later groups' tables out of the extract until the next sync, the same as a
+  timeout or OOM of a later group today. `404
+  sync_job_not_found` for an unknown or non-sync job id, `409 sync_not_active`
+  for a finished one, `409 no_active_sync` when nothing is live, `403` for a
+  non-admin. Behind the rollout switch `data_sync_cancel`: off, the route
+  answers `404`. A manual `sync_schedule` keeps a registered table out of the
+  next sweeps; a mounted custom connector still runs whenever any local table
+  is due. If another writer holds the extract's write lock when the cancelled
+  extractor is gone, the temp-build cleanup is skipped (that writer clears the
+  shared temp path when it starts). CLI: `agnes admin sync-cancel [JOB_ID]`.
 - /api/sync/manifest
 - /api/sync/pull-confirm
 - /api/sync/settings

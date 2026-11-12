@@ -8853,7 +8853,9 @@ def register_foundation_tools(
             bucket: Source bucket (Keboola), dataset (BigQuery), or schema (Databricks/Snowflake).
             source_table: Raw table/view name in the bucket/dataset/schema. Defaults to ``name`` if omitted.
             query_mode: ``local`` | ``remote`` | ``materialized``. Defaults to ``materialized`` for
-                Databricks/Snowflake, ``remote`` for BigQuery, and ``local`` for Keboola/Jira/Local.
+                Databricks/Snowflake, ``remote`` for BigQuery, and ``local`` for Jira/Local; for Keboola
+                the server decides. A Keboola ``local`` table above the instance's row threshold comes
+                back with ``warnings``.
             source_query: Optional SQL/materialize query. Omit for full-table auto-generation.
             description: Optional table description; pass "" to clear a stored one, omit to keep it.
             dry_run: If true, call ``/api/admin/register-table/precheck`` instead (validation only).
@@ -8870,16 +8872,17 @@ def register_foundation_tools(
                 query_mode = "remote"
             elif source_type in ("databricks", "snowflake"):
                 query_mode = "materialized"
-            else:
+            elif source_type != "keboola":
                 query_mode = "local"
         payload: dict[str, Any] = {
             "name": name,
             "source_type": source_type,
             "bucket": bucket,
             "source_table": source_table,
-            "query_mode": query_mode,
             "description": description,
         }
+        if query_mode:
+            payload["query_mode"] = query_mode
         if source_query:
             payload["source_query"] = source_query
         if enforcement_mode:

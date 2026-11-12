@@ -26444,6 +26444,72 @@
         "title": "CancelResponse",
         "type": "object"
       },
+      "CancelSyncRequest": {
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "title": "CancelSyncRequest",
+        "type": "object"
+      },
+      "CancelSyncResponse": {
+        "properties": {
+          "cancelled": {
+            "items": {
+              "$ref": "#/components/schemas/CancelledSyncJob"
+            },
+            "title": "Cancelled",
+            "type": "array"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "const": "cancelled",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "cancelled",
+          "message"
+        ],
+        "title": "CancelSyncResponse",
+        "type": "object"
+      },
+      "CancelledSyncJob": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "was": {
+            "enum": [
+              "queued",
+              "running"
+            ],
+            "title": "Was",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "was"
+        ],
+        "title": "CancelledSyncJob",
+        "type": "object"
+      },
       "CantAnswerReportBody": {
         "properties": {
           "client": {
@@ -126784,6 +126850,11 @@
       "SyncStatusResponse": {
         "description": "Whether a sync is currently in flight on this app process.",
         "properties": {
+          "cancel_enabled": {
+            "default": false,
+            "title": "Cancel Enabled",
+            "type": "boolean"
+          },
           "locked": {
             "title": "Locked",
             "type": "boolean"
@@ -239064,6 +239135,78 @@
         "summary": "Receive Support Changes",
         "tags": [
           "support"
+        ]
+      }
+    },
+    "/api/sync/cancel": {
+      "post": {
+        "operationId": "cancel_sync_api_sync_cancel_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CancelSyncRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Sync",
+        "tags": [
+          "sync"
         ]
       }
     },

@@ -341,13 +341,6 @@ def _write_zero_row_parquet_like(parquet_path: Path) -> Optional[int]:
             exc_info=True,
         )
         return None
-    # Write-then-publish (#1359: via `atomic_publish` — per-process temp,
-    # chmod 0644, os.replace): this is the one path that overwrites a parquet
-    # whose content we still depend on (its schema), and a torn write would
-    # take the last-known-good snapshot with it — carry-forward would then
-    # drop the table as unreadable on the next run. from_batches([]) rather
-    # than Schema.empty_table(): the latter needs pyarrow >= 14, the floor is
-    # 12.
     prev_path = parquet_path.with_suffix(parquet_path.suffix + ".prev")
     with atomic_publish(parquet_path) as tmp_path:
         pq.write_table(pa.Table.from_batches([], schema=schema), tmp_path)
