@@ -5389,8 +5389,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "A name extraction writes joins the Knowledge Graph Node it clearly belongs to instead of starting a "
             "duplicate: the same name once legal forms are dropped, a shared Identifying Attribute, a stated "
-            "former name, or a person's initial when only one person matches. It joins only a Node whose evidence "
-            "is in the same collections; anything less certain becomes a Graph Review Item. Reviewed merges and "
+            "former name, or a person's initial when only one person matches. Under graph.visibility_mode "
+            "any_evidence it joins across collections; under all_evidence it joins only a Node whose evidence is "
+            "in the same collections. Anything less certain becomes a Graph Review Item. Reviewed merges and "
             "separations are remembered by name, so re-extraction keeps them. "
             "Off: every new name starts its own Node, as before. Postgres only."
         ),
@@ -5410,8 +5411,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "After each extraction batch, merges existing Knowledge Graph Nodes that the same rules now show are "
             "one Entity, for example when a product's SKU arrives after both its names were written. At most 50 "
-            "merges a batch, each a Node Merge an admin can undo; the rest, and any pair across "
-            "different collections or kept apart, become Graph Review Items. It works without "
+            "merges a batch, each a Node Merge an admin can undo; the rest, any pair kept apart, and under "
+            "graph.visibility_mode all_evidence any pair across different collections, become Graph Review "
+            "Items. It works without "
             "graph_write_time_resolution too: names are then recorded but not joined as they arrive. Off: such Nodes "
             "stay separate. Postgres only."
         ),

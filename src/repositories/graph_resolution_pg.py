@@ -23,6 +23,7 @@ from src.facts.match_keys import (
     identity_from_models,
     match_keys,
 )
+from src.sharepoint_access.scope import merges_cross_collections
 
 WRITE_TIME_SWITCH = "graph_write_time_resolution"
 RECONCILE_SWITCH = "graph_auto_reconcile"
@@ -273,7 +274,7 @@ def resolve_new_alias(
         return Resolution(refused="kept_apart")
     incoming = frozenset(c for c in incoming_corpora if c)
     held = evidence_corpora(conn, fact_id)
-    if not incoming or not held or not incoming <= held | scope:
+    if not incoming or not held or not (merges_cross_collections() or incoming <= held | scope):
         return Resolution(candidates=[(fact_id, rule)], refused="different_collection")
     return Resolution(fact_id=fact_id, rule=rule)
 
@@ -551,6 +552,7 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
     from src.facts.merge_plan import evidence_collections
 
     entries: list[dict[str, Any]] = []
+    crosses = merges_cross_collections()
     with engine.connect() as conn:
         for type_, touched in batch.touched.items():
             ordered = sorted(touched, key=lambda k: (k.kind, k.value))
@@ -567,11 +569,13 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
                     if other == canonical:
                         continue
                     held = collections.get(canonical, frozenset())
-                    if clash or not _nested(held, collections.get(other, frozenset())):
+                    if clash or not (crosses or _nested(held, collections.get(other, frozenset()))):
                         reason = "kept_apart" if clash else "different_collection"
                         proposals.append({"src": other, "dst": canonical, "reason": f"{rule}:{reason}"})
                         continue
-                    entries.append({"canonical_id": canonical, "merged_id": other, "rule": rule})
+                    entries.append(
+                        {"canonical_id": canonical, "merged_id": other, "rule": rule, "allow_disjoint": crosses}
+                    )
     return entries
 
 
@@ -584,7 +588,13 @@ def _apply_reconcile(entries: list[dict[str, Any]], proposals: list[dict[str, st
         )
     by_rule: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for entry in entries[:MAX_AUTO_MERGES_PER_BATCH]:
-        by_rule[entry["rule"]].append({"canonical_id": entry["canonical_id"], "merged_id": entry["merged_id"]})
+        by_rule[entry["rule"]].append(
+            {
+                "canonical_id": entry["canonical_id"],
+                "merged_id": entry["merged_id"],
+                "allow_disjoint": entry["allow_disjoint"],
+            }
+        )
     merged: dict[str, int] = {}
     refused = 0
     merge_repo = graph_merge_repo()

@@ -89,6 +89,16 @@ def _node(node_id: str, doc: str, quote: str, **attrs) -> dict:
     return {"id": node_id, "type": node_id.split(":")[0], "attrs": attrs, "evidence": [{"doc_id": doc, "quote": quote}]}
 
 
+def _mode(mode: str):
+    return patch("src.sharepoint_access.scope._visibility_mode", return_value=mode)
+
+
+@pytest.fixture
+def all_evidence():
+    with _mode("all_evidence"):
+        yield
+
+
 def _owners(pg_env) -> dict[str, str]:
     with pg_env.connect() as conn:
         return dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases")).all())
@@ -148,7 +158,23 @@ def test_attach_and_identifier_rules_join_names_in_one_collection(pg_env, graph,
     assert graph.collection_stats_consistency_check(CORPUS_A)["consistent"]
 
 
-def test_a_name_from_another_collection_never_joins_and_is_proposed(pg_env, graph, resolving):
+def test_a_name_from_another_collection_joins_under_any_evidence(pg_env, graph, resolving):
+    a = _doc("d1", "Rowanby Alloys Ltd ships aluminium.", corpus=CORPUS_A)
+    b = _doc("d2", "Rowanby Alloys Limited raised prices.", corpus=CORPUS_B)
+    with _mode("any_evidence"):
+        graph.ingest_batch(nodes=[_node("supplier:rowanby-alloys-ltd", a, "Rowanby Alloys Ltd ships aluminium.")])
+        report = graph.ingest_batch(
+            nodes=[_node("supplier:rowanby-alloys-limited", b, "Rowanby Alloys Limited raised prices.")]
+        )
+    owners = _owners(pg_env)
+    assert owners["supplier:rowanby-alloys-ltd"] == owners["supplier:rowanby-alloys-limited"]
+    assert report["resolution"]["attached"] == {"strict_name": 1}
+    assert report["resolution"]["not_attached"] == {}
+
+
+def test_a_name_from_another_collection_never_joins_under_all_evidence_and_is_proposed(
+    pg_env, graph, resolving, all_evidence
+):
     a = _doc("d1", "Rowanby Alloys Ltd ships aluminium.", corpus=CORPUS_A)
     b = _doc("d2", "Rowanby Alloys Limited raised prices.", corpus=CORPUS_B)
     graph.ingest_batch(nodes=[_node("supplier:rowanby-alloys-ltd", a, "Rowanby Alloys Ltd ships aluminium.")])
@@ -267,7 +293,7 @@ def test_reconcile_merges_existing_nodes_once_an_identifier_links_them(pg_env, g
 
 
 def test_a_reviewed_merge_across_collections_survives_re_extraction_only_within_its_collections(
-    pg_env, graph, merges, resolving
+    pg_env, graph, merges, resolving, all_evidence
 ):
     quote_a = "Northwind signed the deal."
     quote_b = "NW Trading renewed in spring."
@@ -382,6 +408,32 @@ def test_reconcile_over_its_cap_with_refused_merges_keeps_collection_stats_consi
     assert graph.collection_stats_consistency_check(CORPUS_A)["consistent"]
 
 
+@pytest.mark.parametrize("mode", ["any_evidence", "all_evidence"])
+def test_reconcile_crosses_collections_only_under_any_evidence(pg_env, graph, mode):
+    name = _doc("d1", "Orchard Pack | USD 600 | The Orchard Pack (SKU OMTP-6952106) is new.", corpus=CORPUS_A)
+    sku = _doc("d2", "OMTP-6952106 | USD 640 |", corpus=CORPUS_B)
+    with (
+        _switches("graph_auto_reconcile"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+        _mode(mode),
+    ):
+        graph.ingest_batch(nodes=[_node("product:orchard-pack", name, "Orchard Pack | USD 600 |")])
+        graph.ingest_batch(nodes=[_node("product:omtp-6952106", sku, "OMTP-6952106 | USD 640 |")])
+        report = graph.ingest_batch(
+            nodes=[
+                _node("product:orchard-pack", name, "The Orchard Pack (SKU OMTP-6952106) is new.", sku="OMTP-6952106")
+            ]
+        )
+    merged = len(set(_owners(pg_env).values())) == 1
+    reasons = [i["reason"] for i in report["review_items"] if i.get("auto")]
+    if mode == "any_evidence":
+        assert merged and report["resolution"]["merged"] == {"identifier": 1}
+        assert reasons == []
+    else:
+        assert not merged and report["resolution"]["merged"] == {}
+        assert reasons == ["identifier:different_collection"]
+
+
 def test_reconcile_works_without_write_time_attach(pg_env, graph):
     doc = _doc("d1", "Orchard Pack | USD 600 | OMTP-6952106 | USD 640 | The Orchard Pack (SKU OMTP-6952106) is new.")
     with (
@@ -425,18 +477,13 @@ def test_an_attach_whose_evidence_is_all_rejected_is_undone(pg_env, graph, resol
     assert set(_owners(pg_env)) == {"supplier:rowanby-alloys-ltd"}
 
 
-def test_a_reader_of_one_collection_learns_nothing_from_another_after_resolution(
+def test_readers_of_one_collection_see_only_their_evidence_on_a_node_merged_across_collections(
     state_backend, seeded_app_both, monkeypatch
 ):
     if state_backend != "pg":
         pytest.skip("PG-only")
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-    from leak_matrix import sweep_persona
-
+    from app.auth.jwt import create_access_token
     from app.resource_types import ResourceType
     from src.repositories import (
         corpus_files_repo,
@@ -445,90 +492,91 @@ def test_a_reader_of_one_collection_learns_nothing_from_another_after_resolution
         resource_grants_repo,
         user_group_members_repo,
         user_groups_repo,
+        users_repo,
     )
-    from tests.db_pg.test_leak_matrix_facts_pg import _Adapter, _bearer, _persona
 
-    canary = "Rowanby Alloys Ltd margin was 41.3 percent."
-    visible = "Rowanby Alloys Limited raised prices."
+    sides = {
+        "x": ("analyst1", "Rowanby Alloys Ltd booked revenue of 100.", "Xavier Hale leads Rowanby."),
+        "y": ("yreader", "Rowanby Alloys Limited margin was 41.3 percent.", "Yolanda Price advises Rowanby."),
+    }
+    users_repo().create(id="yreader", email="yreader@test.com", name="Y Reader")
     corpora = {}
-    for label, text in (("restricted", canary), ("open", visible)):
-        corpus = file_corpora_repo().create(name=label, slug=label, description=None, created_by="admin1")
+    for side, (user, *texts) in sides.items():
+        corpus = file_corpora_repo().create(name=side, slug=f"side-{side}", description=None, created_by="admin1")
         file_id = corpus_files_repo().add(
             corpus_id=corpus,
-            filename=f"{label}.md",
-            sha256=f"sha-{label}",
+            filename=f"{side}.md",
+            sha256=f"sha-{side}",
             file_type="md",
             size_bytes=64,
-            storage_path=f"/blobs/{label}.md",
+            storage_path=f"/blobs/{side}.md",
         )
-        _seed_chunk(corpus_id=corpus, file_id=file_id, text=text)
-        _seed_source_mapping(corpus_id=corpus, file_id=file_id, source_doc_id=f"doc-{label}")
+        _seed_chunk(corpus_id=corpus, file_id=file_id, text=" ".join(texts))
+        _seed_source_mapping(corpus_id=corpus, file_id=file_id, source_doc_id=f"doc-{side}")
         with graph_repo()._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE corpus_files SET processing_status = 'indexed' WHERE id = :id"), {"id": file_id}
             )
-        corpora[label] = corpus
-    group = user_groups_repo().ensure(name="resolution-leak-grp", created_by="test")["id"]
-    user_group_members_repo().add_member("analyst1", group, source="admin")
-    resource_grants_repo().ensure_grant(group, ResourceType.COLLECTION.value, corpora["open"], assigned_by="admin1")
+        group = user_groups_repo().ensure(name=f"side-{side}", created_by="test")["id"]
+        user_group_members_repo().add_member(user, group, source="admin")
+        resource_grants_repo().ensure_grant(group, ResourceType.COLLECTION.value, corpus, assigned_by="admin1")
+        corpora[side] = corpus
 
+    batches = {
+        "x": ("supplier:rowanby-alloys-ltd", {"revenue": 100}, "person:xavier-hale", "leads"),
+        "y": ("supplier:rowanby-alloys-limited", {"margin_pct": 41.3}, "person:yolanda-price", "advises"),
+    }
     repo = graph_repo()
     with (
         _switches("graph_write_time_resolution", "graph_auto_reconcile"),
         patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+        _mode("any_evidence"),
     ):
-        repo.ingest_batch(nodes=[_node("supplier:rowanby-alloys-ltd", "doc-restricted", canary)])
-        report = repo.ingest_batch(nodes=[_node("supplier:rowanby-alloys-limited", "doc-open", visible)])
-    assert report["resolution"]["not_attached"] == {"different_collection": 1}
-    assert report["claims_written"] == 1, report["claims_rejected"]
+        for side, (supplier, attrs, person, edge) in batches.items():
+            _, fact, link = sides[side]
+            doc = f"doc-{side}"
+            repo.ingest_batch(
+                nodes=[
+                    {"id": supplier, "type": "supplier", "attrs": attrs, "evidence": [{"doc_id": doc, "quote": fact}]},
+                    {"id": person, "type": "person", "attrs": {}, "evidence": [{"doc_id": doc, "quote": link}]},
+                ],
+                edges=[{"src": person, "dst": supplier, "type": edge, "evidence": [{"doc_id": doc, "quote": link}]}],
+            )
     with repo._engine.connect() as conn:
         owners = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases")).all())
-    hidden, shown = owners["supplier:rowanby-alloys-ltd"], owners["supplier:rowanby-alloys-limited"]
-    assert hidden != shown
+    node = owners["supplier:rowanby-alloys-ltd"]
+    assert owners["supplier:rowanby-alloys-limited"] == node
 
     client = seeded_app_both["client"]
-    token = seeded_app_both["analyst_token"]
-    persona = _persona("open-reader", token, expect_collections=[corpora["open"]])
-    findings: list = []
-    subjects = [
-        {"id": hidden, "name": "rowanby-alloys-ltd", "type": "supplier", "visible_to": []},
-        {"id": shown, "name": "rowanby-alloys-limited", "type": "supplier", "visible_to": ["open-reader"]},
+    reads = [
+        ("GET", "/api/graph/type-map", None),
+        ("POST", "/api/graph/search", {"type": "supplier", "include_claims": 3}),
+        ("POST", "/api/graph/search", {"q": "rowanby", "include_claims": 3}),
+        ("GET", f"/api/graph/{node}/claims", None),
+        ("POST", "/api/graph/neighbors", {"subject_id": node, "include_claims": 3}),
+        ("POST", "/api/graph/edges", {"edge_type": "leads", "include_claims": 3}),
+        ("POST", "/api/graph/edges", {"edge_type": "advises", "include_claims": 3}),
+        ("POST", "/api/graph/aggregate", {"metric": "sum", "type": "supplier", "attribute": "revenue"}),
+        ("POST", "/api/graph/aggregate", {"metric": "sum", "type": "supplier", "attribute": "margin_pct"}),
+        ("POST", "/api/graph/aggregate", {"metric": "count", "edge_type": "advises", "dst_id": node}),
+        ("POST", "/api/graph/aggregate", {"metric": "count", "edge_type": "leads", "dst_id": node}),
     ]
-    sweep_persona(_Adapter(client), persona, [], findings, fact_subjects=subjects)
-    assert [f.line() for f in findings if "/api/graph" in f.surface] == []
-    assert hidden not in persona.saw_facts
-    body = client.get(f"/api/graph/{shown}/claims", headers=_bearer(token)).text
-    assert "41.3" not in body and "rowanby-alloys-ltd" not in body
-
-    from src.repositories import graph_merge_repo
-
-    graph_merge_repo().merge_nodes(canonical_id=shown, merged_id=hidden, merged_by="admin1", allow_disjoint=True)
-    with (
-        _switches("graph_write_time_resolution", "graph_auto_reconcile"),
-        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
-    ):
-        repo.ingest_batch(full_documents=["doc-restricted", "doc-open"], nodes=[], orphan_sweep_grace_seconds=0)
-        repo.ingest_batch(nodes=[_node("supplier:rowanby-alloys-ltd", "doc-restricted", canary)])
-        repo.ingest_batch(nodes=[_node("supplier:rowanby-alloys-limited", "doc-open", visible)])
-    with repo._engine.connect() as conn:
-        owners = dict(conn.execute(sa.text("SELECT natural_key, fact_id FROM node_aliases")).all())
-    merged = owners["supplier:rowanby-alloys-limited"]
-    assert owners["supplier:rowanby-alloys-ltd"] == merged
-    persona = _persona("open-reader-after-merge", token, expect_collections=[corpora["open"]])
-    findings = []
-    sweep_persona(
-        _Adapter(client),
-        persona,
-        [],
-        findings,
-        fact_subjects=[
-            {"id": merged, "name": "rowanby-alloys-limited", "type": "supplier", "visible_to": ["open-reader-after-merge"]}
-        ],
-    )
-    assert [f.line() for f in findings if "/api/graph" in f.surface] == []
-    body = client.get(f"/api/graph/{merged}/claims", headers=_bearer(token)).text
-    assert "Rowanby Alloys Limited raised prices." in body
-    assert "41.3" not in body and "rowanby-alloys-ltd" not in body
+    markers = {
+        "x": ["revenue of 100", "rowanby-alloys-ltd", "Xavier", "leads", corpora["x"]],
+        "y": ["41.3", "rowanby-alloys-limited", "Yolanda", "advises", corpora["y"]],
+    }
+    with patch("src.sharepoint_access.graph_aggregate.enabled", return_value=True):
+        for side, other in (("x", "y"), ("y", "x")):
+            user = sides[side][0]
+            headers = {"Authorization": f"Bearer {create_access_token(user, f'{user}@test.com')}"}
+            bodies = []
+            for method, path, body in reads:
+                resp = client.request(method, path, json=body, headers=headers)
+                assert resp.status_code == 200, (side, path, resp.text)
+                bodies.append(resp.text)
+            seen = "\n".join(bodies)
+            assert [m for m in markers[other] if m in seen] == [], side
+            assert all(m in seen for m in markers[side]), side
 
 
 def test_the_plan_lists_rule_matches_and_write_keys_records_them(pg_env, graph, tmp_path):

@@ -1022,16 +1022,29 @@ from forming in the first place:
   the graph has not seen, it joins the existing entity whose name is the same
   once case, punctuation, legal forms ("Ltd", "GmbH", "Incorporated") and a
   trailing type word ("Store") are dropped. It also joins on an **Identifying
-  Attribute** the ontology marks (below). It joins only an entity whose documents
-  are in the same collections, so no one learns about an entity from a collection
-  they cannot read; a match across collections becomes a review item instead. A
-  name that matches two entities also becomes a review item.
+  Attribute** the ontology marks (below). A name that matches two entities
+  becomes a review item.
 - **Merge Nodes that turn out to be one entity.** After each extraction batch,
   it merges entities that the same rules now match, for example when a product's
   SKU arrives after both of its names were written. At most 50 merges a batch;
   each appears in `agnes admin graph merges` and can be undone like yours. It
   works without the first setting too: names are recorded but not joined as
   they arrive.
+
+Whether a match may join entities from different collections follows **Who can
+see a graph node**:
+
+- **If any of its supporting documents is readable** (the default): a match
+  joins or merges across collections. Each reader still sees only the names,
+  values, relationships and quotes from collections they can read, and nothing
+  shows them that the entity was joined with one they cannot read.
+- **Only if all of them are**: a match joins only an entity whose documents are
+  in the same collections, and a match across collections becomes a review item.
+  In this mode an entity with evidence from several collections is hidden from
+  anyone who cannot read all of them, so joining across collections would hide
+  entities people could see before.
+
+Switching to the second mode later does not split entities already joined.
 
 A name is remembered only while a document that names it still exists. Deleting
 a document or a collection removes its names from what these settings match,

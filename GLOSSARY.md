@@ -36,7 +36,7 @@ The Knowledge Graph's representation of one Relationship. Structural counterpart
 _Avoid_: Link, fact
 
 **Node Merge**:
-Folding a Node that duplicates another into it, so one Entity has one Node. It keeps every name, Claim and Relationship, a reader still sees only what they may read, and an admin can undo it, which brings the Node back under a new id. An admin applies one from a reviewed list; with automatic reconcile on, extraction applies one itself when an Identifying Attribute or the strict name shows two Nodes in the same collections are one Entity. An undone merge or a Node Separation keeps its names apart from then on.
+Folding a Node that duplicates another into it, so one Entity has one Node. It keeps every name, Claim and Relationship, a reader still sees only what they may read, and an admin can undo it, which brings the Node back under a new id. An admin applies one from a reviewed list; with automatic reconcile on, extraction applies one itself when an Identifying Attribute or the strict name shows two Nodes are one Entity, across collections only under the default `any_evidence` visibility mode. An undone merge or a Node Separation keeps its names apart from then on.
 _Avoid_: Dedupe, entity resolution (the wider discipline of deciding two names are one Entity), split (for its undo)
 
 **Node Separation**:

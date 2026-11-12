@@ -5884,7 +5884,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Knowledge Graph",
         "tier": "advanced",
-        "help": "Extraction adds a clearly matching name to its existing Node instead of starting a duplicate, within the same collections. Reviewed merges survive re-extraction.",
+        "help": "Extraction adds a clearly matching name to its existing Node instead of starting a duplicate. Across collections only while a node is visible when any of its documents is readable. Reviewed merges survive re-extraction.",
         "control": "toggle",
     },
     "features.graph_auto_reconcile": {
