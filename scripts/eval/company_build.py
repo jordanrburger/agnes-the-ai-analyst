@@ -27,6 +27,7 @@ from src.llm_pricing import call_cost_usd
 
 BUILD_KEY = "build"
 ONTOLOGY_KEY = "ontology"
+TABLE_RELATIONSHIPS_KEY = "extraction_table_relationships"
 BUILD_DIR = "saved_build"
 ONTOLOGY_FILE = "ontology.yaml"
 EXTRACTED_FILE = "extracted.jsonl"
@@ -354,6 +355,30 @@ def build_settings(lock: Lock) -> tuple[str, str, dict[str, float]]:
         raise LockMismatch(f"{lock.path.name} is missing {', '.join(missing)}, so a build has no pinned model")
     estimate = {**BUILD_ESTIMATE_DEFAULTS, **(lock.raw.get("estimate") or {})}
     return str(lock.raw["extraction_model"]), str(lock.raw["ontology_model"]), estimate
+
+
+def table_relationships(lock: Lock) -> bool:
+    value = lock.raw.get(TABLE_RELATIONSHIPS_KEY, False)
+    if not isinstance(value, bool):
+        raise LockMismatch(f"{lock.path.name}: {TABLE_RELATIONSHIPS_KEY} must be true or false")
+    return value
+
+
+def extraction_system_prompt(prompt_text: str, ontology_text: str, relationships: bool) -> str:
+    from connectors.sharepoint.facts_extraction import build_system_prompt
+
+    if not relationships:
+        return build_system_prompt(prompt_text, ontology_text)
+    try:
+        system = build_system_prompt(prompt_text, ontology_text, table_relationships=True)
+    except TypeError as exc:
+        raise BuildRefused(
+            f"the lock pins {TABLE_RELATIONSHIPS_KEY}, and this checkout's build_system_prompt has no "
+            "table_relationships argument"
+        ) from exc
+    if system == build_system_prompt(prompt_text, ontology_text):
+        raise BuildRefused(f"the lock pins {TABLE_RELATIONSHIPS_KEY}, and turning it on leaves the prompt unchanged")
+    return system
 
 
 def table_part_limits(lock: Lock) -> tuple[int, int] | None:
@@ -1040,16 +1065,17 @@ def extract_all(
     provider: str,
     *,
     limits: tuple[int, int] | None = None,
+    relationships: bool = False,
     log: Callable[[str], None],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    from connectors.sharepoint.facts_extraction import _Extractor, build_system_prompt, extract_one
+    from connectors.sharepoint.facts_extraction import _Extractor, extract_one
     from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import PROMPT_VERSION, prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, origin = resolve_extraction_prompt()
     if origin != "builtin":
         raise BuildRefused(f"the extraction prompt in force is the {origin} one; a build uses the product default")
-    system = build_system_prompt(prompt_text, render_ontology(models))
+    system = extraction_system_prompt(prompt_text, render_ontology(models), relationships)
     vocabulary = ontology_vocabulary(models)
     extractor = _Extractor(system_prompt=system, model=model, client=GuardedClient(client, require_streams=True))
     extracted: list[dict[str, Any]] = []
@@ -1121,6 +1147,7 @@ def extract_all(
         "extraction_prompt_version": PROMPT_VERSION,
         "extraction_prompt_fingerprint": prompt_fingerprint(system),
         "extraction_table_parts": None if limits is None else {"max_rows": limits[0], "max_chars": limits[1]},
+        TABLE_RELATIONSHIPS_KEY: relationships,
     }
     log(f"build: truncated_replies={totals['truncated_replies']} in {len(truncated_documents)} documents")
     return extracted, summary
@@ -1143,10 +1170,12 @@ def build_company(
     train = ontology_documents(fixture)
     scripted = request.provider == PROVIDER_SCRIPTED
     system, user = ontology_prompt(train, fixture.question_shapes)
-    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, prompt_fingerprint
 
+    relationships = table_relationships(lock)
+    rules = extraction_system_prompt(DEFAULT_EXTRACTION_PROMPT, "", relationships)
     longest = max(len(d.text) for d in fixture.documents)
-    per_document = document_estimate(len(DEFAULT_EXTRACTION_PROMPT) * 2, longest, extraction_model, estimate)
+    per_document = document_estimate(len(rules) * 2, longest, extraction_model, estimate)
     pinned_ontology = pinned_ontology_text(lock)
     ontology_cost = 0.0 if pinned_ontology is not None else ontology_estimate(system, user, ontology_model, estimate)
     calls = document_calls(fixture.documents, table_part_limits(lock))
@@ -1155,7 +1184,8 @@ def build_company(
     log(
         f"build-company: command=`{request.command}` documents={len(fixture.documents)} "
         f"ontology_input={len(train)} training documents provider={request.provider} key={key} "
-        f"extraction_model={extraction_model} ontology_model={ontology_model} est=${total:.2f} cap=${request.max_usd:.2f}"
+        f"extraction_model={extraction_model} ontology_model={ontology_model} est=${total:.2f} cap=${request.max_usd:.2f} "
+        f"table_relationships={'on' if relationships else 'off'} rules_fingerprint={prompt_fingerprint(rules)}"
     )
     if request.plan_only:
         return {
@@ -1168,6 +1198,8 @@ def build_company(
             "over_cap": total > request.max_usd and not scripted,
             "ontology_estimate_usd": ontology_cost,
             "per_document_estimate_usd": per_document,
+            TABLE_RELATIONSHIPS_KEY: relationships,
+            "rules_fingerprint": prompt_fingerprint(rules),
         }
     if total > request.max_usd and not scripted:
         raise BuildRefused(f"the estimate ${total:.2f} is over the cap ${request.max_usd:.2f}; raise --max-usd")
@@ -1215,6 +1247,7 @@ def build_company(
         request.cache_dir,
         request.provider,
         limits=table_part_limits(lock),
+        relationships=relationships,
         log=log,
     )
 

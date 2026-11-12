@@ -76,3 +76,4 @@ files:
   ontology:
     path: ontology.stage2.yaml
     sha256: 39c101b7d584463d089cc96fea28201e200903ca677489468c6a4973e1feca4c
+extraction_table_relationships: true
