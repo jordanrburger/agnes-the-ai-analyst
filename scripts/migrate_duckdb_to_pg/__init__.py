@@ -119,6 +119,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "otlp_lock_wait_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
+    "artifact_access_ends": ["artifact_id", "target_kind", "target_id"],
     "artifact_agent_content_grants": ["artifact_id", "agent_id"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],
@@ -271,8 +272,6 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
-    "powerbi_sync_models": ["model_id"],
-    "sync_writer_watermarks": ["owner_id"],
     "materialized_result_bases": ["table_id"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota

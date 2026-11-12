@@ -5,6 +5,39 @@ first, see [`../ARCHITECTURE.md`](../ARCHITECTURE.md#visual-overview) — the la
 platform diagram, the analyst loop, and query routing, in
 [`diagrams/`](diagrams/).
 
+## Runtime shape
+
+An Agnes instance serves the web, the API and chat from **one app process**
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
+coordination backend and no Redis**. That is the shape to design for.
+Other containers (`scheduler`, the optional `telegram-bot`) are separate
+processes but serve no web traffic; a live notification the Telegram bot
+publishes reaches the app's WebSocket only when coordination is `redis`.
+
+The shipped configurations add Redis in two opt-in shapes only:
+
+| Shape | What runs | Web/API processes behind the proxy |
+|---|---|---|
+| Default | `app` (+ `scheduler`, sidecars) | one |
+| Extraction worker lane (`extraction_worker_enabled` in `infra/modules/customer-instance/`, which also provisions Redis; by hand, `--profile extraction-worker` in `docker-compose.yml` plus a Redis you run) | `app` plus one or more `extraction-worker` containers in the `worker` role that run extraction jobs and serve only internal health checks, and Redis so they share leases, counters and pub/sub with `app` | still one: with the shipped upstream defaults the proxy sends every request to `app` |
+| Role-split profile `mtier` (`docker-compose.mtier.yml`, `deploy/caddy/Caddyfile.mtier`, `scripts/dev/mtier-smoke.sh`) | `api1`, `api2`, one `gateway`, one `worker`, Redis | two `api` processes plus the single `gateway`; the only shipped shape with more than one |
+
+Other topologies — a hand-built role split that points `AGNES_API_UPSTREAM`
+/ `AGNES_GATEWAY_UPSTREAM` at separate services, `UVICORN_WORKERS > 1`, Redis
+on one process — pass the startup guards when their prerequisites hold, but
+nothing in this repository ships them.
+
+Text in this document about replicas, takeover or "across processes" applies
+to those opt-in shapes, and cross-gateway forwarding applies only when more
+than one gateway process runs, which no shipped shape does. A feature needs
+cross-process fan-out (pub/sub, forwarding) only when a producer and a
+consumer can run in different processes: job code the extraction worker
+runs, or a feature that must also work in the role-split profile. A route
+that must always reach one process goes in the `@gateway` path matcher of
+both `Caddyfile` and `deploy/caddy/Caddyfile.mtier`: in the default shape
+that is `app`, in the profile its single `gateway`.
+
 ## Top-Level Module Map
 
 ```
@@ -770,9 +803,9 @@ Docker Compose service.
 | `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot, behind the `teams_bot` switch: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async; 1:1 chats, plus @mentions in a channel or group chat enabled by a `teams_channel` grant, on a `teams_thread` session mapped in the Postgres-only `teams_threads` table; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
-**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
+**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis` (opt-in shapes only; in the default one-process shape publish and subscribe meet in the same process for producers inside `app`, while the Telegram bot, a separate container, reaches the WebSocket only with `redis` — see [Runtime shape](#runtime-shape)).
 
-**Multi-replica chat HA** (wave-2F): `ChatManager` state — previously a
+**Multi-replica chat HA** (wave-2F; needs more than one gateway process, which no shipped shape runs — the default's one gateway is the `app` process and the `mtier` profile has one `gateway`, so the forwarding below does not happen there): `ChatManager` state — previously a
 single process's in-memory dicts — is now coordination-backed so chat can
 run on any number of `Role.GATEWAY` replicas once `coordination.backend:
 redis`. A **routing lease** (`app/chat/routing.py`, key `chat:{chat_id}`)
@@ -1171,7 +1204,7 @@ the hosted-app data surface and this app's own tables and files routes, plus
 the routes its job rights name, never another app's. `resolve_token_to_user`
 refuses it as soon as its run row is no longer `running`, looked up on every
 request; the web container's runtime token has no token scopes and is checked
-as before. Audit rows that the `/api/sync/groups` writes and `PUT
+as before. Audit rows that the `/api/own-groups` writes and `PUT
 /api/service-problems` write with a job run token carry `data_app_slug` and
 `job_run_id`. The run's two tokens are named
 `data-app-job:<slug>` and `data-app-git:<slug> (job <run_id>)`, live `timeout_s`
@@ -1520,7 +1553,7 @@ operator resolves it, rather than merging the duplicates for good). Declarations
 compaction serialize on per-app/per-table `fcntl` advisory locks under
 `<source>/.locks/`, which are **host-local**: the assumption is one shared
 `DATA_DIR` per host (the compose topology, the same assumption the Jira
-connector's month-file locks make). A role-split deployment whose API
+connector's month-file locks make). A role-split deployment (the `mtier` profile) whose API
 replicas write the same `DATA_DIR` from different hosts must not enable
 app-owned tables until that lock is moved onto the coordination lease
 (`try_acquire_op_lease`); the Postgres `UNIQUE(app_id, table_name)` on
@@ -1839,9 +1872,10 @@ as any other role-split process; see
 [`DEPLOYMENT.md#multi-process`](DEPLOYMENT.md#multi-process)). Flipping
 `sharepoint.enabled` and starting the profile is not sufficient on its
 own — `app/startup_guards.py::validate_deployment` refuses to boot
-otherwise.
+otherwise. The web stays one process in this shape: the proxy sends no
+request to the `extraction-worker` container.
 
-**Cross-process rebuild lease**: `SyncOrchestrator`'s `_rebuild_lock` is
+**Cross-process rebuild lease** (extraction worker lane and role-split profile): `SyncOrchestrator`'s `_rebuild_lock` is
 an in-process `threading.Lock` — invisible across processes. In a
 role-split topology (a dedicated `api` process handling
 `/api/sync/trigger` + the Jira webhook, and a separate `worker` process
@@ -1867,7 +1901,7 @@ why: [`jobs-classification.md`](jobs-classification.md).
 
 `app/coordination/` provides a `CoordinationBackend` abstraction (`base.py`)
 with two implementations — `MemoryCoordinationBackend` (in-process dict +
-lock, the default) and `RedisCoordinationBackend` (redis-py) — selected by
+lock, the default and what a one-process instance runs) and `RedisCoordinationBackend` (redis-py, only for the extraction worker lane and the role-split profile — see [Runtime shape](#runtime-shape)) — selected by
 `app.coordination.factory.coordination()`, a process-wide singleton keyed
 off `coordination.backend` (`instance.yaml`) / `AGNES_COORDINATION_BACKEND`
 (env) and `redis.url` / `AGNES_REDIS_URL`. The interface is four primitive

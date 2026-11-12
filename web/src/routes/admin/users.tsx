@@ -30,6 +30,13 @@ import {
 } from '../../features/admin-users/columns'
 import { AudienceDialog, LinkDialog, SetPasswordDialog } from '../../features/admin-users/dialogs'
 import { serviceAccountApi } from '../../features/admin-service-account/api'
+import { handoverApi } from '../../features/artifact-handover/api'
+import { HandoverDialog } from '../../features/artifact-handover/HandoverDialog'
+import {
+  OwnedArtifactsWarning,
+  ownedCountKey,
+  useOwnedCount,
+} from '../../features/artifact-handover/OwnedArtifactsWarning'
 import {
   BoundAppsWarning,
   CreateServiceAccountDialog,
@@ -74,6 +81,7 @@ function AdminUsersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminUsersApi(api), [api])
   const accountsClient = useMemo(() => serviceAccountApi(api), [api])
+  const handover = useMemo(() => handoverApi(api), [api])
   const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
   const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
@@ -97,6 +105,8 @@ function AdminUsersRoute() {
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
   const endingPerson = deactivating ?? deleting
   const personApps = useBoundApps(accountsClient.boundApps, endingPerson?.id ?? null)
+  const personArtifacts = useOwnedCount(handover, deactivating?.id ?? null)
+  const [reassigning, setReassigning] = useState<{ user: AdminUser; count: number } | null>(null)
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
@@ -144,15 +154,34 @@ function AdminUsersRoute() {
   const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
   const failed = (e: Error) => toast('Failed: ' + refusalText(e), 'error')
 
+  const offerHandover = async (user: AdminUser) => {
+    try {
+      await queryClient.cancelQueries({ queryKey: ownedCountKey(user.id) })
+      const owned = await queryClient.fetchQuery({
+        queryKey: ownedCountKey(user.id),
+        queryFn: () => handover.ownedBy(user.id, null, 1),
+        staleTime: 0,
+      })
+      if (owned.artifact_count > 0) setReassigning({ user, count: owned.artifact_count })
+    } catch {
+      toast(
+        'Could not check which artifacts this person owns. Open the artifact handover page to check.',
+        'error',
+      )
+    }
+  }
+
   const setActive = useMutation({
     mutationFn: ({ user, active }: { user: AdminUser; active: boolean }) =>
       client.setActive(user.id, active),
     onMutate: ({ user }) => beginWrite(user.id),
     onSettled: (_r, _e, { user }) => endWrite(user.id),
-    onSuccess: (_r, { active }) => {
+    onSuccess: async (_r, { user, active }) => {
       toast(active ? 'User activated' : 'User deactivated', 'success')
       setDeactivating(null)
-      return invalidate('list')
+      const refreshed = invalidate('list')
+      if (!active) await offerHandover(user)
+      return refreshed
     },
     onError: (e: Error) => {
       failed(e)
@@ -520,7 +549,21 @@ function AdminUsersRoute() {
         onConfirm={() => deactivating && setActive.mutate({ user: deactivating, active: false })}
       >
         {deactivating && <BoundAppsWarning bound={personApps} action="Deactivating" />}
+        {deactivating && <OwnedArtifactsWarning owned={personArtifacts} />}
       </ConfirmAction>
+      {reassigning && (
+        <HandoverDialog
+          key={reassigning.user.id}
+          api={api}
+          person={{
+            id: reassigning.user.id,
+            email: reassigning.user.email,
+            name: reassigning.user.name,
+          }}
+          title={`Hand over ${pluralize(reassigning.count, 'artifact')} to…`}
+          onClose={() => setReassigning(null)}
+        />
+      )}
       <ConfirmAction
         open={resetting !== null}
         title="Send a reset link?"
@@ -546,7 +589,7 @@ function AdminUsersRoute() {
       </ConfirmAction>
       <ConfirmAction
         open={deletingSyncGroups !== null}
-        title="Delete its Power BI sync groups too?"
+        title="Delete its owned groups too?"
         body={deletingSyncGroups?.message}
         confirmLabel="Delete account and groups"
         tone="danger"

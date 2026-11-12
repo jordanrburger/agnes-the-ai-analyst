@@ -434,6 +434,10 @@ _Avoid_: Hub, artifacts domain, share host
 One load of an Artifact's document or Page by any reader, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit. A signed-in reader's Visit names them to the owner and managers; a public-link reader's Visit is Anonymous, and no webhook delivery names anyone. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
 _Avoid_: Session, pageview, read (for this record)
 
+**Live cursors**:
+The pointers and names of signed-in readers shown to others reading the same version of the same Artifact document or Page, with a "reading now" roster in the reader menu. A reader is shown only after choosing Show my cursor, once for every Artifact; nothing about a cursor is stored. Not a Visit and not presence in chat.
+_Avoid_: Presence (in reader-facing text), whiteboard, co-browsing
+
 **Active time**:
 The seconds of a Visit while the tab was visible and the reader's last input was recent. An estimate reported by the reader's browser, so a signal rather than proof.
 _Avoid_: Reading time, time on page, dwell time
@@ -454,6 +458,10 @@ _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI
 A note a person or their assistant leaves on an Artifact: on a passage of one version or on the whole document, with replies under it and a status of Open, Addressed (in a named version) or Dismissed. The button that starts one is Comment and the one that sends it is Post.
 _Avoid_: Thread (in anything a person reads; the API keeps `thread_id`), feedback, annotation
 
+**Artifact (list kind)**:
+An Artifact people read, comment on and present, as opposed to a Space, which connects Artifacts, or an App, which they use as a tool. The Artifacts list's Kind filter offers Artifact, Space and App side by side where Spaces and Apps are listed there.
+_Avoid_: Page (retired as the name of the kind; a Page is part of an Artifact), document, doc (an uploaded file in the Library), report (as the name of the kind)
+
 **Asset**:
 An image, video, audio clip or file stored once for an Artifact and named by the SHA-256 of its bytes, so the same bytes are never stored twice for that Artifact. A page shows an Asset through its marker, `agnes-asset:` followed by the hash. An Asset nobody uses is deleted after a grace period.
 _Avoid_: Attachment, upload, media file, image (as the name of the thing in general)
@@ -462,10 +470,6 @@ _Avoid_: Attachment, upload, media file, image (as the name of the thing in gene
 An Editor's explicit action on one page that moves the images, video and audio embedded in its text into Assets and publishes the result as one new version of that page, or changes nothing when there is nothing it can safely move. It is never applied on its own and never to a whole Artifact at once; the page afterwards shows each moved item through its Asset marker.
 _Avoid_: Media migration, extraction, optimize (for the action)
 
-**Page (Artifact kind)**:
-An Artifact people read, comment on and present, as opposed to an App, which they use as a tool. The Artifacts list shows the two kinds side by side where Apps are listed there.
-_Avoid_: Document, doc (an uploaded file in the Library), report (as the name of the kind)
-
 **Report action**:
 A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into a private preview of the task) and opens it in a chat: an ordinary conversation with that agent whose message box is pre-filled with the task, for the reader to read, edit and send. Nothing is sent or run until the reader sends it. Not a button the page renders itself, and never prepared by a token or an agent.
 _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not call a fixed URL), Action run (retired: a Report action no longer runs on its own)
@@ -473,6 +477,14 @@ _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not c
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
+
+**Artifact handover**:
+An admin moving the Artifacts a person owns, usually a deactivated person, to another active owner, one Artifact at a time, with the result listed per Artifact. Sharing stays, except the new owner's own direct share, which ownership replaces. The data identity and the versions do not move or change, so live data is never switched and nothing is republished; the expiry reminder agent is cleared, agent content grants the old owner gave stop applying, and a Workflow is paused as in a Workflow Handover. Watches stay with the person who set them up. Not a ZIP export and import, and not a Workflow Handover.
+_Avoid_: Artifact migration, leaver transfer, offboarding transfer, reassignment (the command is `reassign`, the concept is the handover)
+
+**Ownership offer**:
+An Artifact owner's proposal to hand the Artifact to another person, which changes hands only when that person accepts. Until then nothing changes and the owner can cancel; on acceptance the previous owner stays an Editor. Distinct from the Admin's direct transfer, which needs no acceptance.
+_Avoid_: Transfer request, ownership request (that would be the other person asking), gift
 
 **Artifact audience**:
 Who can open an Artifact beyond its owner, read from the Artifact's own settings and reported next to its sharing state. `everyone` means every signed-in person (instance-wide access) and makes the sharing visibility `workspace` whether or not groups are also granted. `public_link` means anyone holding the link, behind its password and external-access gates; it is never workspace-wide access. With neither, the visibility comes from grants alone: `private` (none) or `shared` (groups or people). A trashed Artifact claims no audience, because only its owner and Admins can open it.
@@ -495,7 +507,7 @@ One query of an Artifact's current version that is bound to an Approved Metric o
 _Avoid_: Verified number (that is the judged state), certified number
 
 **Report**:
-An Artifact whose current version contains at least one Verifiable number. It is a kind of Page: the list's Kind filter offers it next to Page and App, and a report also counts as a Page. It does not mean its numbers are currently verified; a report starter qualifies once its bindings are published. Shown only while Metric governance is on.
+An Artifact whose current version contains at least one Verifiable number. It is a kind of Artifact: the list's Kind filter offers it next to Artifact, Space and App, and a report also counts as an Artifact. It does not mean its numbers are currently verified; a report starter qualifies once its bindings are published. Shown only while Metric governance is on.
 _Avoid_: Verified report, dashboard (as the name)
 
 **Verified calculation** (state `verified_narrowed`):
@@ -517,6 +529,14 @@ _Avoid_: Variable, prompt, input field
 **Execution scope**:
 Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.
 _Avoid_: Row scope, data slice
+
+**Artifact fetch**:
+A call an Artifact's live data makes to a read-only tool of a connected MCP source, as each reader with that reader's own sign-in, whose rows become one table that the report's queries over fetches read. Only tools an admin approved for reports may be fetched, only in a report where each reader sees their own data, and the fetched rows are never shared with another reader. "Fetch" is the short form inside Artifacts.
+_Avoid_: Connector query, tool query, MCP query, sync
+
+**Fetch completeness**:
+Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
+_Avoid_: Partial data, truncated (which means a query's row cap)
 
 **Report component**:
 A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified number* chip.
@@ -638,6 +658,10 @@ _Avoid_: Theme, style, layout
 Artifact search that ranks by meaning: the current version of each Artifact and of each of its Pages is split into **sections** at its headings, an embedding model the admin connected compares them with the query, and the result is merged with word matching and optionally re-ranked by a second model. Each result may name its **best section**, the heading of the part that matched best and, when that part is on a Page, the Page. When the model cannot answer in time the search is **degraded**: it answers with word matching only. Only Artifacts the person can open are compared.
 _Avoid_: Vector search, AI search, smart search
 
+**Access end date**:
+The moment one way into an Artifact stops granting access: its public link, the Everyone audience, one Group or one person it is shared with. After it the Artifact opens for nobody through that way alone, while any other way (another Group, a direct share, Everyone, the public link) and the owner are unaffected. The share stays listed as ended until its owner removes it or sets a new date. Shown as **Access ends**, and **Ended on** once past. Not the Artifact's Valid until date, which says how long its content stays valid, and not an expiry that removes the share.
+_Avoid_: Valid until, expiry, expiration, revoke date
+
 ## Apps
 
 **App**:
@@ -651,6 +675,10 @@ _Avoid_: App authoring, publish apps, developer role
 **Collaborator**:
 A person or a group an App's owner lets change the App too: deploy it, edit its settings, secrets, files and tables, and see its logs and usage. A Collaborator can open the App without a separate share, and can share it and add other Collaborators, but cannot delete it; deleting stays with the owner and Admins. Not a Viewer, who can only open the App. Adding one to an App that reads data as its owner, or to a Service app, needs the owner's confirmation, because their code then runs with that data access.
 _Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
+
+**Trash (Apps)**:
+Where an App goes when its owner or an admin moves it there instead of deleting it. A trashed App is stopped, its drafts are deleted, and its source code, settings, collaborators and sharing are kept but confer nothing: only its owner and admins can see it, in the Trash view of the Apps list, and the only things they can do are Restore and Delete permanently. Its slug stays reserved, so no other App can take it, and its App tables stay in the catalog and readable. An App left in trash is deleted permanently after `data_apps.trash_retention_days` (default 30, 0 keeps it); that cleanup never deletes the App's tables. Moving to trash is offered only while its rollout switch is on.
+_Avoid_: Bin, recycle bin, archive, soft delete
 
 **App table**:
 A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name once its catalog view refresh finishes, a few moments after it is declared or changed; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
@@ -1255,7 +1283,7 @@ The Notification each admin gets for one item waiting in an admin queue, such as
 _Avoid_: Admin alert, digest, admin task, queue notification
 
 **Service problem notification**:
-The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a Power BI role it left out. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. The first problem of an outage is also posted once to the instance alert webhook, when one is set.
+The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a group it could not fill. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. The first problem of an outage is also posted once to the instance alert webhook, when one is set.
 _Avoid_: Admin alert, job alert, sync alert
 
 **Push notification**:
@@ -1294,9 +1322,9 @@ _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
 _Avoid_: Sync mode
 
-**Power BI sync group**:
-A Group the Power BI sync keeps, read-only in the admin: a role group (`pbi:<model ID>:<role>`, the people in one RLS role, which a table's rule matches), a model group (`pbi:<model ID>`, everyone in any role of the model, which the admin grants the model's tables to) and an all-rows group (`pbi:<model ID>::all`). Only the service account that first wrote a model's groups may change them.
-_Avoid_: PBI group, role mirror, synced role
+**Owned group**:
+A Group with an owner, an admin or a service account, set when the group is created. Only the owner changes its members, its name or deletes it; another admin can only after confirming, and directory syncs never adopt or write it. Shown as "Owned by <owner>". An admin may grant it tables like any group.
+_Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
 
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.
@@ -1980,6 +2008,10 @@ _Avoid_: model policy, model mapping, tier policy
 The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence. A fixed lightweight conversation keeps the same model while answering and does not accept tier changes inside that answer.
 _Avoid_: model policy, model mapping, tier policy
 
+**Model Choice**:
+The model a person holds one of their own web conversations to, picked from the models an admin allows; the conversation then runs on it as one fixed model until the person clears it. It is distinct from automatic model choice, where the instance moves a conversation between Model Tiers by itself, and it yields to a model an agent pins.
+_Avoid_: model override, model switch, model preference, manual model
+
 **Admin-set Price**:
 The per-token price an admin gives a model the built-in price table does not know, so its calls are costed at that price instead of at the most expensive general model's. It never replaces a price the table already has.
 _Avoid_: custom price, price override, price mapping
@@ -2027,6 +2059,14 @@ _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it),
 **Start Deadline**:
 How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
 _Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)
+
+**Disk floor**:
+The least free space the data disk must keep, as a size and as a share of the disk. A sync that would leave less than that is not started, so the disk is never filled by a sync.
+_Avoid_: Disk quota (a quota limits what one user or table may use), low-disk threshold, watermark
+
+**Waiting for disk**:
+The state of a table whose sync was held back because the data disk is below the Disk floor. It is not a failure: the table keeps its last good data, retries on its own, and no single wait is longer than an admin allows.
+_Avoid_: Disk full (the disk need not be full), disk error, blocked, paused
 
 ## Agnes Features
 

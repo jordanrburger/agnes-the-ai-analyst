@@ -769,15 +769,20 @@ extracted.
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
 | `source_401` | a source rejecting the sign-in with HTTP 401, the person's own or the shared credential (a 403 is not matched) | yes |
 | `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host (chat only) | yes |
-| `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request (chat only) | no |
+| `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request, in a turn that made no `ToolSearch` call and got no tool result carrying another code (chat only) | no |
 | `source_not_connected` | the person has not connected the source; the reply already tells them how | no |
 | `egress_denied` | the sandbox's egress allowlist or egress proxy blocked a host | no |
 
 The table is `FAILURE_SIGNATURES` in `src/session_analysis/deterministic.py`;
 its order is the priority order and its second column says whether the code
-files a report. `claimed_no_tool` is counted only: on the 35 conversations it
-was calibrated on, 2 of its 4 hits were wrong, which is below the 90% precision
-a filing trigger needs. A check on text that only says "the tool call failed" never matches:
+files a report. `claimed_no_tool` marks a claim made without looking: a turn
+that searched for tools (`ToolSearch`, which is also how the Copilot runtime
+records `agnes_tools_search`) or hit another code, such as an egress block,
+has a reason for the claim and is not counted. The turn is the `turn_id` the
+chat export puts on each message and tool call. It is counted only: on the 35
+conversations it was calibrated on, 2 of its 3 hits claimed a tool was missing
+when it existed, below the 90% precision a filing trigger needs, and the third
+was a true claim made without searching. A check on text that only says "the tool call failed" never matches:
 each pattern is the fixed part of a string Agnes itself writes.
 
 ## Content policy: full transcripts reach the LLM
@@ -2082,7 +2087,7 @@ workspace prompt, and not a deleted one. Design: spec
 A low-success Topic Finding whose failures are procedural (how to do the
 work, not what is true) becomes a skill proposal: an `improvement_proposals`
 row with `target_kind='skill'`. Design: spec §3.6. It is off by default
-behind the `session_analysis_skill_proposals` rollout switch
+behind the `session_analysis_skill_proposals` admin setting
 (`session_analysis.skill_proposals.enabled`), needs Topic Findings on, and
 is Postgres-only.
 
@@ -2155,7 +2160,7 @@ is Postgres-only.
 
 ### Skill checks and apply
 
-Behind the `session_analysis_skill_apply` rollout switch
+Behind the `session_analysis_skill_apply` admin setting
 (`session_analysis.skill_proposals.apply`, off by default, needs
 `session_analysis_skill_proposals` and corporate memory checks), a skill
 proposal is checked like a memory proposal and an admin can apply it. Design:

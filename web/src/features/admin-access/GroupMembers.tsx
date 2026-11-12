@@ -24,13 +24,20 @@ export interface GroupMembersProps {
   client: AccessApi
   accountTotal: number
   refresh: () => Promise<unknown>
+  confirmable: (call: (confirmOwned: boolean) => Promise<unknown>) => Promise<boolean>
 }
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function GroupMembers({ group, client, accountTotal, refresh }: GroupMembersProps) {
+export function GroupMembers({
+  group,
+  client,
+  accountTotal,
+  refresh,
+  confirmable,
+}: GroupMembersProps) {
   const queryClient = useQueryClient()
   const key = [...MEMBERS_KEY, group.id]
   const members = useQuery({
@@ -62,7 +69,8 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
   const add = async (email: string) => {
     setBusy(true)
     try {
-      await client.addMember(group.id, email)
+      const done = await confirmable((confirm) => client.addMember(group.id, email, confirm))
+      if (!done) return
       await reload()
       toast.success(`${email} added to ${name}`)
     } catch (error) {
@@ -84,7 +92,14 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
       if (!response.response.ok && response.response.status !== 409)
         throw new Error(`the account could not be created (${response.response.status})`)
       try {
-        await client.addMember(group.id, email)
+        const done = await confirmable((confirm) => client.addMember(group.id, email, confirm))
+        if (!done) {
+          await reload()
+          toast.error(
+            `${email} has an account now, but was not added to ${name}. Add them again from the list.`,
+          )
+          return
+        }
       } catch (error) {
         await reload()
         toast.error(
@@ -129,7 +144,10 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
     if (!removing) return
     setBusy(true)
     try {
-      await client.removeMember(group.id, removing.user_id)
+      const done = await confirmable((confirm) =>
+        client.removeMember(group.id, removing.user_id, confirm),
+      )
+      if (!done) return
       await reload()
       toast.success(
         `${removing.name || removing.email} removed: they lose everything granted through ${name}`,
@@ -230,7 +248,7 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
           rowActions={{
             label: (m) => `Actions for ${m.name || m.email}`,
             menu: (m) =>
-              editable && m.source === 'admin'
+              editable && (m.source === 'admin' || (group.owner_id && m.source === 'owner'))
                 ? [{ label: 'Remove from group', danger: true, onSelect: () => setRemoving(m) }]
                 : [],
           }}

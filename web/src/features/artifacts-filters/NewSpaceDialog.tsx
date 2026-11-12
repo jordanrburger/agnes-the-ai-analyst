@@ -6,6 +6,27 @@ import { AppLink, ConfirmAction, DialogShell, Note } from '../../patterns'
 import { artifactDetailApi } from '../artifact-detail/api'
 import { newArtifactApi, type CreatedArtifact } from './newArtifactApi'
 
+export async function createSpaceArtifact(client: ApiClient, title: string) {
+  return newArtifactApi(client).create({
+    title: title.trim(),
+    markdown: `# ${title.trim()}`,
+    visibility: 'instance',
+  })
+}
+
+export async function setUpSpace(client: ApiClient, artifactId: string) {
+  const details = artifactDetailApi(client)
+  await details.setSpace(artifactId, true)
+  const current = await details.spaceCuration(artifactId)
+  await details.saveSpaceCuration(artifactId, {
+    base_revision: current.revision,
+    base_incarnation: current.incarnation,
+    home_mode: 'index',
+    index_layout: 'cards',
+    members: current.members,
+  })
+}
+
 export function NewSpaceDialog({
   client,
   onClose,
@@ -25,24 +46,11 @@ export function NewSpaceDialog({
     mutationFn: async () => {
       let artifact = retained.current
       if (!artifact) {
-        artifact = await newArtifactApi(client).create({
-          title: title.trim(),
-          markdown: `# ${title.trim()}`,
-          visibility: 'instance',
-        })
+        artifact = await createSpaceArtifact(client, title)
         retained.current = artifact
         setCreated(artifact)
       }
-      const details = artifactDetailApi(client)
-      await details.setSpace(artifact.id, true)
-      const current = await details.spaceCuration(artifact.id)
-      await details.saveSpaceCuration(artifact.id, {
-        base_revision: current.revision,
-        base_incarnation: current.incarnation,
-        home_mode: 'index',
-        index_layout: 'cards',
-        members: current.members,
-      })
+      await setUpSpace(client, artifact.id)
       return artifact
     },
     onSuccess: onCreated,

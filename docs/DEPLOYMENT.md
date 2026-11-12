@@ -2,6 +2,18 @@
 
 # Deployment Guide
 
+**Runtime shape.** Every deployment path below runs Agnes as **one app process**
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
+coordination backend and no Redis**. The shipped configurations add Redis
+in two opt-in shapes only: the extraction worker lane, which adds
+`extraction-worker` containers that run jobs while the web stays one
+process, and the `mtier` role-split profile, the only shipped shape with
+more than one web process behind the proxy. The
+table and the design rule that follows from it are in
+[`architecture.md` → *Runtime shape*](architecture.md#runtime-shape);
+[*Multi-process*](#multi-process) below covers the two opt-in shapes.
+
 Agnes supports two deployment paths. Pick the one that matches your use case.
 
 ## 1. Terraform — managed, multi-customer (recommended)
@@ -50,7 +62,7 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | Postgres `random_page_cost` | fixed `1.1` (every data disk is `pd-ssd`) |
 | Postgres `max_parallel_workers_per_gather` | `min(4, vCPU / 8)` |
 | Postgres `jit` | fixed `off` (measured slower on this app's visibility CTEs) |
-| Postgres `shm_size` (Docker's `/dev/shm`) | `2% of RAM`, floored at `256 MiB` |
+| Postgres `shm_size` (Docker's `/dev/shm`) | `maintenance_work_mem + 2% of RAM`, floored at `256 MiB`: room for one parallel index build (HNSW included) on top of the earlier 2% allowance for parallel queries |
 | Postgres `max_connections` | `max(100, 15 + 15 + extraction_worker_replicas × 16 + 40)` — see *Sizing an extraction instance* below |
 
 Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
@@ -484,7 +496,7 @@ AGNES_PG_EFFECTIVE_CACHE_SIZE=19660MB
 AGNES_PG_WORK_MEM=64MB
 AGNES_PG_MAINTENANCE_WORK_MEM=2048MB
 AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER=1
-AGNES_PG_SHM_SIZE=655m
+AGNES_PG_SHM_SIZE=2703m
 AGNES_PG_MAX_CONNECTIONS=100
 EOF
 ```
@@ -1232,6 +1244,13 @@ everywhere.
 
 ## Multi-process
 
+Opt-in only. The default is one `all`-role process with the `memory`
+coordination backend, and nothing in this section applies to it. Two
+shapes use it: the extraction worker lane (`extraction_worker_enabled`,
+where the web stays one process) and the `mtier` role-split profile
+(`docker-compose.mtier.yml`, two `api` processes and a `gateway` behind
+`deploy/caddy/Caddyfile.mtier`).
+
 `AGNES_ROLE` (env or `instance.yaml::deployment.role`) selects which planes a
 process serves: `api`, `gateway`, `worker`, or `all` (default — today's
 single-process behavior, no new requirements).
@@ -1371,15 +1390,16 @@ leaf a deployment pins via an env var; no `extraction` leaf is one today.
 (env) selects the `CoordinationBackend` implementation everything above
 (and several other cross-process concerns) rides on: `memory` (default)
 or `redis`, pointed at `redis.url` / `AGNES_REDIS_URL`. `memory` is
-process-local — fine for `all`-role, single-process deployments, and it's
-what every non-multi-process topology uses today. `redis` is required as
-soon as any process is split by role or `UVICORN_WORKERS > 1` — it is
-itself one of the three conditions `is_multi_process()` checks (alongside
-`DATABASE_URL`/`database.backend` and `UVICORN_WORKERS > 1`), so
-configuring it alone is enough to opt a topology into the multi-process
-startup guards even before an actual role split.
+process-local and is what a default one-process instance runs. `redis` is
+required as soon as any process is split by role or `UVICORN_WORKERS > 1`:
+the shipped extraction worker lane and `mtier` role-split profile, and any
+hand-built split or multi-worker topology.
+It is itself one of the three conditions `is_multi_process()` checks
+(alongside a role split and `UVICORN_WORKERS > 1`), so configuring it alone
+is enough to opt a topology into the multi-process startup guards even
+before an actual role split.
 
-In `redis` mode the backend carries:
+In `redis` mode (extraction worker lane or `mtier` profile only) the backend carries:
 
 - WS auth tickets (chat stream/join and the admin tail route) — single-use,
   60 s TTL, visible to whichever replica the client's next request lands on;
@@ -1902,6 +1922,7 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   (authenticated with `SCHEDULER_API_TOKEN`) alongside the existing
   `/api/sync/status` check, so it defers correctly when sync runs in a
   separate `worker` container.
+- **`agnes-watchdog.sh` grows the `/data` filesystem onto its device.** Raising `data_disk_gb` resizes the disk in place; on every 5-minute tick the watchdog compares the ext4 size with the device and, when the device is more than 64 MiB larger, runs `resize2fs` online (it is a no-op otherwise, and skipped when `/data` is not mounted from `/dev/disk/by-id/google-data` or the device is not ext4). A success is an info line, a failure raises `DISK-GROW` with the `disk-grow` marker. The script reaches a VM through its startup script, which the VM resource ignores after creation, so a VM created by an older module version keeps the manual `resize2fs` until it is replaced.
 - **`agnes-watchdog.sh` monitors every role container**, not just a single
   hardcoded `app` — services are enumerated via `docker compose ps`
   (`app`, `worker`, `gateway`, `api<N>`; falls back to the legacy
@@ -2166,6 +2187,20 @@ already owns its session) meaningfully reduces how often that cost is
 paid. Put plainly: **no stickiness is REQUIRED for correctness — affinity
 is RECOMMENDED for UX** (fewer needless takeovers, fewer dropped in-flight
 turns on an ordinary reconnect).
+
+### Live cursors in a multi-replica deployment
+
+Live cursors on artifact documents (switch `artifact_live_cursors`,
+[`artifacts.md`](artifacts.md) → *Live cursors*) keep their rooms in the memory
+of one app process; nothing about cursors goes through the coordination
+backend apart from spending each one-shot ticket. A role-split deployment
+therefore routes the reader host's `/p/*/presence/*` paths (ticket,
+visibility, choice page and socket) to the gateway, the same way the main site
+pins chat and notifications: both `Caddyfile` and
+`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
+block. Readers only see each other when their sockets sit in the same process,
+so the gateway that serves them runs one uvicorn worker. A restart closes every
+cursor socket with `1012` and the readers' pages reconnect on their own.
 
 ### Chat LLM credential failures (runbook)
 

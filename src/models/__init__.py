@@ -42,6 +42,7 @@ from src.models.agents import (
     LlmUsage,
 )
 from src.models.artifact_access_requests import ArtifactAccessRequest
+from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
@@ -152,7 +153,6 @@ from src.models.source_access import (
     SourceUserCredential,
 )
 from src.models.group_sync_state import GroupSyncState
-from src.models.powerbi_sync import PowerBiSyncModel, SyncWriterWatermark
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
@@ -423,6 +423,7 @@ __all__ = [
     "Artifact",
     "ArtifactBlobDeletion",
     "ArtifactAccessRequest",
+    "ArtifactOwnershipTransfer",
     "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
@@ -536,8 +537,6 @@ __all__ = [
     "SourceOAuthFlow",
     "SourceUserCredential",
     "GroupSyncState",
-    "PowerBiSyncModel",
-    "SyncWriterWatermark",
     "IdempotencyKey",
     "ImprovementProposal",
     "ImprovementProposalEvidence",

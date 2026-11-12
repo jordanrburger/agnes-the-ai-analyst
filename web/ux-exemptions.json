@@ -28,6 +28,10 @@
       "kind": "debt",
       "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
     },
+    "routes/admin/artifact-handover.tsx": {
+      "kind": "bounded",
+      "reason": "The list endpoint pages by cursor and has no search; Find a person above the list opens anyone's artifacts by name or email."
+    },
     "routes/admin/extraction.tsx": {
       "kind": "bounded",
       "reason": "The reconciliation table is four fixed figures from code: files seen, indexed, accounted for and unexplained."
@@ -93,6 +97,10 @@
     "features/artifact-watches/WatchList.tsx": {
       "kind": "reversible",
       "reason": "Stops the person's own watch on one artifact; Watch on that artifact starts it again."
+    },
+    "features/artifacts-filters/AddToSpaceDialog.tsx": {
+      "kind": "undo",
+      "reason": "Unticking a space removes the artifact from it only when you save; the row says \"Will be removed\" first and the toast offers Undo, which adds it back."
     },
     "features/artifacts-filters/ArtifactsFiltersPage.tsx": {
       "kind": "undo",
@@ -191,10 +199,6 @@
     "features/documentation/SearchForm.tsx": {
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
-    },
-    "features/library-collection/FilesBody.tsx": {
-      "kind": "not-a-draft",
-      "reason": "A file search box (role=search); a query is not a draft."
     },
     "features/login/LogoutPage.tsx": {
       "kind": "not-a-draft",
@@ -1647,6 +1651,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/artifacts-filters/AddToSpaceDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search filters the spaces inside the Add to space dialog, which closes when you save."
+    },
     "features/artifacts-filters/SearchBox.tsx": {
       "kind": "url-backed",
       "reason": "Holds only the debounced draft of the search; the committed value goes to the URL through the page."
@@ -1667,6 +1675,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/chat/ModelPicker.tsx": {
+      "kind": "not-a-page",
+      "reason": "A filter inside the model picker popover; it ends when the choice is made."
     },
     "features/chat/PreviousUploadsDialog.tsx": {
       "kind": "not-a-page",
@@ -1696,11 +1708,6 @@
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/library-classic/LibraryDrawer.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "features/library-collection/FilesBody.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."

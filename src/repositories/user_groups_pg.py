@@ -13,8 +13,6 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.powerbi_sync.names import refuse_reserved
-
 # Re-export the canonical exception class from the DuckDB module so callers
 # can catch one ``SystemGroupProtected`` regardless of which backend is
 # active. Both implementations raise the same class.
@@ -24,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class UserGroupsPgRepository:
-    _SELECT_COLS = "id, name, description, is_system, created_at, created_by"
+    _SELECT_COLS = "id, name, description, is_system, created_at, created_by, owner_id"
 
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -64,7 +62,6 @@ class UserGroupsPgRepository:
         *,
         conn: Connection,
     ) -> str | None:
-        refuse_reserved(name, created_by)
         row = conn.execute(
             sa.text(
                 """INSERT INTO user_groups (id, name, description, is_system, created_at, created_by)
@@ -107,7 +104,6 @@ class UserGroupsPgRepository:
         created_by: Optional[str] = None,
         is_system: bool = False,
     ) -> Dict[str, Any]:
-        refuse_reserved(name, created_by)
         group_id = uuid4().hex
         with self._engine.begin() as conn:
             conn.execute(
@@ -133,9 +129,11 @@ class UserGroupsPgRepository:
         name: str,
         description: Optional[str] = None,
         created_by: str = "system:google-sync",
-    ) -> Dict[str, Any]:
-        refuse_reserved(name, created_by)
+    ) -> Dict[str, Any] | None:
         existing = self.get_by_name(name)
+        if existing and existing.get("owner_id"):
+            logger.warning("group %r has an owner; %s does not adopt it", name, created_by)
+            return None
         if existing:
             return existing
         return self.create(
@@ -174,8 +172,6 @@ class UserGroupsPgRepository:
         description: Optional[str] = None,
     ) -> None:
         existing = self.get(group_id)
-        if name is not None and (existing is None or name != existing["name"]):
-            refuse_reserved(name, None)
         if existing and existing.get("is_system") and name is not None and name != existing["name"]:
             raise SystemGroupProtected(f"group {existing.get('name')!r} is a system group and cannot be renamed")
         sets: List[str] = []
@@ -199,6 +195,9 @@ class UserGroupsPgRepository:
         if existing and existing.get("is_system"):
             raise SystemGroupProtected(f"group {existing.get('name')!r} is a system group and cannot be deleted")
         with self._engine.begin() as conn:
+            from src.repositories.artifact_access_ends_pg import ArtifactAccessEndsPgRepository
+
+            ArtifactAccessEndsPgRepository(self._engine).delete_target_in(conn, "group", group_id)
             conn.execute(
                 sa.text("DELETE FROM user_groups WHERE id = :id"),
                 {"id": group_id},

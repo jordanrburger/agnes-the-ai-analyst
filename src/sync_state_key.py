@@ -155,6 +155,7 @@ REASSIGNED_SNAPSHOT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("columns", "NULL"),
     ("hash", "NULL"),
     ("parts", "CAST(NULL AS JSONB)"),
+    ("scratch_peak_bytes", "NULL"),
 )
 
 

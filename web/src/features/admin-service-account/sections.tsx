@@ -63,7 +63,8 @@ function GroupChip({ id, name }: { id: string; name?: string | null }) {
 }
 
 export const JOB_RIGHT_WORDS = {
-  'write:sync-groups': 'Manage its own groups',
+  'write:own-groups': 'Manage its own groups',
+  'read:user-lookup': 'Find users',
   'write:service-problems': 'Report service problems',
 } as const
 

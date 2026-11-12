@@ -372,6 +372,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
             content=str(m.get("content") or ""),
             by_other_person=bool(m.get("by_other_person")),
             author_user_id=m.get("author_user_id") or None,
+            turn_id=str(m.get("turn_id") or ""),
         )
         for m in raw_messages
         if isinstance(m, dict)
@@ -476,6 +477,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
                 tool_name=str(t.get("tool_name") or "unknown"),
                 output=tool_text(t.get("output")),
                 input=tool_text(t.get("input")),
+                turn_id=str(t.get("turn_id") or ""),
             )
             for t in tool_calls
             if isinstance(t, dict)

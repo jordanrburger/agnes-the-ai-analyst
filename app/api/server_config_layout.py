@@ -1018,6 +1018,43 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Above this many, measuring is skipped and the document still opens.",
     },
+    "artifacts.live_cursors.max_sockets_per_user": {
+        "label": "Live cursor connections per person",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections one person may hold on one document version, for example several tabs.",
+    },
+    "artifacts.live_cursors.max_sockets_per_room": {
+        "label": "Live cursor connections per document",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections per document version on one app process. Above it, new readers see no cursors.",
+    },
+    "artifacts.live_cursors.max_sockets_per_process": {
+        "label": "Live cursor connections per app process",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections on one app process, all documents together.",
+    },
+    "artifacts.live_cursors.max_unauthenticated_sockets": {
+        "label": "Live cursor connections waiting to sign in",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
+    },
+    "artifacts.handover.request_budget_s": {
+        "label": "Time one bulk reassign request may run",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A request that hands a person's artifacts to another owner stops starting new artifacts after "
+        "this long and reports the rest as not attempted. 1 to 60.",
+    },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",
         "area": "integrations",
@@ -1036,6 +1073,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Makes every artifact use the default reminder lead time. "
         "Attempts to set a different number of days are then "
         "refused.",
+    },
+    "artifacts.access_end_reminder_hours": {
+        "label": "Remind owners before an access end",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How many hours before an access end date on an artifact its owner "
+        "is reminded. 0 turns the reminder off.",
     },
     "artifacts.usage_telemetry.enabled": {
         "label": "Send artifact usage telemetry",
@@ -1486,6 +1532,60 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many versions one artifact keeps, 1 to 100,000; for a page, every revision of that page "
         "counts. A publish at the cap is refused; lowering it never deletes versions.",
+    },
+    "artifacts.mcp_fetch_tools": {
+        "label": "MCP tools reports may fetch from",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "control": "chips",
+        "help": 'Tools a report\'s live data may call as each reader, written "source/tool". Only read-only '
+        "tools of a source where everyone signs in with their own account are used. An empty list allows none.",
+    },
+    "artifacts.limits.max_fetches_per_artifact": {
+        "label": "MCP tool fetches per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most MCP tool fetches one report may declare, 1 to 50. Checked when a version is published.",
+    },
+    "artifacts.limits.max_fetch_pages": {
+        "label": "Pages per MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most pages one MCP tool fetch may read in a refresh, 1 to 100. Checked when a version is published.",
+    },
+    "artifacts.limits.max_fetch_rows": {
+        "label": "Rows per MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most rows one MCP tool fetch may return, 1 to 1,000,000. A fetch over it fails.",
+    },
+    "artifacts.limits.max_fetch_bytes": {
+        "label": "Largest MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most data one MCP tool fetch may read, 64 KiB to 64 MiB. A fetch over it fails.",
+    },
+    "artifacts.limits.max_fetch_run_bytes": {
+        "label": "Largest MCP tool fetches per refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most data all MCP tool fetches of one reader's refresh may read together, 64 KiB to 256 MiB.",
+    },
+    "artifacts.limits.max_fetch_calls_per_day": {
+        "label": "MCP tool calls per report per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
+        "readers together.",
     },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
@@ -3059,6 +3159,16 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.data_app_trash_enabled": {
+        "label": "Move apps to trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
+        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
+        "Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_owner_alerts_enabled": {
         "label": "Owner alerts for apps",
         "area": "integrations",
@@ -3148,6 +3258,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
         "row in Tables naming those columns. Off by default.",
+        "control": "toggle",
+    },
+    "features.keboola_export_full_refresh": {
+        "label": "Read Keboola Direct extract tables through the Storage API export",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
+        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
+        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
+        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.native_table_definition_push": {
@@ -3559,7 +3681,7 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.synced_row_rules": {
-        "label": "Rules synced from Power BI",
+        "label": "Synced row rules",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
@@ -3567,6 +3689,17 @@ FIELDS: dict[str, _Field] = {
         "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
         "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
         "in force.",
+        "control": "toggle",
+    },
+    "features.owned_groups": {
+        "label": "Owned groups",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin, or a service account with the right to manage its own groups, can create a group only "
+        "its creator changes. Other admins change it only after confirming, and directory syncs never write it. "
+        "Off, no new owned group can be created and service accounts cannot write theirs; existing ones "
+        "keep their owner.",
         "control": "toggle",
     },
     "features.mcp_display_names": {
@@ -3802,6 +3935,17 @@ FIELDS: dict[str, _Field] = {
         "help": "Your Keboola stack address, for example "
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
+    },
+    "data_source.keboola.local_rows_warning_threshold": {
+        "label": "Warn when a large Keboola table is registered as Direct extract",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
+        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
+        "read through the export. "
+        "0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {
         "label": "Databricks workspace URL",
@@ -4285,6 +4429,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.data_sync_cancel": {
+        "label": "Cancel a running data sync",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
+        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
+        "control": "toggle",
+    },
     "features.google_group_source": {
         "label": "Manage Google group sync here",
         "area": "access",
@@ -4438,6 +4591,59 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a leftover lock from a crashed refresh is kept before "
         "the next attempt reclaims it, in seconds. Default is 24 hours.",
+    },
+    "features.disk_guard": {
+        "label": "Hold syncs back while the disk is low",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "help": "A table sync waits and retries by itself instead of failing when the data disk is below "
+        "the disk floor. Only the Keboola table sync and the materialized sync are held back so far. Off by default.",
+        "control": "toggle",
+    },
+    "disk_guard.floor_gib": {
+        "label": "Disk floor",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "GiB",
+        "help": "Free space the data disk should keep, in GiB.",
+        "control": "number",
+    },
+    "disk_guard.floor_pct": {
+        "label": "Disk floor as a share of the disk",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "%",
+        "help": "Free space the data disk should keep as a percentage of the disk, above 0 and up to 100.",
+        "control": "number",
+    },
+    "disk_guard.transient_backoff_minutes": {
+        "label": "Waits between retries",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long to wait before each successive retry after a disk shortage. Whole numbers above 0.",
+    },
+    "disk_guard.max_wait_minutes": {
+        "label": "Longest wait for disk",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Longest any wait for disk lasts: a waiting table is checked again at least this often.",
+        "control": "number",
+    },
+    "disk_guard.alert_reminder_hours": {
+        "label": "Remind admins every",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How often admins are reminded while a disk shortage lasts.",
+        "control": "number",
     },
     "guardrails.min_description_chars": {
         "label": "Minimum description length",
@@ -4652,6 +4858,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Observed-spend limit for one conversation background run. Must be positive and finite. "
         "Read at admission and dispatch; smaller agent and conversation limits still apply. "
         "Increasing it does not enlarge an admitted run. This is not an invoice guarantee.",
+    },
+    "chat.copilot.choice.models": {
+        "label": "Models people can choose",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Models a person may choose for a Copilot conversation in the message box: Claude models and models "
+        "a named provider serves to chat. Empty offers no choice. Needs Model choice in chat.",
+    },
+    "features.copilot_model_choice": {
+        "label": "Model choice in chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets a person choose the model of a Copilot conversation from the models listed under Models "
+        "people can choose. An agent's pinned model still wins. Off by default.",
     },
     "chat.copilot.routing.max_changes": {
         "label": "Copilot tier changes per turn",
@@ -4872,6 +5094,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "deployments",
         "help": "How many past deployments one hosted app keeps a history row for.",
+    },
+    "data_apps.trash_retention_days": {
+        "label": "Days an app stays in trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
+        "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
     },
     "artifacts.enabled": {
         "label": "Artifacts on",
@@ -5263,6 +5494,15 @@ FIELDS: dict[str, _Field] = {
         "so the list opens faster.",
         "control": "toggle",
     },
+    "features.artifact_mcp_live_data": {
+        "label": "MCP tool data in artifact queries",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A report's live data may fetch rows from approved MCP tools as each reader, with their own "
+        "sign-in, and query them with SQL.",
+        "control": "toggle",
+    },
     "features.artifact_reader_parameters": {
         "label": "Reader parameters for artifact queries",
         "area": "integrations",
@@ -5290,6 +5530,16 @@ FIELDS: dict[str, _Field] = {
         "and selecting other text no longer replaces the passage of a comment you have started (on a computer, not a "
         "phone). Cmd/Ctrl+Enter sends a comment and Esc closes an empty comment box. The reader menu of every "
         "document shows the Open comments count.",
+        "control": "toggle",
+    },
+    "features.artifact_live_cursors": {
+        "label": "Live cursors on artifact documents",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Signed-in readers of the same document see each other's cursor and name, and the reader menu "
+        "shows who is reading now. Each reader chooses whether they are shown, and an artifact's Editors can "
+        "turn it off for that artifact.",
         "control": "toggle",
     },
     "features.artifact_embeds": {
@@ -6937,6 +7187,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
+    (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
         {"key": "features.chat_durable_turns", "values": [True]},

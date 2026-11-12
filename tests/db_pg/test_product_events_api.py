@@ -283,3 +283,14 @@ def test_refused_table_records_why_and_never_what_was_typed(env, monkeypatch):
     state["on"] = False
     assert env.c.get("/api/data/locked_data/check-access", headers=env.analyst).status_code == 403
     assert len(denials()) == 3
+
+
+def test_creating_an_agent_records_one_agent_created_event(env):
+    from src.repositories import product_events_repo
+
+    created = env.c.post("/api/v1/agents", json={"name": "Counted"}, headers=env.analyst)
+    assert created.status_code == 201, created.text
+    window = {"since": datetime.now(UTC) - timedelta(days=1), "until": datetime.now(UTC) + timedelta(days=1)}
+    rows = [r for r in product_events_repo().export_rows(**window) if r["event"] == "agent.created"]
+    assert [r["object_id"] for r in rows] == [created.json()["id"]]
+    assert rows[0]["section"] == "agents"

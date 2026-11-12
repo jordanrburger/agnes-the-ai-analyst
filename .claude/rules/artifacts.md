@@ -9,7 +9,8 @@ the instance, so these rules hold the boundary between author code, readers'
 data and the main origin. ART numbers match `docs/artifacts.md` → *Invariants*.
 
 1. Change data mode, data identity or any other live-data setting only through
-   `ArtifactsService.set_data_settings`, because that is where `viewer` mode
+   `ArtifactsService.set_data_settings` (or `ArtifactsService.create` with
+   `data_settings`, which runs the same gate), because that is where `viewer` mode
    requires an approved author and `shared` an audience-covering account. A new
    MCP tool, CLI command, clone or bulk endpoint calls the service, never the
    repository (ART-1). Check: `tests/test_artifacts_invariants.py`.
@@ -43,9 +44,16 @@ data and the main origin. ART numbers match `docs/artifacts.md` → *Invariants*
    content, reaches no other row, reads no cookie and does not touch
    `origin_allowed`. The token holds no reader identity: a signed-in reader's
    name lives on the server-side visit row, and a named report is re-checked
-   against that row and never inserts. Keep the reader host out of `CORS_ORIGINS` and
+   against that row and never inserts. Live cursors (switch
+   `artifact_live_cursors`) add two writes on a purpose-only presence token bound
+   to one reader and one room: the reader's ephemeral cursor (memory only,
+   dropped unless the reader chose to be shown) and setting that reader's choice
+   to `hidden`. The token never makes a reader visible (`403 consent_required`)
+   and reaches no other person or room; only the trusted page
+   `/p/{share}/presence/choice`, under the reader-host session and CSRF token,
+   does. Keep the reader host out of `CORS_ORIGINS` and
    `AGNES_CSRF_ORIGIN_ENFORCE` on, since either reopens the main origin. Check:
    `tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`,
-   `tests/test_artifacts_engagement.py`.
+   `tests/test_artifacts_engagement.py`, `tests/test_artifacts_presence.py`.
 
 Full detail: `docs/artifacts.md` → *Invariants* and *Security model*.

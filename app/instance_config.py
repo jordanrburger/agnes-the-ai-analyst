@@ -1313,6 +1313,10 @@ def get_data_app_labels_enabled() -> bool:
     return bool(switch_value("data_app_labels"))
 
 
+def get_data_app_trash_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_trash"))
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
@@ -3663,6 +3667,12 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "viewer_results_per_query": 5,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,
+    "max_fetches_per_artifact": 10,
+    "max_fetch_pages": 10,
+    "max_fetch_rows": 10000,
+    "max_fetch_bytes": 5242880,
+    "max_fetch_run_bytes": 20971520,
+    "max_fetch_calls_per_day": 20000,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
@@ -3764,6 +3774,12 @@ def artifacts_config() -> dict:
             _expiry_reminders_default_days = 14
     except (TypeError, ValueError):
         _expiry_reminders_default_days = 14
+    try:
+        _access_end_reminder_hours = int(raw.get("access_end_reminder_hours"))
+        if not (0 <= _access_end_reminder_hours <= 8760):
+            _access_end_reminder_hours = 72
+    except (TypeError, ValueError):
+        _access_end_reminder_hours = 72
     _telemetry_raw = raw.get("usage_telemetry") if isinstance(raw.get("usage_telemetry"), dict) else {}
     _telemetry_endpoint = str(_telemetry_raw.get("endpoint") or "").strip()
     _telemetry_scope = _telemetry_raw.get("scope")
@@ -3820,6 +3836,7 @@ def artifacts_config() -> dict:
         # call by `ArtifactsService.effective_reminder_days`.
         "expiry_reminders_default_days": _expiry_reminders_default_days,
         "expiry_reminders_enforce": coerce_flag_value(_expiry_reminders_raw.get("enforce"), default=False),
+        "access_end_reminder_hours": _access_end_reminder_hours,
         # Workspace usage telemetry (OTLP/HTTP logs, design
         # 2026-09-26 §2). The auth headers are a vault secret
         # (``artifacts/usage_telemetry_headers``), never here. Read per
@@ -3874,6 +3891,13 @@ def artifacts_origin(host: str | None = None) -> str:
         return f"https://{name}"
     scheme = parts.scheme if parts.scheme in ("http", "https") else "https"
     return f"{scheme}://{name}" + (f":{port}" if port else "")
+
+
+def artifacts_mcp_fetch_tools() -> frozenset[str]:
+    raw = get_value("artifacts", "mcp_fetch_tools", default=None)
+    if not isinstance(raw, list):
+        return frozenset()
+    return frozenset(item.strip() for item in raw if isinstance(item, str) and item.strip())
 
 
 def artifact_chat_enabled() -> bool:

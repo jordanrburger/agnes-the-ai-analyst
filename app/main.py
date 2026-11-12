@@ -782,7 +782,7 @@ from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
-from app.api.sync_groups import router as sync_groups_router
+from app.api.own_groups import router as own_groups_router
 from app.api.service_problems import router as service_problems_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
@@ -859,7 +859,9 @@ from app.api.artifact_working_copies import router as artifact_working_copies_ro
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifacts_admin import router as artifacts_admin_router
+from app.api.artifacts_handover import router as artifacts_handover_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.artifacts_ownership import router as artifacts_ownership_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.attachments import router as attachments_router
@@ -4021,7 +4023,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
-    app.include_router(sync_groups_router)
+    app.include_router(own_groups_router)
     app.include_router(service_problems_router)
     app.include_router(agents_admin_router)
     app.include_router(conversational_agents_router)
@@ -4254,6 +4256,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_pages_router)
     app.include_router(artifact_assets_router)
     app.include_router(artifacts_access_requests_router)
+    app.include_router(artifacts_ownership_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)
     app.include_router(artifacts_router)
@@ -4279,6 +4282,7 @@ def create_app() -> FastAPI:
     app.include_router(content_systems_router)
     app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
+    app.include_router(artifacts_handover_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(admin_workflow_reply_mailbox_router)
     app.include_router(admin_ops_export_router)

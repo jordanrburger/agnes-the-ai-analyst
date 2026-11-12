@@ -628,6 +628,7 @@ CATALOG: dict[str, AuditEvent] = {
         "store.upload.security_blocked", "mutation", "A store upload was blocked by a security check."
     ),
     "sync.trigger": AuditEvent("sync.trigger", "mutation", "A manual sync was triggered."),
+    "sync.cancel": AuditEvent("sync.cancel", "mutation", "An admin cancelled a queued or running data sync."),
     "unregister_table": AuditEvent("unregister_table", "mutation", "A table was unregistered."),
     "update_table": AuditEvent("update_table", "mutation", "A table's registration was updated."),
     "usage.prune": AuditEvent("usage.prune", "mutation", "Admin-triggered pruning of usage session data."),
@@ -986,6 +987,11 @@ CATALOG: dict[str, AuditEvent] = {
         "user.artifact_comment_emails.update",
         "mutation",
         "A user chose which artifact comments email them: all, mentions only or none.",
+    ),
+    "user.artifact_live_cursors.update": AuditEvent(
+        "user.artifact_live_cursors.update",
+        "mutation",
+        "A reader chose whether other readers of an artifact see their cursor and name: visible or hidden.",
     ),
     "user.approval_level.update": AuditEvent(
         "user.approval_level.update",
@@ -2325,6 +2331,9 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.title_update": AuditEvent(
         "chat.session.title_update", "mutation", "A chat session's title was changed."
     ),
+    "chat.session.model_set": AuditEvent(
+        "chat.session.model_set", "mutation", "The model a person chose for a chat session was set or cleared."
+    ),
     "chat.feedback": AuditEvent("chat.feedback", "mutation", "A user rated one chat turn (thumbs up/down)."),
     "chat.copresence.fork": AuditEvent(
         "chat.copresence.fork", "mutation", "A shared chat session was forked into the caller's own copy."
@@ -3364,6 +3373,14 @@ CATALOG: dict[str, AuditEvent] = {
         "and the app needs a redeploy. Params carry the previous and new owner ids and whether the "
         "owner-identity data access was confirmed.",
     ),
+    "data_app.trash": AuditEvent("data_app.trash", "mutation", "An owner or Admin moved an app to trash."),
+    "data_app.restore": AuditEvent("data_app.restore", "mutation", "An owner or Admin restored an app from trash."),
+    "data_app.trash_cleanup": AuditEvent(
+        "data_app.trash_cleanup",
+        "mutation",
+        "The daily cleanup deleted apps that stayed in trash past data_apps.trash_retention_days; params carry "
+        "the retention, the slugs deleted and those that failed. The data the apps collected is never deleted.",
+    ),
     "data_app.gc_run": AuditEvent(
         "data_app.gc_run",
         "mutation",
@@ -4139,8 +4156,28 @@ CATALOG: dict[str, AuditEvent] = {
         "An artifact's group grants, contribute/manage levels and/or direct per-person grants were changed "
         "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails).",
     ),
+    "artifact.access.ended": AuditEvent(
+        "artifact.access.ended",
+        "mutation",
+        "An access end date of an artifact passed: that target grants nothing from then on "
+        "(params: target_kind, target_id, ends_at, recorded_at, schedule_id). Written once per end, "
+        "when the end is first recorded.",
+    ),
     "artifact.ownership.transfer": AuditEvent(
         "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
+    ),
+    "artifact.ownership.bulk_reassign": AuditEvent(
+        "artifact.ownership.bulk_reassign",
+        "mutation",
+        "An admin reassigned some or all of one person's artifacts to another owner in one request (summary row; each moved artifact also has its own artifact.ownership.transfer row).",
+    ),
+    "artifact.ownership.owned_list": AuditEvent(
+        "artifact.ownership.owned_list", "read", "An admin listed the artifacts one person owns."
+    ),
+    "artifact.ownership.deactivated_owners": AuditEvent(
+        "artifact.ownership.deactivated_owners",
+        "read",
+        "An admin listed deactivated people who still own artifacts.",
     ),
     "artifact.data_settings.update": AuditEvent(
         "artifact.data_settings.update",
@@ -4643,6 +4680,42 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An artifact's owner or an Admin listed access requests, which carry requesters' names, emails and messages.",
     ),
+    "artifact.ownership.offer": AuditEvent(
+        "artifact.ownership.offer",
+        "mutation",
+        "An artifact's owner offered it to another person, who becomes the owner only by accepting (the message "
+        "is never recorded, only its length).",
+    ),
+    "artifact.ownership.offer_accept": AuditEvent(
+        "artifact.ownership.offer_accept",
+        "mutation",
+        "The person an artifact was offered to accepted it, or called accept again: a same-actor replay is logged "
+        "again as offer_accept with status 200 (and a refused attempt with its error status) by the audit fallback, "
+        "but no second artifact.ownership.transfer row is written.",
+    ),
+    "artifact.ownership.offer_decline": AuditEvent(
+        "artifact.ownership.offer_decline",
+        "mutation",
+        "The person an artifact was offered to declined the ownership offer.",
+    ),
+    "artifact.ownership.offer_cancel": AuditEvent(
+        "artifact.ownership.offer_cancel",
+        "mutation",
+        "The owner withdrew a pending ownership offer.",
+    ),
+    "artifact.ownership.offer_close": AuditEvent(
+        "artifact.ownership.offer_close",
+        "system",
+        "A pending ownership offer was closed by something other than its two people: the artifact was binned or "
+        "deleted, a person was deactivated, the artifact became a workflow, or ownership changed another way "
+        "(params carry close_reason).",
+    ),
+    "artifact.ownership.offer_view": AuditEvent(
+        "artifact.ownership.offer_view",
+        "read",
+        "The owner or the offered person read an ownership offer, which carries the artifact's title, both "
+        "people's names and emails and the owner's message.",
+    ),
     "artifact.gc": AuditEvent(
         "artifact.gc",
         "system",
@@ -5080,6 +5153,11 @@ CATALOG: dict[str, AuditEvent] = {
         "user.service_account_read",
         "read",
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
+    ),
+    "user.lookup": AuditEvent(
+        "user.lookup",
+        "read",
+        "A service account with the Find users right looked up user ids by id, email or linked identity.",
     ),
 }
 
