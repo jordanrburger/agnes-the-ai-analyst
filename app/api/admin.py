@@ -14236,8 +14236,8 @@ class RegisterTableRequest(BaseModel):
     query_mode: str = Field(
         default="local",
         description=(
-            "'local', 'materialized' or 'remote'. When omitted: 'materialized' for a Keboola "
-            "full_refresh row without where_filters, otherwise 'local'."
+            "'local', 'materialized' or 'remote'. When omitted: 'local', or 'materialized' for a Keboola "
+            "full_refresh row without where_filters while the keboola_export_full_refresh switch is on."
         ),
     )
     defer_rebuild: bool = Field(
@@ -14336,7 +14336,10 @@ class RegisterTableRequest(BaseModel):
             and (data.get("sync_strategy") or "full_refresh") == "full_refresh"
             and not data.get("where_filters")
         ):
-            return {**data, "query_mode": "materialized"}
+            from app.switches import switch_value
+
+            if switch_value("keboola_export_full_refresh"):
+                return {**data, "query_mode": "materialized"}
         return data
 
     @model_validator(mode="after")
@@ -14631,7 +14634,7 @@ def _rebuild_databricks_remote_extract() -> str | None:
 
 
 def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
-    """Refuse a Keboola ``local``/``remote`` row whose Storage table is absent (#3077).
+    """Refuse a Keboola row whose Storage table is absent (#3077).
 
     A registration that names a table the project does not have is not a
     harmless typo: every sync pass 404s on it, and one failing ``local`` row
@@ -14643,9 +14646,8 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
     managing the registry, so it returns warnings for the caller to surface
     (nothing at all when no credential is configured: that is already the
     ``_validate_source_type_configured`` gate's business).
-    ``materialized`` rows have no source table to look up.
     """
-    if request.source_type != "keboola" or (request.query_mode or "local") not in ("local", "remote"):
+    if request.source_type != "keboola":
         return []
     if not (request.bucket and request.source_table):
         return []
@@ -14670,7 +14672,7 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
     except Exception as exc:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
         return [f"Keboola table '{table_id}' could not be verified ({type(exc).__name__}); registered anyway."]
-    if request.query_mode == "local":
+    if request.query_mode == "local" and request.sync_strategy == "full_refresh" and not request.where_filters:
         return _keboola_large_local_table_warnings(table_id, table_info)
     return []
 

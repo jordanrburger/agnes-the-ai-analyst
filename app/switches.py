@@ -5772,7 +5772,9 @@ SWITCHES: tuple[Switch, ...] = (
             "tables use, instead of reading it row by row through the DuckDB Keboola extension, so a table of tens "
             "of millions of rows syncs in minutes instead of hitting the extractor timeout. If the export fails the "
             "extension is tried; a table with row filters (`where_filters`) also goes through the parquet export "
-            "and is no longer loaded into memory whole. Off: as before. Read at the start of every sync."
+            "and is no longer loaded into memory whole. A Keboola full-refresh table registered without a query mode "
+            "(REST, CLI, MCP) without row filters becomes `materialized`, as the Add data source wizard and the "
+            "Register panel already send. Off: as before. Read at the start of every sync and on every registration."
         ),
     ),
 )

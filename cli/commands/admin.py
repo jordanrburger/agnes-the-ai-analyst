@@ -530,8 +530,8 @@ def register_table(
     query_mode: str | None = typer.Option(
         None,
         help=(
-            "Query mode: local | remote | materialized (default: materialized for a keboola full_refresh "
-            "without --where-filters-json and for databricks/snowflake, remote for bigquery, local otherwise)"
+            "Query mode: local | remote | materialized (default: decided by the server for keboola, "
+            "materialized for databricks/snowflake, remote for bigquery, local otherwise)"
         ),
     ),
     query: str = typer.Option(
@@ -635,9 +635,9 @@ def register_table(
     Modes:
     - **local** (Keboola): batch pull, parquet on disk. Requires
       `--bucket` + `--source-table`.
-    - **materialized** (Keboola, the default for a full refresh without
-      row filters): Storage API export to parquet. Requires `--bucket` +
-      `--source-table`.
+    - **materialized** (Keboola): Storage API export to parquet. Requires
+      `--bucket` + `--source-table`. Without `--query-mode` the server picks
+      the Keboola mode.
     - **remote** (BigQuery): view only, queries go to BQ. Requires
       `--bucket` + `--source-table`.
     - **materialized** (BigQuery): server-side scheduled SQL → parquet.
@@ -659,9 +659,7 @@ def register_table(
             query_mode = "remote"
         elif source_type in ("databricks", "snowflake"):
             query_mode = "materialized"
-        elif source_type == "keboola" and sync_strategy == "full_refresh" and not where_filters_json:
-            query_mode = "materialized"
-        else:
+        elif source_type != "keboola":
             query_mode = "local"
 
     # Resolve --query @file.sql shorthand.
@@ -725,9 +723,10 @@ def register_table(
         "source_type": source_type,
         "bucket": bucket,
         "source_table": source_table or name,
-        "query_mode": query_mode,
         "description": description,
     }
+    if query_mode is not None:
+        payload["query_mode"] = query_mode
     # Omit empty optional fields so the server-side validator doesn't see
     # `source_query=""` on a remote/local row (which would trigger the
     # "source_query forbidden" branch).
@@ -852,7 +851,7 @@ def register_table(
         # Hint #1 only fires for `local` and `materialized` (the modes
         # that actually produce a parquet); 202-async path covers a
         # different signal, so don't double-message there.
-        if query_mode in ("local", "materialized") and resp.status_code != 202:
+        if query_mode in (None, "local", "materialized") and resp.status_code != 202:
             typer.echo(
                 "  Next: run `agnes setup first-sync` to materialize the parquet (or wait for the scheduler tick)."
             )

@@ -93,16 +93,19 @@ three kinds of table:
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
 
-A Keboola table registered without a query mode is a **Whole table
-(Storage API export)** (`materialized`): Keboola exports it to parquet on every
-sync, which stays fast for tables of tens of millions of rows. **Direct extract
+A Keboola **Whole table (Storage API export)** (`materialized`) is exported
+by Keboola to parquet on every sync, which stays fast for tables of tens of
+millions of rows; the Add source flow and the Register panel pick it by
+default. **Direct extract
 (extension)** (`local`) is for incremental, partitioned and filtered tables; a
 plain full refresh there reads the table row by row through the DuckDB Keboola
 extension, so registering a large table that way returns a warning. The row
 count that triggers it is the `Warn when a large Keboola table is registered as
 Direct extract` setting on [Instance settings](/admin/server-config). With the
 `Read Keboola Direct extract tables through the Storage API export` setting on,
-a Direct extract full refresh uses the export as well.
+a Direct extract full refresh uses the export as well, and a table registered
+through the API or `agnes admin register-table` without a query mode becomes a
+Whole table.
 
 A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
 floating point, so large values can lose digits. When the `Mark partitioned
