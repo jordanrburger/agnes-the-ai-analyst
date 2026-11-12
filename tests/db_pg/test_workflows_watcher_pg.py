@@ -1053,7 +1053,7 @@ def _alerts(pg_engine):
 
 def test_a_transient_outage_keeps_an_instance_workflow_running_with_one_alert_then_escalates(svc, pg_engine):
     artifact_id, activation = _instance(svc, pg_engine)
-    outage = Scripted(steps={"assess": [StepFailed("Power BI answered 503", error_code="job_failed")] * 40})
+    outage = Scripted(steps={"assess": [StepFailed("Upstream answered 503", error_code="job_failed")] * 40})
     _count_runs(activation, 5, outage)
     assert _paused(artifact_id) is None
     assert [a["event_key"] for a in _alerts(pg_engine)] == [f"service_problem:workflow:{artifact_id}:outage"]

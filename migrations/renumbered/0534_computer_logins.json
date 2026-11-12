@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0532_drop_required_identity"
+  ],
+  "stamp": "0535_computer_logins"
+}

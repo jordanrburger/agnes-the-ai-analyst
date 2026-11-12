@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0531_workflow_run_error_code"
+    "0531_workflow_run_error_code",
+    "0532_drop_required_identity"
   ],
-  "stamp": "0534_computer_logins"
+  "stamp": "0535_computer_logins"
 }

@@ -88,6 +88,13 @@ automation lives in the private infra repositories that consume this one.
 Before opening a PR, scan the diff of shipped files for customer-specific
 tokens.
 
+Agnes holds only generic platform capabilities; code specific to one outside
+integration that builds on them, such as a BI tool's row-rule sync, lives in
+that integration's own app. `tests/test_platform_genericity_guard.py` holds
+the words that must not appear in generic code, the generic capability modules
+and the allowlist, with a reason per entry; a legitimate integration feature
+gets an entry there.
+
 ## Issue economy
 
 When you notice something while doing other work, the default is to fix it
