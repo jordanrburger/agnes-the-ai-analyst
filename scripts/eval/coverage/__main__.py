@@ -34,7 +34,9 @@ from scripts.eval.coverage.design import (
 )
 from scripts.eval.coverage.estimators import false_merge_bound, two_phase
 from scripts.eval.coverage.label import (
+    DEFAULT_EFFORT,
     DEFAULT_THINKING_TOKENS,
+    EFFORTS,
     LabelDoc,
     LabelRefused,
     build_requests,
@@ -205,7 +207,8 @@ def cmd_label(args: argparse.Namespace) -> int:
     if args.model == build.manifest.get("extraction_model"):
         raise LabelRefused(f"the labeller must differ from the extractor; the build was extracted by {args.model}")
     docs = [part for doc in _label_docs(fixture, design) for part in label_parts(doc)]
-    requests = build_requests(docs, build.ontology_text, args.model, args.thinking_tokens)
+    effort = None if args.effort == "none" else args.effort
+    requests = build_requests(docs, build.ontology_text, args.model, args.thinking_tokens, effort)
     cost = label_cost(docs, build.ontology_text, args.model, args.thinking_tokens, batch=args.batch)
     plan = {
         "command": args.command_line,
@@ -214,6 +217,7 @@ def cmd_label(args: argparse.Namespace) -> int:
         "model": args.model,
         "batch": args.batch,
         "thinking_tokens": args.thinking_tokens,
+        "effort": args.effort,
         "cost": cost.as_dict(),
     }
     write_requests(args.out, requests, plan)
@@ -476,6 +480,7 @@ def _parser() -> argparse.ArgumentParser:
     label.add_argument("--design", type=Path, required=True)
     label.add_argument("--model", default="claude-opus-5-5")
     label.add_argument("--thinking-tokens", type=int, default=DEFAULT_THINKING_TOKENS)
+    label.add_argument("--effort", choices=[*EFFORTS, "none"], default=DEFAULT_EFFORT)
     label.add_argument("--batch", action="store_true")
     label.add_argument("--max-usd", type=float, default=None)
     label.add_argument("--submit", action="store_true")

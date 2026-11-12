@@ -143,7 +143,8 @@ two, and what it lists as unrepresentable (Test B's store-review `rating` and `s
 ```
 
 445 documents in 463 requests (three long price lists split into parts): 1.29M input tokens and about 1.52M output
-tokens, including 1,500 thinking tokens per request. Opus 5.5 batch: **$17.80 expected, $21.93 worst case, cap $25**.
+tokens, allowing 1,500 thinking tokens per request (adaptive thinking at `--effort low`; Opus 5.5 refuses a fixed
+thinking budget). Opus 5.5 batch: **$17.80 expected, $21.93 worst case, cap $25**.
 An optional Sonnet 5.5 arm costs $8.90 expected, $10.97 worst case, cap $12. The estimate assumes no prompt caching, so
 the bill is likely lower. Only `label --submit` is paid; collecting, scoring and estimating are free.
 

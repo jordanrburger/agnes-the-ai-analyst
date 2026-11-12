@@ -27,6 +27,8 @@ OUTPUT_HEADROOM = 1.5
 MIN_VISIBLE_OUTPUT = 1000
 MAX_TOKENS_CEILING = 32000
 DEFAULT_THINKING_TOKENS = 1500
+DEFAULT_EFFORT = "low"
+EFFORTS = ("low", "medium", "high")
 LABEL_PART_ROWS = 120
 DATE_FORMATS = ("%Y-%m-%d", "%d %B %Y", "%B %d, %Y", "%d %b %Y", "%b %d, %Y", "%d/%m/%Y", "%B %d %Y")
 FENCE = "<<<DOCUMENT {name}>>>"
@@ -151,7 +153,7 @@ def custom_id(position: int) -> str:
 
 
 def build_requests(
-    docs: Sequence[LabelDoc], ontology_text: str, model: str, thinking_tokens: int
+    docs: Sequence[LabelDoc], ontology_text: str, model: str, thinking_tokens: int, effort: str | None = None
 ) -> list[dict[str, Any]]:
     system = system_prompt(ontology_text)
     out = []
@@ -162,8 +164,9 @@ def build_requests(
             "system": system,
             "messages": [{"role": "user", "content": user_message(doc)}],
         }
-        if thinking_tokens:
-            params["thinking"] = {"type": "enabled", "budget_tokens": thinking_tokens}
+        if effort:
+            params["thinking"] = {"type": "adaptive"}
+            params["output_config"] = {"effort": effort}
         out.append(
             {
                 "doc_id": doc.doc_id,
@@ -301,6 +304,8 @@ def collect_batch(client: Any, out: Path, model: str) -> dict[str, Any]:
             )
             spent += cost
             part |= {"labels": parse_reply(text), "stop_reason": message.stop_reason, "cost_usd": cost}
+        else:
+            part["error"] = str(getattr(entry.result, "error", "") or entry.result.type)[:500]
         parts.setdefault(str(request["doc_id"]), []).append(part)
     rows = []
     for doc_id in sorted(parts):
