@@ -510,6 +510,15 @@ class LiveDataService:
             if cached and any((res := results.get(name)) is None or res.get("error") for name in manifest.names):
                 return None
             last = _aware_iso((cached or {}).get("refreshed_at"))
+            fetch_names = [q.name for q in manifest.queries if getattr(q, "over_fetches", False)]
+            if cached and fetch_names:
+                fetched_at = _aware_iso(cached.get("fetch_refreshed_at"))
+                if fetched_at is None:
+                    return None
+                has_catalog = len(fetch_names) < len(manifest.queries)
+                last = (
+                    min(last, fetched_at) if has_catalog and last is not None else (last if has_catalog else fetched_at)
+                )
         if last is None:
             return None
         nxt = last + timedelta(seconds=interval)
@@ -2045,7 +2054,11 @@ class LiveDataService:
         if fetched is None:
             return cached
         base = cached or {"refreshed_at": None}
-        return {**base, "results": {**(base.get("results") or {}), **fetched["results"]}}
+        return {
+            **base,
+            "fetch_refreshed_at": fetched.get("refreshed_at"),
+            "results": {**(base.get("results") or {}), **fetched["results"]},
+        }
 
     def _viewer_cached_catalog(self, artifact: dict, viewer: dict | None) -> dict | None:
         if not viewer:

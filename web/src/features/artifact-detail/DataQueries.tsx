@@ -1,4 +1,4 @@
-import { CollapsibleList, Timestamp } from '../../patterns'
+import { CollapsibleList, pluralize, Timestamp } from '../../patterns'
 import type { DataFetch, DataQuery } from './api'
 
 export interface DataQueriesProps {
@@ -14,7 +14,7 @@ const pagingText = (item: DataFetch) => {
   const paging = item.paging ?? null
   if (!paging) return 'one call'
   const kind = 'cursor_arg' in paging ? 'cursor paging' : 'page paging'
-  return `${kind}, up to ${item.max_pages} ${item.max_pages === 1 ? 'page' : 'pages'}`
+  return `${kind}, up to ${pluralize(item.max_pages, 'page')}`
 }
 
 const columnText = (column: Record<string, unknown>) => {
@@ -35,13 +35,13 @@ function DataFetches({ fetches }: { fetches: DataFetch[] }) {
               {item.source} / {item.tool}
             </span>
             <span className="tw:text-muted-foreground">
-              {item.columns.length} {item.columns.length === 1 ? 'column' : 'columns'}
+              {pluralize(item.columns.length, 'column')}
             </span>
             <span className="tw:text-muted-foreground">{pagingText(item)}</span>
           </span>
         ),
         detail: (
-          <ul className="tw:m-0 tw:ps-4 tw:text-xs">
+          <ul className="tw:m-0 tw:pl-4 tw:text-xs">
             <li>Rows from {item.rows_path}</li>
             {item.columns.map((column) => (
               <li key={String(column.name)}>{columnText(column)}</li>
@@ -93,7 +93,10 @@ export function DataQueries({ mode, queries, fetches = [] }: DataQueriesProps) {
             </span>
           ),
           detail: query.sql ? (
-            <pre className="tw:m-0 tw:overflow-x-auto tw:text-xs" style={{ whiteSpace: 'pre-wrap' }}>
+            <pre
+              className="tw:m-0 tw:overflow-x-auto tw:text-xs"
+              style={{ whiteSpace: 'pre-wrap' }}
+            >
               {query.sql}
             </pre>
           ) : undefined,

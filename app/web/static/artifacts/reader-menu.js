@@ -689,7 +689,16 @@ html.agnes-presenting .pubchip { display: none; }
     }
     if (info.incomplete) { notes.push("Numbers may be incomplete."); }
     if (info.stale) { notes.push("Some numbers are from an earlier refresh."); }
-    if (info.last_error && !refusals.length) { notes.push("Last refresh reported: " + info.last_error); }
+    var failed = null;
+    var listed = info.queries || [];
+    for (var k = 0; k < listed.length; k++) {
+      if (listed[k] && listed[k].last_error && !listed[k].refusal) { failed = listed[k]; break; }
+    }
+    if (failed) {
+      notes.push("Last refresh of " + (failed.name || "a query") + " reported: " + failed.last_error);
+    } else if (info.last_error && !refusals.length) {
+      notes.push("Last refresh reported: " + info.last_error);
+    }
     if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
     freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");

@@ -769,3 +769,21 @@ def test_a_shorter_refresh_interval_never_strands_fresh_results_behind_an_old_fe
     stored = _payload(live, pub, cache)
     assert stored["fence"] == 4
     assert stored["results"]["open_issues"]["completeness"]["complete"] is False
+
+
+def test_a_catalog_only_refresh_never_delays_a_due_fetch_refresh(live, real_pub, upstream, cache):
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts import fetch_live
+
+    _refresh(live, real_pub)
+    manifest = live.manifest(real_pub)
+    part = fetch_live.current_key_part(live, real_pub, manifest, VIEWER)
+    key = fetch_live.cache_key(real_pub, manifest, VIEWER, part)
+    payload = json.loads(cache.kv_get(key))
+    payload["refreshed_at"] = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    cache.kv_set(key, json.dumps(payload), ttl_s=3600)
+    live.refresh_viewer(real_pub, viewer=VIEWER, include_fetches=False)
+
+    assert live.next_allowed_at(real_pub, VIEWER) is None
+    assert live.can_refresh(real_pub, VIEWER) is True
