@@ -756,6 +756,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     instance_name = str(get_value("instance", "name", default="") or "").strip()
     areas["look"] = AreaStatus(status="ok" if instance_name else "off", summary=instance_name or "No company name set")
 
+    areas["computers"] = _computers_area(chat_cfg)
+
     areas["server"] = (
         AreaStatus(status="warn", summary="Restart needed")
         if restart.pending
@@ -1158,3 +1160,32 @@ def build_connection_tests_response() -> ConnectionTestsResponse:
         tested_at = latest[connection][1]
         result.stale = any(at > tested_at and _changes_connection(connection, change) for at, change in changes)
     return ConnectionTestsResponse(results=results)
+
+
+def _computers_area(chat_cfg: Any) -> AreaStatus:
+    if not switch_value("computers"):
+        return AreaStatus(status="off", summary="Off")
+    if str(getattr(chat_cfg, "provider", "") or "") != "docker":
+        return AreaStatus(
+            status="warn",
+            summary="On, but conversations run in computers only when the chat engine is docker",
+        )
+    from src.computers.runner_client import runner_client
+    from src.repositories import computers_repo
+
+    try:
+        runner_client().probe()
+    except Exception:
+        return AreaStatus(
+            status="warn",
+            summary="On. The server is still setting computers up; the first one takes about half an hour",
+        )
+    try:
+        rows = computers_repo().list_all()
+    except Exception:
+        return AreaStatus(status="ok", summary="On, ready")
+    running = sum(1 for row in rows if row.get("status") == "running")
+    return AreaStatus(
+        status="ok",
+        summary=f"On, {_plural(len(rows), 'computer')}, {running} running" if rows else "On, ready",
+    )
