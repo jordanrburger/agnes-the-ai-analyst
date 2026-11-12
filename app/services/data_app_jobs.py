@@ -327,11 +327,13 @@ def _delete_credentials(credential_ids: list[str] | None) -> bool:
     return deleted
 
 
-def _remove(runner: Any, run: dict) -> None:
+def _remove(runner: Any, run: dict) -> bool:
     try:
         runner.job_rm(run["app_slug"], run["id"], job_config_dir(_data_dir(), run["id"]))
     except (RunnerUnavailable, RunnerError):
         logger.warning("could not remove the container of job run %s; the next sweep retries", run["id"])
+        return False
+    return True
 
 
 def _finish(repo: Any, run: dict, status: str, exit_code: int | None, log: str, summary: str) -> bool:
@@ -529,8 +531,8 @@ def stop_running_runs(row: dict) -> int:
     runner = api._runner()
     runs = repo.running_runs(row["id"])
     for run in runs:
-        _remove(runner, run)
-        _finish(repo, run, grammar.LOST, None, "", TRASHED_SUMMARY)
+        if _remove(runner, run):
+            _finish(repo, run, grammar.LOST, None, "", TRASHED_SUMMARY)
     try:
         _report(row["slug"], row.get("name") or row["slug"], [])
     except Exception:
