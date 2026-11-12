@@ -2505,11 +2505,14 @@ chat:
   `agnes admin config apply` needs the `ai_settings_redesign` switch on
   (`422 chat_main_provider_switch_off`). With the switch off chat does not
   start on `main`: turning the switch off while `chat.llm.provider` is `main`
-  is refused with the same code (give chat its own provider first), and an
-  instance file that has both does not start chat. The switch is read when
-  chat starts, like the rest of `chat.llm`: a chat that is already running
-  keeps the route it started with until the restart that leaving `main` needs
-  anyway. Unset still means `anthropic` with the chat key; no default changed.
+  is refused with the same code (give chat its own provider first), and so is
+  turning it off while a saved change of `chat.llm.provider` still waits for a
+  restart, because chat may still be running on `main` until then. An instance
+  file that has `main` with the switch off does not start chat. The switch is
+  read when chat starts and at these saves, not on each call: where a restart
+  happened outside Agnes's own restart tracking, a chat that is already running
+  keeps the route it started with until its next restart. Unset still means
+  `anthropic` with the chat key; no default changed.
 - **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
   after Agnes restarts. While chat follows the main provider, a change of
   `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat

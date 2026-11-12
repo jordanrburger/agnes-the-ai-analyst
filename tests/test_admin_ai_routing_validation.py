@@ -360,4 +360,8 @@ def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(see
         "chat_main_provider_not_claude",
         "ai.provider",
     )
-    assert refused({"chat": {"llm": {"provider": None}}, "features": {"ai_settings_redesign": False}}) == (200, "", "")
+    off = {"features": {"ai_settings_redesign": False}}
+    assert refused({"chat": {"llm": {"provider": "anthropic"}}}) == (200, "", "")
+    assert refused(off) == (422, "chat_main_provider_switch_off", "features.ai_settings_redesign")
+    assert refused({"chat": {"llm": {"provider": None}}}) == (200, "", "")
+    assert refused(off) == (200, "", "")

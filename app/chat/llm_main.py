@@ -9,6 +9,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 PROVIDER = "main"
+CHAT_PROVIDER_KEY = "chat.llm.provider"
 SWITCH = "ai_settings_redesign"
 CLAUDE_KINDS = ("anthropic", "vertex")
 
