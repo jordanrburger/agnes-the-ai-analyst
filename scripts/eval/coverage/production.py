@@ -6,6 +6,7 @@ from typing import Any
 
 from scripts.eval.coverage.estimators import PhaseTwoDoc
 from scripts.eval.coverage.label import extraction_rows, stated_facts
+from scripts.eval.coverage.units import graph_ids
 from scripts.eval.extraction_score import VALUE_PREFIX, Emitted, _documents, _forms, _index, _matches, emitted_facts
 
 
@@ -82,5 +83,57 @@ def unify_entities(facts: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def label_facts(labels: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
-    return unify_entities([fact for doc in sorted(labels) for fact in stated_facts(doc, labels[doc])])
+def _tokens(slug: str) -> frozenset[str]:
+    return frozenset(part for part in slug.split("-") if part)
+
+
+def link_to_graph(facts: Sequence[dict[str, Any]], extracted: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    by_doc: dict[str, dict[tuple[str, frozenset[str]], set[str]]] = defaultdict(lambda: defaultdict(set))
+    for row in extracted:
+        for gid in graph_ids(row):
+            kind, _, slug = gid.partition(":")
+            by_doc[str(row.get("doc_id"))][(kind, _tokens(slug))].add(slug)
+    out = []
+    for fact in facts:
+        row = dict(fact)
+        for side in ("subject", "object"):
+            entity = str(fact[side])
+            if entity.startswith(VALUE_PREFIX):
+                continue
+            kind = entity.split(":", 1)[0]
+            found = {
+                slug
+                for doc in _documents(fact)
+                for form in _forms(fact, side)
+                for slug in by_doc.get(doc, {}).get((kind, _tokens(form)), ())
+            }
+            extra = sorted(found - _forms(fact, side))
+            if extra:
+                row[f"{side}_aliases"] = [*(fact.get(f"{side}_aliases") or []), *extra]
+        out.append(row)
+    return out
+
+
+def label_facts(
+    labels: Mapping[str, Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    facts = [fact for doc in sorted(labels) for fact in stated_facts(doc, labels[doc])]
+    return unify_entities(link_to_graph(facts, extracted) if extracted is not None else facts)
+
+
+def in_truth_scope(
+    stated: Sequence[dict[str, Any]], labels: Mapping[str, Mapping[str, Any]], truth: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    truth_by_doc: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for fact in truth:
+        for doc in _documents(fact):
+            truth_by_doc[doc].append(fact)
+    keep: set[str] = set()
+    for doc, body in labels.items():
+        for position, fact in enumerate(body.get("facts") or []):
+            items = emitted_facts([extraction_rows(doc, {"facts": [fact]})])
+            if any(_matches(known, item) for known in truth_by_doc.get(doc, ()) for item in items):
+                keep.add(f"label|{doc}|{position}")
+    return [
+        fact for fact in stated if str(fact["id"]).split("|")[0:3] and "|".join(str(fact["id"]).split("|")[:3]) in keep
+    ]

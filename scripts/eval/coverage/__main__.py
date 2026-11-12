@@ -52,10 +52,10 @@ from scripts.eval.coverage.label import (
     submit_batch,
     write_requests,
 )
-from scripts.eval.coverage.production import label_facts, phase_two_doc
+from scripts.eval.coverage.production import in_truth_scope, label_facts, phase_two_doc
 from scripts.eval.coverage.readers import ADMIN, http_search, live_existence, pick_readers
 from scripts.eval.coverage.report import validation_markdown
-from scripts.eval.coverage.units import METRICS, build_units, entity_forms, graph_mentions, mention_shares
+from scripts.eval.coverage.units import LABEL_METRICS, build_units, entity_forms, graph_mentions, mention_shares
 from scripts.eval.coverage.validate import (
     Arrays,
     estimate_sample,
@@ -128,7 +128,7 @@ def _estimates(
         arrays = Arrays.of(units, design.frame)
         truth = Arrays.of(truth_by_reader[reader], design.frame) if truth_by_reader else None
         row: dict[str, Any] = {}
-        for metric in METRICS:
+        for metric in LABEL_METRICS:
             estimate = estimate_sample(arrays, design.sample, design.population(), metric)
             if estimate is None:
                 continue
@@ -162,8 +162,14 @@ def cmd_estimate(args: argparse.Namespace) -> int:
                 f"{len(missing)} sampled documents have no usable labels, e.g. {missing[:3]}; "
                 "an unlabelled document would count as stating nothing"
             )
-        stated = label_facts(labels)
-        units = {r.name: build_units(stated, build.extracted, docs, r.readable(audience_of)) for r in readers}
+        stated = label_facts(labels, build.extracted)
+        if args.truth_scope:
+            stated = in_truth_scope(stated, labels, fixture.facts)
+        gaps = {doc: len(body.get("unrepresentable") or []) for doc, body in labels.items()}
+        units = {
+            r.name: build_units(stated, build.extracted, docs, r.readable(audience_of), unrepresentable=gaps)
+            for r in readers
+        }
         body: dict[str, Any] = {
             "source": [str(p) for p in args.labels],
             "left_out": missing,
@@ -220,6 +226,12 @@ def cmd_label(args: argparse.Namespace) -> int:
     if args.model == build.manifest.get("extraction_model"):
         raise LabelRefused(f"the labeller must differ from the extractor; the build was extracted by {args.model}")
     wanted = _label_docs(fixture, design)
+    if args.documents:
+        chosen = {line.strip() for line in args.documents.read_text(encoding="utf-8").splitlines() if line.strip()}
+        unknown = sorted(chosen - {doc.doc_id for doc in wanted})
+        if unknown:
+            raise LabelRefused(f"{args.documents} names documents outside the design: {unknown[:3]}")
+        wanted = [doc for doc in wanted if doc.doc_id in chosen]
     if args.retry_unusable:
         retry = set(unusable_documents(args.retry_unusable))
         if not retry:
@@ -492,6 +504,7 @@ def _parser() -> argparse.ArgumentParser:
     estimate.add_argument("--readers", type=_readers, default=None)
     estimate.add_argument("--seed", type=int, default=7)
     estimate.add_argument("--drop-unlabelled", action="store_true")
+    estimate.add_argument("--truth-scope", action="store_true")
     estimate.set_defaults(run=cmd_estimate)
 
     label = with_lock(
@@ -503,6 +516,7 @@ def _parser() -> argparse.ArgumentParser:
     label.add_argument("--retry-unusable", type=Path, action="append", default=None)
     label.add_argument("--min-max-tokens", type=int, default=16000)
     label.add_argument("--part-rows", type=int, default=LABEL_PART_ROWS)
+    label.add_argument("--documents", type=Path, default=None)
     label.add_argument("--effort", choices=[*EFFORTS, "none"], default=DEFAULT_EFFORT)
     label.add_argument("--batch", action="store_true")
     label.add_argument("--max-usd", type=float, default=None)

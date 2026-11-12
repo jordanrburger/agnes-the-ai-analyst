@@ -146,8 +146,10 @@ extractor misses. Test B measures that directly against truth. Jordan approved o
 - The misses are `rating` and `sales` (57 facts, no ontology slot) and `yearly_cost` (95 of 233). The labeller listed 56
   unrepresentable statements in store reviews, so the ontology gap is visible.
 - The `yearly_cost` misses are a prompt bug, now fixed: the first prompt said a fact is a relationship or a value, never
-  both, so the labeller hung the cost on the `supplies` relationship only in its quote. Re-labelling those documents
-  with the fixed prompt costs about $4 and has not been run.
+  both, so the labeller hung the cost on the `supplies` relationship only in its quote. They move the estimate by only
+  0.3 points. Re-labelling the 138 supply-contract, contract-amendment, meeting-notes and store-review documents with
+  the fixed prompt would measure both that and the tightened gap list: $4.25 expected, $4.94 worst case. It has not
+  been run.
 - The labeller missed 3.5% of the facts the extractor found and 35.6% of those it missed (odds ratio 15.4), which on its
   own is the dangerous case. But the facts both missed are exactly the 57 ontology-gap facts. Outside them, the labeller
   found all 103 facts the extractor missed.
@@ -161,15 +163,32 @@ extractor misses. Test B measures that directly against truth. Jordan approved o
 - These are the take-all documents. For table-stated facts there, the deterministic table parser from card 1 is the
   census to use, not a model.
 
-**The estimate from the labels** (`--drop-unlabelled`, the 438 labelled documents) reads fact recall 0.72 against a true
-0.93, and the split rate 0.12 against 0.32. The gap is not labeller error:
-- Of the 2,757 label statements that correspond to truth facts, the graph matches 95.6% and truth says 96.3%. Matching
-  loses 21 statements (0.8%), such as "Galanis, Wren" for "Wren Galanis".
-- The 3,196 statements truth does not list match the graph only 59% of the time, for example document metadata 37% and
-  product category 0%. Nothing has validated that matching. Document metadata, for one, is keyed by title in the labels
-  and by file id in the graph.
-- A label-based recall can be quoted only over the statement types whose label-to-graph matching has been checked on a
-  labelled sample. On Test B that is the 26 types truth enumerates.
+**The estimate from the labels, after the matching audit** (`--drop-unlabelled`, the 438 labelled documents):
+- Over statements truth also lists (`--truth-scope`), it reads fact recall **0.970 [0.957, 0.979] for the admin**.
+  Truth restricted to the facts the labeller stated gives **0.972** on the same sample. So label-to-graph matching is
+  validated to within 0.2 points.
+- Truth's own estimate on the same sample is 0.945. The whole gap is the 57 store-review rating and sales facts, which
+  neither the labeller nor the graph can hold as facts. Counting the labeller's store-review "unrepresentable"
+  statements as misses gives **0.944 against 0.945**.
+- Over every label statement, fact recall reads 0.744. The graph really lacks most of the statements truth does not
+  list. It has document metadata for only about 37% of documents, no category edges for price-list products, and a
+  material's variant only inside its name.
+- The `ontology_gap` rate reads 0.19, but on these labels it is mostly the generator's filler sentences. The prompt now
+  asks only for unrepresentable facts about named entities.
+
+**Matching audit.**
+- **Inside truth's scope:** the matcher's verdict agrees with truth on 2,752 of 2,757 statements.
+- **Fixed on the way:**
+  - "Last, First" names;
+  - word order (a label entity is linked to a same-document, same-type graph id with the same words);
+  - attributes on a relationship separated by commas;
+  - fiscal years written FY23, FY2023, fiscal 2023 or a bare year;
+  - `name` and `title` treated as aliases rather than facts;
+  - relationship direction (a label relationship matches an edge either way, as truth's facts do).
+- **Outside truth's scope:** 221 statements were hand-checked across 15 types, 10 the matcher matched and 10 it did not
+  per type. The verdict is right on 220. Precision is 1.0 on every type, and the one miss (a bare "2024" against "FY24")
+  is fixed.
+- The audit script and sample are in `~/agnes-reports/test-b/coverage/audit/`.
 
 Commands, as run:
 

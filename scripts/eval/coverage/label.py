@@ -12,7 +12,7 @@ from typing import Any
 
 from scripts.eval.corpus_helpers.vocab import slugify
 from scripts.eval.coverage.design import table_rows
-from scripts.eval.extraction_score import VALUE_PREFIX, numbers_in, score_extraction
+from scripts.eval.extraction_score import IDENTITY_ATTRS, VALUE_PREFIX, numbers_in, score_extraction
 from src.corporate_memory.check_expect import normalise_text
 from src.llm_pricing import call_cost_usd
 
@@ -27,6 +27,8 @@ OUTPUT_HEADROOM = 1.5
 MIN_VISIBLE_OUTPUT = 1000
 MAX_TOKENS_CEILING = 32000
 DEFAULT_THINKING_TOKENS = 1500
+STATED_RELATION_PREFIX = "stated:"
+FISCAL_YEAR = re.compile(r"(?i)(?:fy\s?|fiscal(?: year)?\s+)(\d{2}|\d{4})")
 DEFAULT_EFFORT = "low"
 EFFORTS = ("low", "medium", "high")
 LABEL_PART_ROWS = 120
@@ -47,8 +49,9 @@ List:
 2. Every fact the document states about an entity: an attribute value, or a relationship to another entity.
    Name the relation with the ontology's attribute or relationship name. State one fact per row of a table.
    Copy values as written, with units and currency.
-3. Every statement the ontology below cannot hold, because no type, attribute or relationship fits it.
-   These matter as much as the rest: list each one, never force it into a type that does not fit.
+3. Every fact about a named entity (a value, date, count or relationship) that the ontology below cannot hold,
+   because no type, attribute or relationship fits it. These matter as much as the rest: list each one, never force
+   it into a type that does not fit. Leave out remarks, plans and chatter that state no such fact.
 
 A long document may come in parts. A part repeats the document's title and the table header; label only the
 rows and text that part holds.
@@ -389,13 +392,28 @@ def _entity_id(kind: Any, name: Any) -> str:
     return f"{entity_type(kind)}:{slugify(str(name))}"
 
 
+def name_forms(name: str) -> list[str]:
+    match = re.fullmatch(r"\s*([^,\d]+),\s*([^,\d]+?)\s*", name)
+    return [name, f"{match.group(2)} {match.group(1)}"] if match else [name]
+
+
 def _aliases(labels: Mapping[str, Any]) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for entity in labels.get("entities") or []:
         if not isinstance(entity, Mapping) or not entity.get("name"):
             continue
         names = [str(entity["name"]), *(str(a) for a in entity.get("aliases") or [] if a)]
-        out.setdefault(_entity_id(entity.get("type"), entity["name"]), []).extend(names)
+        out.setdefault(_entity_id(entity.get("type"), entity["name"]), []).extend(
+            form for name in names for form in name_forms(name)
+        )
+    for fact in labels.get("facts") or []:
+        if isinstance(fact, Mapping) and str(fact.get("relation")) in IDENTITY_ATTRS and fact.get("value"):
+            key = _entity_id(fact.get("subject_type"), fact.get("subject"))
+            out.setdefault(key, [str(fact.get("subject"))]).append(str(fact["value"]))
+    for fact in labels.get("facts") or []:
+        if isinstance(fact, Mapping) and fact.get("object"):
+            key = _entity_id(fact.get("object_type"), fact["object"])
+            out.setdefault(key, []).extend(name_forms(str(fact["object"])))
     return out
 
 
@@ -405,6 +423,12 @@ def _value(text: str) -> float | None:
 
 
 def value_forms(text: str) -> list[str]:
+    fiscal = FISCAL_YEAR.fullmatch(text.strip())
+    if fiscal:
+        year = int(fiscal.group(1))
+        year += 2000 if year < 100 else 0
+        written = [f"FY{year}", f"FY{year % 100:02d}", f"fiscal {year}", f"FY {year}"]
+        return [text, *(form for form in written if form.casefold() != text.casefold())]
     cleaned = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", text.strip())
     for pattern in DATE_FORMATS:
         try:
@@ -423,7 +447,7 @@ def relationship_attributes(fact: Mapping[str, Any]) -> dict[str, str]:
     if not fact.get("object") or fact.get("value") in (None, ""):
         return {}
     out: dict[str, str] = {}
-    for piece in str(fact["value"]).split(";"):
+    for piece in re.split(r";|,\s*(?=[A-Za-z_]\w*[\s:=])", str(fact["value"])):
         match = re.fullmatch(r"\s*([A-Za-z_][\w]*)[\s:=]+(.+?)\s*", piece)
         if match:
             out[match.group(1)] = match.group(2)
@@ -436,11 +460,14 @@ def _value_fact(base: Mapping[str, Any], relation: str, value: str) -> dict[str,
     row = {
         **base,
         "relation": relation,
+        "label_relation": relation,
         "object": f"{VALUE_PREFIX}{slugify(value)}",
         "object_name": value,
         "value_forms": value_forms(value),
     }
-    number = _value(value)
+    if "year" in relation.casefold() and re.fullmatch(r"(19|20)\d\d", value.strip()):
+        row["value_forms"] = value_forms(f"FY{value.strip()}") + [value]
+    number = None if FISCAL_YEAR.fullmatch(value.strip()) or "year" in relation.casefold() else _value(value)
     if number is not None:
         row["value"] = number
     return row
@@ -458,6 +485,7 @@ def stated_facts(doc_id: str, labels: Mapping[str, Any]) -> list[dict[str, Any]]
             "doc": doc_id,
             "docs": [doc_id],
             "relation": str(fact["relation"]),
+            "label_relation": str(fact["relation"]),
             "subject": subject,
             "subject_name": str(fact["subject"]),
             "subject_aliases": aliases.get(subject) or [str(fact["subject"])],
@@ -467,6 +495,7 @@ def stated_facts(doc_id: str, labels: Mapping[str, Any]) -> list[dict[str, Any]]
             out.append(
                 base
                 | {
+                    "relation": f"{STATED_RELATION_PREFIX}{fact['relation']}",
                     "object": target,
                     "object_name": str(fact["object"]),
                     "object_aliases": aliases.get(target) or [str(fact["object"])],
@@ -474,7 +503,7 @@ def stated_facts(doc_id: str, labels: Mapping[str, Any]) -> list[dict[str, Any]]
             )
             for offset, (name, value) in enumerate(relationship_attributes(fact).items()):
                 out.append(_value_fact(base | {"id": f"{base['id']}|{offset}"}, name, value))
-        elif fact.get("value") not in (None, ""):
+        elif fact.get("value") not in (None, "") and str(fact["relation"]) not in IDENTITY_ATTRS:
             out.append(_value_fact(base, str(fact["relation"]), str(fact["value"])))
     return out
 

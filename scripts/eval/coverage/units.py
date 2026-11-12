@@ -9,7 +9,9 @@ from scripts.eval.extraction_score import VALUE_PREFIX, _documents, _forms, _ind
 
 RECALL_METRICS = ("fact", "attr", "edge", "entity", "entity_exists")
 SPLIT_METRIC = "split"
+GAP_METRIC = "ontology_gap"
 METRICS = (*RECALL_METRICS, SPLIT_METRIC)
+LABEL_METRICS = (*METRICS, GAP_METRIC)
 
 Readable = Callable[[str], bool]
 ALIAS_MIN_HITS = 10
@@ -124,6 +126,7 @@ def build_units(
     extracted: Sequence[Mapping[str, Any]],
     documents: Iterable[str],
     readable: Readable = everyone,
+    unrepresentable: Mapping[str, int] | None = None,
 ) -> dict[str, Unit]:
     visible_rows = [row for row in extracted if readable(str(row.get("doc_id")))]
     items = emitted_facts(visible_rows)
@@ -159,6 +162,10 @@ def build_units(
     for doc, _, _, share in mention_shares(mentions):
         counts[doc][SPLIT_METRIC][0] += 1
         counts[doc][SPLIT_METRIC][1] += share
+    for doc, gaps in (unrepresentable or {}).items():
+        if readable(doc):
+            counts[doc][GAP_METRIC][0] += counts[doc]["fact"][0] + gaps
+            counts[doc][GAP_METRIC][1] += gaps
     return {
         doc: Unit(doc, {metric: (pair[0], pair[1]) for metric, pair in counts.get(doc, {}).items()})
         for doc in documents

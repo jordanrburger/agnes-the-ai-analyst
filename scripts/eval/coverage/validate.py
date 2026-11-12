@@ -15,7 +15,7 @@ from scripts.eval.coverage.estimators import (
     ratio_estimate,
     two_phase,
 )
-from scripts.eval.coverage.units import METRICS, SPLIT_METRIC, Unit
+from scripts.eval.coverage.units import LABEL_METRICS, METRICS, SPLIT_METRIC, Unit
 
 
 @dataclass(frozen=True)
@@ -28,8 +28,8 @@ class Arrays:
     def of(cls, units: Mapping[str, Unit], frame: Frame) -> Arrays:
         docs = [doc for stratum in sorted(frame) for doc in frame[stratum]]
         position = {doc: i for i, doc in enumerate(docs)}
-        x = {m: np.array([units[d].found(m) if d in units else 0.0 for d in docs]) for m in METRICS}
-        y = {m: np.array([units[d].stated(m) if d in units else 0.0 for d in docs]) for m in METRICS}
+        x = {m: np.array([units[d].found(m) if d in units else 0.0 for d in docs]) for m in LABEL_METRICS}
+        y = {m: np.array([units[d].stated(m) if d in units else 0.0 for d in docs]) for m in LABEL_METRICS}
         return cls(x, y, position)
 
     def truth(self, metric: str) -> float | None:
