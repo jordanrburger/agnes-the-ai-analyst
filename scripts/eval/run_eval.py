@@ -383,7 +383,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sample_p.add_argument(
         "--table-relationships",
         action="store_true",
-        help="Extract as with the extraction_facts_table_relationships switch on: a table row states relationships",
+        default=None,
+        help="Extract as with the extraction_facts_table_relationships switch on: a table row states relationships. "
+        "Without it, the lock's extraction_table_relationships decides",
     )
     sample_p.set_defaults(func=_cmd_sample_extraction)
 
