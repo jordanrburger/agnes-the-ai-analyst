@@ -1103,7 +1103,7 @@ class ReadScope:
         )
 
     def attribute_claims(
-        self, *, kind: str, subjects: str, attr_bind: str, period_clause: str, provisional: Sql | None = None
+        self, *, kind: str, subjects: str, attr_bind: str | None, period_clause: str, provisional: Sql | None = None
     ) -> Sql:
         column = "fact_id" if kind == "fact" else "edge_id"
         vis = self.claim_visible("c")
@@ -1113,10 +1113,12 @@ class ReadScope:
             "c",
         )
         status = f", {provisional} AS provisional" if provisional is not None else ""
+        value = f"c.attrs -> :{attr_bind}" if attr_bind else "NULL::jsonb"
+        present = f"jsonb_typeof(c.attrs -> :{attr_bind}) <> 'null'" if attr_bind else "TRUE"
         return Sql(
-            f"SELECT c.{column} AS subject_id, c.attrs -> :{attr_bind} AS val{status}"
+            f"SELECT c.{column} AS subject_id, {value} AS val{status}"
             f" FROM claims c JOIN ({subjects}) s ON s.subject_id = c.{column}"
-            f" WHERE jsonb_typeof(c.attrs -> :{attr_bind}) <> 'null'{period_clause}"
+            f" WHERE {present}{period_clause}"
             f" AND ({revealed_or} OR (({vis}) AND {best_variant}))",
             merge_params(vis, best_variant, *([provisional] if provisional is not None else [])),
         )

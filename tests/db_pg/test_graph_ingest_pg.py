@@ -3326,3 +3326,11 @@ def test_each_claim_keeps_its_documents_status_and_the_report_counts_the_route(p
         stored = dict(conn.execute(sa.text("SELECT corpus_file_id, document_status FROM claims")).all())
     assert stored == {"cf_a1": "DRAFT, not approved.", "cf_a2": None, "cf_a3": "proposed"}
     assert report["document_status_routes"] == {"status_line": 1, "source": 1}
+
+    repo.ingest_batch(
+        documents=[{"doc_id": sourced, "corpus_id": CORPUS_A, "status": "Final"}],
+        nodes=[_node("product:pack", sourced, "The pack costs 120.", {"price": 120})],
+    )
+    with pg_env.connect() as conn:
+        resent = conn.execute(sa.text("SELECT document_status FROM claims WHERE corpus_file_id = 'cf_a3'")).scalar()
+    assert resent == "Final"

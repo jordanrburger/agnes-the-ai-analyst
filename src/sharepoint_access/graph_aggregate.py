@@ -345,9 +345,28 @@ class _Builder:
             self.params[bind] = str(item.value).lower() if isinstance(item.value, bool) else str(item.value)
             self.failed.append(f"({alias}.n = 1 AND {alias}.canon <> :{bind})")
 
+    def _presence_cte(self) -> None:
+        kind, column = ("fact", "unit") if self.spec.node_type else ("edge", "edge_id")
+        claims = self.scope.attribute_claims(
+            kind=kind,
+            subjects=f"SELECT DISTINCT {column} AS subject_id FROM population",
+            attr_bind=None,
+            period_clause="",
+            provisional=graph_document_status.provisional_sql("c"),
+        )
+        self.params.update(claims.params)
+        self.ctes.append(
+            f"presence AS MATERIALIZED (SELECT subject_id, bool_and(provisional) AS provisional FROM ({claims}) pc "
+            "GROUP BY subject_id)"
+        )
+        self.joins.append(f"LEFT JOIN presence ON presence.subject_id = p.{column}")
+        self.provisional.append("COALESCE(presence.provisional, FALSE)")
+
     def build(self, edge_gate: Callable[..., Sql]) -> sa.TextClause:
         spec = self.spec
         self._population(edge_gate)
+        if self.status_on:
+            self._presence_cte()
         measure = "NULL::numeric"
         if spec.attribute:
             on = "node" if spec.node_type else spec.of
@@ -383,9 +402,9 @@ class _Builder:
                 SELECT p.unit, {group} AS grp, {measure} AS value, {src_dst}, ({provisional}) AS prov,
                        CASE
                          WHEN {any_of(self.failed)} THEN {_FILTERED}
+                         WHEN {any_of(self.missing)} THEN {_NO_VALUE}
                          WHEN {leave_out} THEN {_PROVISIONAL}
                          WHEN {any_of(self.conflicted)} THEN {_CONFLICTED}
-                         WHEN {any_of(self.missing)} THEN {_NO_VALUE}
                          WHEN {any_of(self.unparsed)} THEN {_UNPARSED}
                          ELSE {_COUNTED}
                        END AS status

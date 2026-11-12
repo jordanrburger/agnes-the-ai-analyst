@@ -2089,7 +2089,7 @@ class GraphPgRepository:
         alias_readable = scope.alias_visible("fa", "t.revealed")
         status = graph_document_status.provisional_sql("c")
         with_status = graph_document_status.enabled()
-        status_select = f", c.document_status, {status} AS provisional" if with_status else ""
+        status_select = f", {status} AS provisional" if with_status else ""
         alias_select = ", COALESCE(al.aliases, '[]'::jsonb) AS aliases" if with_aliases else ""
         alias_join = "LEFT JOIN aliases al ON al.subject_id = t.subject_id" if with_aliases else ""
         sql = sa.text(
@@ -2332,7 +2332,7 @@ class GraphPgRepository:
 
         status = graph_document_status.provisional_sql("c")
         with_status = graph_document_status.enabled()
-        status_select = f", c.document_status, {status} AS provisional" if with_status else ""
+        status_select = f", {status} AS provisional" if with_status else ""
         params.update(status.params)
         sql = sa.text(
             f"""
@@ -2871,7 +2871,7 @@ class GraphPgRepository:
             "quote": quote,
             "attrs": _decode_jsonb(r["attrs"]) or {},
             "document_date": r["document_date"].isoformat() if r["document_date"] else None,
-            **graph_document_status.claim_fields(r.get("document_status")),
+            **graph_document_status.claim_fields(r.get("document_status") if document is not None else None),
             **source_records.citation_field(r["corpus_id"], r.get("source_url"), readable=document is not None),
         }
         if quote_max is not None and len(quote) > quote_max:
@@ -5331,7 +5331,8 @@ class GraphPgRepository:
         # site below for why a file_id key silently drops the date on a
         # TCRD-241 duplicate-copy override.
         doc_dates: Dict[str, date] = {}
-        doc_statuses: Dict[str, Tuple[str, str]] = graph_document_status.statuses_for_batch(documents, nodes)
+        source_statuses = graph_document_status.source_statuses(documents)
+        node_statuses = graph_document_status.node_statuses(documents, nodes)
         # O7 follow-up: a `source_url` the validator dropped — itemized so a
         # non-zero count on the run report tells the operator "your producer
         # is sending urls Agnes won't store" instead of a citation silently
@@ -5642,17 +5643,17 @@ class GraphPgRepository:
                 chunk_cache[file_id] = [c["text"] for c in chunks_repo.list_for_file(file_id) if c.get("text")]
             return chunk_cache[file_id]
 
-        status_routes: Dict[str, str] = {}
+        file_statuses: Dict[str, Optional[Tuple[str, str]]] = {}
 
         def _document_status(doc_id: Optional[str], file_id: str, frow: dict) -> Optional[str]:
-            key = doc_id or file_id
-            if key not in doc_statuses:
-                text = "\n".join(_chunk_texts(file_id)[:1])
-                doc_statuses[key] = graph_document_status.status_from_text(text, frow.get("filename")) or ("", "")
-            status, route = doc_statuses[key]
-            if route:
-                status_routes[key] = route
-            return status or None
+            if file_id not in file_statuses:
+                file_statuses[file_id] = graph_document_status.decide(
+                    source_statuses.get((frow["corpus_id"], doc_id or "")),
+                    node_statuses.get(doc_id or ""),
+                    lambda: ("\n".join(_chunk_texts(file_id)[:1]), frow.get("filename")),
+                )
+            found = file_statuses[file_id]
+            return found[0] if found else None
 
         joined_cache: Dict[str, str] = {}
 
@@ -6163,6 +6164,17 @@ class GraphPgRepository:
                     }
                 )
 
+        settled = [{"file_id": f, "status": found[0]} for f, found in file_statuses.items() if found]
+        if settled:
+            with self._engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE claims SET document_status = :status "
+                        "WHERE corpus_file_id = :file_id AND document_status IS DISTINCT FROM :status"
+                    ),
+                    settled,
+                )
+
         # C.12 (see `run_orphan_sweep`'s docstring above): a multi-batch
         # caller opts OUT of this per-batch sweep and runs its own single
         # end-of-pass sweep instead. `sweep_skipped: False` here is honest
@@ -6202,7 +6214,7 @@ class GraphPgRepository:
             # not the fact, and an identity-grounded quote grounds even
             # less).
             "claims_accepted_via_identity": claims_accepted_via_identity,
-            "document_status_routes": dict(Counter(status_routes.values())),
+            "document_status_routes": dict(Counter(found[1] for found in file_statuses.values() if found)),
             "claims_rejected": claims_rejected,
             "source_urls_rejected": source_urls_rejected,
             "deferred": deferred,

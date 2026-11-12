@@ -383,3 +383,5 @@ def test_a_final_value_wins_and_a_draft_only_value_is_left_out_unless_asked(repo
     assert (left_out["value"], left_out["counted"], left_out["provisional"]) == (300, 2, 1)
     assert (included["value"], included["counted"], included["provisional"]) == (350, 3, 1)
     assert [row["id"] for row in included["rows"] if row.get("provisional")] == [draft_only]
+    counted = repo.aggregate(_scope(COL_A), AggregateSpec(metric="count", node_type="product"))
+    assert (counted["value"], counted["provisional"]) == (2, 1)

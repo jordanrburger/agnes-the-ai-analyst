@@ -7,7 +7,7 @@ def _node(node_id: str, doc_id: str, **attrs) -> dict:
     return {"id": node_id, "attrs": attrs, "evidence": [{"doc_id": doc_id, "quote": "q"}]}
 
 
-def test_the_source_status_wins_then_only_the_documents_own_node_decides():
+def test_the_source_status_wins_then_only_the_documents_own_node_decides(monkeypatch):
     nodes = [
         _node("document:a", "a", doc_status="Final"),
         _node("document:b", "b", doc_status="DRAFT, not approved"),
@@ -16,13 +16,20 @@ def test_the_source_status_wins_then_only_the_documents_own_node_decides():
         _node("document:d", "d", status="Final"),
         _node("project:p", "e", status="proposed"),
     ]
-    documents = [{"doc_id": d} for d in "bcde"] + [{"doc_id": "a", "status": "draft"}]
+    documents = [{"doc_id": d, "corpus_id": "col"} for d in "bcde"] + [
+        {"doc_id": "a", "corpus_id": "col", "status": "draft"},
+        {"doc_id": "a", "corpus_id": "other", "status": "Final"},
+    ]
 
-    statuses = ds.statuses_for_batch(documents, nodes)
+    sources, owned = ds.source_statuses(documents), ds.node_statuses(documents, nodes)
 
-    assert statuses == {"a": ("draft", "source"), "b": ("DRAFT, not approved", "node")}
-    assert [ds.is_provisional((statuses.get(d) or ("", ""))[0]) for d in "abcde"] == [True, True, False, False, False]
+    assert sources == {("col", "a"): "draft", ("other", "a"): "Final"}
+    assert owned == {"a": "Final", "b": "DRAFT, not approved"}
+    assert ds.decide(sources.get(("col", "a")), owned.get("a"), lambda: ("", None)) == ("draft", "source")
+    assert [ds.is_provisional(owned.get(d)) for d in "abcde"] == [False, True, False, False, False]
     assert not ds.is_provisional("Final, supersedes v2")
+    monkeypatch.setattr(ds, "provisional_values", lambda: ("předběžný",))
+    assert ds.is_provisional("Předběžný návrh") and not ds.is_provisional("předběžnýx")
 
 
 def test_the_documents_own_text_marks_a_draft_from_its_opening_never_from_a_body_sentence(monkeypatch):

@@ -192,7 +192,7 @@ It takes one value per thing per period. A value stated in two documents counts 
 
 If an admin has also turned on **Mark facts from drafts as provisional**, every fact keeps the status of the document it came from, such as draft or final. A value that only a draft, proposal or superseded document gives is **provisional**:
 
-- In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, with the document's status, and each piece of evidence carries its document's status too.
+- In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, and each piece of evidence you can read carries its document's status.
 - An exact answer leaves provisional values out and counts them next to the number as **provisional**. Add `--include-provisional` to count them; the answer then says so, and marks each provisional row.
 
 The status comes from the source when it reports one for the file. Otherwise it comes from the document itself: the status the graph read off it, a `Status:` line near the top, a status word in its first heading such as "(draft)", or one in its file name. A sentence in the body that mentions a draft doesn't count. A draft that says so nowhere in those places still goes unmarked. An admin sets which statuses count as provisional, and can turn off a place that marks final documents by mistake, such as file names on an instance with a `proposal-template` folder; each extraction pass reports how many documents each place marked.

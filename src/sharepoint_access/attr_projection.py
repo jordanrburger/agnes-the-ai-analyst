@@ -2,16 +2,14 @@ from __future__ import annotations
 
 
 def attr_ctes(*, with_status: bool = False) -> list[str]:
-    status_columns = ", cc.provisional, cc.document_status" if with_status else ""
-    winning_columns = ", ak.provisional, ak.document_status" if with_status else ""
-    status_aggregates = (
-        ", bool_and(provisional) AS provisional, MIN(document_status) AS document_status" if with_status else ""
-    )
+    status_columns = ", cc.provisional" if with_status else ""
+    winning_columns = ", ak.provisional" if with_status else ""
+    status_aggregates = ", bool_and(provisional) AS provisional" if with_status else ""
     candidates = "attr_pref" if with_status else "attr_kv"
     single_json = "jsonb_build_object('value', single_value, 'document_date', to_jsonb(rep_date))"
     conflicted_json = "jsonb_build_object('conflicted', true, 'values', values_agg)"
     if with_status:
-        marker = "jsonb_build_object('provisional', true, 'document_status', document_status)"
+        marker = "jsonb_build_object('provisional', true)"
         single_json = f"{single_json} || CASE WHEN provisional THEN {marker} ELSE '{{}}'::jsonb END"
         conflicted_json = (
             f"{conflicted_json} || CASE WHEN provisional THEN "
