@@ -151,6 +151,18 @@ about the importer's checks; each conversation still goes through
 databases or change the host's upgrade mode: backups and pausing releases stay
 with the deployment's own procedure.
 
+It applies only when all of these hold; otherwise use the per-conversation
+procedure above:
+
+- app-state is Postgres (a Compose container or an external managed
+  database; the tool reads it only through the application);
+- `chat.provider` is already `docker`;
+- the Kai engine's database is a local Postgres container whose `chat` table
+  maps `sandbox_id` to the engine chat;
+- Kai sandboxes are local Docker containers created by apps-runner's Kai
+  sandbox gateway (labelled `agnes.kai-sandbox`). Sandboxes hosted by a
+  remote provider cannot be exported this way.
+
 Every command takes `--root`, an absolute directory on the shared data volume
 at the same path on the host and in the container. `export` makes it and its
 `archives` directory owned by and writable for the application user; the

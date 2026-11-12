@@ -557,6 +557,7 @@ def migrate(args):
         "empty": 0,
         "blocked": 0,
         "refused": 0,
+        "failed": 0,
     }
     report = []
     with (args.root / "results.jsonl").open("a") as log, ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -568,9 +569,9 @@ def migrate(args):
             try:
                 kind, ok, error = future.result()
             except Exception as failure:
-                kind, ok, error = "unknown", False, type(failure).__name__ + ": " + str(failure)
-            if kind == "blocked":
-                summary["blocked"] += 1
+                kind, ok, error = "failed", False, type(failure).__name__ + ": " + str(failure)
+            if kind in ("blocked", "failed"):
+                summary[kind] += 1
             else:
                 summary["attempted"] += 1
                 summary[kind if ok else "refused"] += 1
