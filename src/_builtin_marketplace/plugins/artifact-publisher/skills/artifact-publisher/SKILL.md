@@ -225,8 +225,10 @@ Policy blocks every external host:
 
 Where the instance has embeds on, mark an ordinary link and Agnes does the
 rest: `<a href="https://www.youtube.com/watch?v=ID" data-agnes-embed>Title
-you want shown</a>`. The attribute is the whole interface; do not write an
-`<iframe>`.
+you want shown</a>`. In a Markdown page write `{embed}` right after the
+link, with no space: `[Title you want shown](https://www.youtube.com/watch?v=ID){embed}`
+(`\{embed}` keeps the text literal). The marker is the whole interface; do
+not write an `<iframe>`.
 
 - YouTube, Vimeo, Loom and Figma links become a card with the provider and
   your link text as the title; the reader presses Play and the player opens

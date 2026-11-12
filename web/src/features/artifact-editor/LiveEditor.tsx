@@ -1295,6 +1295,7 @@ export function LiveEditor({
   const shownTab = tabs.find((tab) => tab.value === activeTab)?.value ?? tabs[0]?.value ?? activeTab
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
+  const linkEmbed = editor?.getAttributes('link').embed === true
 
   if (refusal) {
     return <RefusedView copy={copy} reason={refusal} />
@@ -1540,10 +1541,11 @@ export function LiveEditor({
       {dialog === 'link' && editor && (
         <LinkDialog
           initial={linkInitial}
+          initialEmbed={linkEmbed}
           targets={targets}
           onClose={() => setDialog(null)}
-          onApply={(href, label) => {
-            applyLink(editor, href, label)
+          onApply={(href, label, embed) => {
+            applyLink(editor, href, label, embed)
             setDialog(null)
           }}
           onRemove={() => {

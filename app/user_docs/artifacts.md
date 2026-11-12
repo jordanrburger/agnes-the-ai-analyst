@@ -182,6 +182,37 @@ Limits and what to expect:
 - Google Forms, Slides, Drive, published-to-web links and Looker are not
   supported and stay links.
 
+#### In a Markdown page and in the web editor
+
+In Markdown, write `{embed}` right after the link, with no space between:
+
+```markdown
+[How the budget works](https://www.youtube.com/watch?v=dQw4w9WgXcQ){embed}
+```
+
+A reference link works the same way (`[How the budget works][video]{embed}`).
+The link then behaves exactly like a marked link in an HTML page, with the
+same limits. On a link that is not an `http` or `https` address, such as a
+link to one of your pages or to a file stored with the artifact, `{embed}` is
+removed and has no effect. A bare web address never becomes an embed on its
+own.
+
+`{embed}` right after a link is always read as this marker and removed from
+the text, even where embeds are off. To keep the text `{embed}` after a link,
+for example in a page that explains this syntax, write `\{embed}`. A page that
+already had `{embed}` right after a link loses that text the next time it is
+published.
+
+In the web editor, select a link and open the link dialog. For an address
+{{ brand }} can embed it offers **Show as embed** or **Keep as link**; a new
+link starts as a link. A link shown as an embed carries a small "embed" label
+in the editor, while the page itself shows the card or the Google file only
+once it is published or previewed. Changing the address to one {{ brand }}
+cannot embed turns the embed back into a link. Where embeds are off, the
+choice is not offered and a link that is already marked keeps its marker.
+When you publish from the editor and a Google file will only show as a link,
+the publish dialog says so.
+
 ## Writing and editing in the browser
 
 Where your administrator has turned on the browser editor, you can write a

@@ -466,6 +466,10 @@ _Avoid_: Page (retired as the name of the kind; a Page is part of an Artifact), 
 An image, video, audio clip or file stored once for an Artifact and named by the SHA-256 of its bytes, so the same bytes are never stored twice for that Artifact. A page shows an Asset through its marker, `agnes-asset:` followed by the hash. An Asset nobody uses is deleted after a grace period.
 _Avoid_: Attachment, upload, media file, image (as the name of the thing in general)
 
+**Embed**:
+A link in an Artifact page that readers see as the thing it points to: a card that plays a YouTube, Vimeo, Loom or Figma file outside the page's sandbox, or a Google Sheets or Docs file shown inline. The author marks it, with `data-agnes-embed` in HTML or `{embed}` right after a Markdown link (in the web editor: "Show as embed"); an unmarked link, a marked link Agnes cannot embed, or a Google file on a page with live data or form responses stays an ordinary link.
+_Avoid_: Embed code, iframe, preview (the editor's view of an unpublished page), widget
+
 **Media conversion**:
 An Editor's explicit action on one page that moves the images, video and audio embedded in its text into Assets and publishes the result as one new version of that page, or changes nothing when there is nothing it can safely move. It is never applied on its own and never to a whole Artifact at once; the page afterwards shows each moved item through its Asset marker.
 _Avoid_: Media migration, extraction, optimize (for the action)

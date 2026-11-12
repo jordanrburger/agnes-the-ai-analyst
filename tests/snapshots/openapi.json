@@ -144354,6 +144354,17 @@
               }
             ]
           },
+          "notices": {
+            "description": "Things the author should know about this publish, such as an embedded Google file readers only see as a link (embeds_google_hidden).",
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
           "page_id": {
             "anyOf": [
               {
