@@ -30002,12 +30002,12 @@ export interface paths {
         get?: never;
         /**
          * Mark Session Restricted
-         * @description Hold one of the caller's own analyst sessions back, or release that hold.
+         * @description Restrict one of the caller's own analyst sessions, or remove that restriction.
          *
          *     A restricted session stays stored but only its owner and a super admin can
          *     read it, and the analysis built from it leaves the shared aggregates. The
-         *     hold only adds to the model's decision: it never lowers a decision the
-         *     model or a super admin made. Answers 404 when the session is not
+         *     restriction only adds to the model's decision: it never lowers a decision
+         *     the model or a super admin made. Answers 404 when the session is not
          *     attributed to the caller.
          */
         put: operations["mark_session_restricted_api_upload_restricted_sessions__session_id__put"];
@@ -74717,11 +74717,6 @@ export interface components {
             download_url?: string | null;
             /** Ended At */
             ended_at?: string | null;
-            /**
-             * Held By You
-             * @default false
-             */
-            held_by_you: boolean;
             /** Input Tokens */
             input_tokens?: number | null;
             /** Mcp Calls */
@@ -74732,6 +74727,16 @@ export interface components {
             primary_model?: string | null;
             /** Processed */
             processed: boolean;
+            /**
+             * Restrictable
+             * @default false
+             */
+            restrictable: boolean;
+            /**
+             * Restricted By You
+             * @default false
+             */
+            restricted_by_you: boolean;
             /** Sensitivity */
             sensitivity?: string | null;
             /** Session File */
@@ -76472,6 +76477,11 @@ export interface components {
             needs_attention: boolean;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
+            /**
+             * Sensitivity Enabled
+             * @default false
+             */
+            sensitivity_enabled: boolean;
             /**
              * Started By
              * @default false

@@ -46,3 +46,37 @@ def test_memory_capture_accepts_facets_extracted_with_sensitivity_scoring():
     for personal in (False, True):
         assert facets_prompt_version(knowledge_signals=True, personal_signals=personal, sensitivity=True) in FACET_VERSIONS
         assert facets_prompt_version(knowledge_signals=True, personal_signals=personal) in FACET_VERSIONS
+
+
+def _scored(scores, thread="t1"):
+    from types import SimpleNamespace
+
+    from src.session_analysis.sensitivity import Sensitivity
+
+    record = SimpleNamespace(thread_id=thread, user_id="u1", conversation_end=None)
+    return SimpleNamespace(
+        record=record,
+        sensitivity=Sensitivity(scores=scores, reasons={}),
+        is_probe=False,
+        model="m",
+        prompt_version=105,
+    )
+
+
+def test_a_session_that_becomes_restricted_has_its_captured_signals_withdrawn(monkeypatch):
+    from types import SimpleNamespace
+
+    from services.session_processors import facets as processor
+
+    stored, withdrawn = [], []
+    monkeypatch.setattr(
+        processor, "session_classification_repo", lambda: SimpleNamespace(upsert=lambda **kw: stored.append(kw))
+    )
+    monkeypatch.setattr("src.session_purge.withdraw_held_signals", lambda ids: withdrawn.append(list(ids)))
+    clean = {"mnpi": 0.0, "personal": 0.0, "pii_high": 0.0}
+    secret = {"mnpi": 0.9, "personal": 0.0, "pii_high": 0.0}
+    assert processor.store_classification(_scored(clean), CONFIG) == NORMAL
+    assert withdrawn == []
+    assert processor.store_classification(_scored(secret), CONFIG) == RESTRICTED
+    assert withdrawn == [["t1"]]
+    assert [row["decision"] for row in stored] == [NORMAL, RESTRICTED]

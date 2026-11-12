@@ -50,6 +50,7 @@ from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
     get_session_analysis_config,
+    get_session_sensitivity_config,
 )
 from app.switches import switch_value
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
@@ -347,6 +348,7 @@ class SessionAnalysisStatus(BaseModel):
     last_failure: FacetsFailure | None
     hierarchy: bool = False
     started_by: bool = False
+    sensitivity_enabled: bool = False
     needs_attention: bool = Field(
         default=False, description="The `session_analysis_needs_attention` switch: the page shows Needs attention."
     )
@@ -939,6 +941,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),
         "started_by": started_by_enabled(),
+        "sensitivity_enabled": get_session_sensitivity_config() is not None,
         "needs_attention": bool(switch_value("session_analysis_needs_attention")),
     }
 

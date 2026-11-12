@@ -39,8 +39,7 @@ def _purge_one(thread_id: str, user_id: str, failed: list[str]) -> bool:
 
     mark = client_sessions_repo().mark_private(thread_id, user_id)
     if mark is None:
-        failed.append(thread_id)
-        return False
+        return True
     if mark.batches_since is not None:
         from app.worker.kinds_private_batch_purge import enqueue_batch_purge
 

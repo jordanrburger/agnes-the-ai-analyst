@@ -52,9 +52,12 @@ const OVERRIDE_CHOICES: { value: ChoiceValue; title: string; description: string
 ]
 
 function availableChoices(row: HeldSession) {
-  return OVERRIDE_CHOICES.filter(({ value }) =>
-    value === 'score' ? row.override_decision != null : value !== effectiveDecision(row),
-  )
+  return OVERRIDE_CHOICES.filter(({ value }) => {
+    if (value === 'score') return row.override_decision != null
+    if (value === 'normal' && row.owner_restricted) return false
+    if (value === 'not_saved' && !row.user_id) return false
+    return value !== effectiveDecision(row)
+  })
 }
 
 export function sensitivityTiles(report: SensitivityReport): KpiTile[] {
@@ -130,7 +133,7 @@ function heldColumns(
             </small>
           )}
           {row.owner_restricted && (
-            <small className="tw:text-muted-foreground">held back by its owner</small>
+            <small className="tw:text-muted-foreground">restricted by its owner</small>
           )}
           {row.purged_at && <small className="tw:text-muted-foreground">erased</small>}
         </span>
@@ -186,7 +189,7 @@ function HeldTable({ client, report }: { client: SessionAnalysisApi; report: Sen
         tableClassName="ds-table"
         messages={{
           loading: 'Loading held sessions…',
-          empty: 'No session is held back in this window.',
+          empty: 'No session is restricted or marked not saved in this window.',
           failed: 'Failed to load held sessions.',
         }}
       />
@@ -233,7 +236,7 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
       title: 'Session sensitivity',
       frame: false,
       meta: report
-        ? `Last ${report.days} days — analyst sessions held back from the session list and downloads.`
+        ? `Last ${report.days} days — analyst sessions restricted or marked not saved.`
         : undefined,
       body: sensitivity.isPending ? (
         <StateView state="loading" message="Loading session sensitivity…" />
@@ -242,7 +245,7 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
       ) : !report?.enabled ? (
         <Note tone="neutral">
           Sensitive sessions are not being checked. Turn on the Session sensitivity switch in
-          Instance settings to score each analysed session and hold back confidential or personal
+          Instance settings to score each analysed session and restrict confidential or personal
           ones.
         </Note>
       ) : (
@@ -253,7 +256,7 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
       ? [
           {
             id: 'held',
-            title: 'Held-back sessions',
+            title: 'Restricted and not saved sessions',
             meta: report?.can_override
               ? 'Release, restrict or erase a session on a super admin’s say-so.'
               : 'Only a super admin can change a decision.',

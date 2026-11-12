@@ -33,7 +33,7 @@ export function meActivityApi(api: ApiClient) {
           params: { query: { days, offset, limit: SESSIONS_PAGE } },
         }),
       ),
-    holdSession: (sessionId: string, restricted: boolean) =>
+    restrictSession: (sessionId: string, restricted: boolean) =>
       unwrap(
         api.PUT('/api/upload/restricted-sessions/{session_id}', {
           params: { path: { session_id: sessionId } },

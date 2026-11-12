@@ -103,7 +103,7 @@ function SessionAnalysisRoute() {
   const range = changesRange(search)
   const changes = useTaxonomyEvents(client, range, hierarchy && overview)
   const audit = useAudit(client, resolved.days, resolved.corpus, resolved.view === 'audit')
-  const sensitivity = useSensitivity(client, resolved.days, true)
+  const sensitivity = useSensitivity(client, resolved.days, resolved.view === 'sensitivity')
 
   useEffect(() => {
     document.title = `Session analysis — ${bootstrap.instance.name}`

@@ -913,7 +913,7 @@ A chat session no other person can join, drive or receive results from, made so 
 _Avoid_: Private chat (Agnes uses that for nothing), incognito, Conversation without memory (a different choice, made by the person)
 
 **Sensitive Session**:
-An uploaded or telemetry session that session analysis scored above a category's threshold (shipped categories: MNPI, personal, high-risk personal data). Its decision is Restricted or Not Saved. A Restricted session stays listed with its label, but only a Super admin and the person who ran it read its messages. A Not Saved session has its content erased after a hold period. A super admin can replace the decision for one session. This is not a Private Session, which the person or a read of their own notes makes.
+An uploaded or telemetry session that session analysis scored above a category's threshold (shipped categories: MNPI, personal, high-risk personal data). Its decision is Restricted or Not Saved. A Restricted session stays listed with its label, but only a Super admin and the person who ran it read its messages. A Not Saved session has its content erased after a hold period. A super admin can replace the decision for one session, and the person who ran it can restrict it themselves (Restrict) but never lower a decision made by the model or a Super admin. A session with no decision yet is Restricted until it is analysed. This is not a Private Session, which the person or a read of their own notes makes.
 _Avoid_: Flagged session, classified session
 
 ## Agent Wallet

@@ -623,12 +623,12 @@ def mark_session_restricted(
     body: RestrictedSessionBody,
     user: dict = Depends(get_current_user),
 ) -> RestrictedSessionResponse:
-    """Hold one of the caller's own analyst sessions back, or release that hold.
+    """Restrict one of the caller's own analyst sessions, or remove that restriction.
 
     A restricted session stays stored but only its owner and a super admin can
     read it, and the analysis built from it leaves the shared aggregates. The
-    hold only adds to the model's decision: it never lowers a decision the
-    model or a super admin made. Answers 404 when the session is not
+    restriction only adds to the model's decision: it never lowers a decision
+    the model or a super admin made. Answers 404 when the session is not
     attributed to the caller.
     """
     if not _SESSION_ID_RE.match(session_id):

@@ -311,7 +311,7 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
           views={(['overview', 'conversations', 'audit', 'sensitivity'] as View[])
             .filter(
               (view) =>
-                view !== 'sensitivity' || ctx.sensitivity.data?.enabled || resolved.view === view,
+                view !== 'sensitivity' || ctx.status?.sensitivity_enabled || resolved.view === view,
             )
             .map((view) => ({
               id: view,

@@ -1419,8 +1419,8 @@ Restricted enforcement covers the admin session viewer and download
 (`/api/admin/sessions/...`), the per-user session downloads, session search, and the
 extraction view and re-extraction of session analysis. The sessions list keeps the
 row, adds `sensitivity` (`restricted`, `not_saved`, or `pending` while it has no decision yet; the list shows it as a badge beside the source) and, for a viewer who cannot read it,
-`content_hidden: true`. Facets stay PII-free summaries, so counts and topics still
-include the session. Chat conversations are not scored.
+`content_hidden: true`. The session is left out of the facet, topic and taxonomy
+aggregates. Chat conversations are not scored.
 
 With super admin mode off, every admin counts as a super admin, so `restricted`
 hides a session from other people but not from admins. Turn super admin mode on
@@ -1428,36 +1428,36 @@ for the rule to bind admins.
 
 `GET /api/admin/session-analysis/sensitivity?days=` returns the counts per decision,
 how many decisions were overridden or purged, how many analysed sessions are still
-unclassified, and the 100 most recent held-back sessions with scores and reasons.
+unclassified, and the 100 most recent restricted or not-saved sessions with scores and reasons.
 `PUT /api/admin/session-analysis/sensitivity/analyst/{thread_id}/override` (super
 admin only, audited as `session_analysis.sensitivity_override`) sets or clears
 (`{"decision": null}`) the decision that applies instead of the model's. Both are
 reached from the Sensitivity view of the Session analysis page (`?view=sensitivity`).
 
 While scoring is on, an analyst session with no stored decision yet (not analysed,
-the provider failed or refused) is held back like a restricted one; its owner can
-still read it. Held-back sessions are also left out of the facet aggregates, the
+the provider failed or refused) is restricted like a restricted one until it is analysed; its owner can
+still read it. Restricted and not-saved sessions are also left out of the facet aggregates, the
 topic and taxonomy views and the memory signals, which are captured only from
 sessions whose decision is `normal`. When a super admin (or an admin with super
-admin mode off) opens or downloads the transcript of a held-back session that is not
+admin mode off) opens or downloads the transcript of a restricted session that is not
 their own, that read is audited as `session_analysis.restricted_read`.
 
-A person can hold one of their own sessions back with the Restrict button in the Sessions table of
-`/me/activity` (`GET /api/me/stats/sessions` adds `sensitivity`, `held_by_you` and `sensitivity_enabled`) or with
+A person can restrict one of their own sessions with the Restrict button in the Sessions table of
+`/me/activity` (`GET /api/me/stats/sessions` adds `sensitivity`, `restricted_by_you`, `restrictable` and `sensitivity_enabled`) or with
 `agnes restrict-session` (`--session <id>`, default the running Claude Code or Codex session; `--release` undoes it), which calls `PUT /api/upload/restricted-sessions/{session_id}` (`{"restricted": true}`; `false`
-releases it). The hold only adds to the decision: it never lowers the model's or a
+releases it). The restriction only adds to the decision: it never lowers the model's or a
 super admin's. The route needs only a signed-in caller because it acts on the
 caller's own sessions: the repository refuses a session attributed to someone else
 and the answer is 404. It answers 404 `session_sensitivity_disabled` while the
 `session_sensitivity` switch is off, and it is audited as `session.restricted_by_owner`.
-Releasing a hold on a session that never had a decision returns it to "no decision
-yet", which stays held back until the model scores it. To erase a session instead,
+Removing a restriction from a session that never had a decision returns it to "no decision
+yet", which stays restricted until the model scores it. To erase a session instead,
 use `agnes mark-private`.
 
-When a session becomes held back (the model's decision, a super admin's override or
-its owner's hold), the memory signals and proposal evidence already captured from it
+When a session becomes restricted or not saved (the model's decision, a super admin's override or
+its owner's restriction), the memory signals and proposal evidence already captured from it
 are deleted; its facets stay, filtered from every aggregate while it is held.
-A `not_saved` session whose owner is unknown cannot be erased and stays held.
+A `not_saved` session whose owner is unknown, or whose stored copy belongs to someone else, cannot be erased by the sweep; the view does not offer Do not save for a session with no owner.
 
 ## Known limitations
 

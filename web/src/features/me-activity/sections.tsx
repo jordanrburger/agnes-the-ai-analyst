@@ -42,7 +42,7 @@ import {
   type SelfSessionRow,
   type SelfTokens,
 } from './api'
-import { errorDetail } from '../../api/errors'
+import { ApiError, errorDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
@@ -621,7 +621,7 @@ function sessionTools(row: SelfSessionRow): number {
   return (row.tool_calls ?? 0) + (row.mcp_calls ?? 0) + (row.subagent_dispatches ?? 0)
 }
 
-const HELD_LABELS: Record<string, string> = {
+const RESTRICTION_LABELS: Record<string, string> = {
   restricted: 'Restricted',
   not_saved: 'Not saved',
   pending: 'Not checked yet',
@@ -629,26 +629,26 @@ const HELD_LABELS: Record<string, string> = {
 
 function sessionColumns(
   sensitivityEnabled: boolean,
-  onHold: (row: SelfSessionRow, restricted: boolean) => void,
+  onRestrict: (row: SelfSessionRow, restricted: boolean) => void,
   busy: boolean,
 ): Column<SelfSessionRow>[] {
   const columns: Column<SelfSessionRow>[] = [
-  { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
-  { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
-  { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.user_messages ?? 0) },
-  { id: 'tools', header: 'Tools', cell: (row) => formatNumber(sessionTools(row)) },
-  { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens_total) },
-  {
-    id: 'processing',
-    header: 'Processing',
-    cell: (row) => (row.processed ? 'processed' : 'waiting'),
-  },
-  {
-    id: 'download',
-    header: 'Download',
-    cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
-  },
-]
+    { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
+    { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
+    { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.user_messages ?? 0) },
+    { id: 'tools', header: 'Tools', cell: (row) => formatNumber(sessionTools(row)) },
+    { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens_total) },
+    {
+      id: 'processing',
+      header: 'Processing',
+      cell: (row) => (row.processed ? 'processed' : 'waiting'),
+    },
+    {
+      id: 'download',
+      header: 'Download',
+      cell: (row) => (row.download_url ? <AppLink href={row.download_url}>Download</AppLink> : '—'),
+    },
+  ]
   if (!sensitivityEnabled) return columns
   return [
     ...columns,
@@ -659,32 +659,32 @@ function sessionColumns(
         row.sensitivity ? (
           <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
             <Badge variant="pill" color="purple-inverse">
-              {HELD_LABELS[row.sensitivity] ?? 'Held back'}
+              {RESTRICTION_LABELS[row.sensitivity] ?? 'Restricted'}
             </Badge>
-            {row.held_by_you && (
+            {row.restricted_by_you && (
               <Button
                 type="button"
                 variant="secondary"
                 size="small"
                 disabled={busy}
-                onClick={() => onHold(row, false)}
+                onClick={() => onRestrict(row, false)}
               >
                 Remove restriction
               </Button>
             )}
           </span>
-        ) : row.session_id ? (
+        ) : row.restrictable ? (
           <Button
             type="button"
             variant="secondary"
             size="small"
             disabled={busy}
-            onClick={() => onHold(row, true)}
+            onClick={() => onRestrict(row, true)}
           >
             Restrict
           </Button>
         ) : (
-          '—'
+          <span className="tw:text-muted-foreground">Not analysed yet</span>
         ),
     },
   ]
@@ -701,9 +701,9 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
   })
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState<SelfSessionRow | null>(null)
-  const hold = useMutation({
+  const restrict = useMutation({
     mutationFn: ({ row, restricted }: { row: SelfSessionRow; restricted: boolean }) =>
-      meActivityApi(api).holdSession(row.session_id ?? '', restricted),
+      meActivityApi(api).restrictSession(row.session_id ?? '', restricted),
     onSuccess: (_, { restricted }) => {
       setConfirming(null)
       toast.success(
@@ -713,7 +713,12 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
       )
       void queryClient.invalidateQueries({ queryKey: ['me-activity', 'sessions'] })
     },
-    onError: (error) => toast.error(`Could not change the session: ${errorDetail(error)}`),
+    onError: (error) =>
+      toast.error(
+        error instanceof ApiError && error.status === 404
+          ? 'This session has not been analysed yet, so it cannot be restricted.'
+          : `Could not change the session: ${errorDetail(error)}`,
+      ),
   })
   const total = sessions.data?.total ?? 0
   const paging = sessions.isPlaceholderData
@@ -724,8 +729,8 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
         columns={sessionColumns(
           sessions.data?.sensitivity_enabled ?? false,
           (row, restricted) =>
-            restricted ? setConfirming(row) : hold.mutate({ row, restricted }),
-          hold.isPending,
+            restricted ? setConfirming(row) : restrict.mutate({ row, restricted }),
+          restrict.isPending,
         )}
         rows={sessions.data?.rows}
         rowKey={(row) => row.session_file}
@@ -761,10 +766,10 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
         body="Only you and a super admin will be able to read this session. Other admins can no longer open it, and it is left out of shared statistics and organization memory. It stays stored, and you can remove the restriction any time."
         confirmLabel="Restrict session"
         busyLabel="Restricting…"
-        busy={hold.isPending}
+        busy={restrict.isPending}
         tone="primary"
         onCancel={() => setConfirming(null)}
-        onConfirm={() => confirming && hold.mutate({ row: confirming, restricted: true })}
+        onConfirm={() => confirming && restrict.mutate({ row: confirming, restricted: true })}
       />
       <Lead>
         Waiting means the session is on the server but its usage has not been counted yet. That

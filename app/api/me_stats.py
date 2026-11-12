@@ -76,7 +76,8 @@ class SelfSessionRow(BaseModel):
     processed: bool
     download_url: str | None = None
     sensitivity: str | None = None
-    held_by_you: bool = False
+    restricted_by_you: bool = False
+    restrictable: bool = False
 
 
 class SelfSessionsResponse(BaseModel):
@@ -432,7 +433,7 @@ def list_self_sessions(
         else:
             row["download_url"] = None
 
-    sensitivity_enabled = _attach_sensitivity(page)
+    sensitivity_enabled = _attach_sensitivity(page, user_id)
     return {
         "total": total,
         "offset": offset,
@@ -442,7 +443,7 @@ def list_self_sessions(
     }
 
 
-def _attach_sensitivity(rows: list[dict]) -> bool:
+def _attach_sensitivity(rows: list[dict], user_id: str) -> bool:
     from app.auth.session_sensitivity import held_back_threads
     from app.instance_config import get_session_sensitivity_config
     from src.repositories import RequiresPostgresBackend, session_classification_repo
@@ -458,13 +459,15 @@ def _attach_sensitivity(rows: list[dict]) -> bool:
             thread: bool(data.get("owner_restricted"))
             for thread, data in repo.rows_for_threads("analyst", list(held)).items()
         }
+        analysed = repo.analysed_by_owner("analyst", thread_ids, user_id)
     except RequiresPostgresBackend:
         return False
     for row in rows:
         thread = str(row.get("session_id") or "")
         if thread in held:
             row["sensitivity"] = decisions.get(thread, "pending")
-            row["held_by_you"] = owned.get(thread, False)
+            row["restricted_by_you"] = owned.get(thread, False)
+        row["restrictable"] = thread in analysed
     return True
 
 

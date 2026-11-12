@@ -91,6 +91,20 @@ class SessionClassificationPgRepository:
             )
             return {row.thread_id: row.effective for row in rows}
 
+    def analysed_by_owner(self, source: str, thread_ids: Sequence[str], user_id: str) -> set[str]:
+        ids = list(dict.fromkeys(thread_ids))
+        if not ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select thread_id from session_facets "
+                    "where source = :source and user_id = :user_id and thread_id = any(:ids)"
+                ),
+                {"source": source, "user_id": user_id, "ids": ids},
+            )
+            return {row.thread_id for row in rows}
+
     def held_back(self, source: str, thread_ids: Sequence[str], fail_safe: bool = False) -> dict[str, str | None]:
         ids = list(dict.fromkeys(thread_ids))
         if not ids:

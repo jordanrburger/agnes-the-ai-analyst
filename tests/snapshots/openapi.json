@@ -105057,11 +105057,6 @@
             ],
             "title": "Ended At"
           },
-          "held_by_you": {
-            "default": false,
-            "title": "Held By You",
-            "type": "boolean"
-          },
           "input_tokens": {
             "anyOf": [
               {
@@ -105108,6 +105103,16 @@
           },
           "processed": {
             "title": "Processed",
+            "type": "boolean"
+          },
+          "restrictable": {
+            "default": false,
+            "title": "Restrictable",
+            "type": "boolean"
+          },
+          "restricted_by_you": {
+            "default": false,
+            "title": "Restricted By You",
             "type": "boolean"
           },
           "sensitivity": {
@@ -110157,6 +110162,11 @@
               }
             ],
             "title": "Oldest Waiting At"
+          },
+          "sensitivity_enabled": {
+            "default": false,
+            "title": "Sensitivity Enabled",
+            "type": "boolean"
           },
           "started_by": {
             "default": false,
@@ -233903,7 +233913,7 @@
     },
     "/api/upload/restricted-sessions/{session_id}": {
       "put": {
-        "description": "Hold one of the caller's own analyst sessions back, or release that hold.\n\nA restricted session stays stored but only its owner and a super admin can\nread it, and the analysis built from it leaves the shared aggregates. The\nhold only adds to the model's decision: it never lowers a decision the\nmodel or a super admin made. Answers 404 when the session is not\nattributed to the caller.",
+        "description": "Restrict one of the caller's own analyst sessions, or remove that restriction.\n\nA restricted session stays stored but only its owner and a super admin can\nread it, and the analysis built from it leaves the shared aggregates. The\nrestriction only adds to the model's decision: it never lowers a decision\nthe model or a super admin made. Answers 404 when the session is not\nattributed to the caller.",
         "operationId": "mark_session_restricted_api_upload_restricted_sessions__session_id__put",
         "parameters": [
           {

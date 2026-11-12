@@ -88,3 +88,52 @@ def test_owner_hold_on_a_session_without_a_decision_can_be_released(pg_engine_at
     assert repo.set_owner_restricted("analyst", "new", "owner", False)
     assert repo.held_back("analyst", ["new"]) == {}
     assert repo.held_back("analyst", ["new"], fail_safe=True) == {"new": "owner"}
+
+
+def test_effective_decisions_follow_override_and_owner_restriction(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _classify(repo, "model", "restricted")
+    _classify(repo, "released", "restricted")
+    repo.set_override("analyst", "released", "normal", "admin")
+    _classify(repo, "mine", "normal")
+    repo.set_owner_restricted("analyst", "mine", "owner", True)
+    assert repo.effective_decisions("analyst", ["model", "released", "mine", "absent"]) == {
+        "model": "restricted",
+        "released": "normal",
+        "mine": "restricted",
+    }
+
+
+def test_analysed_by_owner_lists_only_the_callers_analysed_sessions(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _facet(pg_engine_at_head, "mine", user_id="owner")
+    _facet(pg_engine_at_head, "theirs", user_id="someone")
+    assert repo.analysed_by_owner("analyst", ["mine", "theirs", "never"], "owner") == {"mine"}
+
+
+def test_purge_skips_unowned_rows_and_marks_a_session_with_another_owner_done(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime
+
+    from src import session_sensitivity_purge as purge
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _classify(repo, "unowned", "not_saved", user_id=None)
+    _classify(repo, "foreign", "not_saved", user_id="someone")
+    _classify(repo, "erasable", "not_saved", user_id="owner")
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("update session_classification set classified_at = now() - interval '30 days'"))
+    erased = []
+
+    def fake_purge_one(thread_id, user_id, failed):
+        if thread_id == "foreign":
+            return True
+        erased.append(thread_id)
+        return True
+
+    monkeypatch.setattr(purge, "_purge_one", fake_purge_one)
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    result = purge.purge_not_saved(7, now=datetime.now(UTC))
+    assert erased == ["erasable"]
+    assert result["purged"] == 2
+    assert repo.get("analyst", "unowned")["purged_at"] is None
+    assert repo.get("analyst", "erasable")["purged_at"] is not None
