@@ -195,6 +195,10 @@ _Avoid_: Override, patch, local edit, annotation (alone)
 The system identity the semantic auto-draft sweep runs as, and the `Semantic drafter` system group whose only member it is. It reads only tables in Data Packages granted to that group; its drafts wait for review like anyone's.
 _Avoid_: Drafter bot, auto-drafter, semantic agent
 
+**Dataset Link**:
+An admin's link from one dataset of a semantic model to a registered table, set when the automatic match finds none. It is kept apart from the model's document, so it survives every sync, and a dataset with neither a link nor a match is shown as unmapped with its reason.
+_Avoid_: Dataset mapping, source mapping, binding
+
 **Effective Document**:
 A semantic model's document as readers receive it, meaning the source's document with its active Semantic Annotations applied.
 _Avoid_: Merged model, overlay

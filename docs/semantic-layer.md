@@ -662,6 +662,42 @@ finding, or ended with a `retire` one.
 Design: [`superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md`](superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md).
 HTTP reference: [`api-reference.md`](api-reference.md), *Semantic annotations*.
 
+## Dataset links: when a dataset matches no table
+
+A dataset is resolved to a registered table in this order: an admin-set link,
+then an exact match of its `source` (or name) on the table id or name, then
+`DATABASE.SCHEMA.TABLE` matched against the registered schema and table name.
+A model imported from a BI tool often matches none of these: a Power BI model
+puts its own table name in `source`. The agent then cannot tell where the data
+lives, the model's metrics do not bind and the table looks uncovered.
+
+A **dataset link** closes the gap. It is kept in `semantic_dataset_links`,
+keyed by the stored model id and the dataset name, apart from the document, so
+a sync never touches it and a model a source owns can be linked without
+detaching it. It can only point at a registered table.
+
+```bash
+agnes admin semantic link unmapped
+agnes admin semantic link set git/repo-a/retail orders orders_fact
+agnes admin semantic link list git/repo-a/retail
+agnes admin semantic link clear git/repo-a/retail orders
+```
+
+Setting or clearing a link re-projects the model: its metrics bind to the
+table and its column descriptions are stored under the table's id. A dataset
+with neither a link nor a match is **unmapped** and carries a reason:
+`no_source`, `not_db_schema_table`, `no_registered_table` or
+`link_target_missing` (the linked table was deleted). A link whose dataset the
+model no longer has is reported as `link_dataset_missing`. Unmapped datasets
+are listed in the health report (`unmapped_datasets`), on the model's Datasets
+tab and, as `resolved_table`, in `get_semantic_context` and the `agnes pull`
+copy, where an unmapped dataset reads "unknown, do not guess".
+
+Off by default (`semantic_dataset_links`, `semantic_layer.dataset_links_enabled`,
+see [`feature-flags.md`](feature-flags.md)) and Postgres-only. Reference:
+[`api-reference.md`](api-reference.md), *Semantic dataset links*. Automatic
+mapping from Power Query partitions is a separate piece of work.
+
 ## Export
 
 ```bash
