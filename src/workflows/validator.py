@@ -152,6 +152,7 @@ class ValidationContext:
     resolve_agent_profile: Callable[..., dict[str, Any] | None] | None = None
     owner_user_id: str | None = None
     artifact_id: str | None = None
+    instance_only: bool = False
 
 
 @dataclass
@@ -1719,6 +1720,11 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
                 f"{name!r} may submit the form and is also a person approver: a submitter does not approve their own submission",
             )
     walk.check_web_writes()
+    if ctx.instance_only:
+        from src.workflows import instance_definition
+
+        for path, message in instance_definition.issues(raw):
+            walk.error(instance_definition.CODE, path, message)
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
     for tool in walk.used_contracts:

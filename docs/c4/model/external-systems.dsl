@@ -26,6 +26,10 @@ snowflake = softwareSystem "Snowflake" "Attached through DuckDB's snowflake exte
     tags "Vendor" "DataSource"
 }
 
+claudeAnalytics = softwareSystem "Claude Enterprise Analytics API" "Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content." {
+    tags "Vendor" "DataSource"
+}
+
 jira = softwareSystem "Atlassian Jira" "HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks." {
     tags "Vendor" "DataSource"
 }
@@ -135,6 +139,10 @@ slack = softwareSystem "Slack" "Events over HTTP or Socket Mode, threaded replie
 }
 
 msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed activities from 1:1 chats with the Teams bot, and the bot's replies." {
+    tags "Vendor" "Messaging"
+}
+
+googleChat = softwareSystem "Google Chat" "Chat API: direct messages from the organization's Agnes Chat app; Admin SDK Directory API: a person's Workspace user by email; OAuth token endpoint for the service account. Outbound only." {
     tags "Vendor" "Messaging"
 }
 

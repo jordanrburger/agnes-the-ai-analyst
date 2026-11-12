@@ -53,6 +53,7 @@ The flow offers:
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
+| Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Only offered once **Claude Enterprise usage sync** is switched on in [Instance settings](/admin/server-config). Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -818,6 +819,62 @@ column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
 
+### AI providers in one list
+
+Turn on **Show AI providers as one list** (the `ai_settings_redesign` switch,
+under **AI → Advanced settings** in [Instance settings](/admin/server-config))
+to see every AI provider of your instance in one place. The AI area then shows
+an **AI providers** list instead of its Connections, with one card each for:
+
+- the **main provider**, which {{ brand }}'s own AI calls use (summaries,
+  analysis and checks);
+- each named provider;
+- **chat's provider**, while chat is on. Chat sends its Claude calls where the
+  Chat area says, with its own key, so this card shows it apart from the main
+  provider. It is read-only here and links to the Chat area.
+
+Each card says what kind of provider it is (Anthropic, Google Cloud (Vertex
+AI), OpenAI, Google Gemini or another compatible service) and what uses it:
+{{ brand }}'s own calls, a model tier or route that names one of its models,
+chat, or a Copilot chat model setting. Open a card to see the models it
+serves, save or replace its key and test it. **Edit** opens a form with the
+type and only the fields that type needs: an address for a compatible service,
+a project and region for Google Cloud. **Add provider** opens the same form
+for a named provider, with its name, the list of models it serves and its key;
+it needs **Route AI calls by task** on, and says so while it is off. A type
+that needs **Run AI calls on any provider** is shown greyed out until that
+switch is on. **Remove provider…** is inside a named provider's card. It is
+unavailable, and says why, while a setting still uses the provider; otherwise
+it asks first, and {{ brand }} keeps the provider when an agent still runs on
+one of its models. The list sits above the area's other settings.
+The list replaces the **AI company**, address, Vertex
+project and region, and **Named providers** fields, and saves to the same
+settings, so `agnes admin config export` and `apply` work as before. How calls
+are sent does not change.
+
+Under the list, the area says which model does what:
+
+- **Model for {{ brand }}'s own work** is the model for summaries, analysis
+  and checks. It does not change chat.
+- **Model for chat** depends on the chat engine of your instance. On the
+  Copilot engine it is a picker whose first option is **Automatic**:
+  {{ brand }} picks the light, standard or heavy tier for each message. The
+  other options are models of your other providers; picking one runs every
+  conversation on that one model. An agent set to its own model keeps it. On the
+  other engines it is one line that says which model chat runs on, if
+  {{ brand }} knows it, and who sets it.
+
+On the Copilot engine the rest of chat's model settings are in the **Chat
+models** group under **Advanced settings**: the model for agent runs, the
+three models **Automatic** picks from (for simple messages, harder work and
+the hardest work), the reasoning efforts, **Model choice in chat** with
+**Models people can choose**, and **Chat on models from other providers**.
+They moved there from **Server & operations**. Every picker offers only the models chat can run
+now. A model that needs a switch that is off shows greyed out with the switch
+to turn on, and a saved model that no provider serves any more stays shown as
+the current value until you pick another. The area's summary at the top names
+what {{ brand }}'s own work runs on and what chat runs on.
+
 ### Route AI calls by task
 
 By default every server-side AI call uses the model its own feature names, or
@@ -874,7 +931,7 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused. When **Copilot on named providers** is on,
+  until it is, the save is refused. When **Chat on models from other providers** is on,
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's

@@ -938,6 +938,25 @@ CATALOG: dict[str, AuditEvent] = {
     "teams.secret.read": AuditEvent(
         "teams.secret.read", "read", "The Microsoft Teams bot secrets' presence and settings status was read."
     ),
+    "google_chat.secret.set": AuditEvent(
+        "google_chat.secret.set", "mutation", "The Google Chat app's service account key was set/rotated in the vault."
+    ),
+    "google_chat.secret.clear": AuditEvent(
+        "google_chat.secret.clear", "mutation", "The Google Chat app's service account key was cleared from the vault."
+    ),
+    "google_chat.secret.read": AuditEvent(
+        "google_chat.secret.read", "read", "The Google Chat notifications' key presence and status was read."
+    ),
+    "google_chat.binding.clear": AuditEvent(
+        "google_chat.binding.clear",
+        "mutation",
+        "An admin made Agnes forget one person's Google Chat binding, so the next message looks them up again.",
+    ),
+    "google_chat.test": AuditEvent(
+        "google_chat.test",
+        "mutation",
+        "An admin sent themselves a Google Chat test message; params carry the outcome and its reason.",
+    ),
     "search.api_key.set": AuditEvent(
         "search.api_key.set", "mutation", "The API key sent to the search models was set/rotated in the vault."
     ),
@@ -987,6 +1006,11 @@ CATALOG: dict[str, AuditEvent] = {
         "user.artifact_comment_emails.update",
         "mutation",
         "A user chose which artifact comments email them: all, mentions only or none.",
+    ),
+    "user.google_chat_notifications.update": AuditEvent(
+        "user.google_chat_notifications.update",
+        "mutation",
+        "A user turned Google Chat direct messages from Agnes on or off.",
     ),
     "user.artifact_live_cursors.update": AuditEvent(
         "user.artifact_live_cursors.update",
@@ -4400,6 +4424,21 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.follow.remove": AuditEvent(
         "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
     ),
+    "artifact.recent.clear": AuditEvent(
+        "artifact.recent.clear",
+        "mutation",
+        "A person cleared their own Recently opened history of artifacts; params hold only how many entries went.",
+    ),
+    "artifact.recent.remove": AuditEvent(
+        "artifact.recent.remove",
+        "mutation",
+        "A person removed one artifact from their own Recently opened history; which one is not recorded.",
+    ),
+    "artifact.recent.settings_update": AuditEvent(
+        "artifact.recent.settings_update",
+        "mutation",
+        "A person changed how long their own Recently opened history is kept; params hold the new number of days.",
+    ),
     "chief_of_staff.bound": AuditEvent(
         "chief_of_staff.bound",
         "mutation",
@@ -4495,6 +4534,12 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.form.view",
         "read",
         "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
+    ),
+    "workflow.run.finish": AuditEvent(
+        "workflow.run.finish",
+        "mutation",
+        "A workflow run ended: the run, its workflow version, who it ran as, who activated it, the result and the "
+        "references of what it sent (for example the job run it started). Kept after the run's detail is pruned.",
     ),
     "workflow.run.cancel": AuditEvent(
         "workflow.run.cancel",
@@ -4633,6 +4678,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
         "approvals were voided and consents that do not allow succession lapsed.",
+    ),
+    "workflow.job_grant": AuditEvent(
+        "workflow.job_grant",
+        "mutation",
+        "An admin granted an instance workflow the one service app job it may start, bound to the app's "
+        "service account at that moment.",
+    ),
+    "workflow.job_revoke": AuditEvent(
+        "workflow.job_revoke",
+        "mutation",
+        "An admin revoked an instance workflow's job grant; new runs can no longer start the job.",
     ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",

@@ -446,6 +446,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "embed player Permissions-Policy: registry player origins quoted in an HTTP header allowlist, not a SQL identifier",
     ),
     (
+        r'src/artifacts/builder\.py:\d+:EMBED_SUFFIX = "\{embed\}"$',
+        "Markdown embed marker: the literal {embed} suffix an author writes after a link, not a SQL identifier",
+    ),
+    (
         r'app/artifacts/asset_delivery\.py:\d+:.*return f\'"\{sha256\}"\'',
         "asset ETag: a quoted hex digest in an HTTP header value, not a SQL identifier",
     ),

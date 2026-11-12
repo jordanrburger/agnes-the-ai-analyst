@@ -65,6 +65,7 @@ def handover_in(
         return {}
     from src.repositories import workflow_authority_repo
 
+    _refuse_instance_owner_change(conn, artifact_id, new_owner_user_id)
     authority = workflow_authority_repo()
     roots = authority.lock_approval_roots_in(conn, artifact_id)
     epoch = repo.handover_in(conn, artifact_id, new_owner_user_id, expected_owner)
@@ -83,3 +84,31 @@ def handover_in(
         "consents_lapsed": authority.lapse_consents_in(conn, artifact_id),
         "deputies_removed": authority.clear_deputies_in(conn, artifact_id),
     }
+
+
+def _refuse_instance_owner_change(conn: Connection, artifact_id: str, new_owner_user_id: str) -> None:
+    import sqlalchemy as sa
+    from fastapi import HTTPException
+
+    from src.service_accounts import is_person
+    from src.workflows import exposure
+
+    current = conn.execute(
+        sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id"), {"id": artifact_id}
+    ).scalar()
+    if exposure.is_instance_owner(current) or exposure.is_instance_owner(new_owner_user_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "instance_workflow_owner_fixed",
+                "message": "an instance workflow stays owned by Agnes; create a new workflow instead",
+            },
+        )
+    new_owner = (
+        conn.execute(sa.text("SELECT * FROM users WHERE id = :id"), {"id": new_owner_user_id}).mappings().first()
+    )
+    if new_owner is None or not is_person(dict(new_owner)):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "workflow_owner_not_person", "message": "a workflow is owned by a person"},
+        )

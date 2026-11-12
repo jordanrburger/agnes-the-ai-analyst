@@ -1766,6 +1766,11 @@ class ArtifactAskContext(_Out):
 
 class ArtifactPageContext(_Out):
     settings_redesign_enabled: bool = False
+    quick_share_enabled: bool = Field(
+        default=False,
+        description="Share opens the share dialog and access requests are answered with a role "
+        "(rollout switch `artifact_quick_share`).",
+    )
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
     imported_first: bool = False

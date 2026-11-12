@@ -617,7 +617,7 @@ describe('ArtifactsFiltersPage', () => {
     )
     expect(screen.getByRole('menuitem', { name: 'Share…' })).toHaveAttribute(
       'href',
-      `${href}#pd-access`,
+      `${href}#share`,
     )
   })
 

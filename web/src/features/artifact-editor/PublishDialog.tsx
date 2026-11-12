@@ -204,6 +204,7 @@ export function PublishDialog({
     const pageCount = done.pages?.length ?? 0
     const partial = done.status === 'partial'
     const failedPages = left.filter((page) => page.kind === 'failed')
+    const notices = done.notices ?? []
     const newerPages = left.filter((page) => page.kind === 'newer')
     return (
       <DialogShell
@@ -242,6 +243,11 @@ export function PublishDialog({
         }
       >
         {problems}
+        {notices.map((notice) => (
+          <Note key={notice.code} tone="warn">
+            {notice.message}
+          </Note>
+        ))}
         {failedPages.length > 0 && (
           <Note
             heading="Pages that need attention"

@@ -113,7 +113,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
-from src.artifacts import covers, engagement, original_dates, usage_telemetry, verified_metrics
+from src.artifacts import covers, engagement, original_dates, recent_opens, usage_telemetry, verified_metrics
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.pages import resolve_page
@@ -1286,7 +1286,8 @@ what the artifacts list shows and searches).
     if embed_support.embeds_enabled():
         body += (
             "\nEmbeds: in an HTML page, mark a link with the bare attribute data-agnes-embed, "
-            '<a href="PROVIDER URL" data-agnes-embed>Title</a>, and never write an iframe. YouTube, Vimeo, Loom '
+            '<a href="PROVIDER URL" data-agnes-embed>Title</a>; in a Markdown page write {embed} right after '
+            "the link, [Title](PROVIDER URL){embed}. Never write an iframe. YouTube, Vimeo, Loom "
             "and Figma links become a card that plays outside the page; Google Sheets and Docs links "
             "(/spreadsheets/d/ID, /document/d/ID) show inline only on a static page, that is one without "
             "live data and without form responses, and are a plain link otherwise. Anything else stays a link.\n"
@@ -2113,7 +2114,7 @@ def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
     return verifiable_numbers_capability(ctx.artifact, signed_in=ctx.actor is not None)
 
 
-def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page") -> None:
+def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page", recent: bool = True) -> None:
     """Best-effort readership recording (spec §3, off by default).
 
     Reader identity mirrors :attr:`ReaderContext.service_actor`: a signed-in
@@ -2131,6 +2132,8 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
             )
         except Exception:
             log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    if recent:
+        recent_opens.record_reader_open(ctx, source)
     _audit_view(ctx, version_number, source)
     # Usage telemetry (spec 2026-09-26 §2): its own 15-minute dedupe, for
     # every artifact while telemetry is on, whatever `readership_enabled`
@@ -2667,7 +2670,7 @@ def _space_index_response(request: Request, ctx: ReaderContext) -> Response | No
     )
     response.headers["cache-control"] = "private, no-store"
     response.headers["link"] = f'<{markdown_url}>; rel="alternate"; type="text/markdown"'
-    _record_read(ctx, int(ctx.artifact["head_version"]), source="page")
+    _record_read(ctx, int(ctx.artifact["head_version"]), source="page", recent=False)
     _follow_on_open(ctx, request)
     return response
 
@@ -2718,7 +2721,9 @@ def _page_home(request: Request, ctx: ReaderContext, number: int | None = None, 
     return response
 
 
-def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False, record: bool = True) -> Iterator[bytes]:
+def _page_stream(
+    ctx: ReaderContext, row: dict, *, markdown: bool = False, source: str = "page", record: bool = True
+) -> Iterator[bytes]:
     key = row.get("source_key") if markdown else row.get("html_key")
     if not key:
         raise NotFound("Page content not found")
@@ -2728,7 +2733,7 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False, recor
     except KeyError as exc:
         raise NotFound("Page content not found") from exc
     if record:
-        _record_read(ctx, int(ctx.artifact["head_version"]), source="page")
+        _record_read(ctx, int(ctx.artifact["head_version"]), source=source, recent=not markdown)
     return _Primed(first, iterator)
 
 
@@ -2758,7 +2763,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
             response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + "raw=1"
         return response
     page, row = _reader_page(ctx, page_id, number)
-    stream = _page_stream(ctx, row)
+    stream = _page_stream(ctx, row, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
     stream = _delivered(

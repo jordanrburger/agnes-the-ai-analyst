@@ -1053,7 +1053,7 @@ def _alerts(pg_engine):
 
 def test_a_transient_outage_keeps_an_instance_workflow_running_with_one_alert_then_escalates(svc, pg_engine):
     artifact_id, activation = _instance(svc, pg_engine)
-    outage = Scripted(steps={"assess": [StepFailed("Power BI answered 503", error_code="job_failed")] * 40})
+    outage = Scripted(steps={"assess": [StepFailed("Upstream answered 503", error_code="job_failed")] * 40})
     _count_runs(activation, 5, outage)
     assert _paused(artifact_id) is None
     assert [a["event_key"] for a in _alerts(pg_engine)] == [f"service_problem:workflow:{artifact_id}:outage"]
@@ -1067,8 +1067,12 @@ def test_a_transient_outage_keeps_an_instance_workflow_running_with_one_alert_th
     assert _alerts(pg_engine) == []
 
 
-def test_a_refused_grant_pauses_an_instance_workflow_at_once_and_resume_after_repair_works(svc, pg_engine):
-    from src.workflows import operators
+def test_a_refused_grant_pauses_an_instance_workflow_at_once_and_resume_after_repair_works(
+    svc, pg_engine, monkeypatch
+):
+    from src.workflows import exposure, operators
+
+    monkeypatch.setattr(exposure, "is_instance_admin", lambda user, **kw: user == {"id": OTHER})
 
     artifact_id, activation = _instance(svc, pg_engine)
     revoked = Scripted(denied={"assess": "the grant was revoked"})
@@ -1077,12 +1081,12 @@ def test_a_refused_grant_pauses_an_instance_workflow_at_once_and_resume_after_re
     assert not [c for c in revoked.calls if c[0] == "run"]
     assert _paused(artifact_id) == "failure_threshold"
     assert [a["title"].split(": ", 1)[1][:6] for a in _alerts(pg_engine)] == ["Paused"]
-    assert operators.resume(user_id=AGNES, artifact_id=artifact_id)["changed"] is True
+    assert operators.resume(user_id=OTHER, artifact_id=artifact_id, principal={"id": OTHER})["changed"] is True
     watcher.sweep(datetime.now(UTC))
     assert _paused(artifact_id) is None and len(_alerts(pg_engine)) == 1
     _drive(root, revoked, limit=1)
     assert _paused(artifact_id) == "failure_threshold"
-    assert operators.resume(user_id=AGNES, artifact_id=artifact_id)["changed"] is True
+    assert operators.resume(user_id=OTHER, artifact_id=artifact_id, principal={"id": OTHER})["changed"] is True
     assert _drive(root, Scripted(outputs={"assess": {"ok": True}})).state == "succeeded"
     watcher.sweep(datetime.now(UTC))
     assert _alerts(pg_engine) == []

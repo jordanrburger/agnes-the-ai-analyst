@@ -18,6 +18,17 @@ DEPUTY_OPERATIONS = (
     "resolve_outcome_unknown",
     "answer_approval",
 )
+INSTANCE_ADMIN_OPERATIONS = (
+    "view",
+    "activate",
+    "deactivate",
+    "pause",
+    "resume",
+    "start_run",
+    "test_run",
+    "save_version",
+)
+STOP_OPERATIONS = ("pause", "deactivate")
 DEPUTY_RESUMABLE_PAUSES = ("owner_request", "failure_threshold")
 MAX_DEPUTY_DAYS = 366
 
@@ -31,20 +42,32 @@ class Operator:
     user_id: str
     artifact_id: str
     owner_user_id: str
-    role: Literal["owner", "deputy"]
+    role: Literal["owner", "deputy", "instance_admin"]
 
     @property
     def acting_as_deputy(self) -> bool:
         return self.role == "deputy"
 
+    @property
+    def has_owner_authority(self) -> bool:
+        return self.role in ("owner", "instance_admin")
 
-def resolve_operator(user_id: str, artifact_id: str, operation: str, now: datetime | None = None) -> Operator:
+
+def resolve_operator(
+    user_id: str, artifact_id: str, operation: str, now: datetime | None = None, *, principal: Any = None
+) -> Operator:
     from src.repositories import workflow_authority_repo, workflows_repo
+    from src.workflows import exposure
 
     workflow = workflows_repo().get(artifact_id)
     if workflow is None:
         raise WorkflowError("no such workflow")
     owner = workflow["owner_user_id"]
+    if exposure.is_instance_workflow(workflow):
+        stopping = operation in STOP_OPERATIONS
+        if operation in INSTANCE_ADMIN_OPERATIONS and exposure.is_instance_admin(principal, stopping=stopping):
+            return Operator(user_id, artifact_id, owner, "instance_admin")
+        raise NotEligible("only an admin operates an instance workflow")
     if owner is not None and user_id == owner:
         return Operator(user_id, artifact_id, owner, "owner")
     if operation not in DEPUTY_OPERATIONS:
@@ -80,11 +103,13 @@ def notify_deputy_action(operator: Operator, event_id: str | None, action: str) 
     return delivered
 
 
-def pause(*, user_id: str, artifact_id: str) -> dict[str, Any]:
+def pause(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str, Any]:
     from src.repositories import workflow_authority_repo
 
-    operator = resolve_operator(user_id, artifact_id, "pause")
-    result = workflow_authority_repo().pause_workflow(artifact_id, "owner_request", actor_user_id=user_id)
+    operator = resolve_operator(user_id, artifact_id, "pause", principal=principal)
+    result = workflow_authority_repo().pause_workflow(
+        artifact_id, "owner_request", actor_user_id=user_id, instance_admin=operator.role == "instance_admin"
+    )
     notify_deputy_action(
         Operator(user_id, artifact_id, operator.owner_user_id, result["role"]),
         result["event_id"],
@@ -98,14 +123,15 @@ def pause(*, user_id: str, artifact_id: str) -> dict[str, Any]:
     }
 
 
-def resume(*, user_id: str, artifact_id: str) -> dict[str, Any]:
+def resume(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str, Any]:
     from src.models.workflows import PAUSE_REASONS
     from src.repositories import workflow_authority_repo
 
-    operator = resolve_operator(user_id, artifact_id, "resume")
+    operator = resolve_operator(user_id, artifact_id, "resume", principal=principal)
     result = workflow_authority_repo().resume_workflow(
         artifact_id,
         actor_user_id=user_id,
+        instance_admin=operator.role == "instance_admin",
         owner_reasons=tuple(PAUSE_REASONS),
         deputy_reasons=DEPUTY_RESUMABLE_PAUSES,
     )

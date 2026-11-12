@@ -24,6 +24,7 @@ flowchart TB
   e_bigquery["Google BigQuery<br/>[Software System]"]
   e_databricks["Databricks<br/>[Software System]"]
   e_snowflake["Snowflake<br/>[Software System]"]
+  e_claudeAnalytics["Claude Enterprise Analytics API<br/>[Software System]"]
   e_jira["Atlassian Jira<br/>[Software System]"]
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
   e_entra["Microsoft Entra ID<br/>[Software System]"]
@@ -51,6 +52,7 @@ flowchart TB
   e_externalMcpServers["Upstream MCP servers<br/>[Software System]"]
   e_slack["Slack<br/>[Software System]"]
   e_msTeams["Microsoft Teams<br/>[Software System]"]
+  e_googleChat["Google Chat<br/>[Software System]"]
   e_telegram["Telegram<br/>[Software System]"]
   e_twilio["Twilio<br/>[Software System]"]
   e_apns["Apple Push Notification service<br/>[Software System]"]
@@ -87,6 +89,7 @@ flowchart TB
   e_agnes -->|"Remote views, materialized SQL and passthrough reads under a scan cap"| e_bigquery
   e_agnes -->|"Warehouse materialization and per-query remote execution"| e_databricks
   e_agnes -->|"Remote rows and materialized SQL"| e_snowflake
+  e_agnes -->|"Per-user token usage and engagement"| e_claudeAnalytics
   e_agnes -->|"Fetches issues, SLA fields and organizations"| e_jira
   e_agnes -->|"Delta crawl, permissions and change subscriptions"| e_sharepoint
   e_agnes -->|"Signs users in; group sync; app-only Graph tokens"| e_entra
@@ -110,6 +113,7 @@ flowchart TB
   e_agnes -->|"Socket Mode connection; threaded replies and digests"| e_slack
   e_agnes -->|"Replies in 1:1 chats through the Bot Framework Connector"| e_msTeams
   e_agnes -->|"Notifications and verification codes"| e_telegram
+  e_agnes -->|"Notifications as direct messages from the Agnes Chat app"| e_googleChat
   e_agnes -->|"Enrolment calls and workflow phone calls"| e_twilio
   e_agnes -->|"Push notifications to the iPhone app"| e_apns
   e_agnes -->|"Sends email"| e_smtpRelay
@@ -134,7 +138,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -386,6 +390,7 @@ flowchart TB
   e_bigquery["Google BigQuery<br/>[Software System]"]
   e_databricks["Databricks<br/>[Software System]"]
   e_snowflake["Snowflake<br/>[Software System]"]
+  e_claudeAnalytics["Claude Enterprise Analytics API<br/>[Software System]"]
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
   e_anthropic["Anthropic API<br/>[Software System]"]
   e_vertex["Google Vertex AI<br/>[Software System]"]
@@ -403,6 +408,7 @@ flowchart TB
         e_wkBigQuery["BigQuery connector<br/>[Component: Python, DuckDB BigQuery extension]"]
         e_wkDatabricks["Databricks connector<br/>[Component: Python, Statement Execution API]"]
         e_wkSnowflake["Snowflake connector<br/>[Component: Python, DuckDB Snowflake extension]"]
+        e_wkClaudeEnterprise["Claude Enterprise connector<br/>[Component: Python, httpx]"]
         e_wkOrchestrator["SyncOrchestrator<br/>[Component: Python, DuckDB]"]
         e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component: Python, DuckDB]"]
         e_wkMirror["Object store and distribution mirror<br/>[Component: Python, S3]"]
@@ -440,6 +446,10 @@ flowchart TB
   e_wkSnowflake -->|"data/*.parquet and extract.duckdb views [File]"| e_extracts
   e_wkSnowflake -->|"Connection secrets and table_registry [SQL]"| e_appState
   e_wkSnowflake -->|"Atomic publish, connection resolution and _remote_attach disarm [in-process]"| e_wkExtractContract
+  e_wkClaudeEnterprise -->|"Reads daily per-user usage and engagement [HTTPS REST]"| e_claudeAnalytics
+  e_wkClaudeEnterprise -->|"data/*.parquet and extract.duckdb views [File]"| e_extracts
+  e_wkClaudeEnterprise -->|"Connection secrets and table_registry [SQL]"| e_appState
+  e_wkClaudeEnterprise -->|"Atomic publish and connection resolution [in-process]"| e_wkExtractContract
   e_wkOrchestrator -->|"Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]"| e_extracts
   e_wkOrchestrator -->|"Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]"| e_analytics
   e_wkOrchestrator -->|"sync_state, view ownership and the rebuild advisory lease [SQL]"| e_appState
@@ -481,9 +491,9 @@ flowchart TB
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkMirror,e_wkCrawler,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient component
+  class e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkClaudeEnterprise,e_wkOrchestrator,e_wkExtractContract,e_wkMirror,e_wkCrawler,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient component
   class e_appState,e_extracts,e_analytics datastore
-  class e_keboola,e_bigquery,e_databricks,e_snowflake,e_sharepoint,e_anthropic,e_vertex,e_objectStore external
+  class e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_sharepoint,e_anthropic,e_vertex,e_objectStore external
 ```
 
 ### agnes-c4-component-agent
@@ -2039,6 +2049,7 @@ Components of `api` in the group Admin and observability.
 
 ```mermaid
 flowchart LR
+  e_googleChat["Google Chat<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_supportTracker["Support tracker<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
@@ -2179,6 +2190,7 @@ flowchart LR
   e_apiInstanceAdmin -->|"Rebuilds the master views in the request after a remote Keboola row is…"| e_wkOrchestrator
   e_apiVaultSecrets -->|"Fernet-encrypted system_secrets [in-process]"| e_apiConfig
   e_apiVaultSecrets -->|"Vault rows and audit [SQL]"| e_appState
+  e_apiVaultSecrets -->|"Test message to the calling admin: directory lookup, direct message lookup and…"| e_googleChat
   e_apiVaultSecrets -->|"Publishes slack-secrets-changed [in-process or Redis]"| e_coordination
   e_apiOnboarding -->|"Initial workspace template and CLAUDE.md rendering [in-process]"| e_apiWorkspaceTemplates
   e_apiOnboarding -->|"Notification inbox [in-process]"| e_apiNotify
@@ -2289,7 +2301,7 @@ flowchart LR
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiAudit,e_apiAuthProviders,e_apiIdentityApi,e_apiRepositories,e_apiPolicies,e_apiSourceAccess,e_apiManifest,e_apiJiraConnector,e_apiDecisions,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiLlmObservability,e_apiProductEvents,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletPayments,e_apiVoice,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkAnonymize,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAuth,e_cliKnowledge,e_cliConverge,e_cliClients,e_cliMcp,e_cliAdminData,e_cliAdminContent,e_cliSupport component
   class e_claudeCode container
   class e_appState,e_analytics,e_stateDisk datastore
-  class e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver external
+  class e_googleChat,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver external
   class e_scheduler,e_appsRunner,e_coordination infra
 ```
 
@@ -2813,6 +2825,7 @@ flowchart LR
   e_vertex["Google Vertex AI<br/>[Software System]"]
   e_llmGateway["LLM gateway<br/>[Software System]"]
   e_slack["Slack<br/>[Software System]"]
+  e_googleChat["Google Chat<br/>[Software System]"]
   e_telegram["Telegram<br/>[Software System]"]
   e_apns["Apple Push Notification service<br/>[Software System]"]
   e_smtpRelay["SMTP relay<br/>[Software System]"]
@@ -2956,6 +2969,7 @@ flowchart LR
   e_wkProductJobs -->|"Agent job turns, the agent-job sweep and bounded historical scheduled-result…"| e_gwAgentRuns
   e_wkProductJobs -->|"Direct message with a conversation title and link for an unattended agent post…"| e_slack
   e_wkPersonalAgent -->|"Wake tool loop on Claude with SDK retries off [HTTPS]"| e_anthropic
+  e_wkPersonalAgent -->|"Important agent messages as direct messages, idempotent per outbox row [HTTPS]"| e_googleChat
   e_wkPersonalAgent -->|"Wake tool loop when chat runs on a gateway [HTTPS]"| e_llmGateway
   e_wkPersonalAgent -->|"Wake tool loop on Claude on Vertex with application default credentials [HTTPS]"| e_vertex
   e_wkPersonalAgent -->|"One trace per wake model call [in-process]"| e_apiLlmObservability
@@ -2975,6 +2989,7 @@ flowchart LR
   e_wkDeliveries -->|"HMAC-signed POST to an owner-registered URL, IP pinned after a public-address…"| e_webhookReceivers
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_slack
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_telegram
+  e_wkDeliveries -->|"Expiry reminders and notices as direct messages when Telegram and Slack do not…"| e_googleChat
   e_wkDeliveries -->|"Mention and expiry emails [SMTP]"| e_smtpRelay
   e_wkDeliveries -->|"In-app notifications for mentions, expiry and agent results [in-process]"| e_apiNotify
   e_wkDeliveries -->|"Delivery outbox, watch channels and agent webhooks [SQL]"| e_appState
@@ -2998,7 +3013,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentExchanges,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
   class e_appState datastore
-  class e_keboola,e_anthropic,e_vertex,e_llmGateway,e_slack,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_usageReceiver,e_evmChain,e_x402Network external
+  class e_keboola,e_anthropic,e_vertex,e_llmGateway,e_slack,e_googleChat,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_usageReceiver,e_evmChain,e_x402Network external
   class e_appsRunner,e_coordination infra
 ```
 
@@ -3013,6 +3028,7 @@ flowchart LR
   e_bigquery["Google BigQuery<br/>[Software System]"]
   e_databricks["Databricks<br/>[Software System]"]
   e_snowflake["Snowflake<br/>[Software System]"]
+  e_claudeAnalytics["Claude Enterprise Analytics API<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
   e_duckdbExtensions["DuckDB extension repository<br/>[Software System]"]
   e_apiAppFactory["App factory and process roles<br/>[Component in role: api: Python, FastAPI]"]
@@ -3043,6 +3059,7 @@ flowchart LR
         e_wkBigQuery["BigQuery connector<br/>[Component: Python, DuckDB BigQuery extension]"]
         e_wkDatabricks["Databricks connector<br/>[Component: Python, Statement Execution API]"]
         e_wkSnowflake["Snowflake connector<br/>[Component: Python, DuckDB Snowflake extension]"]
+        e_wkClaudeEnterprise["Claude Enterprise connector<br/>[Component: Python, httpx]"]
         e_wkOrchestrator["SyncOrchestrator<br/>[Component: Python, DuckDB]"]
         e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component: Python, DuckDB]"]
         e_wkProfiler["Data profiler<br/>[Component: Python, DuckDB]"]
@@ -3108,6 +3125,10 @@ flowchart LR
   e_wkSnowflake -->|"Host allowlist check before the secret is created [in-process]"| e_apiEgressSafety
   e_wkSnowflake -->|"Connection secrets and table_registry [SQL]"| e_appState
   e_wkSnowflake -->|"Atomic publish, connection resolution and _remote_attach disarm [in-process]"| e_wkExtractContract
+  e_wkClaudeEnterprise -->|"Reads daily per-user usage and engagement [HTTPS REST]"| e_claudeAnalytics
+  e_wkClaudeEnterprise -->|"data/*.parquet and extract.duckdb views [File]"| e_extracts
+  e_wkClaudeEnterprise -->|"Connection secrets and table_registry [SQL]"| e_appState
+  e_wkClaudeEnterprise -->|"Atomic publish and connection resolution [in-process]"| e_wkExtractContract
   e_wkOrchestrator -->|"Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]"| e_extracts
   e_wkOrchestrator -->|"Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]"| e_analytics
   e_wkOrchestrator -->|"sync_state, view ownership and the rebuild advisory lease [SQL]"| e_appState
@@ -3137,9 +3158,9 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
+  class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkClaudeEnterprise,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
-  class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_objectStore,e_duckdbExtensions external
+  class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_objectStore,e_duckdbExtensions external
   class e_oneShotExtract infra
 ```
 
