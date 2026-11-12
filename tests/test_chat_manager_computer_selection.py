@@ -320,3 +320,22 @@ def test_a_starting_computer_keeps_the_socket_told_until_the_attach_ends(monkeyp
 
     asyncio.run(run())
     assert set(map(str, sent)) == {str({"type": "ready", "heartbeat": True})}
+
+
+def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_starts_it_again(wired):
+    mgr, _, computer, _ = wired
+
+    async def run():
+        s, task = await _start(mgr)
+        live = mgr._live[s.id]
+        await mgr.send_user_message(s.id, "hello")
+        assert await _wait_until(lambda: bool(_stdin_user_texts(computer)))
+        computer.emit({"type": "done"})
+        assert await _wait_until(lambda: not live.turn_in_flight)
+        await mgr.release_idle_on_computer("c1")
+        assert mgr._live[s.id] is live
+        assert live.state.name == "PAUSED"
+        mgr._computer_provider.pause.assert_awaited_once()
+        await _stop(mgr, s, task, computer)
+
+    asyncio.run(run())

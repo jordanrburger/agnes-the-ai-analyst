@@ -3912,7 +3912,10 @@ class ChatManager:
             if agent_id is not None and live.agent_id != agent_id:
                 continue
             try:
-                await self.kill(chat_id, reason="computer_released")
+                if agent_id is not None:
+                    await self.kill(chat_id, reason="computer_released")
+                elif live.state == SessionState.ACTIVE:
+                    await self._pause_live(live, interrupt_reason="computer_released")
             except Exception:
                 logger.warning(
                     "computer %s: conversation %s could not be released", computer_id, chat_id, exc_info=True
