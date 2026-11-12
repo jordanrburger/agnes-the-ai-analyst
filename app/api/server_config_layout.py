@@ -6250,6 +6250,7 @@ FIELDS: dict[str, _Field] = {
         "and each owner My computer for conversations without an agent. It needs the computers sidecar and Incus on the host. Off, the computer routes answer "
         "computers_disabled and no machine is started.",
         "control": "toggle",
+        "essential": 46,
     },
     "features.computer_browser_enabled": {
         "label": "Agent browser in its computer",
@@ -6259,6 +6260,7 @@ FIELDS: dict[str, _Field] = {
         "help": "A conversation in a computer gets a browser on the computer's screen that keeps its sign-ins, and each "
         "computer can limit which sites it opens. Needs Computers.",
         "control": "toggle",
+        "essential": 47,
     },
     "features.computer_logins_enabled": {
         "label": "Saved logins for a computer",
@@ -6268,6 +6270,7 @@ FIELDS: dict[str, _Field] = {
         "help": "The owner saves a site's username and password on a computer and the agent has it filled without ever "
         "seeing the password. Needs Computers and the agent browser.",
         "control": "toggle",
+        "essential": 48,
     },
     "features.computer_teach_enabled": {
         "label": "Teach a task",
@@ -6277,6 +6280,7 @@ FIELDS: dict[str, _Field] = {
         "help": "While the owner holds a computer's screen, the browser records the steps (never passwords or "
         "screenshots) and saves them as a private draft skill. Needs Computers and the agent browser.",
         "control": "toggle",
+        "essential": 49,
     },
     "features.computer_snapshots_enabled": {
         "label": "Computer snapshots",
@@ -6286,6 +6290,7 @@ FIELDS: dict[str, _Field] = {
         "help": "The owner takes snapshots of a computer (the newest five are kept) and restores one to put the "
         "computer back as it was. Needs Computers.",
         "control": "toggle",
+        "essential": 51,
     },
     "features.computer_screens_enabled": {
         "label": "A screen for each agent",
@@ -6295,6 +6300,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Each agent working in a computer gets its own screen and browser profile, carrying in the sites the owner "
         "signed in to. Needs Computers and the agent browser.",
         "control": "toggle",
+        "essential": 50,
     },
     "computers.backend": {
         "label": "Computer backend",
@@ -7282,6 +7288,17 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
+    (
+        (
+            "features.computer_browser_enabled",
+            "features.computer_logins_enabled",
+            "features.computer_teach_enabled",
+            "features.computer_screens_enabled",
+            "features.computer_snapshots_enabled",
+            "computers.",
+        ),
+        {"key": "features.computers_enabled", "values": [True]},
+    ),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
         {"key": "features.chat_durable_turns", "values": [True]},
