@@ -915,7 +915,11 @@ partial file changes only what it names: a key left out keeps its current
 value and a key set to `null` is removed (a secret-named key is never sent,
 `null` included). `apply --dry-run` previews that merge on the exported
 overlay, showing a stored value the export leaves out (`omitted_keys`, or
-`hidden_retired_keys` for a stored retired key) as `<not exported>`. This
+`hidden_retired_keys` for a stored retired key, `hidden_unknown_keys` for a
+stored key the section does not declare, `hidden_invalid_keys` for a stored
+value `apply` would refuse, such as an `auto_audience_hints` entry other than
+`org-wide` or `team`) as `<not exported>`. In the last two the part after the
+section name is one literal key. This
 is the "onboard a new client via a reviewed PR" building block — REST+CLI
 only, never MCP-exposed (same reasoning as the sections above: it is a
 one-call dump of the instance's editable config surface).

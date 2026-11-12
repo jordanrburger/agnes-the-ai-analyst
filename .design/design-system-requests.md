@@ -54,6 +54,7 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
 | DS-23 | Markdown | A mark that the answer is still being written | Shipped in 16.1.0 |
 | DS-24 | AnswerActions, Clipboard | Report whether the copy succeeded | Shipped in 17.1.0 |
 | DS-25 | AnswerActions | A comment that failed to send can be sent again | Shipped in 17.2.0 |
+| DS-26 | Avatar | Initials on an identity tint, and a picture prop | Open |
 
 ---
 
@@ -440,3 +441,24 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
   send feedback." and rejects, so `onDownComment` rejects too; the rethrown
   error reaches only the diagnostics buffer of `client_diag.js`, not a toast.
 - **Source:** safety finding 14, TEAG-1191 (#6302), 2026-11-01.
+
+### DS-26 Avatar: initials on an identity tint, and a picture prop
+
+- **Status:** Open.
+- **Problem:** without a Gravatar, `Avatar` draws a generated cartoon face in
+  five fixed blues (boring-avatars `beam`), so people look alike and the colours
+  ignore the theme. It takes no `src`, so a sign-in profile photo can't be shown,
+  and it can't draw initials.
+- **Ask:** a fallback of initials (one letter under 20px, two from 20px) on a
+  soft tint picked by hashing the email over a palette the app passes in, a
+  `picture` prop that wins over Gravatar, and Gravatar requested with `d=404`
+  so a missing one falls back instead of drawing a transparent image.
+- **Where:** every person avatar: artifact cards, chat co-presence, channel
+  messages, members and mentions, agent sharing, admin users, access and
+  adoption, my activity, Library, the rail account menu, API tokens and the
+  admin user header.
+- **Workaround:** `PersonAvatar` in `web/src/patterns/PersonAvatar.tsx` draws
+  the initials on a tint from the 10-hue identity palette agents use, shows
+  the sign-in photo or Gravatar over them once it loads, and replaces `Avatar`
+  in all of those places.
+- **Source:** artifact cards design pass, 2026-11-11.

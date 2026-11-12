@@ -1,5 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Avatar, Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
   Bot,
@@ -402,10 +403,12 @@ function SummaryLine({
   row,
   summary = true,
   search = false,
+  compact = false,
 }: {
   row: ArtifactRowData
   summary?: boolean
   search?: boolean
+  compact?: boolean
 }) {
   const facts = spaceFacts(row)
   const clamp = search ? 'tw:line-clamp-2' : 'tw:line-clamp-1'
@@ -418,7 +421,7 @@ function SummaryLine({
   const text =
     facts || body ? (
       <span
-        className={`${clamp} tw:text-sm`}
+        className={`${clamp} ${compact ? 'artifact-card__facts' : 'tw:text-sm'}`}
         title={!row.search_snippet && body ? (row.head_summary ?? undefined) : undefined}
         style={{ color: T.textSecondary }}
       >
@@ -818,6 +821,7 @@ function PreviewLink({
     <AppLink
       href={opens}
       external
+      externalMark={false}
       tabIndex={-1}
       aria-hidden
       data-row-actions
@@ -1008,10 +1012,10 @@ function CoverCard({
             key: 'owner',
             node: (
               <span className="artifact-card__owner" title={owner}>
-                <Avatar
+                <PersonAvatar
                   aria-hidden
                   user={{ name: row.owner_name || owner, email: row.owner_email ?? undefined }}
-                  size={16}
+                  size={18}
                 />
                 <span>{owner}</span>
               </span>
@@ -1062,7 +1066,19 @@ function CoverCard({
           </span>
         )}
         {(seen(ctx, 'summary') || spaceFacts(row)) && (
-          <SummaryLine row={row} summary={seen(ctx, 'summary')} search={ctx.searchMode === true} />
+          <span className="artifact-card__row">
+            {spaceFacts(row) && (
+              <span className="artifact-card__lead" aria-hidden>
+                <LayersIcon size={13} />
+              </span>
+            )}
+            <SummaryLine
+              row={row}
+              summary={seen(ctx, 'summary')}
+              search={ctx.searchMode === true}
+              compact
+            />
+          </span>
         )}
         {flags.length + tags.length > 0 && (
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
