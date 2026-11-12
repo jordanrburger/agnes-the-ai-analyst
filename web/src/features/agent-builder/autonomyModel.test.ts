@@ -6,12 +6,14 @@ import {
   approvedEntries,
   blankTriggerForm,
   boundariesSummary,
+  boundaryRows,
   dailyValue,
   execFormFrom,
   execRequest,
   focusedTool,
   loadFailure,
   mutationError,
+  parseAgentFacts,
   partialSaveToast,
   triggerRequest,
   type ApprovalItem,
@@ -104,6 +106,31 @@ describe('boundaries', () => {
     expect(dailyValue(limits, now)).not.toContain('$4.00')
     expect(dailyValue({ ...limits, as_of: '2026-10-29T08:00:00Z' }, now)).toContain('$4.00')
     expect(boundariesSummary({ tokenBudgetMonthly: 1000 }, null, now)).toContain('1,000')
+  })
+})
+
+describe('monthly token cap', () => {
+  it('keeps a stored 0 as a cap and treats only a missing value as no cap', () => {
+    expect(parseAgentFacts({ token_budget_monthly: null }).tokenBudgetMonthly).toBeNull()
+    expect(parseAgentFacts({}).tokenBudgetMonthly).toBeNull()
+    expect(parseAgentFacts({ token_budget_monthly: 0 }).tokenBudgetMonthly).toBe(0)
+    expect(parseAgentFacts({ token_budget_monthly: 1000 }).tokenBudgetMonthly).toBe(1000)
+  })
+
+  it('says a cap of 0 blocks runs and keeps the wording for the others', () => {
+    const now = Date.parse('2026-10-29T12:00:00Z')
+    const monthly = (value: number | null) =>
+      boundaryRows({ model: '', tokenBudgetMonthly: value }, null, now).find(
+        (row) => row.label === 'Monthly tokens',
+      )?.value
+    expect(monthly(null)).toBe('No cap')
+    expect(monthly(0)).toBe('0 (runs are blocked)')
+    expect(monthly(1000)).toBe('1,000')
+    expect(boundariesSummary({ tokenBudgetMonthly: null }, null, now)).toBe('No monthly cap')
+    expect(boundariesSummary({ tokenBudgetMonthly: 0 }, null, now)).toBe(
+      '0 tokens a month — runs are blocked',
+    )
+    expect(boundariesSummary({ tokenBudgetMonthly: 1000 }, null, now)).toBe('1,000 tokens a month')
   })
 })
 

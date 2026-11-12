@@ -135,6 +135,17 @@ def test_token_cap_lowers_at_once_and_a_raise_waits_for_the_owner(settings_world
     assert _agent(world)["token_budget_monthly"] is None
 
 
+def test_a_raise_from_a_stored_zero_cap_waits_for_the_owner(settings_world):
+    from src.repositories import agents_repo
+
+    world = settings_world
+    agents_repo().update(world.agent_id, token_budget_monthly=0)
+    raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 5000}})
+    assert raised.status_code == 201, raised.text
+    assert raised.json()["status"] == "pending" and raised.json()["critical"] is True
+    assert _agent(world)["token_budget_monthly"] == 0
+
+
 def test_a_first_run_limit_applies_at_once_and_a_raise_waits_for_the_owner(settings_world):
     world = settings_world
     tighter = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"execution_profile": {"max_turns": 5}}})
