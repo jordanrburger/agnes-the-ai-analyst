@@ -1122,8 +1122,10 @@ prompt, after the extraction rules and before the ontology:
   last cell the edge needs, `|` separators as they appear (the leading `|` is
   trimmed before the quote check). Over 240 characters, the quote is the span
   from one endpoint's cell to the other's. The verbatim gate is unchanged.
-- A header that names a different relation (a competitor, an alternative, a
-  former or proposed value) states no edge.
+- The relationship type is the one whose name and description say what the
+  header says. A header naming a former, proposed, alternative, competing or
+  compared value states a relationship only when the ontology has a type for
+  exactly that; the model never falls back to the closest type.
 
 The rule is part of the system prompt, so it applies with an admin prompt
 override too, and switching it changes the prompt fingerprint: new and

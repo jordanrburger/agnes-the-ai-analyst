@@ -194,9 +194,14 @@ a table because its rows are short or repetitive.
   exactly as they appear. When that span is longer than 240 characters,
   quote the span from the first endpoint's cell through the second
   endpoint's cell.
-- Emit no edge when the column header names a different relation than the
-  relationship type (a competitor, an alternative, a former or proposed
-  value, a comparison), or when the row does not name both endpoints itself.
+- Pick the relationship type whose name and description say what the
+  column header says. A header naming a former, replaced, proposed,
+  alternative, competing or compared value states a relationship only when
+  the ontology has a type described as exactly that; otherwise emit no edge.
+  Never fall back to the closest type, and emit no edge when the row does
+  not name both endpoints itself.
+- Before you finish, check every table row again: a row that states a
+  relationship needs its edge in the EDGES stream, not only its nodes.
 """
 
 
