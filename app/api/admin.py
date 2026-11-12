@@ -11629,8 +11629,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5000000,
                     "hint": (
                         "Registering a Keboola table in query_mode='local' whose row count is above this "
-                        "number returns a warning suggesting query_mode='materialized'. 0 turns the "
-                        "warning off. Read on every registration."
+                        "number returns a warning suggesting query_mode='materialized', unless the "
+                        "keboola_export_full_refresh switch is on. 0 turns the warning off. Read on every registration."
                     ),
                 },
             },
@@ -14665,7 +14665,10 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
         return [f"Keboola table '{table_id}' could not be verified ({type(exc).__name__}); registered anyway."]
     if request.query_mode == "local" and request.sync_strategy == "full_refresh" and not request.where_filters:
-        return _keboola_large_local_table_warnings(table_id, table_info)
+        from app.switches import switch_value
+
+        if not switch_value("keboola_export_full_refresh"):
+            return _keboola_large_local_table_warnings(table_id, table_info)
     return []
 
 

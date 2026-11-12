@@ -103,9 +103,9 @@ extension, so registering a large table that way returns a warning. The row
 count that triggers it is the `Warn when a large Keboola table is registered as
 Direct extract` setting on [Instance settings](/admin/server-config). With the
 `Read Keboola Direct extract tables through the Storage API export` setting on,
-a Direct extract full refresh uses the export as well, and a full-refresh table
-with a bucket and no row filters registered through the API or `agnes admin register-table`
-without a query mode becomes a Whole table.
+a Direct extract full refresh uses the export as well, so there is no warning,
+and a full-refresh table with a bucket and no row filters registered through the
+API or `agnes admin register-table` without a query mode becomes a Whole table.
 
 A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
 floating point, so large values can lose digits. When the `Mark partitioned

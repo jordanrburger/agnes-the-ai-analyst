@@ -13,8 +13,10 @@
 - **Registering a large unfiltered Keboola full-refresh table in `local` mode
   warns.** Above
   `data_source.keboola.local_rows_warning_threshold` rows (default 5,000,000;
-  0 turns it off) the REST response, `agnes admin register-table` and the
-  Register panel on Tables say so and suggest `materialized`.
+  0 turns it off) the REST response, `agnes admin register-table`, the
+  Register panel on Tables, Add source and first-time setup say so and suggest
+  `materialized`. With `keboola_export_full_refresh` on there is no warning,
+  because such a table already syncs through the export.
 
 ### Fixed
 - **Timestamp columns of Keboola tables read through the Storage API parquet
