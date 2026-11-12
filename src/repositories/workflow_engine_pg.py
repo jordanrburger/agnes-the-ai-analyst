@@ -95,7 +95,7 @@ class EventsPartial(WorkflowError):
 
 
 class OpenRunExists(WorkflowError):
-    code = "open_run_exists"
+    code = "run_already_open"
 
 
 PENDING = "pending"
@@ -549,7 +549,9 @@ class WorkflowEnginePgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT a.id AS activation_id, a.artifact_id, a.activated_at, a.owner_user_id, "
-                        "v.definition->'trigger'->>'schedule' AS schedule, v.definition->'budget'->>'usd' AS budget_usd "
+                        "v.definition->'trigger'->>'schedule' AS schedule, v.definition->'budget'->>'usd' AS budget_usd, "
+                        "(SELECT MAX(r.finished_at) FROM workflow_runs r WHERE r.artifact_id = a.artifact_id "
+                        "AND r.parent_run_id IS NULL AND r.mode = 'live') AS last_finished_at "
                         "FROM workflow_activations a "
                         "JOIN workflows w ON w.artifact_id = a.artifact_id "
                         "JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
@@ -559,18 +561,24 @@ class WorkflowEnginePgRepository:
                 )
             )
 
-    def has_open_run(self, activation_id: str, trigger_kind: str) -> bool:
+    def has_open_live_run(self, artifact_id: str) -> bool:
         with self._engine.connect() as conn:
             return (
                 conn.execute(
                     sa.text(
-                        "SELECT 1 FROM workflow_runs WHERE activation_id = :a AND trigger_kind = :k "
+                        "SELECT 1 FROM workflow_runs WHERE artifact_id = :a AND mode = 'live' "
                         "AND parent_run_id IS NULL AND state = ANY(CAST(:states AS VARCHAR[])) LIMIT 1"
                     ),
-                    {"a": activation_id, "k": trigger_kind, "states": list(OPEN_RUN_STATES)},
+                    {"a": artifact_id, "states": list(OPEN_RUN_STATES)},
                 ).first()
                 is not None
             )
+
+    def last_live_finish(self, artifact_id: str) -> datetime | None:
+        from src.repositories.workflow_runs_pg import last_live_finish_in
+
+        with self._engine.connect() as conn:
+            return last_live_finish_in(conn, artifact_id)
 
     def inflight_attempts(self, root_run_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
