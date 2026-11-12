@@ -3293,6 +3293,21 @@ def get_artifact_visits_retention_days() -> int:
         return 365
 
 
+ARTIFACT_RECENT_OPENS_DAYS_DEFAULT = 90
+ARTIFACT_RECENT_OPENS_DAYS_MAX = 3650
+
+
+def get_artifact_recent_opens_retention_days() -> int:
+    val = get_value("retention", "artifact_recent_opens_days", default=ARTIFACT_RECENT_OPENS_DAYS_DEFAULT)
+    if isinstance(val, bool):
+        return ARTIFACT_RECENT_OPENS_DAYS_DEFAULT
+    try:
+        days = int(val)
+    except (TypeError, ValueError):
+        return ARTIFACT_RECENT_OPENS_DAYS_DEFAULT
+    return min(max(days, 1), ARTIFACT_RECENT_OPENS_DAYS_MAX)
+
+
 def get_web_journey_retention_days() -> int:
     """How many days to keep ``web_journey_samples`` rows (client-measured
     web-chat journey timings, #2951 phase 1) before the daily

@@ -4400,6 +4400,21 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.follow.remove": AuditEvent(
         "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
     ),
+    "artifact.recent.clear": AuditEvent(
+        "artifact.recent.clear",
+        "mutation",
+        "A person cleared their own Recently opened history of artifacts; params hold only how many entries went.",
+    ),
+    "artifact.recent.remove": AuditEvent(
+        "artifact.recent.remove",
+        "mutation",
+        "A person removed one artifact from their own Recently opened history; which one is not recorded.",
+    ),
+    "artifact.recent.settings_update": AuditEvent(
+        "artifact.recent.settings_update",
+        "mutation",
+        "A person changed how long their own Recently opened history is kept; params hold the new number of days.",
+    ),
     "chief_of_staff.bound": AuditEvent(
         "chief_of_staff.bound",
         "mutation",

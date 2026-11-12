@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import hashlib
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+import sqlalchemy as sa
+
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user
+
+pytestmark = pytest.mark.pg_only
+
+OWNER_ID = "analyst1"
+READER_ID = "other1"
+LIST = "/api/me/recent-artifacts"
+SETTINGS = "/api/me/recent-artifacts/settings"
+REMOVE = "/api/me/recent-artifacts/remove"
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+
+
+@pytest.fixture
+def switch(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    state = {"recent": True, "personal": True}
+
+    def _value(name):
+        if name == "artifact_recently_opened":
+            return state["recent"]
+        if name == "personal_artifact_agent":
+            return state["personal"]
+        return real(name)
+
+    monkeypatch.setattr(switches, "switch_value", _value)
+    return state
+
+
+@pytest.fixture
+def env(state_backend, seeded_app_both, switch):
+    return {
+        "c": seeded_app_both["client"],
+        "owner": _auth(seeded_app_both["analyst_token"]),
+        "admin": _auth(seeded_app_both["admin_token"]),
+        "reader": _auth(_other_user(state_backend)),
+        "switch": switch,
+    }
+
+
+def _create(env, **extra) -> dict:
+    body = {"markdown": "# Travel policy\n\nv1", "instance_audience": "everyone", **extra}
+    r = env["c"].post("/api/artifacts", json=body, headers=env["owner"])
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _repo():
+    from src.repositories import artifact_recent_opens_repo
+
+    return artifact_recent_opens_repo()
+
+
+def _record(user_id: str, artifact_id: str, at: datetime, *, title: str = "Seen", share: str | None = None) -> bool:
+    return _repo().record(user_id=user_id, artifact_id=artifact_id, title=title, share_id=share, opened_at=at)
+
+
+def _rows(pg_engine, user_id: str) -> list[dict]:
+    with pg_engine.connect() as conn:
+        return [
+            dict(r)
+            for r in conn.execute(
+                sa.text("SELECT * FROM artifact_recent_opens WHERE user_id = :u ORDER BY artifact_id"),
+                {"u": user_id},
+            ).mappings()
+        ]
+
+
+def _sql(pg_engine, statement: str, **params) -> None:
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text(statement), params)
+
+
+def _list(env, who="owner", **params) -> dict:
+    r = env["c"].get(LIST, params=params, headers=env[who])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _user_pat(user_id: str, email: str) -> dict:
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+    )
+    return _auth(token)
+
+
+def test_open_from_the_artifact_page_lists_with_details(env, pg_engine):
+    pub = _create(env)
+    r = env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    assert r.status_code == 204
+    r = env["c"].get(LIST, headers=env["reader"])
+    assert r.status_code == 200, r.text
+    assert r.headers["cache-control"] == "private, no-store"
+    [item] = r.json()["items"]
+    assert item["artifact_id"] == pub["id"] and item["accessible"] is True
+    assert item["title"] == "Travel policy"
+    assert item["web_url"] == f"/artifacts/{pub['id']}"
+    assert item["reader_url"] == f"https://hub.agnes.example.com/p/{pub['share_id']}"
+    assert _list(env, "owner")["items"] == []
+
+
+def test_clear_wins_over_an_open_that_started_before_it(env, pg_engine):
+    pub = _create(env)
+    started = datetime.now(UTC)
+    r = env["c"].delete(LIST, headers=env["reader"])
+    assert r.status_code == 200
+    assert _record(READER_ID, pub["id"], started) is False
+    assert _rows(pg_engine, READER_ID) == []
+    assert _record(READER_ID, pub["id"], datetime.now(UTC) + timedelta(seconds=1)) is True
+    assert [row["artifact_id"] for row in _rows(pg_engine, READER_ID)] == [pub["id"]]
+
+
+def test_clear_removes_every_entry_and_counts_them(env, pg_engine):
+    first, second = _create(env), _create(env)
+    now = datetime.now(UTC)
+    _record(READER_ID, first["id"], now)
+    _record(READER_ID, second["id"], now)
+    r = env["c"].delete(LIST, headers=env["reader"])
+    assert r.status_code == 200 and r.json() == {"removed": 2}
+    assert _rows(pg_engine, READER_ID) == []
+    with pg_engine.connect() as conn:
+        params = conn.execute(
+            sa.text("SELECT params FROM audit_log WHERE action = 'artifact.recent.clear' AND user_id = :u"),
+            {"u": READER_ID},
+        ).scalar()
+    assert params["count"] == 2
+
+
+def test_a_failing_recorder_still_answers_204(env, pg_engine, monkeypatch):
+    pub = _create(env)
+
+    class _Broken:
+        def record(self, **_kwargs):
+            raise RuntimeError("database is down")
+
+    monkeypatch.setattr("src.repositories.artifact_recent_opens_repo", lambda: _Broken())
+    r = env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    assert r.status_code == 204
+
+
+def test_an_open_of_a_purged_artifact_is_swallowed(env, pg_engine):
+    from src.artifacts import recent_opens
+
+    stored = recent_opens.record(
+        user_id=READER_ID, artifact_id="gone", title="x", share_id=None, opened_at=datetime.now(UTC)
+    )
+    assert stored is False
+
+
+def test_concurrent_opens_keep_one_row_and_the_newest_time(env, pg_engine):
+    pub = _create(env)
+    base = datetime.now(UTC) - timedelta(hours=1)
+    stamps = [base + timedelta(seconds=120 * k) for k in (3, 0, 7, 5, 1, 6, 2, 4)]
+    threads = [
+        threading.Thread(target=_record, args=(READER_ID, pub["id"], at), kwargs={"title": f"t{at.isoformat()}"})
+        for at in stamps
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    [row] = _rows(pg_engine, READER_ID)
+    newest = max(stamps)
+    assert row["last_opened_at"] == newest
+    assert row["title_seen"] == f"t{newest.isoformat()}"
+
+
+def test_an_older_delayed_open_never_overwrites_a_newer_one(env, pg_engine):
+    pub = _create(env)
+    t0 = datetime.now(UTC) - timedelta(minutes=10)
+    assert _record(READER_ID, pub["id"], t0, title="first") is True
+    assert _record(READER_ID, pub["id"], t0 + timedelta(seconds=30), title="throttled") is False
+    assert _record(READER_ID, pub["id"], t0 + timedelta(seconds=120), title="newer") is True
+    assert _record(READER_ID, pub["id"], t0 + timedelta(seconds=60), title="delayed") is False
+    [row] = _rows(pg_engine, READER_ID)
+    assert row["last_opened_at"] == t0 + timedelta(seconds=120) and row["title_seen"] == "newer"
+
+
+def test_switch_off_hides_the_list_but_keeps_clear_remove_and_settings(env, pg_engine):
+    pub = _create(env)
+    _record(READER_ID, pub["id"], datetime.now(UTC))
+    env["switch"]["recent"] = False
+    c, h = env["c"], env["reader"]
+    off = c.get(LIST, headers=h)
+    assert off.status_code == 404 and off.json()["detail"]["error"] == "recent_artifacts_disabled"
+    assert c.post(f"/api/artifacts/{pub['id']}/opened", headers=env["owner"]).status_code == 204
+    assert _rows(pg_engine, OWNER_ID) == []
+    assert c.get(SETTINGS, headers=h).status_code == 200
+    assert c.put(SETTINGS, json={"retention_days": 30}, headers=h).status_code == 200
+    assert c.post(REMOVE, json={"artifact_id": pub["id"]}, headers=h).status_code == 204
+    _record_direct(pg_engine, READER_ID, pub["id"])
+    assert c.delete(LIST, headers=h).json() == {"removed": 1}
+
+
+def _record_direct(pg_engine, user_id: str, artifact_id: str) -> None:
+    _sql(
+        pg_engine,
+        "INSERT INTO artifact_recent_opens (user_id, artifact_id, last_opened_at, title_seen) "
+        "VALUES (:u, :a, now(), 'x')",
+        u=user_id,
+        a=artifact_id,
+    )
+
+
+def test_revoked_access_keeps_the_row_with_only_what_was_seen(env, pg_engine):
+    from app.api.sharing import add_artifact_user_grant
+
+    pub = _create(env, instance_audience="shared")
+    add_artifact_user_grant(pub["id"], READER_ID, "read", actor={"id": OWNER_ID})
+    assert env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"]).status_code == 204
+    assert _list(env, "reader")["items"][0]["accessible"] is True
+    _sql(pg_engine, "DELETE FROM artifact_user_grants WHERE artifact_id = :a", a=pub["id"])
+    [item] = _list(env, "reader")["items"]
+    assert set(item) == {"artifact_id", "last_opened_at", "accessible", "title_seen"}
+    assert item["accessible"] is False and item["title_seen"] == "Travel policy"
+
+
+def test_a_trashed_artifact_is_not_accessible(env, pg_engine):
+    pub = _create(env)
+    _record(OWNER_ID, pub["id"], datetime.now(UTC), title="Travel policy")
+    _sql(pg_engine, "UPDATE artifacts SET status = 'trashed', trashed_at = now() WHERE id = :id", id=pub["id"])
+    [item] = _list(env, "owner")["items"]
+    assert item["accessible"] is False and "web_url" not in item
+
+
+def test_a_public_link_open_stays_accessible_until_the_link_rotates(env, pg_engine):
+    pub = _create(env, instance_audience="shared")
+    _sql(pg_engine, "UPDATE artifacts SET visibility = 'public' WHERE id = :id", id=pub["id"])
+    _record(READER_ID, pub["id"], datetime.now(UTC), share=pub["share_id"])
+    [item] = _list(env, "reader")["items"]
+    assert item["accessible"] is True
+    assert item["reader_url"] == f"https://hub.agnes.example.com/p/{pub['share_id']}"
+    assert "web_url" not in item and "owner_name" not in item
+    _sql(pg_engine, "UPDATE artifacts SET share_id = 'rotated123' WHERE id = :id", id=pub["id"])
+    [item] = _list(env, "reader")["items"]
+    assert item["accessible"] is False and "reader_url" not in item
+
+
+def test_a_user_pat_reads_the_list_but_never_records(env, pg_engine):
+    pub = _create(env)
+    pat = _user_pat(READER_ID, "other@test.com")
+    assert env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=pat).status_code == 204
+    assert _rows(pg_engine, READER_ID) == []
+    _record(READER_ID, pub["id"], datetime.now(UTC))
+    r = env["c"].get(LIST, headers=pat)
+    assert r.status_code == 200 and [i["artifact_id"] for i in r.json()["items"]] == [pub["id"]]
+
+
+def test_view_as_is_refused_and_records_nothing(env, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api import artifact_recent_opens as api
+    from src.artifacts import recent_opens
+
+    monkeypatch.setattr("app.auth.view_as.active_ticket", lambda: SimpleNamespace(target_user_id=READER_ID))
+    request = SimpleNamespace(headers={}, cookies={}, state=SimpleNamespace())
+    user = {"id": READER_ID, "email": "other@test.com"}
+    for agent_allowed in (True, False):
+        with pytest.raises(HTTPException) as refused:
+            api._caller(request, user, agent_allowed=agent_allowed)
+        assert refused.value.status_code == 403
+        assert refused.value.detail["error"] == "recent_artifacts_view_as"
+    assert recent_opens.web_open_qualifies(request, user) is False
+
+
+def test_shorter_retention_deletes_older_entries_for_good(env, pg_engine):
+    old, fresh = _create(env), _create(env)
+    now = datetime.now(UTC)
+    _record(READER_ID, old["id"], now - timedelta(days=30))
+    _record(READER_ID, fresh["id"], now - timedelta(days=2))
+    r = env["c"].put(SETTINGS, json={"retention_days": 7}, headers=env["reader"])
+    assert r.status_code == 200 and r.json()["effective_retention_days"] == 7
+    assert [row["artifact_id"] for row in _rows(pg_engine, READER_ID)] == [fresh["id"]]
+    back = env["c"].put(SETTINGS, json={"retention_days": None}, headers=env["reader"])
+    assert back.json() == {
+        "effective_retention_days": 90,
+        "user_retention_days": None,
+        "server_retention_days": 90,
+        "note": None,
+    }
+    assert [i["artifact_id"] for i in _list(env, "reader")["items"]] == [fresh["id"]]
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        ({"retention_days": True}, "invalid_retention_days"),
+        ({"retention_days": 7.5}, "invalid_retention_days"),
+        ({"retention_days": "7"}, "invalid_retention_days"),
+        ({"retention_days": 0}, "invalid_retention_days"),
+        ({"retention_days": -3}, "invalid_retention_days"),
+        ({"retention_days": 91}, "retention_above_server"),
+    ],
+)
+def test_retention_values_that_cannot_be_stored_are_refused(env, pg_engine, body, code):
+    r = env["c"].put(SETTINGS, json=body, headers=env["reader"])
+    assert r.status_code == 422 and r.json()["detail"]["error"] == code
+    assert env["c"].get(SETTINGS, headers=env["reader"]).json()["user_retention_days"] is None
+
+
+def test_retention_without_the_field_is_not_a_reset(env):
+    env["c"].put(SETTINGS, json={"retention_days": 14}, headers=env["reader"])
+    assert env["c"].put(SETTINGS, json={}, headers=env["reader"]).status_code == 422
+    assert env["c"].put(SETTINGS, json={"retention_days": 14, "x": 1}, headers=env["reader"]).status_code == 422
+    assert env["c"].get(SETTINGS, headers=env["reader"]).json()["user_retention_days"] == 14
+
+
+def test_the_daily_prune_follows_each_persons_retention(env, pg_engine):
+    a, b = _create(env), _create(env)
+    now = datetime.now(UTC)
+    _record(READER_ID, a["id"], now - timedelta(days=10))
+    _record(READER_ID, b["id"], now - timedelta(days=5))
+    _record(OWNER_ID, a["id"], now - timedelta(days=91))
+    _record(OWNER_ID, b["id"], now - timedelta(days=60))
+    _sql(
+        pg_engine,
+        "INSERT INTO user_preferences (user_id, recent_opens_retention_days) VALUES (:u, 7)",
+        u=READER_ID,
+    )
+    r = env["c"].post("/api/admin/run-retention-prune", headers=env["admin"])
+    assert r.status_code == 200, r.text
+    assert r.json()["details"]["artifact_recent_opens"]["pruned"] == 2
+    assert [row["artifact_id"] for row in _rows(pg_engine, READER_ID)] == [b["id"]]
+    assert [row["artifact_id"] for row in _rows(pg_engine, OWNER_ID)] == [b["id"]]
+
+
+def test_the_list_prunes_what_a_lower_server_limit_expired(env, pg_engine, monkeypatch):
+    pub = _create(env)
+    _record(READER_ID, pub["id"], datetime.now(UTC) - timedelta(days=40))
+    monkeypatch.setattr("app.instance_config.get_artifact_recent_opens_retention_days", lambda: 30)
+    assert _list(env, "reader")["items"] == []
+    monkeypatch.setattr("app.instance_config.get_artifact_recent_opens_retention_days", lambda: 90)
+    assert _list(env, "reader")["items"] == []
+    assert _rows(pg_engine, READER_ID) == []
+
+
+def test_paging_is_stable_and_a_tampered_cursor_is_refused(env, pg_engine):
+    ids = sorted(_create(env)["id"] for _ in range(3))
+    at = datetime.now(UTC) - timedelta(minutes=1)
+    for artifact_id in ids:
+        _record(OWNER_ID, artifact_id, at)
+    first = _list(env, "owner", limit=2)
+    second = _list(env, "owner", limit=2, cursor=first["next_cursor"])
+    seen = [i["artifact_id"] for i in first["items"] + second["items"]]
+    assert seen == sorted(ids, reverse=True) and "next_cursor" not in second
+    for bad in ("not-base64!", "Zm9v", "x" * 401):
+        r = env["c"].get(LIST, params={"cursor": bad}, headers=env["owner"])
+        assert r.status_code == 422
+
+
+def test_remove_one_audits_without_the_artifact_id(env, pg_engine):
+    pub = _create(env)
+    _record(READER_ID, pub["id"], datetime.now(UTC))
+    assert env["c"].post(REMOVE, json={"artifact_id": pub["id"]}, headers=env["reader"]).status_code == 204
+    assert env["c"].post(REMOVE, json={"artifact_id": "never-opened"}, headers=env["reader"]).status_code == 204
+    assert _rows(pg_engine, READER_ID) == []
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT resource, params FROM audit_log WHERE action = 'artifact.recent.remove'")
+        ).all()
+    assert rows
+    assert all(pub["id"] not in f"{resource} {params}" for resource, params in rows)
+
+
+def _agent_principal(agent_id: str, owner_id: str, artifact_ids: set[str], caller: str | None = None):
+    from app.auth.session_principal import AgentPrincipal
+
+    return AgentPrincipal(
+        session_id="s1",
+        agent_id=agent_id,
+        owner_user_id=owner_id,
+        owner_email="analyst@test.com",
+        intersection={"artifact": frozenset(artifact_ids)},
+        caller_user_id=caller,
+    )
+
+
+@pytest.fixture
+def as_principal(env):
+    from app.auth.dependencies import get_current_user
+
+    app = env["c"].app
+    holder: dict = {}
+
+    def _use(principal):
+        holder["p"] = principal
+        app.dependency_overrides[get_current_user] = lambda: holder["p"]
+
+    yield _use
+    app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_the_personal_agent_sees_only_rows_within_its_reach(env, pg_engine, as_principal):
+    from src.personal_agent.provisioning import ensure_personal_agent
+
+    inside, outside = _create(env), _create(env)
+    now = datetime.now(UTC)
+    _record(OWNER_ID, inside["id"], now)
+    _record(OWNER_ID, outside["id"], now - timedelta(minutes=5))
+    binding = ensure_personal_agent(OWNER_ID)
+    as_principal(_agent_principal(str(binding["agent_id"]), OWNER_ID, {inside["id"]}))
+    r = env["c"].get(LIST, headers=env["owner"])
+    assert r.status_code == 200, r.text
+    assert [i["artifact_id"] for i in r.json()["items"]] == [inside["id"]]
+    for method, path, body in (
+        ("delete", LIST, None),
+        ("post", REMOVE, {"artifact_id": inside["id"]}),
+        ("get", SETTINGS, None),
+        ("put", SETTINGS, {"retention_days": 7}),
+    ):
+        refused = env["c"].request(method.upper(), path, json=body, headers=env["owner"])
+        assert refused.status_code == 403, (method, path, refused.text)
+    assert len(_rows(pg_engine, OWNER_ID)) == 2
+
+
+def test_any_other_agent_or_a_borrowed_personal_agent_is_refused(env, pg_engine, as_principal):
+    from src.personal_agent.provisioning import ensure_personal_agent
+
+    pub = _create(env)
+    _record(OWNER_ID, pub["id"], datetime.now(UTC))
+    as_principal(_agent_principal("some-other-agent", OWNER_ID, {pub["id"]}))
+    assert env["c"].get(LIST, headers=env["owner"]).status_code == 403
+    binding = ensure_personal_agent(OWNER_ID)
+    as_principal(_agent_principal(str(binding["agent_id"]), OWNER_ID, {pub["id"]}, caller=READER_ID))
+    assert env["c"].get(LIST, headers=env["owner"]).status_code == 403
+    as_principal(_agent_principal(str(binding["agent_id"]), READER_ID, {pub["id"]}))
+    assert env["c"].get(LIST, headers=env["owner"]).status_code == 403

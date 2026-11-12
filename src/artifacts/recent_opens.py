@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import logging
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+SWITCH = "artifact_recently_opened"
+TITLE_MAX = 300
+RECORDED_READER_SOURCES = frozenset({"page", "review"})
+INTERACTIVE_ORIGINS = frozenset({"session", "dev"})
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩]")
+_SPECULATIVE_HEADERS = ("sec-purpose", "purpose", "x-purpose", "x-moz")
+_SPECULATIVE_WORDS = ("prefetch", "prerender", "preview")
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH))
+
+
+def clean_title(value: Any) -> str:
+    text = _CONTROL.sub(" ", str(value or ""))
+    return " ".join(text.split())[:TITLE_MAX]
+
+
+def speculative_request(headers: Any) -> bool:
+    for name in _SPECULATIVE_HEADERS:
+        value = str(headers.get(name) or "").lower()
+        if value and any(word in value for word in _SPECULATIVE_WORDS):
+            return True
+    return False
+
+
+def server_retention_days() -> int:
+    from app.instance_config import get_artifact_recent_opens_retention_days
+
+    return get_artifact_recent_opens_retention_days()
+
+
+def effective_days(user_days: int | None, server_days: int) -> int:
+    return min(user_days if user_days is not None else server_days, server_days)
+
+
+def record(*, user_id: str, artifact_id: str, title: Any, share_id: str | None, opened_at: datetime | None) -> bool:
+    try:
+        if not enabled():
+            return False
+        from src.repositories import artifact_recent_opens_repo
+
+        return bool(
+            artifact_recent_opens_repo().record(
+                user_id=str(user_id),
+                artifact_id=str(artifact_id),
+                title=clean_title(title),
+                share_id=share_id,
+                opened_at=opened_at or datetime.now(UTC),
+            )
+        )
+    except Exception:
+        log.warning("recently opened: recording an open failed for artifact=%s", artifact_id, exc_info=True)
+        return False
+
+
+def _usable_person(user: Any) -> bool:
+    from app.artifacts.access import restricted_principal_scope
+    from src.artifacts.identity import is_agent_credential
+
+    if not isinstance(user, dict) or is_agent_credential(user):
+        return False
+    if restricted_principal_scope(user) is not None:
+        return False
+    return user.get("active") is not False and not user.get("deactivated_at")
+
+
+def reader_open_qualifies(ctx: Any, source: str) -> bool:
+    if source not in RECORDED_READER_SOURCES:
+        return False
+    if ctx.actor is None or ctx.read_only or getattr(ctx, "speculative", False):
+        return False
+    binding = ctx.binding if isinstance(ctx.binding, dict) else {}
+    if binding.get("sb") != "cookie":
+        return False
+    origin = binding.get("org")
+    if not isinstance(origin, dict) or origin.get("k") not in INTERACTIVE_ORIGINS:
+        return False
+    if not ctx.actor.get("id"):
+        return False
+    return _usable_person(ctx.user)
+
+
+def record_reader_open(ctx: Any, source: str) -> bool:
+    try:
+        if not reader_open_qualifies(ctx, source):
+            return False
+        return record(
+            user_id=str(ctx.actor["id"]),
+            artifact_id=ctx.artifact_id,
+            title=ctx.artifact.get("title"),
+            share_id=ctx.share_id,
+            opened_at=getattr(ctx, "opened_at", None),
+        )
+    except Exception:
+        log.warning("recently opened: a reader open could not be checked", exc_info=True)
+        return False
+
+
+def web_open_qualifies(request: Any, user: Any) -> bool:
+    from app.auth import view_as
+    from app.auth.dependencies import non_interactive_credential_kind
+    from app.auth_context import CREDENTIAL_SESSION, classify_credential
+
+    if view_as.active_ticket() is not None:
+        return False
+    if speculative_request(request.headers):
+        return False
+    if non_interactive_credential_kind(request) is not None:
+        return False
+    if not _usable_person(user) or classify_credential(user) != CREDENTIAL_SESSION:
+        return False
+    return True
