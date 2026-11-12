@@ -10,7 +10,8 @@
   without `where_filters` registered without a query mode through the API,
   `agnes admin register-table` or MCP becomes `materialized`, as the Add data
   source wizard and the Register panel already send. Off by default.
-- **Registering a large Keboola full-refresh table in `local` mode warns.** Above
+- **Registering a large unfiltered Keboola full-refresh table in `local` mode
+  warns.** Above
   `data_source.keboola.local_rows_warning_threshold` rows (default 5,000,000;
   0 turns it off) the REST response, `agnes admin register-table` and the
   Register panel on Tables say so and suggest `materialized`.

@@ -14335,6 +14335,7 @@ class RegisterTableRequest(BaseModel):
             data.get("source_type") == "keboola"
             and (data.get("sync_strategy") or "full_refresh") == "full_refresh"
             and not data.get("where_filters")
+            and str(data.get("bucket") or "").strip()
         ):
             from app.switches import switch_value
 
@@ -14634,19 +14635,6 @@ def _rebuild_databricks_remote_extract() -> str | None:
 
 
 def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
-    """Refuse a Keboola row whose Storage table is absent (#3077).
-
-    A registration that names a table the project does not have is not a
-    harmless typo: every sync pass 404s on it, and one failing ``local`` row
-    fails the whole source's ``data-refresh`` job. The 404 is deterministic, so
-    it is cheaper to say so once, here, than on every sweep.
-
-    Only a definite ``404`` refuses (422). Anything else — no credential
-    configured, an unreachable stack, a 5xx — must not stop an admin from
-    managing the registry, so it returns warnings for the caller to surface
-    (nothing at all when no credential is configured: that is already the
-    ``_validate_source_type_configured`` gate's business).
-    """
     if request.source_type != "keboola":
         return []
     if not (request.bucket and request.source_table):
