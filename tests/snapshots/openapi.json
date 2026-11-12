@@ -13954,6 +13954,11 @@
             "title": "Max Pages",
             "type": "integer"
           },
+          "missing_rows_are_empty": {
+            "default": false,
+            "title": "Missing Rows Are Empty",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"

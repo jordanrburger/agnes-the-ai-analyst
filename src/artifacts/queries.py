@@ -90,6 +90,7 @@ _FETCH_KEYS = frozenset(
         "columns",
         "paging",
         "incomplete_path",
+        "missing_rows_are_empty",
         "max_pages",
         "dedupe_on",
     }
@@ -253,6 +254,7 @@ class Fetch:
     paging: dict[str, Any] | None = None
     incomplete_path: str | None = None
     dedupe_on: str | None = None
+    missing_rows_are_empty: bool = False
 
     @property
     def tool_ref(self) -> str:
@@ -274,6 +276,8 @@ class Fetch:
             out["incomplete_path"] = self.incomplete_path
         if self.dedupe_on is not None:
             out["dedupe_on"] = self.dedupe_on
+        if self.missing_rows_are_empty:
+            out["missing_rows_are_empty"] = True
         return out
 
 
@@ -817,6 +821,8 @@ def _fetch_error(item: Any, page_cap: int) -> str | None:
         not isinstance(item["incomplete_path"], str) or not PATH_RE.fullmatch(item["incomplete_path"])
     ):
         return "incomplete_path must be a dotted path to a true/false value in the tool's result"
+    if "missing_rows_are_empty" in item and not isinstance(item["missing_rows_are_empty"], bool):
+        return "missing_rows_are_empty must be true or false"
     if "paging" in item:
         error = _paging_error(item["paging"], arguments)
         if error is not None:
@@ -922,6 +928,7 @@ def _build_fetch(item: dict[str, Any]) -> Fetch:
         paging=canonical_paging,
         incomplete_path=item.get("incomplete_path"),
         dedupe_on=item.get("dedupe_on"),
+        missing_rows_are_empty=item.get("missing_rows_are_empty") is True,
     )
 
 
