@@ -624,9 +624,6 @@ jobs:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          fetch-tags: true
 
       # Required so `Start Agnes from built image` can pull the just-built
       # private GHCR image. The `build-and-push` job logs in for itself;
