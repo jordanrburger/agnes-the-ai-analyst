@@ -244,6 +244,8 @@ The owner finds a **Start** form on the workflow page instead of **Run now**. Ev
 
 A run that {{ brand }} itself cannot process also ends as failed: its error starts with "the engine could not process this run" and an administrator finds the details in the server log.
 
+Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). The newest 50 runs of each workflow, open runs and runs something still depends on always stay, and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
+
 After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
 
 An instance workflow, one that admins run for the whole instance, follows other rules. Its failures go to every administrator's inbox and to the instance alert webhook, not to an owner. A transient error, such as the upstream service or the job runner being down, does not pause it: the schedule keeps trying and admins get one alert for the outage. A lasting error, such as a revoked permission or a changed job, and any error {{ brand }} cannot classify pause it at once with an alert; an admin resumes it after fixing the cause. If no run has succeeded for longer than the escalation time (60 minutes unless an admin changes `workflows.instance_freshness_minutes`), admins get a second alert. The first successful run closes the alerts.

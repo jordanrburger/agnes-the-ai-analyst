@@ -794,6 +794,21 @@ class WorkflowTrigger(Base):
     )
 
 
+class WorkflowJobGrant(Base):
+    __tablename__ = "workflow_job_grants"
+
+    workflow_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), primary_key=True
+    )
+    app_id: Mapped[str] = mapped_column(String, ForeignKey("data_apps.id", ondelete="CASCADE"), nullable=False)
+    job_name: Mapped[str] = mapped_column(String, nullable=False)
+    service_account_id: Mapped[str] = mapped_column(String, nullable=False)
+    granted_by: Mapped[str] = mapped_column(String, nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
 class WorkflowTriggerDelivery(Base):
     __tablename__ = "workflow_trigger_deliveries"
 

@@ -104,6 +104,32 @@ def ensure_memory_curator_user(conn: Optional[object] = None) -> dict:
 
 
 AGNES_INSTANCE_USER_EMAIL = "agnes@system.local"
+AGNES_INSTANCE_USER_NAME = "Agnes"
+
+
+def ensure_agnes_instance_user() -> dict:
+    from src.repositories import users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    users = users_repo()
+    user = users.get_by_email(AGNES_INSTANCE_USER_EMAIL)
+    if not user:
+        try:
+            users.create(
+                id=str(uuid.uuid4()),
+                email=AGNES_INSTANCE_USER_EMAIL,
+                name=AGNES_INSTANCE_USER_NAME,
+                password_hash=None,
+            )
+        except Exception:
+            if users.get_by_email(AGNES_INSTANCE_USER_EMAIL) is None:
+                raise
+        user = users.get_by_email(AGNES_INSTANCE_USER_EMAIL)
+        logger.info("Seeded the Agnes instance identity: %s", AGNES_INSTANCE_USER_EMAIL)
+    if user.get("kind") != SYSTEM_IDENTITY_KIND:
+        users.mark_system_identity(user["id"])
+        user = users.get_by_email(AGNES_INSTANCE_USER_EMAIL)
+    return user
 
 MEMORY_CHECK_RUNNER_USER_EMAIL = "memory-check-runner@system.local"
 MEMORY_CHECK_RUNNER_USER_NAME = "Memory Check Runner"

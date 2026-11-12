@@ -225,6 +225,14 @@ them, while the browser pages still show an admin everything.
   part** (10000 by default) set how big a table part is. A document read in parts
   costs more, mostly because its later rows now produce facts, and it counts as
   read only when every table part was.
+- **Relationships from table rows** in Instance settings (off by default) reads
+  a table row as a statement. When a row names both ends of a relationship in
+  your ontology, such as a deal and its client, extraction records that
+  relationship and quotes the row as its evidence, for every row of the table.
+  Off, two names in one row are treated as mentioned together, and no
+  relationship is recorded. A column header that names some other relation,
+  such as a competitor, records none. Documents already read get the rule only
+  when you read them again.
 
 ## Keeping it current
 

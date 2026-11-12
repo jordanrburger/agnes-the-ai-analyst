@@ -197,6 +197,7 @@ def _cmd_sample_extraction(args: argparse.Namespace) -> int:
         vertex_region=args.vertex_region,
         command=_resume_hint(args),
         plan_only=args.plan_only,
+        table_relationships=args.table_relationships,
     )
     try:
         result = sample_extraction(request)
@@ -379,6 +380,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sample_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     sample_p.add_argument("--out", required=True, type=Path, help="Keeps sample.jsonl and summary.json; resumes")
     sample_p.add_argument("--plan-only", action="store_true", help="Print the command and estimate, then stop")
+    sample_p.add_argument(
+        "--table-relationships",
+        action="store_true",
+        help="Extract as with the extraction_facts_table_relationships switch on: a table row states relationships",
+    )
     sample_p.set_defaults(func=_cmd_sample_extraction)
 
     return parser
