@@ -1764,10 +1764,23 @@ _DAILY_BACKUPS_DAYS_MIN = 1
 _DAILY_BACKUPS_DAYS_MAX = 99999
 
 
+def _validate_recent_opens_days(days: Any) -> None:
+    from app.instance_config import ARTIFACT_RECENT_OPENS_DAYS_MAX
+
+    if days is None:
+        return
+    if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= ARTIFACT_RECENT_OPENS_DAYS_MAX:
+        raise HTTPException(
+            status_code=422,
+            detail=f"retention.artifact_recent_opens_days must be a whole number from 1 to {ARTIFACT_RECENT_OPENS_DAYS_MAX}",
+        )
+
+
 def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
     retention = sections.get("retention")
     if not isinstance(retention, dict):
         return
+    _validate_recent_opens_days(retention.get("artifact_recent_opens_days"))
     days = retention.get("daily_backups_days")
     if days is None:
         return
@@ -7393,6 +7406,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the next run without a restart."
             ),
         },
+        "artifact_recent_opens_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "How many days each person's Recently opened history of artifacts is kept, 1 to 3650. "
+                "A person may choose a shorter time for their own history, never a longer one. Older "
+                "entries are deleted by the daily retention-prune sweep and when the person opens the list. "
+                "Read fresh on every request."
+            ),
+        },
         "web_journeys_days": {
             "kind": "int",
             "default": 90,
@@ -11190,6 +11213,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "half-written comment on its passage when other text is selected (computer only). "
                 "Cmd/Ctrl+Enter sends and Esc closes an empty comment box. The reader menu of every document "
                 "shows the Open comments count. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "artifact_recently_opened": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_recently_opened", False),
+            "hint": (
+                "Keep each person's own Recently opened history of the artifacts they open in a browser, "
+                "visible only to them. OFF by default. Takes effect on the next open."
             ),
         },
         "artifact_live_cursors": {
@@ -24460,7 +24491,9 @@ async def run_retention_prune(
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-    ``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of
+    ``web_journeys``, ``artifact_visits``, ``artifact_recent_opens`` (each person's Recently
+    opened history, never kept forever: its window is 1 to 3650 days, 90 by default),
+    ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
@@ -24494,6 +24527,7 @@ async def run_retention_prune(
 
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
+        get_artifact_recent_opens_retention_days,
         get_artifact_visits_retention_days,
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
@@ -24517,6 +24551,7 @@ async def run_retention_prune(
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
         "artifact_visits": get_artifact_visits_retention_days(),
+        "artifact_recent_opens": get_artifact_recent_opens_retention_days(),
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,

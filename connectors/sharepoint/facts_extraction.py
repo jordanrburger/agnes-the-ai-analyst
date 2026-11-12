@@ -2992,8 +2992,7 @@ class _Report:
         #: general-ledger/EDI-shaped export to be worth extracting.
         self.docs_skipped_too_large_tabular = 0
         self.docs_truncated = 0
-        self.docs_in_parts = 0
-        self.document_parts = 0
+        self.docs_in_parts = self.document_parts = self.table_parts_empty = 0
         self.facts_failed = 0
         #: Per-document PERMANENT model-call failures
         #: (:class:`FactsDocumentError`), keyed by their short reason class
@@ -3190,6 +3189,7 @@ class _Report:
             "docs_truncated": self.docs_truncated,
             "docs_in_parts": self.docs_in_parts,
             "document_parts": self.document_parts,
+            "table_parts_empty": self.table_parts_empty,
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
