@@ -47,7 +47,7 @@ const REFUSALS: Record<string, string> = {
 
 export const isRefusal = (code: string) => code in REFUSALS
 
-export const NOT_SENT = 'Your message was not sent.'
+export const NOT_SENT = 'Your message was not sent. Send it again when you are ready.'
 
 export const refusalCopy = (code: string) =>
   REFUSALS[code] ?? "Couldn't change the model. Try again."

@@ -713,7 +713,11 @@ export const ChatPage = ({
       row?.last_message_at,
     ),
     streaming: session.state.turnInFlight,
-    off: readOnly || paused || agentsPending,
+    off:
+      readOnly ||
+      paused ||
+      agentsPending ||
+      (chatId === null && embeddedAgent !== null && agentConversations),
   })
   useEffect(() => {
     modelRef.current = modelChoice
