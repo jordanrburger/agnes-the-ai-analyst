@@ -79,6 +79,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "workflow_event_webhooks": ["workflow_artifact_id"],
     "workflow_triggers": ["workflow_artifact_id"],
     "workflow_job_grants": ["workflow_artifact_id"],
+    "workflow_job_links": ["root_run_id", "invocation_key"],
     "workflow_run_inputs": ["run_id"],
     "workflow_run_event_sequences": ["root_run_id"],
     "product_events": ["event_id"],

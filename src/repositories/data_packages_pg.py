@@ -393,6 +393,24 @@ class DataPackagesPgRepository:
 
         return [dict(r) for r in rows if not switched_off_table(r["id"])]
 
+    def list_tables_for_packages(self, package_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+        tables: Dict[str, List[Dict[str, Any]]] = {package_id: [] for package_id in package_ids}
+        if not tables:
+            return tables
+        statement = sa.text(
+            "SELECT dpt.package_id, tr.id, tr.name "
+            "FROM data_package_tables dpt JOIN table_registry tr ON tr.id = dpt.table_id "
+            "WHERE dpt.package_id IN :package_ids ORDER BY tr.name"
+        ).bindparams(sa.bindparam("package_ids", expanding=True))
+        with self._engine.connect() as conn:
+            rows = conn.execute(statement, {"package_ids": list(tables)}).mappings().all()
+        from connectors.internal.registry import switched_off_table
+
+        for row in rows:
+            if not switched_off_table(row["id"]):
+                tables[row["package_id"]].append({"id": row["id"], "name": row["name"]})
+        return tables
+
     def add_tool(self, pkg_id: str, tool_id: str) -> bool:
         """Attach an MCP tool to a package. Returns True iff a row was inserted."""
         with self._engine.begin() as conn:

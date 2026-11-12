@@ -10,7 +10,8 @@
     "0533_workflow_job_grants",
     "0534_google_chat",
     "0535_artifact_recent_opens",
-    "0536_extraction_coverage"
+    "0536_extraction_coverage",
+    "0537_workflow_job_links"
   ],
-  "stamp": "0537_graph_match_keys"
+  "stamp": "0538_graph_match_keys"
 }
