@@ -240,6 +240,35 @@ class TestDataAppLabelsSmoke:
 
 
 @pytest.mark.pg_only
+class TestRecentArtifactsSmoke:
+    def test_recent_artifacts_round_trip(self, seeded_app_both, monkeypatch):
+        from app import switches
+        from tests.artifacts.fakes import FakeObjectStore
+
+        store = FakeObjectStore()
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "artifact_recently_opened" else real(name)
+        )
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke"}, headers=h)
+        assert made.status_code == 201, made.text
+        artifact_id = made.json()["id"]
+        assert c.post(f"/api/artifacts/{artifact_id}/opened", headers=h).status_code == 204
+        listed = c.get("/api/me/recent-artifacts", headers=h)
+        assert listed.status_code == 200 and [i["artifact_id"] for i in listed.json()["items"]] == [artifact_id]
+        assert c.get("/api/me/recent-artifacts/settings", headers=h).json()["server_retention_days"] == 90
+        assert c.put("/api/me/recent-artifacts/settings", json={"retention_days": 30}, headers=h).status_code == 200
+        assert (
+            c.post("/api/me/recent-artifacts/remove", json={"artifact_id": artifact_id}, headers=h).status_code == 204
+        )
+        assert c.delete("/api/me/recent-artifacts", headers=h).status_code == 204
+
+
+@pytest.mark.pg_only
 class TestDataAppTrashSmoke:
     def test_trash_hides_reserves_slug_and_restores(self, seeded_app_both, monkeypatch):
         from app import instance_config
@@ -409,6 +438,7 @@ class TestGoogleChatSmoke:
                 "type": "service_account",
                 "client_email": "agnes-chat@example.iam.gserviceaccount.com",
                 "private_key": pem,
+                "private_key_id": "k-1",
                 "token_uri": "https://oauth2.googleapis.com/token",
             }
             bad = c.put(path, json={"value": json.dumps({**key, "token_uri": "https://evil.test/token"})}, headers=h)
@@ -422,6 +452,7 @@ class TestGoogleChatSmoke:
                 "has_key": True,
                 "usable": True,
                 "client_email": "agnes-chat@example.iam.gserviceaccount.com",
+                "key_id": "k-1",
             }
             assert "PRIVATE KEY" not in r.text
             assert c.delete(path, headers=h).status_code == 204

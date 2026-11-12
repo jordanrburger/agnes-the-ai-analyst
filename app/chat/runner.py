@@ -347,6 +347,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_events",
         "artifact_facets",
         "artifact_follow_list",
+        "artifact_recent",
         "assigned_issues_list",
         "shared_issues_list",
         "personal_agent_digests",

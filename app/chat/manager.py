@@ -1006,6 +1006,14 @@ class SinkEntry:
     sink: object
 
 
+def _private_safe_args_hash(frame: dict) -> str | None:
+    from src.artifacts.recent_opens import is_private_history_tool
+
+    if is_private_history_tool(frame.get("tool")):
+        return None
+    return hash_args(frame.get("args", {}))
+
+
 def _producer_stamp(frame: dict) -> float | None:
     """The frame's ``emitted_at`` — a monotonic reading from the clock of
     whichever process built the frame — or ``None`` when absent or not a
@@ -2368,7 +2376,7 @@ class ChatManager:
                 tool=str(frame.get("tool")),
                 # The same digest the `chat.tool_call` audit record carries —
                 # the arguments themselves never leave the instance.
-                args_hash=hash_args(frame.get("args", {})),
+                args_hash=_private_safe_args_hash(frame),
                 parent=live.turn_span,
             )
         except Exception:
@@ -8933,11 +8941,10 @@ class ChatManager:
         fallback clock; the producers' own ``emitted_at`` stamps are what
         the duration is normally taken from (see the sibling below).
         """
-        details = {
-            "session_id": live.chat_id,
-            "tool": frame.get("tool"),
-            "args_hash": hash_args(frame.get("args", {})),
-        }
+        details = {"session_id": live.chat_id, "tool": frame.get("tool")}
+        args_hash = _private_safe_args_hash(frame)
+        if args_hash is not None:
+            details["args_hash"] = args_hash
         tool_use_id = str(frame.get("tool_use_id") or "")
         if not tool_use_id:
             # Explicit None: nothing was measured, and the repository must

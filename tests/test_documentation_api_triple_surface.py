@@ -702,6 +702,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
     "/api/me/artifact-follows": ("artifact follow add", "artifact_follow_add"),
     "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
+    "/api/me/recent-artifacts": ("artifact recent", "artifact_recent"),
+    "/api/me/recent-artifacts/remove": ("artifact recent remove", "artifact_recent_remove"),
+    "/api/me/recent-artifacts/settings": ("artifact recent retention", "artifact_recent_settings"),
     "/api/v1/collaborative-sessions": ("collab list", "collaborative_sessions_list"),
     "/api/v1/collaborative-sessions/{session_id}": ("collab show", "collaborative_session_get"),
     "/api/v1/collaborative-sessions/{session_id}/guard-rails/me": (
@@ -1553,6 +1556,10 @@ _EXEMPT: dict[str, str] = {
         "an admin's one-time setup of an instance workflow; the CLI has `agnes workflow grant-job` / `revoke-job`, "
         "and MCP is left out on purpose because instance workflows are operated by admins, not agents (TEAG-1344 "
         "decision Q114)"
+    ),
+    "/api/artifacts/{artifact_id}/opened": (
+        "web-app open signal for the person's own Recently opened history; CLI and agent reads must not count as "
+        "opens, so there is no CLI or MCP analogue by design"
     ),
     "/api/artifact-ownership-transfers/{transfer_id}": (
         "the single-offer read behind the inbox panel and the artifact page banner; `agnes artifact transfer list` "
