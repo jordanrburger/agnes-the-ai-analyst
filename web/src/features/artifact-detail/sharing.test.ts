@@ -253,7 +253,7 @@ it('sends a changed group end by group id', async () => {
     g.id === 'finance' ? { ...g, endsAt: '2099-03-01T00:00:00+01:00' } : g,
   )
   await saveSharing(client, baseline, draft)
-  expect((writes[0]?.body as { group_ends_at: unknown }).group_ends_at).toEqual({
+  expect((writes[0]?.body as { group_ends_at?: unknown } | undefined)?.group_ends_at).toEqual({
     finance: '2099-03-01T00:00:00+01:00',
   })
 })
@@ -428,7 +428,7 @@ it('sends an earlier end for a group the owner cannot share with', async () => {
     g.id === 'board' ? { ...g, endsAt: '2099-05-01T00:00:00+02:00' } : g,
   )
   await saveSharing(client, baseline, draft)
-  expect((writes[0]?.body as { group_ends_at: unknown }).group_ends_at).toEqual({
+  expect((writes[0]?.body as { group_ends_at?: unknown } | undefined)?.group_ends_at).toEqual({
     board: '2099-05-01T00:00:00+02:00',
   })
 })
