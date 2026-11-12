@@ -45,6 +45,7 @@ import {
   type EditKind,
 } from './editForm'
 import { errorText } from './register'
+import type { SourceConnection } from './registerApi'
 import type { RegistryRow } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
@@ -203,13 +204,35 @@ function bqFields(
   ]
 }
 
-function kbFields(row: RegistryRow): FormField[] {
+function connectionOptions(row: RegistryRow, connections: SourceConnection[]) {
+  const options = [
+    { value: '', label: 'Default Keboola connection' },
+    ...connections.map((c) => ({ value: c.id, label: c.name })),
+  ]
+  if (row.connection_id && !options.some((o) => o.value === row.connection_id)) {
+    options.push({ value: row.connection_id, label: row.connection_id })
+  }
+  return options
+}
+
+function kbFields(row: RegistryRow, connections: SourceConnection[]): FormField[] {
   const mode = (v: FormValues) => val(v, 'mode')
   const synced = (v: FormValues) => mode(v) !== 'remote'
   const direct = (v: FormValues) => mode(v) === 'direct'
   const strategy = (v: FormValues) => val(v, 'strategy')
   return [
     ...idFields(row),
+    ...(connections.length > 0 || row.connection_id
+      ? [
+          {
+            kind: 'select' as const,
+            name: 'connection_id',
+            label: 'Connection',
+            options: connectionOptions(row, connections),
+            help: 'Which Keboola project this table is read from. Changing it moves the table to that project on the next sync.',
+          },
+        ]
+      : []),
     {
       kind: 'select',
       name: 'mode',
@@ -379,6 +402,12 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
     queryFn: () => client.context(row.id),
   })
 
+  const connections = useQuery({
+    queryKey: ['admin-tables', 'edit-connections', 'keboola'],
+    queryFn: () => client.connections('keboola'),
+    enabled: kind === 'keboola',
+  })
+
   const widen = useMutation({
     mutationFn: (payload: EditPayload) => client.update(row.id, payload, true),
     onSuccess: () => {
@@ -475,7 +504,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
       kind === 'bigquery'
         ? bqFields(row, client, useAsBase)
         : kind === 'keboola'
-          ? kbFields(row)
+          ? kbFields(row, connections.data ?? [])
           : genericFields(row),
     values: editInitialValues(row),
     submitLabel: 'Save changes',
@@ -484,7 +513,8 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
       kind === 'keboola'
         ? {
             label: 'Test connection',
-            run: () => client.testKeboola(row.connection_id),
+            run: (values) =>
+              client.testKeboola(String(values.connection_id ?? row.connection_id ?? '') || null),
           }
         : undefined,
     onSubmit: save,

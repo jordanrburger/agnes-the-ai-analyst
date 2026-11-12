@@ -1205,6 +1205,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # Register a table from an upstream source (admin only). Triple-surface with
     # POST /api/admin/register-table + `agnes admin register-table`.
     "admin_register_table",
+    "admin_update_table",
     # Why imported metrics are missing — coverage of each Keboola project's
     # semantic layer against the table registry. Triple-surface with
     # /api/admin/semantic-layer/coverage + `agnes admin semantic keboola-import`.
@@ -8839,6 +8840,7 @@ def register_foundation_tools(
         description: str = "",
         dry_run: bool = False,
         enforcement_mode: str = "",
+        connection_id: str = "",
     ) -> dict:
         """Register a table from an upstream source (admin only).
 
@@ -8861,6 +8863,9 @@ def register_foundation_tools(
             dry_run: If true, call ``/api/admin/register-table/precheck`` instead (validation only).
             enforcement_mode: BigQuery only. ``inherit`` (default, follow the connection) | ``service`` |
                 ``passthrough`` (read as each user's own Google credential).
+            connection_id: Pin the table to a named source connection (an ``id`` from
+                ``admin_source_connections_list``). Omit to use the default connection for
+                ``source_type``; required to reach a non-default Keboola project.
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
         Requires an admin PAT.
@@ -8887,10 +8892,114 @@ def register_foundation_tools(
             payload["source_query"] = source_query
         if enforcement_mode:
             payload["enforcement_mode"] = enforcement_mode
+        if connection_id:
+            payload["connection_id"] = connection_id
         path = "/api/admin/register-table/precheck" if dry_run else "/api/admin/register-table"
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}{path}",
+                json=payload,
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Update Registered Table")
+    async def admin_update_table(
+        table_id: str,
+        name: str | None = None,
+        bucket: str | None = None,
+        source_table: str | None = None,
+        query_mode: str | None = None,
+        source_query: str | None = None,
+        description: str | None = None,
+        sync_schedule: str | None = None,
+        source_type: str | None = None,
+        server_only: bool | None = None,
+        connection_id: str | None = None,
+        enforcement_mode: str | None = None,
+        access_policy_sql: str | None = None,
+        access_policy_note: str | None = None,
+        access_policy_required_identity: str | None = None,
+        policy_mapping: bool | None = None,
+        retired: bool | None = None,
+        replaced_by: str | None = None,
+        retired_note: str | None = None,
+        confirm_widen: bool = False,
+    ) -> dict:
+        """Update a registered table (admin only).
+
+        Sends only the fields you pass; an omitted field stays as it is. For text
+        fields, an empty string clears the stored value where the field is
+        nullable (``connection_id``, ``access_policy_sql``,
+        ``access_policy_required_identity``, ``replaced_by``, ``retired_note``).
+
+        Args:
+            table_id: Id of the registered table (the ``id`` from ``catalog`` / the registry).
+            name: New display / view name. The id does not change.
+            bucket: New bucket (Keboola), dataset (BigQuery) or schema (Databricks/Snowflake).
+            source_table: New raw table/view name in that bucket.
+            query_mode: ``local`` | ``remote`` | ``materialized``.
+            source_query: New SQL (or Keboola JSON filter spec) for a materialized table.
+            description: New description; pass "" to clear.
+            sync_schedule: ``on_change`` (Keboola), ``manual``, or a schedule such as
+                ``every 6h`` / ``daily 03:00`` / ``cron 0 */4 * * *``.
+            source_type: Change the source type. Rare.
+            server_only: Keep the table queryable server-side without ``agnes pull`` downloading it.
+            connection_id: Pin the table to a named source connection (an ``id`` from
+                ``admin_source_connections_list``); "" returns it to the default connection.
+            enforcement_mode: BigQuery only. ``inherit`` | ``service`` | ``passthrough``.
+            access_policy_sql: SQL access-policy body; "" clears it. Needs ``access_policy_note``.
+            access_policy_note: Why the access policy exists.
+            access_policy_required_identity: Linked identity every non-admin reader must hold,
+                as ``entra_oidc:<tenant GUID>``; "" clears it.
+            policy_mapping: Mark the table as referenceable from another table's policy body.
+            retired: Mark the table retired (or ``false`` to restore it). Needs the
+                ``table_retirement`` switch.
+            replaced_by: Id of the table that replaces a retired one; "" clears it.
+            retired_note: Note shown with the retired refusal; "" clears it.
+            confirm_widen: Apply even when BigQuery tables would stop reading as each person.
+
+        Mirrors ``PUT /api/admin/registry/{table_id}`` and ``agnes admin update-table``.
+        Requires an admin PAT.
+        """
+        payload: dict[str, Any] = {}
+        passthrough = {
+            "name": name,
+            "bucket": bucket,
+            "source_table": source_table,
+            "query_mode": query_mode,
+            "source_query": source_query,
+            "description": description,
+            "sync_schedule": sync_schedule,
+            "source_type": source_type,
+            "server_only": server_only,
+            "enforcement_mode": enforcement_mode,
+            "access_policy_note": access_policy_note,
+            "policy_mapping": policy_mapping,
+            "retired": retired,
+        }
+        for key, value in passthrough.items():
+            if value is not None:
+                payload[key] = value
+        clearable = {
+            "connection_id": connection_id,
+            "access_policy_sql": access_policy_sql,
+            "access_policy_required_identity": access_policy_required_identity,
+            "replaced_by": replaced_by,
+            "retired_note": retired_note,
+        }
+        for key, value in clearable.items():
+            if value is not None:
+                payload[key] = value or None
+        if not payload:
+            raise ValueError("Pass at least one field to change.")
+        if confirm_widen:
+            payload["confirm_widen"] = True
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/registry/{_path_segment(table_id)}",
                 json=payload,
                 headers=headers_fn(),
                 timeout=60,
