@@ -3258,7 +3258,7 @@ FIELDS: dict[str, _Field] = {
         "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
         "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
         "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
-        "without row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
+        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
         "Off by default.",
         "control": "toggle",
     },

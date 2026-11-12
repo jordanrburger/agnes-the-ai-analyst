@@ -7,7 +7,7 @@
   within the sync time limit); the extension is tried only when the export
   fails. Tables with row filters use the parquet export too instead of a CSV
   loaded into memory whole. With the setting on, a Keboola full-refresh table
-  without `where_filters` registered without a query mode through the API,
+  with a bucket and no `where_filters` registered without a query mode through the API,
   `agnes admin register-table` or MCP becomes `materialized`, as the Add data
   source wizard and the Register panel already send. Off by default.
 - **Registering a large unfiltered Keboola full-refresh table in `local` mode
@@ -17,6 +17,10 @@
   Register panel on Tables say so and suggest `materialized`.
 
 ### Fixed
+- **Timestamp columns of Keboola tables read through the Storage API parquet
+  export keep their timestamp type.** The export writes them as
+  `Tue, 20 Oct 2026 08:40:01 Z`, which the retype could not parse, so such a
+  column stayed text on `materialized` tables.
 - **Registering a `materialized` Keboola table checks that the Storage table
   exists**, as `local` and `remote` registration already did, so a misspelled
   table is refused at registration instead of failing every sync.

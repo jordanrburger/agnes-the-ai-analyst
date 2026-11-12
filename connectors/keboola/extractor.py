@@ -260,14 +260,17 @@ def _warn_on_coerced_nulls(src_parquet: Path, typed_parquet: str, cast_columns) 
 
 
 _TIMESTAMP_ZONE_GAP = r"\s+(Z|[+-][0-9]{2}(?::?[0-9]{2})?)\s*$"
+_UTC_HTTP_DATE_FORMATS = "['%a, %d %b %Y %H:%M:%SZ', '%a, %d %b %Y %H:%M:%S.%fZ']"
 
 
 def _timestamp_cast_sql(quoted_column: str, target) -> str:
     normalised = f"regexp_replace(trim({quoted_column}), '{_TIMESTAMP_ZONE_GAP}', '\\1')"
+    http_date = f"TRY_STRPTIME({normalised}, {_UTC_HTTP_DATE_FORMATS})"
     if target.tz:
-        return f"TRY_CAST({normalised} AS TIMESTAMPTZ)"
+        return f"COALESCE(TRY_CAST({normalised} AS TIMESTAMPTZ), TRY_CAST({http_date} AS TIMESTAMPTZ))"
     return (
-        f"COALESCE(TRY_CAST(TRY_CAST({normalised} AS TIMESTAMPTZ) AS TIMESTAMP), TRY_CAST({normalised} AS TIMESTAMP))"
+        f"COALESCE(TRY_CAST(TRY_CAST({normalised} AS TIMESTAMPTZ) AS TIMESTAMP), TRY_CAST({normalised} AS TIMESTAMP), "
+        f"{http_date})"
     )
 
 

@@ -73924,7 +73924,7 @@ export interface components {
             profile_after_sync: boolean;
             /**
              * Query Mode
-             * @description 'local', 'materialized' or 'remote'. When omitted: 'local', or 'materialized' for a Keboola full_refresh row without where_filters while the keboola_export_full_refresh switch is on.
+             * @description 'local', 'materialized' or 'remote'. When omitted: 'local', or 'materialized' for a Keboola full_refresh row with a bucket and no where_filters while the keboola_export_full_refresh switch is on.
              * @default local
              */
             query_mode: string;
