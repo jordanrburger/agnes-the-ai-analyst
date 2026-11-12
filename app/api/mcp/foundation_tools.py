@@ -1254,6 +1254,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "semantic_source_sync",
     "semantic_source_remove",
     "semantic_model_detach",
+    "semantic_dataset_links_list",
+    "semantic_dataset_links_unmapped",
+    "semantic_dataset_link_set",
+    "semantic_dataset_link_clear",
     "semantic_model_reattach",
     "semantic_model_link_package",
     "semantic_model_unlink_package",
@@ -1983,6 +1987,10 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "data_request_get",
         "data_request_resolve",
         "semantic_model_detach",
+        "semantic_dataset_links_list",
+        "semantic_dataset_links_unmapped",
+        "semantic_dataset_link_set",
+        "semantic_dataset_link_clear",
         "semantic_model_reattach",
         "semantic_model_link_package",
         "semantic_model_unlink_package",
@@ -9421,6 +9429,116 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"deleted": source_id}
+
+    @tool(read_only=True)
+    async def semantic_dataset_links_list(model_id: str) -> dict:
+        """List one semantic model's datasets with the registered table each resolves to (admin only).
+
+        Each dataset is ``linked`` (``table_id`` and ``via``: ``manual`` for an
+        admin link, ``automatic`` for the id, name or DATABASE.SCHEMA.TABLE
+        match) or ``unmapped`` with a ``reason`` (``no_source``,
+        ``not_db_schema_table``, ``no_registered_table``,
+        ``link_target_missing``). Read it before answering where a dataset's
+        data lives: an unmapped dataset has no known table.
+
+        Args:
+            model_id: The stored model id, as shown by ``semantic_model_search``.
+
+        Mirrors ``GET /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link list``.
+
+        Requires an admin PAT. Answers ``409 feature_disabled`` while the
+        ``semantic_dataset_links`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def semantic_dataset_links_unmapped() -> dict:
+        """List the datasets of every valid semantic model that resolve to no registered table (admin only).
+
+        Also lists links whose dataset the model no longer has. Each entry
+        carries the reason the dataset is unmapped.
+
+        Mirrors ``GET /api/admin/semantic-dataset-links/unmapped`` and
+        ``agnes admin semantic link unmapped``.
+
+        Requires an admin PAT. Answers ``409 feature_disabled`` while the
+        ``semantic_dataset_links`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/semantic-dataset-links/unmapped",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def semantic_dataset_link_set(model_id: str, dataset: str, table_id: str) -> dict:
+        """Link one dataset of a semantic model to a registered table (admin only).
+
+        For a dataset the automatic match could not place, typically one
+        imported from Power BI. The link survives every sync and works on
+        source-owned models. OFFER it rather than choosing the table yourself:
+        say which table you would link and why, and link once the user agrees.
+
+        Args:
+            model_id: The stored model id.
+            dataset: The dataset's name in the model.
+            table_id: The id of a registered table. An unregistered table is
+                refused with ``422 table_not_registered``.
+
+        Mirrors ``PUT /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link set``.
+
+        Requires an admin PAT and the Postgres app-state backend (a DuckDB
+        instance answers ``501 requires_postgres_backend``).
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id, "dataset": dataset},
+                json={"table_id": table_id},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def semantic_dataset_link_clear(model_id: str, dataset: str) -> dict:
+        """Remove a dataset's link to a registered table (admin only).
+
+        The dataset falls back to the automatic match, or becomes unmapped.
+
+        Args:
+            model_id: The stored model id.
+            dataset: The dataset's name in the model.
+
+        Mirrors ``DELETE /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link clear``.
+
+        Requires an admin PAT and the Postgres app-state backend (a DuckDB
+        instance answers ``501 requires_postgres_backend``).
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id, "dataset": dataset},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=False, destructive=True)
     async def semantic_model_detach(model_ref: str, confirm_detach: bool) -> dict:
