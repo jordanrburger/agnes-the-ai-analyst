@@ -1055,6 +1055,21 @@ def author_ontology(
     return text
 
 
+def part_replies(calls: Sequence[Mapping[str, Any]], replies: Sequence[str]) -> list[dict[str, Any]]:
+    seen: Counter[Any] = Counter()
+    out: list[dict[str, Any]] = []
+    for call, reply in zip(calls, replies):
+        part = call.get("part")
+        seen[part] += 1
+        out.append({"part": part, "attempt": seen[part], "reply": reply})
+    return out
+
+
+def parts_asked_again(calls: Sequence[Mapping[str, Any]]) -> int:
+    counts = Counter(call.get("part") for call in calls if call.get("part"))
+    return sum(1 for n in counts.values() if n > 1)
+
+
 def extract_all(
     fixture: Fixture,
     models: list[dict[str, Any]],
@@ -1087,6 +1102,7 @@ def extract_all(
         "truncated_replies": 0,
         "documents_in_parts": 0,
         "table_parts": 0,
+        "table_parts_asked_again": 0,
     }
     truncated_documents: list[str] = []
     for index, document in enumerate(fixture.documents, 1):
@@ -1128,10 +1144,11 @@ def extract_all(
                     "truncated_replies": extractor.truncated_replies - truncated_before,
                     "documents_in_parts": int(bool(work.parts)),
                     "table_parts": len(work.parts or ()),
+                    "table_parts_asked_again": parts_asked_again(recorder.calls),
                 },
                 "usage": {k: after[k] - before[k] for k in after},
                 "cost_usd": cost,
-                "replies": [call | {"reply": reply} for call, reply in zip(recorder.calls, recorder.replies)],
+                "replies": part_replies(recorder.calls, recorder.replies),
             }
             checkpoint.parent.mkdir(parents=True, exist_ok=True)
             checkpoint.write_text(json.dumps(saved, sort_keys=True), encoding="utf-8")
