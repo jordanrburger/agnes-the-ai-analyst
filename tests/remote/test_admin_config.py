@@ -393,6 +393,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
     "keboola_export_full_refresh": SweptFlag(("features", "keboola_export_full_refresh")),
+    "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),

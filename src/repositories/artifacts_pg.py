@@ -1156,6 +1156,8 @@ class ArtifactsPgRepository:
         made_by_agents: bool = False,
         report: bool = False,
         opens_for_all: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
         artifact_ids: Collection[str] | None = None,
         origin: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
@@ -1222,6 +1224,8 @@ class ArtifactsPgRepository:
             artifact_id=artifact_id,
             made_by_agents=made_by_agents,
             report=report,
+            space=space,
+            is_space=is_space,
             artifact_ids=artifact_ids,
             origin=origin,
         )
@@ -1488,7 +1492,10 @@ class ArtifactsPgRepository:
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
         report: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
         origin: str | None = None,
+        count_spaces: bool = True,
     ) -> dict[str, Any]:
         """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
 
@@ -1516,15 +1523,19 @@ class ArtifactsPgRepository:
             "report": report,
             "principal_ids": principal_ids,
             "principal_agent_id": principal_agent_id,
+            "is_space": is_space,
         }
         where, params, personal = self._list_view_where(
-            user_id, status=status, include_trashed=include_trashed, origin=origin, **common
+            user_id, status=status, include_trashed=include_trashed, origin=origin, space=space, **common
         )
         status_where, status_params, _ = self._list_view_where(
-            user_id, status=None, include_trashed=True, origin=origin, **common
+            user_id, status=None, include_trashed=True, origin=origin, space=space, **common
         )
         origin_where, origin_params, _ = self._list_view_where(
-            user_id, status=status, include_trashed=include_trashed, origin=None, **common
+            user_id, status=status, include_trashed=include_trashed, origin=None, space=space, **common
+        )
+        space_where, space_params, _ = self._list_view_where(
+            user_id, status=status, include_trashed=include_trashed, origin=origin, space=None, **common
         )
         joins = f"""
               FROM artifacts p
@@ -1542,6 +1553,18 @@ class ArtifactsPgRepository:
                 sa.text(f"SELECT p.origin AS k, COUNT(*) AS n {joins} WHERE {origin_where} GROUP BY p.origin"),
                 origin_params,
             ).all()
+            space_rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT sm.space_artifact_id AS k, COUNT(DISTINCT p.id) AS n {joins} "
+                        "JOIN artifact_space_members sm ON sm.member_artifact_id = p.id "
+                        f"WHERE {space_where} GROUP BY sm.space_artifact_id"
+                    ),
+                    space_params,
+                ).all()
+                if count_spaces
+                else []
+            )
             keyword_rows = conn.execute(
                 sa.text(
                     f"SELECT p.id AS pid, kw.k AS k {joins} "
@@ -1607,6 +1630,7 @@ class ArtifactsPgRepository:
             "agents": [{"agent_id": r.agent_id, "name": r.name, "count": int(r.n)} for r in agent_rows],
             "made_by_my_agents": made,
             "origins": [{"origin": k, "count": n} for k, n in sorted(by_origin.items(), key=lambda x: (-x[1], x[0]))],
+            "spaces": [{"space": r.k, "count": int(r.n)} for r in space_rows],
             "my_labels": labels,
             "total": total,
         }
@@ -1633,8 +1657,8 @@ class ArtifactsPgRepository:
         """The distinct owners of the rows :meth:`list_view` would show.
 
         Feeds the list page's owner typeahead: the SAME visibility predicate
-        and structured filters (view, principal restriction, status/trash,
-        live data, watching, tag, keyword) as :meth:`list_view`, so it never
+        and the view, principal, status/trash, live-data, watching, tag and
+        keyword filters of :meth:`list_view` (not agent, report or space), so it never
         names an owner whose artifacts the caller cannot read. It takes no
         ``q``, ``owner`` or paging on purpose — a text search that matched
         nothing, or an owner filter already in place, must not stop the
@@ -1719,6 +1743,8 @@ class ArtifactsPgRepository:
         artifact_id: str | None = None,
         made_by_agents: bool = False,
         report: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
         artifact_ids: Collection[str] | None = None,
         origin: str | None = None,
     ) -> tuple[str, dict[str, Any], bool]:
@@ -1805,6 +1831,15 @@ class ArtifactsPgRepository:
         if artifact_id:
             where += " AND p.id = :artifact_id"
             params["artifact_id"] = artifact_id
+        if space:
+            where += (
+                " AND p.id IN (SELECT sm.member_artifact_id FROM artifact_space_members sm"
+                " WHERE sm.space_artifact_id = :space)"
+            )
+            params["space"] = space
+        if is_space is not None:
+            exists = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
+            where += f" AND {exists}" if is_space else f" AND NOT {exists}"
         if artifact_ids is not None:
             where += " AND p.id = ANY(:artifact_ids)"
             params["artifact_ids"] = list(artifact_ids)

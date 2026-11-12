@@ -89,8 +89,9 @@ to **More actions**, which holds **Edit agent**, **Save as template…**,
 it works with and who it is shared with.
 
 **Duplicate** in an agent's **More actions** menu makes your own copy with the same
-role, instructions, tone and greeting, plus the data you can access. Schedules and
-sharing aren't copied. People an agent is shared with can duplicate it too.
+role, instructions, tone and greeting, plus the data you can access. An agent set to
+reach all your data, skills, connections or memory stays that way on the copy, where
+"all" means everything you can access yourself. Schedules and sharing aren't copied. People an agent is shared with can duplicate it too.
 
 To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and
@@ -598,12 +599,14 @@ Where your administrator has switched on the compact agent panel, the panel
 beside an agent's chat on [Agents](/agents) is narrower and made of small
 cards. A card shows only once it has something in it:
 
-- **About**: open from the start. The agent's name, **What I do** (one
-  line on what it is for), its instructions and **Asks before**: which of
-  its actions wait for your approval. Asks before applies to you only, also
-  on an agent shared with you. Change a field and leave it (for the name,
-  Enter works too) or pick another Asks before: it saves at once, and
-  **Undo** in the message that follows puts the earlier value back. When you
+- **About**: open from the start. **What I do** (one line on what it is
+  for), its instructions and **Asks before**: which of its actions wait for
+  your approval. Asks before applies to you only, also on an agent shared
+  with you. Click What I do or the instructions to edit them (a pencil shows
+  when you point at them), then click away to save; Escape keeps the old
+  text. Pick another Asks before and it saves at once. **Undo** in the
+  message that follows puts the earlier value back. To rename the agent, use
+  **Rename** in its row menu in the list. When you
   change the agent from its chat, the card shows the new values right away.
   **Edit agent** opens all its settings, including its monthly token cap.
 - **Works with**: the data and connections the agent uses. Its header says
@@ -618,9 +621,11 @@ cards. A card shows only once it has something in it:
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
 
-Click a card's title to fold it; it stays folded the next time. **Hide panel**
-(×) hides the whole panel until you open it again with the panel button in
-the chat header, and Agnes remembers that too.
+Click a card's title to fold it; it stays folded the next time, and a folded
+card shows a short summary beside its title, such as when the agent runs. The
+panel button in the chat header hides the whole panel until you open it again,
+and Agnes remembers that too. On a narrower window the panel opens over the
+chat instead, with its own **Hide panel** (×).
 
 ## One lasting conversation
 

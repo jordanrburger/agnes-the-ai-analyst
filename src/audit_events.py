@@ -5173,6 +5173,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
     ),
+    "user.lookup": AuditEvent(
+        "user.lookup",
+        "read",
+        "A service account with the Find users right looked up user ids by id, email or linked identity.",
+    ),
 }
 
 

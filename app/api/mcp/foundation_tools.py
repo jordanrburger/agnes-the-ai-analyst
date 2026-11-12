@@ -11103,12 +11103,16 @@ def register_foundation_tools(
         """Make your own copy of an agent you can use, including one shared with you.
 
         The copy is named "<name> (copy)" and keeps the role, instructions, tone,
-        greeting and model. Attached data, memory domains, plugins and connections
+        greeting and model, and the ``plugins_mode``, ``connections_mode``,
+        ``tables_mode`` and ``memory_mode`` of the source: an ``all`` mode on the
+        copy reaches what you can reach yourself. Attached data, memory domains,
+        plugins and connections
         are copied only where you have access yourself; the rest are left out and
         counted in ``dropped_items`` and by kind in ``dropped`` (never by name).
         Schedules, sharing, tokens, memories and sign-in modes are never copied. The default agent cannot be duplicated
         (``default_agent_not_duplicable``). Only a person can duplicate: an agent run is refused
-        (``person_credential_required``).
+        (``person_credential_required``). The connector cannot copy an agent with an ``all``
+        mode (``full_surface_credential_required``); use the web UI for that.
 
         Args:
             agent_id: The agent's id (from ``agent_list``).
@@ -14399,6 +14403,8 @@ def register_foundation_tools(
         made_by_agents: bool = False,
         watching: bool = False,
         report: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
         origin: str | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
@@ -14449,6 +14455,11 @@ def register_foundation_tools(
                     version holds at least one query bound to an approved
                     metric or a certified query. Ignored while metric
                     governance is off.
+            space:  Only the documents in this space (a space's artifact id),
+                    each still under its own access. Ignored while Spaces are off.
+            is_space: ``True`` for only spaces, ``False`` for only artifacts that
+                    aren't one. Rows then carry ``is_space``, ``space_member_count``
+                    and ``spaces`` (the readable spaces each sits in).
             origin: Only artifacts of this origin: ``"person"``, ``"agent"``,
                     ``"confluence"`` or ``"notion"``. Answers
                     ``confluence_import_disabled`` while the Confluence
@@ -14460,7 +14471,9 @@ def register_foundation_tools(
         "opens_total", "opens_unique", "open_comments",
         "head_topics", "access_label", "created_by_agent_name",
         "verifiable_numbers", "effective_created_at", "effective_updated_at",
-        ...}, ...], "total", "limit", "offset", "view"}``.
+        "is_space", "space_member_count", "spaces", ...}, ...], "total", "limit",
+        "offset", "view"}``. ``space_member_count`` counts the documents you can
+        open; ``spaces`` names the spaces you can read that it sits in.
         ``effective_*`` are the dates the list sorts and shows: an imported
         artifact keeps its source dates until someone publishes here.
         ``verifiable_numbers`` counts the current version's bound queries
@@ -14495,6 +14508,10 @@ def register_foundation_tools(
             params["watching"] = True
         if report:
             params["report"] = True
+        if space:
+            params["space"] = space
+        if is_space is not None:
+            params["is_space"] = is_space
         if origin is not None:
             params["origin"] = origin
         async with _self_call_client() as c:
@@ -14516,6 +14533,8 @@ def register_foundation_tools(
         has_live_data: bool | None = None,
         include_trashed: bool = True,
         report: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
         origin: str | None = None,
     ) -> dict:
         """Counts for browsing artifacts: topics, people, agents, your labels and statuses.
@@ -14523,8 +14542,10 @@ def register_foundation_tools(
         Takes the same filters as ``artifact_list`` and counts exactly the
         rows that list would return (the ``status`` counts ignore the
         ``status`` filter so every state shows at once). ``report=True``
-        counts only reports, as on ``artifact_list``. ``origin`` filters as
-        there; ``origins`` counts every origin and ignores it.
+        counts only reports, ``space`` only one space's documents and
+        ``is_space`` only spaces (or only non-spaces), as on ``artifact_list``.
+        ``origin`` filters as there; ``origins`` counts every origin and ignores it.
+        ``spaces`` counts each space you can read the same way and ignores ``space``.
 
         Returns ``{"status": {"draft", "final", "trashed"}, "topics":
         [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
@@ -14552,6 +14573,10 @@ def register_foundation_tools(
             params["include_trashed"] = False
         if report:
             params["report"] = True
+        if space:
+            params["space"] = space
+        if is_space is not None:
+            params["is_space"] = is_space
         if origin is not None:
             params["origin"] = origin
         async with _self_call_client() as c:
@@ -19009,8 +19034,10 @@ def register_foundation_tools(
         Without ``bundle`` it is empty (nothing renders against it until a
         version exists — add one with ``design_system_version_add``). With
         ``bundle`` it is created and the bundle becomes version 1, like
-        ``agnes design-system register``; when the bundle is refused, the
-        design system is deleted again and the slug stays free.
+        ``agnes design-system register``; on current servers a refused bundle
+        or failed write leaves no empty design system holding the slug. An
+        older server uses a separate version upload; if it fails, inspect the
+        design system with ``design_system_get`` before retrying.
 
         Args:
             slug:        Lower-case letters, digits and hyphens (2-40 characters).
@@ -19025,21 +19052,15 @@ def register_foundation_tools(
         meta: dict[str, Any] = {"slug": slug, "name": name}
         if description is not None:
             meta["description"] = description
+        if bundle is not None:
+            meta["bundle"] = bundle
         created = await _artifact_call("post", "/api/design-systems", json=meta)
-        if bundle is None:
-            return created
-        created_path = f"/api/design-systems/{_path_segment(created['id'])}"
-        try:
-            version = await _artifact_call("post", f"{created_path}/versions", json={"bundle": bundle})
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code >= 500:
-                raise
-            try:
-                await _artifact_call("delete", created_path)
-            except httpx.HTTPError:
-                logger.warning("design_system_create could not remove %s after its bundle failed", created["id"])
-            raise
-        return {**created, "version": version}
+        if bundle is not None and created.get("version") is None:
+            version = await _artifact_call(
+                "post", f"/api/design-systems/{_path_segment(created['id'])}/versions", json={"bundle": bundle}
+            )
+            return {**created, "version": version}
+        return created
 
     @tool(read_only=False, title="Add Design System Version")
     async def design_system_version_add(ref: str, bundle: dict) -> dict:

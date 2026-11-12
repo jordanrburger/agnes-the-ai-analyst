@@ -162,6 +162,7 @@ export interface SidePanelProps {
   /** Drops the header's hairline, so a first block can sit right under it. Only with `lead`. */
   flush?: boolean
   size?: 'default' | 'wide'
+  headless?: boolean
   /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
   lockEscape?: boolean
   dirty?: boolean
@@ -475,6 +476,7 @@ function DockedPanel({
   fill = false,
   bodyRef,
   onBodyScroll,
+  headless = false,
 }: SidePanelProps) {
   if (!open) return null
   const hasRow = Boolean(tabs || bar)
@@ -527,17 +529,19 @@ function DockedPanel({
       ) : (
         <>
           {bar && <PanelBar bar={bar} close={close} />}
-          <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
-            {lead}
-            <div className="side-panel__lead-text">
-              <h2 className="side-panel__lead-title" title={title}>
-                {title}
-              </h2>
-              {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+          {headless ? null : (
+            <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+              {lead}
+              <div className="side-panel__lead-text">
+                <h2 className="side-panel__lead-title" title={title}>
+                  {title}
+                </h2>
+                {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+              </div>
+              {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+              {!hasRow && close}
             </div>
-            {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
-            {!hasRow && close}
-          </div>
+          )}
           <div
             ref={bodyRef}
             className={

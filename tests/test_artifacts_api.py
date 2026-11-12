@@ -18,6 +18,7 @@ on this backend.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException, Request
@@ -1519,3 +1520,114 @@ def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_hea
         headers={**auth_headers, "Content-Type": "application/json"},
     )
     assert r.status_code != 413
+
+
+def test_instance_view_with_an_unreadable_space_is_still_refused(client: TestClient, auth_headers, monkeypatch):
+    monkeypatch.setattr("app.api.artifacts._spaces_on", lambda: True)
+    params = {"view": "instance", "space": "no-such-space"}
+    for path in ("/api/artifacts", "/api/artifacts/facets"):
+        r = client.get(path, params=params, headers=auth_headers)
+        assert r.status_code == 403, (path, r.text)
+        assert r.json()["detail"]["error"] == "admin_required"
+
+
+def test_space_fields_read_member_access_in_batches_of_a_thousand(monkeypatch):
+    from app.api import artifacts as api
+
+    members = [f"m{i:04d}" for i in range(2300)]
+    summary = {"spaces": {"s"}, "counts": {"s": members}, "memberships": {"m0001": ["s"]}}
+    spaces_repo = MagicMock()
+    spaces_repo.list_summaries.return_value = summary
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    batches: list[int] = []
+
+    def levels(user, artifacts, repo=None):
+        batches.append(len(artifacts))
+        assert len(artifacts) <= 1000
+        return {key: "read" for key in artifacts}
+
+    monkeypatch.setattr("app.artifacts.access.effective_levels", levels)
+    svc = MagicMock()
+    svc.repo.get_many.side_effect = lambda ids: {i: {"id": i, "title": i.upper(), "status": "final"} for i in ids}
+    rows = [{"id": "s"}, {"id": "m0001"}]
+    api._add_space_fields(object(), rows, svc)
+    assert batches == [1000, 1000, 301]
+    assert rows[0]["is_space"] is True
+    assert rows[0]["space_member_count"] == 2300
+    assert rows[0]["space_preview"] == ["M0000", "M0001", "M0002"]
+    assert rows[1]["space_preview"] is None
+    assert rows[1]["spaces"] == [{"id": "s", "title": "S"}]
+
+
+def test_space_preview_names_only_members_the_caller_can_open_in_space_order(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "s": {"id": "s", "title": "Handbook", "status": "final"},
+        "b": {"id": "b", "title": "Budget", "status": "final"},
+        "x": {"id": "x", "title": "Salaries", "status": "final"},
+        "t": {"id": "t", "title": "Old", "status": "trashed"},
+        "a": {"id": "a", "title": "Travel", "status": "final"},
+        "e": {"id": "e", "title": "Expenses", "status": "final"},
+        "f": {"id": "f", "title": "Fourth", "status": "final"},
+    }
+    spaces_repo = SimpleNamespace(
+        list_summaries=lambda ids: {
+            "spaces": {"s"},
+            "counts": {"s": ["b", "x", "t", "a", "e", "f"]},
+            "memberships": {},
+        }
+    )
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "x" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    rows = [{"id": "s"}]
+    api._add_space_fields(object(), rows, svc)
+    assert rows[0]["space_member_count"] == 4
+    assert rows[0]["space_preview"] == ["Budget", "Travel", "Expenses"]
+
+
+def test_space_counts_only_name_spaces_the_caller_can_read(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts as api
+
+    stored = {
+        "open": {"id": "open", "title": "Handbook", "status": "final"},
+        "locked": {"id": "locked", "title": "Salaries", "status": "final"},
+        "gone": {"id": "gone", "title": "Old", "status": "trashed"},
+        "plain": {"id": "plain", "title": "Not a space", "status": "final"},
+        "big": {"id": "big", "title": "Policies", "status": "final"},
+    }
+    spaces_repo = SimpleNamespace(
+        list_summaries=lambda ids: {"spaces": {"open", "locked", "gone", "big"}, "counts": {}, "memberships": {}}
+    )
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
+    monkeypatch.setattr(
+        "app.artifacts.access.effective_levels",
+        lambda user, artifacts, repo=None: {key: None if key == "locked" else "read" for key in artifacts},
+    )
+    svc = SimpleNamespace(repo=SimpleNamespace(get_many=lambda ids: {i: stored[i] for i in ids if i in stored}))
+    counts = [
+        {"space": key, "count": n} for key, n in (("open", 2), ("locked", 5), ("gone", 1), ("plain", 1), ("big", 4))
+    ]
+    assert api._readable_space_counts(object(), svc, counts) == [
+        {"space": "big", "title": "Policies", "count": 4},
+        {"space": "open", "title": "Handbook", "count": 2},
+    ]
+    assert api._readable_space_counts(object(), svc, []) == []
+
+
+def test_space_facets_keep_naming_the_chosen_space_with_no_matches():
+    from app.api.artifacts import _with_chosen_space
+
+    counted = [{"space": "S1", "count": 4}]
+    assert _with_chosen_space(counted, "S2") == [*counted, {"space": "S2", "count": 0}]
+    assert _with_chosen_space(counted, "S1") == counted
+    assert _with_chosen_space(counted, None) == counted
+    assert _with_chosen_space(counted, "-unreadable-") == counted

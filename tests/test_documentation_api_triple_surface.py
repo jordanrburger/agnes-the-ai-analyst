@@ -2583,25 +2583,35 @@ _EXEMPT: dict[str, str] = {
         "`agnes admin sync-cancel` like its sibling /api/sync/trigger, which has no MCP "
         "tool either: stopping a sync is not an agent task"
     ),
-    "/api/sync/groups": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
-    "/api/sync/groups/add-members": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups/{group_id}": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
-    "/api/sync/groups/delete": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups/{group_id}/members": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
-    "/api/sync/groups/remove-members": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups/{group_id}/members/add": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
+    ),
+    "/api/own-groups/{group_id}/members/remove": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
+    ),
+    "/api/users/lookup": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted read:user-lookup job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
     "/api/service-problems": (
         "machine endpoint of service app jobs (TEAG-1344 W23): only a service "

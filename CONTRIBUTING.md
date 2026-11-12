@@ -827,6 +827,7 @@ reds. Quarantine keeps it running and visible without letting it gate.
   and the entry removed, or the entry is renewed with a new reason.
 - **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
   refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
+  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the issue.
 - **vitest:** not covered; a flaky vitest test is listed in the linked issue and
   retried by hand until the owner decides.
 ## Sync-map

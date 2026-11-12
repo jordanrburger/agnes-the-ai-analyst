@@ -1140,9 +1140,11 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/service-accounts/{service_account_id}": "user.service_account_update",
     # Artifact audience (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "artifact.audience.update",
-    "POST /api/sync/groups/remove-members": "user_group.member_removed",
-    "POST /api/sync/groups/add-members": "user_group.member_added",
-    "POST /api/sync/groups/delete": "user_group.deleted",
+    "POST /api/own-groups": "user_group.created",
+    "POST /api/own-groups/{group_id}/members/remove": "user_group.member_removed",
+    "POST /api/own-groups/{group_id}/members/add": "user_group.member_added",
+    "DELETE /api/own-groups/{group_id}": "user_group.deleted",
+    "POST /api/users/lookup": "user.lookup",
     "PUT /api/service-problems": "service_problem.report",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
@@ -2475,7 +2477,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     "GET /api/admin/service-accounts/{service_account_id}/bound-apps": "exempt:ui_support",
-    "GET /api/sync/groups": "exempt:self",
+    "GET /api/own-groups": "exempt:self",
+    "GET /api/own-groups/{group_id}/members": "exempt:self",
     # -- app.api.users --
     "GET /api/users": "exempt:ui_support",
     "GET /api/users/summary": "exempt:ui_support",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -8,7 +10,7 @@ from app.auth.token_scopes import SERVICE_PROBLEMS_PATH, SERVICE_PROBLEMS_SCOPE,
 from app.services import service_problems as problems_service
 from app.services.service_problems import InvalidProblems, Problem
 
-SWITCH = "synced_row_rules"
+SWITCH = "data_app_jobs"
 
 router = APIRouter(tags=["service-problems"])
 
@@ -17,7 +19,7 @@ class ServiceProblem(BaseModel):
     key: str = Field(
         ...,
         max_length=100,
-        description="Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.",
+        description="Stable id of the problem within this job, e.g. run_failed or table_skipped:<table>.",
     )
     title: str = Field(..., max_length=problems_service.TITLE_MAX, description="One line shown to admins.")
     body: str | None = Field(None, max_length=problems_service.BODY_MAX, description="Details shown to admins.")
@@ -42,6 +44,20 @@ def _label(user: dict) -> str:
     return str(user.get("name") or user.get("email") or user["id"])
 
 
+def _source(user: dict) -> str:
+    source = f"service-account:{user['id']}"
+    run_id = user.get("job_run_id")
+    if not run_id:
+        return source
+    from src.repositories import data_app_jobs_repo
+
+    run = data_app_jobs_repo().get_run_by_id(str(run_id))
+    if not run:
+        return source
+    job = hashlib.sha256(f"{run['app_slug']}:{run['job_name']}".encode()).hexdigest()[:16]
+    return f"{source}:{job}"
+
+
 @router.put(SERVICE_PROBLEMS_PATH, response_model=ServiceProblemsResult)
 def report_service_problems(
     payload: ServiceProblemsReport, user: dict = Depends(require_token_scope(SERVICE_PROBLEMS_SCOPE))
@@ -50,11 +66,11 @@ def report_service_problems(
     if not switches.switch_value(SWITCH):
         raise HTTPException(
             status_code=409,
-            detail={"error": "synced_row_rules_disabled", "message": "Service problem reports are switched off."},
+            detail={"error": "data_app_jobs_disabled", "message": "App jobs are switched off."},
         )
     try:
         report = problems_service.report_problems(
-            f"service-account:{user['id']}",
+            _source(user),
             [Problem(p.key, p.title, p.body) for p in payload.problems],
             complete=payload.complete,
             label=_label(user),

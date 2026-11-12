@@ -243,6 +243,18 @@ jobs:
           raise SystemExit(0 if records == [expected] else 1)' "$expected"
           }
 
+          open_devin_threads() {
+            gh api graphql -f owner="$owner" -f name="$name" -F number="$1" -f query='
+              query($owner: String!, $name: String!, $number: Int!) {
+                repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                  reviewThreads(first: 100) { totalCount nodes { isResolved comments(first: 1) { nodes { author { login } } } } } } } }' \
+              --jq '.data.repository.pullRequest.reviewThreads
+                    | if .totalCount > (.nodes | length) then "unknown"
+                      else ([.nodes[] | select(.isResolved == false
+                               and (.comments.nodes[0].author.login | IN("devin-ai-integration", "devin-ai-integration[bot]")))] | length | tostring)
+                      end' 2>/dev/null || echo "unknown"
+          }
+
           runtime_evidence_still_holds() {
             local snapshot threads statuses analysed_at age
             snapshot=$(gh api "repos/$REPO/pulls/$1") || return 1
@@ -380,7 +392,9 @@ jobs:
               if [[ "$live_head" =~ ^[0-9a-f]{40}$ ]] && [ "$live_head" != "$head" ]; then
                 echo "#$n: head moved past ${head:0:9} during this run; the next run decides"
               elif [ -n "$ours" ] && [ "$runtime" != "true" ] && [ -n "$RENUMBER_BOT_ID" ] \
-                   && ! printf '%s' "$verdict" | grep -Eq "$issues_re" \
+                   && [[ "$verdict_id" =~ ^[0-9]+$ ]] && [[ "$ours" =~ ^[0-9]+$ ]] && [ "$verdict_id" -lt "$ours" ] \
+                   && ! printf '%s' "$verdict" | grep -Eq 'Devin Review: [1-9][0-9]* security issue' \
+                   && [ "$(open_devin_threads "$n")" = "0" ] \
                    && GH_TOKEN="$ACTIONS_TOKEN" python3 -m scripts.ci.renumber_proven --repo "$REPO" \
                         --branch "$(jq -r '.headRefName' <<<"$pr")" --head "$head" --bot-id "$RENUMBER_BOT_ID" \
                         --main-branch "$default_branch" --approved "$ours_commit" >/dev/null; then

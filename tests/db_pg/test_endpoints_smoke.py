@@ -1812,15 +1812,17 @@ class TestServiceAccountsSmoke:
         assert r.status_code == 200, r.text
         assert {"groups", "rights", "tokens"} <= set(r.json())
 
-    def test_sync_groups_refuse_a_person_per_backend(self, seeded_app_both):
+    def test_own_groups_refuse_a_person_per_backend(self, seeded_app_both):
         client = seeded_app_both["client"]
         headers = _admin_headers(seeded_app_both)
-        assert client.get("/api/sync/groups", headers=headers).status_code == 403
-        body = {"read_at": "2026-11-10T10:00:00+00:00", "identity": "entra_oidc:x", "groups": []}
-        for phase in ("remove-members", "add-members"):
-            assert client.post(f"/api/sync/groups/{phase}", json=body, headers=headers).status_code == 403
-        delete = {"read_at": "2026-11-10T10:00:00+00:00", "names": []}
-        assert client.post("/api/sync/groups/delete", json=delete, headers=headers).status_code == 403
+        assert client.get("/api/own-groups", headers=headers).status_code == 403
+        assert client.post("/api/own-groups", json={"name": "x"}, headers=headers).status_code == 403
+        for phase in ("add", "remove"):
+            r = client.post(f"/api/own-groups/g/members/{phase}", json={"user_ids": []}, headers=headers)
+            assert r.status_code == 403
+        assert client.delete("/api/own-groups/g", headers=headers).status_code == 403
+        lookup = {"by": "email", "values": ["a@example.com"]}
+        assert client.post("/api/users/lookup", json=lookup, headers=headers).status_code == 403
         assert client.put("/api/service-problems", json={"problems": []}, headers=headers).status_code == 403
 
 

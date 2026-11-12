@@ -148,6 +148,33 @@ def test_copy_counts_attached_data_that_no_longer_exists(seeded_app):
     assert r.json()["dropped"] == [{"type": "missing", "count": 1}]
 
 
+_MODES = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
+
+
+def test_copy_keeps_each_scope_mode(seeded_app):
+    from src.repositories import agents_repo
+
+    every_all = _make_agent(seeded_app, seeded_app["analyst_token"])
+    agents_repo().update(every_all["id"], **{m: "all" for m in _MODES})
+    _share_with_viewer(every_all["id"])
+    r = seeded_app["client"].post(
+        f"/api/v1/agents/{every_all['id']}/duplicate", headers=_auth(seeded_app["viewer_token"])
+    )
+    assert r.status_code == 201, r.text
+    assert (r.json()["dropped_items"], r.json()["dropped"]) == (0, [])
+    copy = agents_repo().get_by_id(r.json()["id"])
+    assert copy["owner_user_id"] == "viewer1"
+    assert tuple(copy[m] for m in _MODES) == ("all", "all", "all", "all")
+
+    mixed = _make_agent(seeded_app, seeded_app["analyst_token"])
+    agents_repo().update(mixed["id"], tables_mode="all", memory_mode="all")
+    r = seeded_app["client"].post(f"/api/v1/agents/{mixed['id']}/duplicate", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 201, r.text
+    assert r.json()["dropped_items"] == 0
+    copy = agents_repo().get_by_id(r.json()["id"])
+    assert tuple(copy[m] for m in _MODES) == ("selected", "selected", "all", "all")
+
+
 def test_stranger_gets_404(seeded_app):
     source = _make_agent(seeded_app, seeded_app["analyst_token"])
     r = seeded_app["client"].post(f"/api/v1/agents/{source['id']}/duplicate", headers=_auth(seeded_app["viewer_token"]))
