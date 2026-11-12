@@ -1406,11 +1406,11 @@ def extraction(
     """
     if source not in SOURCES:
         raise HTTPException(status_code=400, detail=f"source must be one of {sorted(SOURCES)}")
+    _guard_restricted(user, source, thread_id)
     row = _facet_row(source, thread_id)
     if row is None:
         raise HTTPException(status_code=404, detail="no facets stored for this conversation")
 
-    _guard_restricted(user, source, thread_id)
     record = _locate_record(source, thread_id)
     if record is None:
         return {"state": "gone", "row": row}

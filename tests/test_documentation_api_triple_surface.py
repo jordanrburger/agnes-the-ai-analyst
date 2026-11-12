@@ -2088,6 +2088,15 @@ _EXEMPT: dict[str, str] = {
         "grep over every user's conversations, so no MCP tool — the sibling "
         "/api/admin/session-analysis reads are exempt on the same grounds"
     ),
+    "/api/admin/session-analysis/sensitivity": (
+        "admin console read behind the Sensitivity view of /admin/session-analysis: counts and the held-back "
+        "list; no CLI verb or MCP tool, because an agent must not be able to list which sessions hold "
+        "restricted content"
+    ),
+    "/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": (
+        "a super admin's relabel of one session's decision from the Sensitivity view; no CLI verb or MCP tool, "
+        "because an agent-invokable relabel could release restricted content"
+    ),
     "/api/admin/session-analysis/summary": (
         "admin-console read behind /admin/session-analysis: cross-user "
         "conversation-facet aggregates that back one page's charts. Not a "
@@ -5136,6 +5145,10 @@ _EXEMPT: dict[str, str] = {
         "marks the caller's own Claude Code or Codex session private and erases the content "
         "from its stored telemetry — called by `agnes mark-private` and `agnes push` (client-side delivery "
         "mechanism, like /api/upload/sessions/{filename}); no standalone CLI subcommand or MCP analogue"
+    ),
+    "/api/upload/restricted-sessions/{session_id}": (
+        "holds back or releases the caller's own session so only they and a super admin can read it; no CLI "
+        "verb or MCP tool yet, the owner reaches it through the API"
     ),
     "/api/upload/sessions/{filename}": (
         "removes the caller's own uploaded session transcript — called by "

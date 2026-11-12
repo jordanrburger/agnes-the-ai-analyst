@@ -77,6 +77,14 @@ def test_owner_hold_is_refused_for_someone_elses_session(pg_engine_at_head):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     _classify(repo, "theirs", "normal", user_id="someone")
     assert not repo.set_owner_restricted("analyst", "theirs", "intruder", True)
-    assert not repo.set_owner_restricted("analyst", "unknown", "intruder", True, fallback_owner="someone")
-    assert repo.set_owner_restricted("analyst", "new", "owner", True, fallback_owner="owner")
+    assert not repo.set_owner_restricted("analyst", "unknown", "intruder", True)
+
+
+def test_owner_hold_on_a_session_without_a_decision_can_be_released(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _facet(pg_engine_at_head, "new")
+    assert repo.set_owner_restricted("analyst", "new", "owner", True)
     assert repo.held_back("analyst", ["new"]) == {"new": "owner"}
+    assert repo.set_owner_restricted("analyst", "new", "owner", False)
+    assert repo.held_back("analyst", ["new"]) == {}
+    assert repo.held_back("analyst", ["new"], fail_safe=True) == {"new": "owner"}

@@ -38,3 +38,11 @@ def test_prompt_and_schema_carry_the_categories_only_when_configured():
     assert facets_prompt_version(knowledge_signals=False, sensitivity=True) > facets_prompt_version(
         knowledge_signals=False
     )
+
+
+def test_memory_capture_accepts_facets_extracted_with_sensitivity_scoring():
+    from src.corporate_memory.capture import FACET_VERSIONS
+
+    for personal in (False, True):
+        assert facets_prompt_version(knowledge_signals=True, personal_signals=personal, sensitivity=True) in FACET_VERSIONS
+        assert facets_prompt_version(knowledge_signals=True, personal_signals=personal) in FACET_VERSIONS

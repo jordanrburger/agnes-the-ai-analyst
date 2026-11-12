@@ -633,13 +633,9 @@ def mark_session_restricted(
     """
     if not _SESSION_ID_RE.match(session_id):
         raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
-    from src.repositories import session_classification_repo, session_facets_repo
+    from src.repositories import session_classification_repo
 
-    facet = session_facets_repo().get("analyst", session_id)
-    owner = str(facet["user_id"]) if facet and facet.get("user_id") else None
-    changed = session_classification_repo().set_owner_restricted(
-        "analyst", session_id, str(user["id"]), body.restricted, fallback_owner=owner
-    )
+    changed = session_classification_repo().set_owner_restricted("analyst", session_id, str(user["id"]), body.restricted)
     log_safe(
         user_id=user["id"],
         action="session.restricted_by_owner",

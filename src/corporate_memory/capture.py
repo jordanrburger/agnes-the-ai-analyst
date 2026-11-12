@@ -40,7 +40,12 @@ from src.repositories import client_sessions_repo, memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
 from src.session_analysis.llm_model import extractor_model
-from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION, ConversationRecord
+from src.session_analysis.record import (
+    PERSONAL_SIGNALS_PROMPT_VERSION,
+    SENSITIVITY_PROMPT_OFFSET,
+    SIGNALS_PROMPT_VERSION,
+    ConversationRecord,
+)
 from src.session_analysis.signals import (
     EXCERPTABLE_KINDS,
     MAX_PERSONAL_SIGNALS,
@@ -58,7 +63,11 @@ UNCAPTURED_GRACE = timedelta(minutes=30)
 
 MAX_PERSONAL_NOTES = 6
 
-FACET_VERSIONS = (SIGNALS_PROMPT_VERSION, PERSONAL_SIGNALS_PROMPT_VERSION)
+FACET_VERSIONS = tuple(
+    version + offset
+    for version in (SIGNALS_PROMPT_VERSION, PERSONAL_SIGNALS_PROMPT_VERSION)
+    for offset in (0, SENSITIVITY_PROMPT_OFFSET)
+)
 
 PERSONAL_AUDIENCE = "personal_audience"
 

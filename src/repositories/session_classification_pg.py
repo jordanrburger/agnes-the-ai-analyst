@@ -193,15 +193,19 @@ class SessionClassificationPgRepository:
             )
         return result.rowcount > 0
 
-    def set_owner_restricted(
-        self, source: str, thread_id: str, user_id: str, restricted: bool, *, fallback_owner: str | None = None
-    ) -> bool:
+    def set_owner_restricted(self, source: str, thread_id: str, user_id: str, restricted: bool) -> bool:
         with self._engine.begin() as conn:
             row = conn.execute(
-                sa.select(_TABLE.c.user_id).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
+                sa.select(_TABLE.c.user_id, _TABLE.c.thresholds_version).where(
+                    _TABLE.c.source == source, _TABLE.c.thread_id == thread_id
+                )
             ).first()
             if row is None:
-                if fallback_owner != user_id or not restricted:
+                owner = conn.execute(
+                    sa.text("select user_id from session_facets where source = :source and thread_id = :thread"),
+                    {"source": source, "thread": thread_id},
+                ).scalar()
+                if owner is None or str(owner) != user_id or not restricted:
                     return False
                 conn.execute(
                     pg_insert(_TABLE).values(
@@ -216,6 +220,9 @@ class SessionClassificationPgRepository:
                 return True
             if row.user_id != user_id:
                 return False
+            if not restricted and row.thresholds_version == 0:
+                conn.execute(sa.delete(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id))
+                return True
             conn.execute(
                 sa.update(_TABLE)
                 .where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
