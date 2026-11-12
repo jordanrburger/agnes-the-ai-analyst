@@ -2213,6 +2213,18 @@ def _hide_unknown_closed_keys(sections: dict[str, Any]) -> list[str]:
     return sorted(hidden)
 
 
+def _hide_invalid_stored_values(sections: dict[str, Any]) -> list[str]:
+    patch = sections.get("corporate_memory_v2")
+    if not isinstance(patch, dict):
+        return []
+    try:
+        _validate_memory_auto_audience_hints_in_patch({"corporate_memory_v2": patch})
+    except HTTPException:
+        patch.pop("auto_audience_hints")
+        return ["corporate_memory_v2.auto_audience_hints"]
+    return []
+
+
 def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     for section in _CLOSED_SCHEMA_SECTIONS:
         patch = sections.get(section)
@@ -8615,7 +8627,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Under auto: which audience hints a create or update may carry and still apply without a person. "
                 "Only org-wide (default) and team can be saved; personal never applies automatically. "
-                "An empty list, or an instance.yaml list with no known value, means org-wide only. The hint never changes "
+                "An unknown value in an instance.yaml list is ignored; an empty list, or an instance.yaml list "
+                "with no known value, means org-wide only. The hint never changes "
                 "the proposal's scope. Read on every call."
             ),
         },
@@ -13426,19 +13439,25 @@ async def get_server_config_overlay(
     prompt-injected chat session, not an agent affordance.
     """
     raw = _load_raw_overlay()
+    projected = {
+        section: _project_partial_section(section, raw[section])
+        for section in _EDITABLE_SECTIONS
+        if isinstance(raw.get(section), dict)
+    }
+    hidden_retired_keys = _hide_retired_keys(projected)
+    hidden_unknown_keys = _hide_unknown_closed_keys(projected)
+    hidden_invalid_keys = _hide_invalid_stored_values(projected)
     omitted: list[str] = []
     sections = {
         section: _export_scrub(
-            _project_partial_section(section, raw[section]),
+            patch,
             free_form=section in _FREE_FORM_EXPORT_SECTIONS,
             path=section,
             omitted=omitted,
         )
-        for section in _EDITABLE_SECTIONS
-        if isinstance(raw.get(section), dict) and _project_partial_section(section, raw[section])
+        for section, patch in projected.items()
+        if patch
     }
-    hidden_retired_keys = _hide_retired_keys(sections)
-    hidden_unknown_keys = _hide_unknown_closed_keys(sections)
     sections = {section: patch for section, patch in sections.items() if patch}
     log_safe(
         user_id=user.get("id"),
@@ -13453,6 +13472,7 @@ async def get_server_config_overlay(
         "retired_keys": sorted(".".join(path) for path in _RETIRED_CONFIG_KEYS),
         "hidden_retired_keys": hidden_retired_keys,
         "hidden_unknown_keys": hidden_unknown_keys,
+        "hidden_invalid_keys": hidden_invalid_keys,
     }
 
 

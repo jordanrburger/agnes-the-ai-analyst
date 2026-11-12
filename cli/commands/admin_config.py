@@ -328,12 +328,13 @@ def apply_config(
     retired_keys = overlay_body.get("retired_keys", [])
     current_overlay = _with_unexported(
         overlay_body.get("sections", {}),
-        [
-            *overlay_body.get("omitted_keys", []),
-            *overlay_body.get("hidden_retired_keys", []),
-            *overlay_body.get("hidden_unknown_keys", []),
-        ],
+        [*overlay_body.get("omitted_keys", []), *overlay_body.get("hidden_retired_keys", [])],
     )
+    for dotted in [*overlay_body.get("hidden_unknown_keys", []), *overlay_body.get("hidden_invalid_keys", [])]:
+        section, _, key = dotted.partition(".")
+        section_overlay = current_overlay.setdefault(section, {})
+        if isinstance(section_overlay, dict):
+            section_overlay.setdefault(key, _NOT_EXPORTED)
 
     skipped = _drop_retired_keys(sections, retired_keys)
     if skipped:
