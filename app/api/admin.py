@@ -7370,7 +7370,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
                 "30 days and people's workflows forever. A number applies to every workflow; "
                 "0 = keep forever. Open runs and each workflow's newest 50 runs stay, and every "
-                "run keeps its workflow.run.finish audit record. Read fresh by the sweep."
+                "run leaves a workflow.run.finish audit record, kept for the audit log's own retention. Read fresh by the sweep."
             ),
         },
         "artifact_visits_days": {

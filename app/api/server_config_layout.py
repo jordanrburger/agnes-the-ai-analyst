@@ -857,7 +857,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
         "instance workflow runs 30 days and people's workflow runs forever; a number applies to all, "
-        "0 keeps them forever. A short record of every run stays in the audit log.",
+        "0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
     },
     "retention.artifact_visits_days": {
         "label": "Keep artifact visits for",
