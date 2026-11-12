@@ -629,7 +629,8 @@ source, pages_received, pages_expected, state}]}` about once a second while
 the refresh waits, and `{state: "idle"}` once it has settled:
 
 ```js
-Agnes.onProgress((p) => {
+document.addEventListener("agnes:data-progress", (event) => {
+  const p = event.detail;
   const el = document.querySelector("#issues-loading");
   if (p.state !== "running") return;
   if (p.phase === "computing") { el.textContent = "Computing numbers…"; return; }
