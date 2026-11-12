@@ -1266,7 +1266,8 @@ document's batch result is accepted. Second-pass replies are not cached.
 `extraction.facts.coverage_second_pass_max_usd` is above 0. It is the most
 one pass may spend on second-pass calls, read at the start of every pass.
 The cap holds on actual spend: before each call starts, the pass reserves the
-most that call could cost, its input plus the full output allowance, and once
+most that call could cost, its input counted at one token a character (the
+dense-table rate) plus the full output allowance, and once
 the call returns the reservation is replaced by the cost its usage records. A
 document whose reservation would take spend past the cap is skipped
 (`skipped_cap`). The reported estimate prices output by unit kind, about 180
@@ -1286,7 +1287,8 @@ or `truncated` for a unit no fact quotes in a reply cut off at the output
 allowance, whose complete lines are still gated and kept), cost, nodes and edges added, facts given new attributes, quotes
 dropped, and the ontology-gap candidates as offsets plus the quoting node
 types. No document text is stored. A failed call keeps
-the first pass's facts and never fails the document. The run report gains a
+the first pass's facts, never fails the document and is counted in
+`failed_calls`; with no usage returned it charges nothing to the cap. The run report gains a
 `coverage_second_pass` block with the cap, spend, documents by status and
 the same totals, including the units not sent; it is `null` when the switch
 is off.

@@ -134,6 +134,9 @@ def test_merge_keeps_first_pass_facts_that_share_an_identity() -> None:
     merged, new, enriched = merge(kept, added)
     assert [e["attrs"]["year"] for e in merged] == [2023, 2024, 2025]
     assert (new, enriched) == (1, 0)
+    two_years = [{**added[0], "attrs": {"cost_usd": 910000, "year": 2026}}, *added]
+    merged, new, _ = merge([], two_years)
+    assert [e["attrs"]["year"] for e in merged] == [2026, 2025] and new == 2
 
 
 def test_a_long_table_is_split_into_calls_and_rows_left_unsent_are_recorded(llm_records: list[Any]) -> None:
@@ -158,7 +161,7 @@ def test_a_long_table_is_split_into_calls_and_rows_left_unsent_are_recorded(llm_
     assert [len(call.units) for call in prepared.calls] == [31, 14]
     assert all("| Product | Material |" in call.message for call in prepared.calls)
     extractor, client = _extractor("NODES\nEDGES\n")
-    ceiling = call_usd("claude-haiku-5-5", prepared.calls[0].input_tokens, extractor.max_output_tokens)
+    ceiling = call_usd("claude-haiku-5-5", prepared.calls[0].input_ceiling, extractor.max_output_tokens)
     state = _second(cap=ceiling).run(extractor, result)
     assert len(client.requests) == 1
     assert state["status"] == "done" and state["calls"] == 2 and state["calls_done"] == 1

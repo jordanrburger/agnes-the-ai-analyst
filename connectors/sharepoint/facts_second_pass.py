@@ -256,6 +256,12 @@ def input_tokens_estimate(system_prompt: str, message: str) -> int:
     return (len(system_prompt) + len(message)) // CHARS_PER_TOKEN
 
 
+def input_tokens_ceiling(system_prompt: str, message: str) -> int:
+    from connectors.sharepoint.facts_extraction import _approx_tokens
+
+    return _approx_tokens(system_prompt) + _approx_tokens(message, tabular=True)
+
+
 def call_usd(model: str, input_tokens: int, output_tokens: int) -> float:
     from src.llm_pricing import call_cost_usd
 
@@ -331,7 +337,6 @@ def _attrs(fact: Mapping[str, Any]) -> dict[str, Any]:
 
 def merge(kept: list[dict], added: Sequence[dict]) -> tuple[list[dict], int, int]:
     from connectors.sharepoint.facts_quotes import merged_fact
-    from connectors.sharepoint.facts_table_parts import dedupe_facts
 
     out = list(kept)
     positions: dict[str, list[int]] = {}
@@ -339,7 +344,7 @@ def merge(kept: list[dict], added: Sequence[dict]) -> tuple[list[dict], int, int
         positions.setdefault(fact_identity(fact), []).append(position)
     new = 0
     enriched = 0
-    for fact in dedupe_facts(list(added)):
+    for fact in added:
         attrs = _attrs(fact)
         fitting = [
             p
@@ -370,6 +375,7 @@ class Call:
     estimate_usd: float
     input_tokens: int
     output_tokens: int
+    input_ceiling: int = 0
 
 
 @dataclass
@@ -427,7 +433,14 @@ class SecondPass:
             input_tokens = input_tokens_estimate(self.system_prompt, message)
             output_tokens = output_tokens_estimate(rows, len(chosen) - rows, _max_output_tokens(None))
             calls.append(
-                Call(chosen, message, call_usd(self.model, input_tokens, output_tokens), input_tokens, output_tokens)
+                Call(
+                    chosen,
+                    message,
+                    call_usd(self.model, input_tokens, output_tokens),
+                    input_tokens,
+                    output_tokens,
+                    input_tokens_ceiling(self.system_prompt, message),
+                )
             )
         state["calls"] = len(calls)
         return Prepared(state, calls, offsets)
@@ -466,14 +479,14 @@ class SecondPass:
         state = prepared.state
         if expired(deadline):
             return "skipped_deadline"
-        ceiling = call_usd(self.model, call.input_tokens, _max_output_tokens(extractor))
+        ceiling = call_usd(self.model, call.input_ceiling, _max_output_tokens(extractor))
         if not self.cap.reserve(ceiling):
             return "skipped_cap"
         try:
             reply, response_usage, truncated = sender(extractor, call.message, subject_id=work.file_id)
         except Exception as exc:
-            self.cap.settle(ceiling, call.estimate_usd)
-            state["cost_usd"] = round(state["cost_usd"] + call.estimate_usd, 6)
+            self.cap.settle(ceiling, 0.0)
+            state["failed_calls"] = int(state.get("failed_calls") or 0) + 1
             state["reason"] = type(exc).__name__
             logger.warning(
                 "facts extraction: document %s — a coverage second-pass call failed (%s); the first pass's facts stand",
@@ -502,6 +515,7 @@ class SecondPass:
         state["calls_done"] += 1
         state["cost_usd"] = round(state["cost_usd"] + cost, 6)
         state["usage"] = {k: int(state["usage"].get(k, 0)) + int(v) for k, v in usage.items()}
+        state.setdefault("call_usage", []).append(usage)
         state["truncated"] = bool(state.get("truncated")) or truncated
         for name, value in (
             ("nodes_added", nodes_added),
@@ -589,8 +603,8 @@ def before_batch_fold(
     if totals.batch_extractor is None:
         totals.batch_extractor = _Extractor(system_prompt=system_prompt, model=model, client=client)
     state = second.run(totals.batch_extractor, result, deadline=deadline)
-    if state.get("usage"):
-        record_usage("sync", state["usage"])
+    for usage in state.get("call_usage") or ():
+        record_usage("sync", usage)
 
 
 @dataclass
@@ -653,7 +667,7 @@ def render(report: _Report) -> dict[str, Any]:
 
 
 def stored_state(state: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in state.items() if key != "usage"}
+    return {key: value for key, value in state.items() if key not in ("usage", "call_usage")}
 
 
 def note_done(report: _Report, result: _DocResult, entry: dict[str, Any]) -> None:
