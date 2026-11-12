@@ -1037,7 +1037,7 @@ def sync_cancel(
     starts a new sync on every tick (every 15 minutes by default), so set a
     table's schedule to manual to keep it from syncing again.
     """
-    resp = api_post("/api/sync/cancel", json={"job_id": job_id} if job_id else None)
+    resp = api_post("/api/sync/cancel", json={"job_id": job_id} if job_id is not None else None)
     if resp.status_code == 409:
         detail = error_detail_object(resp)
         if isinstance(detail, dict) and detail.get("error") == "sync_not_active":
