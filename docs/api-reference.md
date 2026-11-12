@@ -1334,7 +1334,8 @@ run of an app bound to a service account that has it as a job right
 (`job_scopes`): the hand-mint path refuses it with `422 token_scope_invalid`. Needs the
 `data_app_jobs` switch (`409 data_app_jobs_disabled` while it is off)
 and Postgres app-state. Problems are kept per job (`service-account:<account
-id>:<app slug>:<job>`), so a complete report from one job never closes another
+id>:<16-character hash of the app slug and job name>`, fixed size so a long
+slug or job name leaves the full 100 characters for `key`), so a complete report from one job never closes another
 job's problems on the same account.
 
 - `PUT /api/service-problems` — body `{problems: [{key, title, body?}],

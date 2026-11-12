@@ -27897,7 +27897,7 @@ export interface paths {
         put?: never;
         /**
          * Add Own Group Members
-         * @description Add people by user id; never removes. Ids of service accounts or unknown ids are skipped.
+         * @description Add people by user id; never removes. Ids of service accounts, deactivated or unknown accounts are skipped.
          */
         post: operations["add_own_group_members_api_own_groups__group_id__members_add_post"];
         delete?: never;
@@ -70339,6 +70339,11 @@ export interface components {
             description?: string | null;
             /** Name */
             name: string;
+        };
+        /** OwnGroupMemberList */
+        OwnGroupMemberList: {
+            /** User Ids */
+            user_ids?: string[];
         };
         /** OwnGroupMembers */
         OwnGroupMembers: {
@@ -147797,7 +147802,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OwnGroupMembers"];
+                    "application/json": components["schemas"]["OwnGroupMemberList"];
                 };
             };
             /** @description Not authenticated */

@@ -93,7 +93,7 @@ class OwnedGroupsPgRepository:
             return [], []
         rows = (
             conn.execute(
-                sa.text("SELECT id, email, kind FROM users WHERE id IN :ids").bindparams(
+                sa.text("SELECT id, email, kind FROM users WHERE id IN :ids AND active IS NOT FALSE").bindparams(
                     sa.bindparam("ids", expanding=True)
                 ),
                 {"ids": wanted},

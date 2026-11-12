@@ -90604,6 +90604,19 @@
         "title": "OwnGroupCreate",
         "type": "object"
       },
+      "OwnGroupMemberList": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "title": "OwnGroupMemberList",
+        "type": "object"
+      },
       "OwnGroupMembers": {
         "properties": {
           "user_ids": {
@@ -232926,7 +232939,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OwnGroupMembers"
+                  "$ref": "#/components/schemas/OwnGroupMemberList"
                 }
               }
             },
@@ -232957,7 +232970,7 @@
     },
     "/api/own-groups/{group_id}/members/add": {
       "post": {
-        "description": "Add people by user id; never removes. Ids of service accounts or unknown ids are skipped.",
+        "description": "Add people by user id; never removes. Ids of service accounts, deactivated or unknown accounts are skipped.",
         "operationId": "add_own_group_members_api_own_groups__group_id__members_add_post",
         "parameters": [
           {

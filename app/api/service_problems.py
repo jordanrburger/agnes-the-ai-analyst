@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -50,7 +52,10 @@ def _source(user: dict) -> str:
     from src.repositories import data_app_jobs_repo
 
     run = data_app_jobs_repo().get_run_by_id(str(run_id))
-    return f"{source}:{run['app_slug']}:{run['job_name']}" if run else source
+    if not run:
+        return source
+    job = hashlib.sha256(f"{run['app_slug']}:{run['job_name']}".encode()).hexdigest()[:16]
+    return f"{source}:{job}"
 
 
 @router.put(SERVICE_PROBLEMS_PATH, response_model=ServiceProblemsResult)

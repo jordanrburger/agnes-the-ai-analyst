@@ -35,6 +35,10 @@ class OwnGroupMembers(BaseModel):
     user_ids: list[str] = Field(default_factory=list, max_length=owned_groups.MAX_MEMBERS_PER_CALL)
 
 
+class OwnGroupMemberList(BaseModel):
+    user_ids: list[str] = Field(default_factory=list)
+
+
 class OwnGroupMembersResult(BaseModel):
     added: list[str] = Field(default_factory=list)
     removed: list[str] = Field(default_factory=list)
@@ -79,6 +83,8 @@ def create_own_group(payload: OwnGroupCreate, user: dict = Depends(manage_own_gr
     """Create an owned group this service account owns; 409 when a group of that name exists."""
     _guard_switch()
     name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail={"code": "group_name_blank", "message": "The group name is blank."})
     if is_reserved_group_name(name):
         raise HTTPException(
             status_code=409, detail={"code": "group_name_reserved", "message": f"The name {name!r} is reserved."}
@@ -92,19 +98,19 @@ def create_own_group(payload: OwnGroupCreate, user: dict = Depends(manage_own_gr
     return OwnGroup(id=group["id"], name=group["name"], description=group.get("description"))
 
 
-@router.get("/api/own-groups/{group_id}/members", response_model=OwnGroupMembers)
+@router.get("/api/own-groups/{group_id}/members", response_model=OwnGroupMemberList)
 def list_own_group_members(group_id: str, user: dict = Depends(manage_own_groups)):
     """The user ids in one of this account's groups."""
     _guard_switch()
     try:
-        return OwnGroupMembers(user_ids=owned_groups.members(group_id, user["id"]))
+        return OwnGroupMemberList(user_ids=owned_groups.members(group_id, user["id"]))
     except owned_groups.OwnedGroupNotFound as exc:
         raise _not_found(group_id) from exc
 
 
 @router.post("/api/own-groups/{group_id}/members/add", response_model=OwnGroupMembersResult)
 def add_own_group_members(group_id: str, payload: OwnGroupMembers, user: dict = Depends(manage_own_groups)):
-    """Add people by user id; never removes. Ids of service accounts or unknown ids are skipped."""
+    """Add people by user id; never removes. Ids of service accounts, deactivated or unknown accounts are skipped."""
     _guard_switch()
     try:
         outcome = owned_groups.add_members(group_id, user["id"], payload.user_ids, job_audit_context(user))
