@@ -99,8 +99,11 @@ the build's count less the nodes merged away, and no asker may see more than the
 
 - **Stage2** (`protocol.stage2.lock`) is `protocol.lock` plus a pinned ontology, `ontology.stage2.yaml`. That's stage 1's
   ontology with store sales and rating added, each with its fiscal year. A lock that pins an ontology builds with it
-  and makes no ontology call, so a stage2 build differs from stage 1r only in that field and in the code it runs on.
-  `build-company --plan-only` estimates $10.14 for it. Stage 1r stays as it is, so its numbers stay comparable.
+  and makes no ontology call. Stage2 also pins `extraction_table_relationships: true`, so its build extracts with the
+  table-row relationships rule. The harness passes that to the product's `build_system_prompt`, because a build
+  doesn't read the server's switches. On a checkout without the rule the build refuses, and `--plan-only` prints
+  `table_relationships=on` and the rules' fingerprint. With the rule it estimates $10.61. Stage 1r stays as it is,
+  so its numbers stay comparable.
 - **The held-out company** (`tests/fixtures/eval/outfitters_wide_heldout/`) is the same generator and settings with
   seed 20261114, version `outfitters-wide-2-seed20261114`. Like the first company, its documents are git-ignored, so
   generate them before using its lock:
