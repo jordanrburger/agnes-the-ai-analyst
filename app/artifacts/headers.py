@@ -143,18 +143,34 @@ def content_csp(
         base = base.replace("img-src data: blob:", f"img-src data: blob: {assets}").replace(
             "media-src data: blob:", f"media-src data: blob: {assets}"
         )
+    connect = asset_origin
+    if not frame and switch_value("artifact_live_cursors"):
+        socket_origin = _socket_origin(asset_origin)
+        if socket_origin:
+            connect = f"{asset_origin} {socket_origin}"
     return (
         base.replace("script-src 'self' 'unsafe-inline'", f"script-src 'self' {asset_origin} 'unsafe-inline'")
         .replace("style-src 'self' 'unsafe-inline'", f"style-src 'self' {asset_origin} 'unsafe-inline'")
         # The `/data` routes the vendored helper calls live on this very
         # host; naming the origin (rather than `'self'`, inert under
         # `sandbox`) keeps every other destination unreachable.
-        .replace("connect-src 'none'", f"connect-src {asset_origin}")
+        .replace("connect-src 'none'", f"connect-src {connect}")
         # The bundled design-system fonts (`/_static/fonts/*.woff2`) load
         # from this same host; `data:` stays for an author's own inlined
         # font.
         .replace("font-src data:", f"font-src data: {asset_origin}")
     )
+
+
+def _socket_origin(asset_origin: str) -> str | None:
+    scheme, sep, rest = asset_origin.partition("://")
+    if not sep or not rest:
+        return None
+    if scheme == "https":
+        return f"wss://{rest}"
+    if scheme == "http":
+        return f"ws://{rest}"
+    return None
 
 
 def asset_origin_for(request: object) -> str:

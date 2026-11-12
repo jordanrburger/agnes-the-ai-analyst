@@ -419,7 +419,7 @@ def named(measured, artifacts_on, monkeypatch):
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users(state))
     monkeypatch.setattr("app.artifacts.reader_auth.binding_holds", lambda binding, subject: state["binding_ok"])
     monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, art: state["level"])
-    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda art: state["audience"])
+    monkeypatch.setattr("src.artifacts.audience.live_audience_covers", lambda art: state["audience"])
     monkeypatch.setattr("app.api.artifacts_reader._under_limit", lambda *args: True)
     measured["artifact"].update(visibility="instance")
     return fake, state

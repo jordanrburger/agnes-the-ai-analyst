@@ -37,7 +37,7 @@
 .apd-share-row.is-from { background: var(--ds-primary-light); }
 .apd-g-from {
   font-weight: var(--fw-500, 500); font-size: var(--fs-11, 11px); letter-spacing: .02em;
-  color: var(--ds-primary); margin-left: 6px;
+  color: var(--ds-accent-text); margin-left: 6px;
 }
 /* The group mark, not initials: "BM" beside "Board Materials" said the
    name twice and said nothing about what kind of name it was. Shape from

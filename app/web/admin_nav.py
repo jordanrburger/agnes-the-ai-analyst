@@ -174,6 +174,11 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/directory"],
                 "when": "can_directory",
             },
+            {
+                "label": "Artifact handover",
+                "href": "/admin/artifact-handover",
+                "match": ["/admin/artifact-handover"],
+            },
         ],
     },
     {

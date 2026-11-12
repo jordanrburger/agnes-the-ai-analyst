@@ -601,7 +601,7 @@ def ingest_document(
         "nodes": list(row.get("nodes") or []),
         "edges": list(row.get("edges") or []),
     }
-    return dict(driver.call("POST", "/api/graph/ingest", json=body, timeout=120))
+    return dict(driver.call("POST", "/api/graph/ingest", json=body, timeout=600))
 
 
 def prune_rejected(row: dict[str, Any], rejected: Iterable[Mapping[str, Any]]) -> int:

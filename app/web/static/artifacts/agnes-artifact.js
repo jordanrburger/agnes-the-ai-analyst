@@ -598,8 +598,22 @@
       var stalest = null;
       var error = null;
       var truncated = false;
+      var incomplete = false;
+      var staleRows = false;
+      var refusals = [];
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
+        if (q.complete === false && !q.refusal) { incomplete = true; }
+        if (q.stale) { staleRows = true; }
+        if (q.refusal && q.refusal.kind) {
+          refusals.push({
+            query: q.name,
+            kind: q.refusal.kind,
+            source: q.refusal.source || null,
+            connect_url: q.refusal.connect_url || null,
+            refreshed_at: q.refreshed_at || null
+          });
+        }
         if (q.refreshed_at && (newest === null || q.refreshed_at > newest)) { newest = q.refreshed_at; }
         if (typeof q.stale_seconds === "number" && (stale === null || q.stale_seconds > stale)) {
           stale = q.stale_seconds;
@@ -620,6 +634,9 @@
         next_allowed_at: (manifest && manifest.next_allowed_at) || null,
         last_error: error,
         truncated: truncated,
+        incomplete: incomplete,
+        stale: staleRows,
+        refusals: refusals,
         /* `viewer` data held for this page: `{state, error, message}` —
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,

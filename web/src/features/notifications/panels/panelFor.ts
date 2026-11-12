@@ -10,6 +10,7 @@ export type PanelSpec =
     }
   | { name: 'share'; artifactId: string; openUrl: string | null }
   | { name: 'share_request'; requestId: string }
+  | { name: 'ownership_offer'; transferId: string }
   | { name: 'sharing'; agentId: string; kind: 'agent_share_decision' | 'agent_share_changed' }
   | { name: 'declines'; agentId: string }
   | { name: 'agent_shared'; agentId: string }
@@ -23,6 +24,7 @@ type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
 
 export const SHARE_REQUEST_QUEUE = 'agent_share_requests'
 export const REVIEW_QUEUE = 'memory_review'
+export const OWNERSHIP_TRANSFER_TARGET = 'artifact_ownership_transfer'
 
 export function requestsHref(requestId: string): string {
   return `/admin/agents/requests#request-${encodeURIComponent(requestId)}`
@@ -83,6 +85,9 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   }
   if (item.kind === 'capability_proposal') {
     return { name: 'capability_proposal', capabilityId: artifactId }
+  }
+  if (item.kind === 'artifact_ownership_offer' && item.target_type === OWNERSHIP_TRANSFER_TARGET) {
+    return { name: 'ownership_offer', transferId: artifactId }
   }
   if (item.kind === 'artifact_share') {
     return { name: 'share', artifactId, openUrl: item.url ?? null }

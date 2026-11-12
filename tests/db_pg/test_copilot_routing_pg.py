@@ -4531,6 +4531,57 @@ def test_named_provider_tiers_pick_each_calls_model_on_the_provider_path(routing
         _reset_ephemeral_key_for_tests()
 
 
+def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(fixed_app, monkeypatch):
+    from app.auth import jwt
+    from app.chat.manager import copilot_runner_policy
+    from app.chat.persistence import ChatRepository
+
+    app, session, settings, _engine = fixed_app
+    monkeypatch.setitem(app.state._state, "chat_repo", ChatRepository(None))
+    settings["chat"]["copilot"] = {"choice": {"models": ["claude-opus-5-5", "not-served"]}}
+    path = f"/api/chat/sessions/{session.id}/model"
+    owner = {"authorization": "Bearer " + jwt.create_access_token("route-owner", session.user_email)}
+
+    async def run():
+        await _ready(session)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+
+            async def choose(model):
+                answer = await client.put(path, json={"model": model}, headers=owner)
+                body = answer.json()
+                return answer.status_code, body["model"] if answer.status_code == 200 else body["detail"]["kind"]
+
+            async def frame():
+                return await asyncio.to_thread(
+                    copilot_runner_policy, "route-agent", surface="web", session_id=session.id
+                )
+
+            assert await choose("claude-opus-5-5") == (409, "model_choice_unavailable")
+            settings["features"]["copilot_model_choice"] = True
+            offered = await client.get("/api/chat/models", headers=owner)
+            assert offered.json() == {"models": ["claude-opus-5-5"], "cache_seconds": 300}
+            assert await choose("not-served") == (422, "model_not_allowed")
+            assert await choose("claude-opus-5-5") == (409, "turn_in_progress")
+            publish_executing_turn(session.id, None)
+            assert await choose("claude-opus-5-5") == (200, "claude-opus-5-5")
+            policy = await frame()
+            assert (policy["model"], policy.get("copilot_routing")) == ("claude-opus-5-5", None)
+            ticket = {"authorization": "Bearer " + ticket_repo().mint(session.id, "main")}
+            other = await client.post(
+                "/api/broker/anthropic/v1/messages", json={**_body(), "model": "claude-haiku-5-5"}, headers=ticket
+            )
+            assert (other.status_code, other.json()["detail"]["code"]) == (403, "model_not_allowed")
+            agents_repo().update("route-agent", model="claude-sonnet-5-5")
+            assert await choose("claude-opus-5-5") == (409, "model_choice_locked")
+            assert (await frame())["model"] == "claude-sonnet-5-5"
+            agents_repo().update("route-agent", model=None)
+            settings["features"]["copilot_model_choice"] = False
+            assert (await frame()).get("copilot_routing") == {"max_changes": 8}
+            assert await choose(None) == (200, None)
+
+    asyncio.run(run())
+
+
 def test_account_session_deletion_preserves_the_case_variant_accounts_background_binding(fixed_app):
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface

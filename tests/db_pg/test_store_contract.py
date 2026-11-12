@@ -13,9 +13,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
-import duckdb
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -23,15 +23,13 @@ import sqlalchemy as sa
 
 
 def _make_duckdb_repos(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.marketplace_registry import MarketplaceRegistryRepository
     from src.repositories.store_entities import StoreEntitiesRepository
     from src.repositories.store_submissions import StoreSubmissionsRepository
     from src.repositories.user_store_installs import UserStoreInstallsRepository
     from src.repositories.users import UserRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return {
         "registry": MarketplaceRegistryRepository(conn),
         "entities": StoreEntitiesRepository(conn),

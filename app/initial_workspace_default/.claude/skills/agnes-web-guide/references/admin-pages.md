@@ -18,6 +18,10 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
 - `/admin/users` — accounts: who has signed in, their groups, per-user
   detail pages (where an admin can also edit the person's display name).
 - `/admin/tokens` — API tokens (PATs) across the instance.
+- `/admin/artifact-handover` — Artifact handover: deactivated people who
+  still own artifacts, with how many each owns. Open one to see what a move
+  changes for each artifact (live data, workflows, pins) and hand over all or
+  some of them to one active person; the result is listed per artifact.
 - `/admin/service-accounts/{id}` — one service account (when service
   accounts for automations is on; its name on `/admin/users` opens it): owner
   group, purpose, its groups and grants, and its tokens with what each can do
