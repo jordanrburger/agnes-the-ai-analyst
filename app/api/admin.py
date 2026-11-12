@@ -7033,6 +7033,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
         },
+        "dataset_links_enabled": {
+            "kind": "bool",
+            "default": _flag_default("semantic_layer", "dataset_links_enabled", False),
+            "hint": "Let an admin link a semantic model dataset to a registered table and report unlinked datasets.",
+        },
     },
     "memory": {
         "rules_budget_tokens": {
