@@ -5,11 +5,22 @@ import logging
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.server_config_ai_providers import (
+    KIND_LABELS,
+    AiProviderRow,
+    ChatModels,
+    ProviderSignals,
+    ai_provider_rows,
+    chat_models,
+    chat_target,
+    read_signals,
+)
 from app.api.server_config_layout import AREAS, FIELDS
 from app.switches import switch_value
 from src.sharepoint_access import read_model
@@ -118,6 +129,8 @@ class ServerConfigOverviewResponse(BaseModel):
     setup: list[SetupStep]
     restart: RestartState
     chat_model: ChatModel | None = None
+    ai_providers: list[AiProviderRow] | None = None
+    ai_chat: ChatModels | None = None
 
 
 class HistoryChange(BaseModel):
@@ -358,6 +371,14 @@ def _chat_key_set(cfg: SimpleNamespace) -> bool:
     return bool(secrets["anthropic_api_key"]["set"])
 
 
+def _chat_key_stored(cfg: SimpleNamespace) -> bool:
+    from app.chat.readiness import secret_status
+
+    secrets = secret_status(cfg)["secrets"]
+    name = "chat_gateway_api_key" if cfg.llm_provider == "gateway" else "anthropic_api_key"
+    return bool(secrets[name]["set"])
+
+
 def _slack_connected() -> bool:
     try:
         from services.slack_bot.secrets import SLACK_SECRET_NAMES, slack_secret
@@ -470,14 +491,40 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+_SCALED_DISPLAY_STEP = Decimal("0.001")
+_MAX_PLAIN_NUMBER_LENGTH = 60
+_LONG_INTEGER_FORMAT = ".15g"
+
+
+def _plain_number(value: int | float | Decimal) -> str:
+    number = Decimal(str(value))
+    text = format(number, "f")
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    if len(text) <= _MAX_PLAIN_NUMBER_LENGTH:
+        return text
+    return str(value) if isinstance(value, float) else format(number, _LONG_INTEGER_FORMAT)
+
+
+def _scaled_number(value: int | float, scale: int | float) -> float | Decimal:
+    try:
+        scaled = Decimal(float(value) / scale)
+    except OverflowError:
+        return Decimal(value) / Decimal(scale)
+    try:
+        return float(scaled.quantize(_SCALED_DISPLAY_STEP, rounding=ROUND_HALF_UP))
+    except InvalidOperation:
+        return float(scaled)
+
+
 def _money(value: Any) -> str:
     try:
-        return f"${float(value):g}"
-    except (TypeError, ValueError):
+        number = value if isinstance(value, int | float) and not isinstance(value, bool) else float(value)
+        return f"${_plain_number(number)}"
+    except (TypeError, ValueError, OverflowError):
         return "No limit set"
 
 
-def _provider_attention(merged: dict) -> list[AttentionItem]:
+def _provider_attention(merged: dict, *, listed: bool = False) -> list[AttentionItem]:
     from connectors.llm.providers import base_url_host, named_providers, provider_status
     from connectors.llm.routing import routing_enabled
 
@@ -493,7 +540,7 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                     id=f"ai_provider_key_missing:{name}",
                     severity="bad",
                     text=f"Named provider {name} has no key, so calls routed to it fail. Set it on its card under "
-                    f"Connections, or with agnes admin ai-key set --provider {name}.",
+                    f"{'AI providers' if listed else 'Connections'}, or with agnes admin ai-key set --provider {name}.",
                     action="Add its key",
                     area="ai",
                     target=f"card:ai-provider-{name}",
@@ -507,12 +554,50 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                     severity="bad",
                     text=f"Named provider {name} points at {host}, which the server refuses, so calls routed to it "
                     "fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
-                    action="See named providers",
+                    action="Open the provider" if listed else "See named providers",
                     area="ai",
-                    target="ai.providers",
+                    target=f"card:ai-provider-{name}" if listed else "ai.providers",
                 )
             )
     return items
+
+
+def _ai_summary(
+    merged: dict, signals: ProviderSignals, chat: ChatModels, *, own_ready: bool, last_chat: ChatModel | None
+) -> str:
+    section = merged.get("ai")
+    ai: dict[str, Any] = section if isinstance(section, dict) else {}
+    kind = str(ai.get("provider") or "anthropic").strip().lower() or "anthropic"
+    model = str(ai.get("model") or "").strip()
+    provider = KIND_LABELS.get(kind, kind)
+    if not own_ready:
+        own = "Agnes's own work has no AI key"
+    else:
+        own = f"Agnes's own work runs on {provider}" + (f", {_model_name(model)}" if model else "")
+    return f"{own}. {_chat_summary(merged, signals, chat, last_chat)}"
+
+
+def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, last_chat: ChatModel | None) -> str:
+    if not signals.chat_on:
+        return "Chat is off"
+    section = merged.get("chat")
+    llm = section.get("llm") if isinstance(section, dict) else None
+    kind = str((llm if isinstance(llm, dict) else {}).get("provider") or "anthropic").strip().lower() or "anthropic"
+    provider = KIND_LABELS.get(kind, kind)
+    if chat.engine == "kai-agent":
+        if last_chat:
+            return f"Chat runs on {last_chat.name}, set by whoever runs the server"
+        return "Chat's model is set by whoever runs the server"
+    if chat.engine == "claude-code":
+        return f"Chat runs on {provider} with Claude Code's default model"
+    target = chat_target(merged, chat)
+    if target.model is None and not target.runnable:
+        return "Chat picks its model automatically, but its model for simple messages can't run now"
+    if target.model is None:
+        return f"Chat runs on {target.provider_label or provider} and picks its model automatically"
+    if not target.runnable:
+        return f"Chat is set to {target.model}, which can't run now"
+    return f"Chat runs on {target.provider_label}, {_model_name(target.model)}"
 
 
 def build_overview_response() -> ServerConfigOverviewResponse:
@@ -586,7 +671,23 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="ai.api_key",
             )
         )
-    attention.extend(check("AI providers", lambda: _provider_attention(merged), []))
+    redesign = bool(switch_value("ai_settings_redesign"))
+    attention.extend(check("AI providers", lambda: _provider_attention(merged, listed=redesign), []))
+    ai_providers = None
+    ai_chat = None
+    signals = None
+    if redesign:
+        signals = check(
+            "the AI provider settings",
+            lambda: read_signals(
+                merged, main_key=_ai_key_saved(), chat_key=_chat_key_stored(chat_cfg), chat_on=chat_on
+            ),
+            None,
+        )
+    if signals is not None:
+        ai_providers = check("the list of AI providers", lambda: ai_provider_rows(merged, signals), None)
+        ai_chat = check("the models chat can run", lambda: chat_models(merged, signals), None)
+
     if not email_ready:
         attention.append(
             AttentionItem(
@@ -687,7 +788,12 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     provider = str(get_value("ai", "provider", default="anthropic") or "anthropic")
     model = get_value("ai", "model", default="")
     provider_name = {"anthropic": "Anthropic", "vertex": "Google Cloud (Vertex AI)"}.get(provider, "Custom service")
-    if ai_ready:
+    if signals is not None and ai_chat is not None:
+        areas["ai"] = AreaStatus(
+            status="ok" if ai_ready else "bad",
+            summary=_ai_summary(merged, signals, ai_chat, own_ready=ai_ready, last_chat=chat_model),
+        )
+    elif ai_ready:
         areas["ai"] = AreaStatus(
             status="ok", summary=f"{provider_name}, {_model_name(str(model))}" if model else provider_name
         )
@@ -804,6 +910,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         setup=setup,
         restart=restart,
         chat_model=chat_model,
+        ai_providers=ai_providers,
+        ai_chat=ai_chat,
     )
 
 
@@ -829,8 +937,9 @@ def _fmt_value(value: Any, meta: dict[str, Any] | None) -> str:
     scale = (meta or {}).get("display_scale")
     unit = (meta or {}).get("unit")
     if isinstance(value, int | float):
-        text = f"{(value / scale) if scale else value:g}"
-    text = text if len(text) <= 60 else text[:59] + "…"
+        text = _plain_number(_scaled_number(value, scale) if scale else value)
+    else:
+        text = text if len(text) <= 60 else text[:59] + "…"
     return f"{text} {unit}" if unit else text
 
 

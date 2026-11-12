@@ -55,6 +55,7 @@ work — that is worse than not having the flag.
 | `agnes artifact import` and `agnes artifact import-status` | the import runs on the server and its operation record, progress and report are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact follow list\|settings` and `agnes artifact events` | follows, the personal agent settings and the event feed are per-user server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes artifact recent [retention]` | a person's Recently opened history and its retention setting are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |
 | `agnes notifications list\|count` | the notification inbox is per-user server app-state, never pulled locally; output ends with `source: server`. |

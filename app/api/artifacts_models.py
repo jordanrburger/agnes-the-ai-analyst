@@ -251,6 +251,11 @@ class ArtifactCapabilities(_Out):
     )
 
 
+class ArtifactSpaceRef(_Out):
+    id: str
+    title: str
+
+
 class ArtifactBestSection(_Out):
     """The section of the current document, or of one of its Pages, that best matches a semantic search."""
 
@@ -271,6 +276,11 @@ class ArtifactListItem(ArtifactDetail):
 
     owner_name: str | None = None
     owner_email: str | None = None
+    is_space: bool | None = None
+    space_member_count: int | None = None
+    space_locked_count: int | None = None
+    space_preview: list[str] | None = None
+    spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None
     open_comments: int | None = None
     opens_total: int | None = None
@@ -289,6 +299,10 @@ class ArtifactListItem(ArtifactDetail):
         description="With a search term and semantic search on: the section of the current document that matched best.",
     )
     webhook_count: int | None = None
+    head_source_type: str | None = Field(
+        default=None,
+        description="How the head version was written: 'markdown' for a document, 'html' for a page; null without one.",
+    )
     shared_directly: bool | None = None
     new_for_me: bool | None = None
     head_topics: list[str] | None = Field(
@@ -378,6 +392,12 @@ class ArtifactFacetOrigin(_Out):
     count: int
 
 
+class ArtifactFacetSpace(_Out):
+    space: str
+    title: str
+    count: int
+
+
 class ArtifactFacetLabel(_Out):
     tag: str
     count: int
@@ -391,6 +411,10 @@ class ArtifactFacetsResponse(_Out):
     made_by_my_agents: int
     origins: list[ArtifactFacetOrigin] | None = Field(
         default=None, description="Rows per origin, ignoring the origin filter; absent while confluence_import is off."
+    )
+    spaces: list[ArtifactFacetSpace] | None = Field(
+        default=None,
+        description="Rows per space the caller can read, ignoring the space filter; absent while Spaces are off.",
     )
     my_labels: list[ArtifactFacetLabel] | None = Field(
         default=None, description="The caller's private labels over the filtered rows; null for an agent credential."
@@ -1270,6 +1294,10 @@ class DesignSystemVersionCreated(_Out):
     warnings: list[dict[str, str]]
 
 
+class DesignSystemCreated(DesignSystemOut):
+    version: DesignSystemVersionCreated | None = None
+
+
 class ArtifactLinkItem(_Out):
     id: str
     title: str
@@ -1626,6 +1654,11 @@ class ArtifactAskContext(_Out):
 
 class ArtifactPageContext(_Out):
     settings_redesign_enabled: bool = False
+    quick_share_enabled: bool = Field(
+        default=False,
+        description="Share opens the share dialog and access requests are answered with a role "
+        "(rollout switch `artifact_quick_share`).",
+    )
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
     imported_first: bool = False

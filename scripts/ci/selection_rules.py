@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import tomllib
 from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
@@ -49,6 +50,32 @@ def matches_any(path: str, globs: Iterable[str]) -> bool:
 
 def is_full_trigger(path: str) -> bool:
     return matches_any(path, load_rules()["full_triggers"])
+
+
+def inert_file(path: str) -> bool:
+    return path in load_rules()["inert_files"]
+
+
+def section_triggers_full(path: str, base: str | None, head: str | None) -> bool | None:
+    sections = load_rules()["full_trigger_sections"].get(path)
+    if sections is None:
+        return None
+    if base is None or head is None:
+        return True
+    try:
+        before, after = tomllib.loads(base), tomllib.loads(head)
+    except tomllib.TOMLDecodeError:
+        return True
+    return any(_section(before, name) != _section(after, name) for name in sections)
+
+
+def _section(document: dict, dotted: str) -> object:
+    node: object = document
+    for key in dotted.split("."):
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    return node
 
 
 def rule_tests(available: Iterable[str], changed: Iterable[str]) -> dict[str, set[str]]:

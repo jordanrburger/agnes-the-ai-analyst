@@ -76,7 +76,7 @@ class FakeJobs:
     def __init__(self) -> None:
         self.rows: list[dict] = []
 
-    def enqueue(self, kind: str, payload: dict, *, idempotency_key: str | None = None) -> dict:
+    def enqueue(self, kind: str, payload: dict, *, priority: int = 0, idempotency_key: str | None = None) -> dict:
         row = {"id": f"job_{len(self.rows) + 1}", "kind": kind, "payload": payload, "status": "queued", "error": None}
         self.rows.append(row)
         return row

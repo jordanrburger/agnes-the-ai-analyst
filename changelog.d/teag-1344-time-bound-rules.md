@@ -2,7 +2,7 @@
 - **A table access rule can stop granting rows at a fixed time.** With the `synced_row_rules` switch on, a rule may
   compare `CURRENT_TIMESTAMP` with a zoned instant, such as
   `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`; any other use of `CURRENT_TIMESTAMP` is refused with
-  `policy_time_comparison`. The Power BI sync uses it so a stopped sync shows 0 rows after 48 hours.
+  `policy_time_comparison`. A sync can use it so a stopped sync shows 0 rows after a set time.
 
 ### Fixed
 - **Cached rows no longer outlive a rule's time limit.** The data-app query cache and the table preview cache skip

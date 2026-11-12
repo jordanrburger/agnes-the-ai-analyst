@@ -153,8 +153,8 @@ docker run --rm \
 > and are unaffected.
 
 For rollback discipline: every Alembic revision in this repo has a
-real `downgrade()` body, validated by `test_full_chain_roundtrip` and
-`test_pairwise_roundtrip` on every PR. To roll a database back, stop every app
+real `downgrade()` body, validated by `test_full_chain_roundtrip` on every PR and by
+`test_pairwise_roundtrip` on every PR that changes a migration. To roll a database back, stop every app
 process and use the helper, which takes the schema to the exact revision set of
 a release (run it from the image you are leaving, so it knows every applied
 revision):
@@ -393,7 +393,9 @@ and whose second parent is on `main`, and it changes no file outside
 
 - The Devin approval bridge (`devin-clean-approves.yml`) keeps an approval it
   gave on one of those earlier heads instead of withdrawing it until Devin
-  analyses the bot's head, unless Devin's latest verdict lists issues. Without
+  analyses the bot's head, as long as Devin has posted no verdict since that
+  approval, that verdict lists no security issue, and every Devin thread is
+  still resolved. Without
   this, a renumber during Devin's auto-review spend limit left the pull request
   unapproved for good. The bridge runs the script from its own workflow commit,
   never from the pull request.

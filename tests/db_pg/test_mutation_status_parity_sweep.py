@@ -81,6 +81,9 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "DELETE /api/me/recent-artifacts": (
+        "artifact_recent_opens_repo() is PG-only (0535_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
+    ),
     "POST /api/admin/artifacts/reassign": (
         "artifacts_repo() is PG-only (A3 ratchet) and resolves as a route dependency before the body is "
         "validated, so DuckDB answers the typed 501 where Postgres reports the empty body as 422"
@@ -110,17 +113,17 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "(0377_directory_attributes, A3 ratchet); the gate resolves before body validation"
     ),
     "PUT /api/directory/me/job-description": (
-        "a Job Description writes `job_descriptions`, a PG-only table (0529_people_section, A3 ratchet); "
+        "a Job Description writes `job_descriptions`, a PG-only table (0537_people_section, A3 ratchet); "
         "the gate answers the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` "
         "switch is at its default (off), both before body validation"
     ),
     "POST /api/directory/corrections": (
-        "a correction report writes `directory_corrections`, a PG-only table (0529_people_section, A3 "
+        "a correction report writes `directory_corrections`, a PG-only table (0537_people_section, A3 "
         "ratchet); require_people answers the typed 501 on DuckDB and 409 people_disabled on Postgres while "
         "the `people` switch is off, both before body validation; see app/api/people_corrections.py"
     ),
     "POST /api/admin/directory/sync/run": (
-        "directory_repo() is PG-only (0531_directory_sync, A3 ratchet); the gate dependency answers the typed "
+        "directory_repo() is PG-only (0539_directory_sync, A3 ratchet); the gate dependency answers the typed "
         "501 on DuckDB, and 409 directory_sync_disabled on Postgres while the `directory_sync` switch is at its "
         "default (off); see app/api/admin_directory_sync.py; the gate resolves before body validation"
     ),
@@ -310,19 +313,19 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
     ),
     "POST /api/v1/help-records": (
-        "help_records_repo() is PG-only (0529_people_section, A3 ratchet); the require_capabilities gate answers "
+        "help_records_repo() is PG-only (0537_people_section, A3 ratchet); the require_capabilities gate answers "
         "the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
     ),
     "POST /api/directory/me/capabilities": (
-        "capabilities_repo() is PG-only (0530_agent_units_capabilities, A3 ratchet); the require_capabilities gate "
+        "capabilities_repo() is PG-only (0538_agent_units_capabilities, A3 ratchet); the require_capabilities gate "
         "answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
     ),
     "POST /api/v1/capability-evidence/{evidence_key}/confirm": (
-        "capability_evidence_repo() is PG-only (0530_agent_units_capabilities, A3 ratchet); the require_capabilities "
+        "capability_evidence_repo() is PG-only (0538_agent_units_capabilities, A3 ratchet); the require_capabilities "
         "gate answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
     ),
     "POST /api/v1/capability-evidence/{evidence_key}/decline": (
-        "capability_evidence_repo() is PG-only (0530_agent_units_capabilities, A3 ratchet); the require_capabilities "
+        "capability_evidence_repo() is PG-only (0538_agent_units_capabilities, A3 ratchet); the require_capabilities "
         "gate answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres"
     ),
 }

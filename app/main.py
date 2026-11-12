@@ -784,7 +784,7 @@ from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
-from app.api.sync_groups import router as sync_groups_router
+from app.api.own_groups import router as own_groups_router
 from app.api.service_problems import router as service_problems_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
@@ -798,6 +798,7 @@ from app.api.admin_source_connections import router as source_connections_admin_
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_google_chat import router as admin_google_chat_router
 from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
@@ -853,6 +854,7 @@ from app.api.artifact_content_grants import router as artifact_content_grants_ro
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
+from app.api.artifact_recent_opens import router as artifact_recent_opens_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_starters import router as artifact_starters_router
@@ -4032,7 +4034,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
-    app.include_router(sync_groups_router)
+    app.include_router(own_groups_router)
     app.include_router(service_problems_router)
     app.include_router(agents_admin_router)
     app.include_router(conversational_agents_router)
@@ -4109,6 +4111,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(admin_teams_secrets_router)
+    app.include_router(admin_google_chat_router)
     app.include_router(admin_search_key_router)
     app.include_router(admin_push_secrets_router)
     app.include_router(me_phone_numbers_router)
@@ -4290,6 +4293,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_actions_router)
     app.include_router(artifact_watches_router)
     app.include_router(artifact_follows_router)
+    app.include_router(artifact_recent_opens_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)

@@ -171,7 +171,8 @@ migrated twice.
 change takes effect without restarting the container, pod or VM.**
 
 `POST /api/admin/server-config` refuses a key that is not declared in the
-`memory` and `acl_sync` sections (`_CLOSED_SCHEMA_SECTIONS`), so a new key there
+`features`, `mcp`, `voice`, `access_policies`, `memory` and `acl_sync` sections
+(`_CLOSED_SCHEMA_SECTIONS`), so a new key there
 needs its `_KNOWN_FIELDS` entry or `Switch` first.
 
 | What you are adding | Where it lives | How code reads it | How it is set |
@@ -317,8 +318,9 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose in-product news: the `/admin/news` editor, the `/news` reader, the `/home` "What's new" strip and their rail/palette entries. UI only — `/api/admin/news/*` keeps serving and a published version is preserved, so re-enabling restores the surface with its content | `AGNES_NEWS_ENABLED` | `features.news_enabled` | `false` | `get_news_enabled()` |
 | Expose Agnes features: the product pages that explain what Agnes can do (`/features`) and the timeline of what is new (`/features/whats-new`), reached from the Help menu, plus `/api/agnes-features*`. `false` makes the pages and the API answer 404 and Help keeps pointing at the documentation and the changelog. See [`feature-flags.md`](feature-flags.md) | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose workflows: write, validate, save and read declarative workflows stored as Artifacts, through `/api/workflows*`, `agnes workflow` and the `workflow_*` MCP tools. `false` makes every route answer 404 and hides the tools. See [`workflows.md`](workflows.md) | — | `features.agent_workflows` | `false` | `src.workflows.exposure.visible()`; works: `get_agent_workflows_works()` |
-| Run workflows without showing them: the engine, schedules, actions and signed triggers work while `features.agent_workflows` is off. Non-admins get 404 on every workflow surface; admins see only Instance Workflows and cannot create one. See [`workflows.md`](workflows.md#engine-only-agent_workflows_engine) | — | `features.agent_workflows_engine` | `false` | `src.workflows.exposure.mode()` |
+| Run workflows without showing them: the engine, schedules, actions and signed triggers work while `features.agent_workflows` is off. Non-admins get 404 on every workflow surface; admins see only Instance Workflows and may create and operate them. See [`workflows.md`](workflows.md#engine-only-agent_workflows_engine) | — | `features.agent_workflows_engine` | `false` | `src.workflows.exposure.mode()` |
 | Expose private My labels on apps, shared with the labels on pages: `PUT /api/data-apps/{slug}/labels`, `GET /api/data-apps/labels`, `agnes app label`, the `data_app_label` MCP tool and the label chips, bar action and My labels section in the web app. Needs a Postgres-backed instance. `false` makes the label routes answer 404 `data_app_labels_disabled` and listed apps carry `my_labels: null`. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_labels_enabled` | `false` | `get_data_app_labels_enabled()` |
+| Expose Move to trash for apps: an owner or admin moves an app to trash instead of deleting it, restores it, or deletes it permanently, over the web, REST, the CLI and MCP. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a Postgres-backed instance. `false` makes the trash route, the trash list and the cleanup of apps in trash answer 404 `data_app_trash_disabled` or stay idle, and keeps only the permanent delete; apps already in trash can still be restored or deleted by slug. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_trash_enabled` | `false` | `get_data_app_trash_enabled()` |
 | Expose owner alerts for apps: `GET\|PUT /api/data-apps/{slug}/alerts` and its Slack channel, webhook, test and delivery log routes, `agnes app alerts`, the `data_app_alert*` MCP tools and the Alerts section of an app's page. Needs a Postgres-backed instance. `false` makes those routes answer 404 `data_app_owner_alerts_disabled`, queues nothing and hides the section. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_owner_alerts_enabled` | `false` | `get_data_app_owner_alerts_enabled()` |
 | Minutes during which a repeat of the same app error, failed wake or failed deploy with the same error alerts Telegram, Slack and webhooks only once; a failed deploy still reaches the Agnes bell every time while the bell is on for the app. Whole minutes from 1 to 10080; anything else falls back to the default. See [`feature-flags.md`](feature-flags.md) | — | `data_apps.alerts.cooldown_minutes` | `60` | `get_data_app_alert_cooldown_minutes()` |
 | How many test alerts an app owner can send per app per hour. Whole numbers from 1 to 1000; anything else falls back to the default | — | `data_apps.alerts.tests_per_hour` | `10` | `get_data_app_alert_tests_per_hour()` |
@@ -406,6 +408,8 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
 
 Hosted-app credentials expire after 365 days. `data_apps.credential_refresh_days` (default 30) sets the renewal window; `data_apps.credential_expiry_warning_days` (default 14) sets the audit-only warning window for credentials that were not rotated. Both are integers clamped to 1–364 days, read on every call and editable in `/admin/server-config`. Automatic redeploy renews only internal non-draft apps whose `agnes-live` branch still points at the deployed commit; drafts, external-repo and linked apps are excluded.
+
+`data_apps.trash_retention_days` (default 30, `0` = never, read on every run) is how long an app stays in trash before the daily cleanup deletes it permanently and frees its slug; the cleanup never deletes the data the app collected and only runs while `features.data_app_trash_enabled` is on. Change it in the admin server settings, no restart needed. See [`feature-flags.md`](feature-flags.md).
 
 ### Connection ownership (`source_connections` vs `instance.yaml`)
 
@@ -561,7 +565,8 @@ Dry-run reports the same size-based skip.
 
 The `disk_guard` section holds the settings of the disk guard, which holds a
 table sync back while the data disk is below the disk floor. The rollout switch
-`features.disk_guard` is off by default and nothing reads these values yet.
+`features.disk_guard` is off by default; with it on, the Keboola table sync and
+the materialized sync read these values.
 Every key is read on every call and editable in `/admin/server-config`
 without a restart; an invalid stored value falls back to its default.
 
@@ -643,6 +648,8 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `artifact_visits` retention (days, `0` = keep forever), by close or, for a visit stranded open, last report | `retention.artifact_visits_days` | `365` | `get_artifact_visits_retention_days()` |
+| Recently opened history retention (days, 1 to 3650; `0` or an invalid value in `instance.yaml` means the default 90, logged as a warning, and the admin write path refuses them with `422`), by last open; a person may choose shorter for their own history | `retention.artifact_recent_opens_days` | `90` | `get_artifact_recent_opens_retention_days()` |
+| Finished workflow run detail retention (days, `0` = keep forever), by `finished_at`; unset keeps instance workflow runs 30 days and people's workflow runs forever (`docs/workflows.md` → Run history) | `retention.workflow_runs_days` | unset | `get_workflow_runs_retention_days()` |
 | Time one bulk reassign of a person's artifacts may run before it reports the rest as not attempted (`docs/artifacts.md`) | `artifacts.handover.request_budget_s` | `20` | `_budget_s()` in `app/api/artifacts_handover.py`, every request |
 | Hours before an artifact access end date its owner is reminded, once per date; `0` is off (`docs/artifacts.md` → Access end dates) | `artifacts.access_end_reminder_hours` | `72` | `artifacts_config()["access_end_reminder_hours"]` |
 | Time and scroll measuring on public links (`docs/artifacts.md`) | `artifacts.engagement.idle_seconds`, `report_seconds`, `close_minutes`, `min_active_seconds`, `max_new_visits_per_hour` | `60`, `15`, `15`, `10`, `500` | `src.artifacts.engagement.settings()` |
@@ -914,7 +921,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
-| Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default) | `get_memory_config()` |
+| Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default; `POST /api/admin/server-config` refuses other values) | `get_memory_config()` |
 | Groups that keep their own knowledge (needs the `memory_group_scoped_knowledge` switch) | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |

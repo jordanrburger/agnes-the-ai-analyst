@@ -547,7 +547,8 @@ def _apply_user_groups(
             # get-or-create-by-name and stamps created_by='system:google-sync'
             # on first create.
             g = ug_repo.ensure(email_addr)
-            group_ids.append(g["id"])
+            if g is not None:
+                group_ids.append(g["id"])
 
         from app.auth.group_resync import write_snapshot
 

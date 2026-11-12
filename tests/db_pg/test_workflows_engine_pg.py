@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -650,6 +651,76 @@ def test_a_scheduled_slot_starts_one_run(svc):
     assert jobs.start_due_schedules(soon) == 0
 
 
+def test_a_delay_schedule_counts_from_the_end_of_the_previous_run_and_runs_one_at_a_time(svc):
+    from src.repositories import workflow_runs_repo
+    from src.repositories.workflow_engine_pg import OpenRunExists
+    from src.workflows.engine import jobs
+
+    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'after 5m'}\nbudget: {minutes: 30}")
+    _, activation = _save(svc, definition)
+    manual = _root(activation)
+    with pytest.raises(OpenRunExists):
+        _root(activation)
+    _root(activation, mode="test")
+    assert jobs.start_due_schedules(activation["activated_at"] + timedelta(minutes=6)) == 0
+    assert _drive(manual, _scripted()).state == "succeeded"
+    ended = workflow_runs_repo().get(manual)["finished_at"]
+    assert jobs.start_due_schedules(ended + timedelta(minutes=4)) == 0
+    assert jobs.start_due_schedules(ended + timedelta(minutes=5)) == 1
+    with pytest.raises(OpenRunExists):
+        _root(activation)
+
+
+def test_pruning_keeps_open_newest_and_unresolved_runs_and_every_run_keeps_its_audit_record(
+    svc, pg_engine, monkeypatch
+):
+    import app.instance_config as instance_config
+    from src.repositories import audit_repo, workflow_runs_repo, workflow_retention_pg
+    from src.workflows.retention import prune_workflow_runs
+
+    _, activation = _save(svc, BASIC)
+    old, unresolved, newest = (_root(activation) for _ in range(3))
+    for root in (old, unresolved, newest):
+        assert _drive(root, _scripted()).state == "succeeded"
+    open_run = _root(activation)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_runs SET finished_at = now() - interval '40 days' "
+                "WHERE root_run_id = ANY(CAST(:ids AS VARCHAR[]))"
+            ),
+            {"ids": [old, unresolved]},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_step_runs SET decision = COALESCE(decision, '{}'::jsonb) || "
+                "'{\"stop_unconfirmed\": true}'::jsonb WHERE run_id = :id"
+            ),
+            {"id": unresolved},
+        )
+    monkeypatch.setattr(workflow_retention_pg, "KEEP_NEWEST_PER_WORKFLOW", 1)
+    monkeypatch.setattr(instance_config, "get_agent_workflows_works", lambda: True)
+    monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: None)
+    assert prune_workflow_runs()["pruned"] == 0
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("DELETE FROM audit_log WHERE action = 'workflow.run.finish' AND params ->> 'run_id' = :id"),
+            {"id": old},
+        )
+    monkeypatch.setattr(instance_config, "get_workflow_runs_retention_days", lambda: 30)
+    monkeypatch.setattr(instance_config, "get_audit_retention_days", lambda: 365)
+    assert prune_workflow_runs()["pruned"] == 0
+    monkeypatch.setattr(instance_config, "get_audit_retention_days", lambda: 7)
+    assert prune_workflow_runs()["pruned"] == 1
+    runs = workflow_runs_repo()
+    assert runs.get(old) is None
+    assert all(runs.get(r) is not None for r in (unresolved, newest, open_run))
+    rows, _ = audit_repo().query(action="workflow.run.finish", limit=20)
+    assert {
+        json.loads(r["params"])["run_id"] if isinstance(r["params"], str) else r["params"]["run_id"] for r in rows
+    } >= {unresolved, newest}
+
+
 def test_the_job_handler_hands_the_wake_time_back_to_the_queue(svc):
     from app.worker.registry import ClaimContext, Deferred
     from src.workflows.engine.jobs import run_workflow_job
@@ -683,6 +754,26 @@ def test_authority_that_cannot_be_asked_blocks_instead_of_allowing(svc):
     scripted.authorize = None
     assert not _tick(root, scripted).done
     assert _state(root) == "blocked" and scripted.delivered == []
+
+
+def test_a_tick_that_raises_fails_the_run(svc):
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+
+    def unreadable():
+        raise RuntimeError("the switch could not be read")
+
+    result = _tick(root, _scripted(), switch=unreadable)
+    assert result.done and result.state == "failed" and _state(root) == "failed"
+    assert "RuntimeError" in _run_error(root)
+
+
+def test_a_time_budget_beyond_the_calendar_sets_no_deadline(svc):
+    text = BASIC.replace("trigger: {manual: true}", "trigger: {manual: true}\nbudget: {minutes: 5000000000}")
+    text = text.replace('task: "judge"', 'task: "judge"\n      budget: {minutes: 5000000000}')
+    _, activation = _save(svc, text)
+    root = _root(activation)
+    assert _drive(root, _scripted(problem=False)).state == "succeeded"
 
 
 def _run_error(root: str) -> str:

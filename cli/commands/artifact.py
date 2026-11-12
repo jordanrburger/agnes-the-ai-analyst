@@ -732,6 +732,8 @@ def list_artifacts(
         "--reports",
         help="Only reports: artifacts whose current version has a query bound to an approved metric or certified query",
     ),
+    space: str | None = typer.Option(None, "--space", help="Only the documents in this space (its artifact id)"),
+    spaces_only: bool = typer.Option(False, "--spaces", help="Only spaces"),
     origin: str | None = typer.Option(
         None, "--origin", help="Only artifacts of this origin: person | agent | confluence | notion"
     ),
@@ -779,6 +781,10 @@ def list_artifacts(
         params["owner"] = owner
     if status is not None:
         params["status"] = status
+    if space:
+        params["space"] = space
+    if spaces_only:
+        params["is_space"] = True
     if live:
         params["has_live_data"] = True
     if agent:
@@ -820,11 +826,23 @@ def list_artifacts(
         return
     if not rows:
         if (
-            query or tag or keyword or owner or status or live or agent or made_by_agents or watching or reports or origin
+            query
+            or tag
+            or keyword
+            or owner
+            or status
+            or live
+            or agent
+            or made_by_agents
+            or watching
+            or reports
+            or origin
+            or space
+            or spaces_only
         ):
             typer.echo(
                 "No artifacts match. Drop the search term or a filter (--tag, --keyword, --owner, --status, "
-                "--live, --agent, --made-by-agents, --watching, --reports, --origin) to see more."
+                "--live, --agent, --made-by-agents, --watching, --reports, --origin, --space, --spaces) to see more."
             )
         elif view == "shared":
             typer.echo("Nothing shared with you yet.")
@@ -894,6 +912,8 @@ def facets(
     made_by_agents: bool = typer.Option(False, "--made-by-agents", help="Only your artifacts made by your agents"),
     watching: bool = typer.Option(False, "--watching", help="Only artifacts you watch"),
     reports: bool = typer.Option(False, "--reports", help="Only reports, as on `artifact list`"),
+    space: str | None = typer.Option(None, "--space", help="Only the documents in this space (its artifact id)"),
+    spaces_only: bool = typer.Option(False, "--spaces", help="Only spaces"),
     origin: str | None = typer.Option(None, "--origin", help="Only artifacts of this origin, as on `artifact list`"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -922,6 +942,10 @@ def facets(
         params["watching"] = True
     if reports:
         params["report"] = True
+    if space:
+        params["space"] = space
+    if spaces_only:
+        params["is_space"] = True
     if origin is not None:
         params["origin"] = origin
     resp = api_get(f"{_BASE}/facets", params=params)
@@ -939,6 +963,7 @@ def facets(
         ("People", body.get("owners") or [], "name"),
         ("Agents", body.get("agents") or [], "name"),
         ("Origins", body.get("origins") or [], "origin"),
+        ("Spaces", body.get("spaces") or [], "title"),
         ("My labels", body.get("my_labels") or [], "tag"),
     )
     for title, rows, key in groups:
@@ -3235,6 +3260,7 @@ from cli.commands.artifact_access import access_requests_app as _access_requests
 from cli.commands.artifact_decision import decision_app as _decision_app
 from cli.commands.artifact_follow import events as _events_command
 from cli.commands.artifact_follow import follow_app as _follow_app
+from cli.commands.artifact_recent import recent_app as _recent_app
 from cli.commands.artifact_transfer import transfer_app as _transfer_app
 from cli.commands.artifact_watch import channel_app as _watch_channel_app
 from cli.commands.artifact_watch import watch_app as _watch_app
@@ -3243,6 +3269,7 @@ from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url
 artifact_app.add_typer(_watch_channel_app, name="channel", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_watch_app, name="watch", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_follow_app, name="follow", rich_help_panel=_SECTION_FOLLOW)
+artifact_app.add_typer(_recent_app, name="recent", rich_help_panel=_SECTION_FIND)
 artifact_app.command("events", rich_help_panel=_SECTION_FOLLOW)(_events_command)
 artifact_app.add_typer(_decision_app, name="decision", rich_help_panel=_SECTION_REVIEW)
 artifact_app.add_typer(_access_requests_app, name="access-requests", rich_help_panel=_SECTION_SHARING)

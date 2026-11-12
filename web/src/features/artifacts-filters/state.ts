@@ -1,4 +1,5 @@
 import type { FacetSelection } from '../../patterns/facets'
+import { APP, LEGACY_KINDS, PAGE, SPACE } from './appRows'
 import type { ArtifactRowData, FacetQuery, ListQuery } from './types'
 import { searchFlag } from '../../searchParams'
 
@@ -38,6 +39,7 @@ export const FACET_KEYS = [
   'access',
   'edited',
   'comments',
+  'space',
 ] as const
 export type FacetKey = (typeof FACET_KEYS)[number]
 
@@ -102,6 +104,14 @@ export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
 export const STATIC_DATA = 'Static'
 export const REPORT = 'Report'
+
+function canonicalKind(value: string): string {
+  const legacy = Object.keys(LEGACY_KINDS).find((key) => key.toLowerCase() === value.toLowerCase())
+  const named = legacy ? (LEGACY_KINDS[legacy] ?? value) : value
+  return (
+    [PAGE, SPACE, APP, REPORT].find((kind) => kind.toLowerCase() === named.toLowerCase()) ?? named
+  )
+}
 export const DRAFT = 'Draft'
 export const FINAL = 'Final'
 
@@ -195,6 +205,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
               ? topicOf(raw.keyword)
               : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
+    if (key === 'kind') values.splice(0, values.length, ...new Set(values.map(canonicalKind)))
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
@@ -302,12 +313,15 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
   const kinds = splitValues(search.kind)
-  if (kinds.includes(REPORT) && !kinds.includes('Page')) query.report = true
+  if (kinds.length > 0 && kinds.every((kind) => kind === REPORT)) query.report = true
+  if (kinds.length > 0 && kinds.every((kind) => kind === SPACE)) query.is_space = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]
   const origins = splitValues(search.origin)
   if (origins.length === 1 && origins[0]) query.origin = origins[0]
+  const spaces = splitValues(search.space)
+  if (spaces.length === 1 && spaces[0]) query.space = spaces[0]
   return query
 }
 
@@ -317,6 +331,12 @@ export function originFacetQuery(query: ListQuery): FacetQuery {
   delete (facetQuery as Partial<ListQuery>).limit
   delete (facetQuery as Partial<ListQuery>).offset
   delete (facetQuery as Partial<ListQuery>).sort
+  return facetQuery
+}
+
+export function spaceFacetQuery(query: ListQuery): FacetQuery {
+  const facetQuery = originFacetQuery(query)
+  if (query.origin) facetQuery.origin = query.origin
   return facetQuery
 }
 

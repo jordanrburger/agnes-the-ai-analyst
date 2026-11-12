@@ -1204,7 +1204,7 @@ the hosted-app data surface and this app's own tables and files routes, plus
 the routes its job rights name, never another app's. `resolve_token_to_user`
 refuses it as soon as its run row is no longer `running`, looked up on every
 request; the web container's runtime token has no token scopes and is checked
-as before. Audit rows that the `/api/sync/groups` writes and `PUT
+as before. Audit rows that the `/api/own-groups` writes and `PUT
 /api/service-problems` write with a job run token carry `data_app_slug` and
 `job_run_id`. The run's two tokens are named
 `data-app-job:<slug>` and `data-app-git:<slug> (job <run_id>)`, live `timeout_s`
@@ -1786,7 +1786,10 @@ apart so a 30-minute agent turn never holds up scheduled maintenance), and extra
 one of the four that isn't hardcoded — parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
 connection), not sharding within one.
-Each lane slot repeats `claim_next()` → runs the kind's
+Each lane slot repeats `claim_next()` (highest `priority` first, then the
+oldest `created_at`; most kinds enqueue at 0, background continuations at -1,
+SharePoint permission path refreshes and memory check requests at 10, and an
+artifact's security check, which a reader is waiting for, at 20) → runs the kind's
 handler on the worker's own thread pool (`agnes-worker-*` threads, one per
 slot, never the event loop's default executor that lease renewal and health
 probes share) while a heartbeat extends the lease →

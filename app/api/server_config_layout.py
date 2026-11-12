@@ -849,6 +849,16 @@ FIELDS: dict[str, _Field] = {
         "help": "How long each database read of a telemetry export may take before it "
         "fails with a timeout. 0 removes the limit.",
     },
+    "retention.workflow_runs_days": {
+        "label": "Keep finished workflow runs for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
+        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all, "
+        "0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
+    },
     "retention.artifact_visits_days": {
         "label": "Keep artifact visits for",
         "area": "privacy",
@@ -857,6 +867,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long to keep time and scroll per public-link load before the daily "
         "cleanup deletes them. 0 keeps them forever.",
+    },
+    "retention.artifact_recent_opens_days": {
+        "label": "Keep Recently opened history for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long each person's own history of opened artifacts is kept, 1 to 3650 days. A person "
+        "can choose a shorter time for their own history.",
     },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
@@ -1586,6 +1605,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
         "readers together.",
+    },
+    "artifacts.limits.max_fetch_page_concurrency": {
+        "label": "Parallel MCP tool calls per refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most MCP tool calls one reader's refresh makes at once, across all its fetches and pages, "
+        "1 to 10.",
     },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
@@ -2693,6 +2720,24 @@ FIELDS: dict[str, _Field] = {
         "header row, so a long price list keeps its facts.",
         "control": "toggle",
     },
+    "extraction.facts.table_relationships_enabled": {
+        "label": "Relationships from table rows",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Reads a table row as a statement, so a row naming both ends of an "
+        "ontology relationship yields that relationship, quoting the row.",
+        "control": "toggle",
+    },
+    "extraction.facts.coverage_manifest_enabled": {
+        "label": "Coverage manifest",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Records, for each extracted document, the table rows and the amounts, ids and "
+        "names no kept fact holds, as positions only, and counts them in the run report.",
+        "control": "toggle",
+    },
     "extraction.facts.table_part_rows": {
         "label": "Rows per table part",
         "area": "knowledge",
@@ -3159,6 +3204,16 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.data_app_trash_enabled": {
+        "label": "Move apps to trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
+        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
+        "Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_owner_alerts_enabled": {
         "label": "Owner alerts for apps",
         "area": "integrations",
@@ -3248,6 +3303,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
         "row in Tables naming those columns. Off by default.",
+        "control": "toggle",
+    },
+    "features.keboola_export_full_refresh": {
+        "label": "Read Keboola Direct extract tables through the Storage API export",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
+        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
+        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
+        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.native_table_definition_push": {
@@ -3659,14 +3726,23 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.synced_row_rules": {
-        "label": "Rules synced from Power BI",
+        "label": "Synced row rules",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Lets a row rule require that a person's account is linked to your Entra tenant through SSO; "
-        "people without that link are refused with a hint to sign in with SSO. A rule may also stop granting rows "
-        "at a fixed time. Off, no new requirement or time limit can be set, and a requirement already set stays "
-        "in force.",
+        "help": "Lets a row rule stop granting rows at a fixed time. Off, no new time limit can be set, "
+        "and a rule already saved keeps working.",
+        "control": "toggle",
+    },
+    "features.owned_groups": {
+        "label": "Owned groups",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An admin, or a service account with the right to manage its own groups, can create a group only "
+        "its creator changes. Other admins change it only after confirming, and directory syncs never write it. "
+        "Off, no new owned group can be created and service accounts cannot write theirs; existing ones "
+        "keep their owner.",
         "control": "toggle",
     },
     "features.mcp_display_names": {
@@ -3965,6 +4041,17 @@ FIELDS: dict[str, _Field] = {
         "help": "Your Keboola stack address, for example "
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
+    },
+    "data_source.keboola.local_rows_warning_threshold": {
+        "label": "Warn when a large Keboola table is registered as Direct extract",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
+        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
+        "read through the export. "
+        "0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {
         "label": "Databricks workspace URL",
@@ -4448,6 +4535,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.data_sync_cancel": {
+        "label": "Cancel a running data sync",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
+        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
+        "control": "toggle",
+    },
     "features.google_group_source": {
         "label": "Manage Google group sync here",
         "area": "access",
@@ -4494,6 +4590,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
         "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
+        "control": "toggle",
+    },
+    "features.person_initials_avatars": {
+        "label": "Initials avatars for people",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A person without a profile photo shows their initials on a soft colour of their own, the same on every "
+        "page. Off, they show the generated face.",
         "control": "toggle",
     },
     "features.agent_first_prompts": {
@@ -4608,7 +4713,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Storage",
         "tier": "advanced",
         "help": "A table sync waits and retries by itself instead of failing when the data disk is below "
-        "the disk floor. Only the settings exist so far: turning this on changes nothing yet. Off by default.",
+        "the disk floor. Only the Keboola table sync and the materialized sync are held back so far. Off by default.",
         "control": "toggle",
     },
     "disk_guard.floor_gib": {
@@ -4900,7 +5005,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -4921,7 +5026,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -4942,7 +5047,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -5105,6 +5210,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "deployments",
         "help": "How many past deployments one hosted app keeps a history row for.",
     },
+    "data_apps.trash_retention_days": {
+        "label": "Days an app stays in trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
+        "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
+    },
     "artifacts.enabled": {
         "label": "Artifacts on",
         "area": "integrations",
@@ -5162,6 +5276,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
         "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
+        "control": "toggle",
+    },
+    "features.ai_settings_redesign": {
+        "label": "Show AI providers as one list",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Shows every AI provider of this instance, including chat's, as one list with forms to add and edit "
+        "them, instead of separate fields and a JSON block, and the models for Agnes's own work and for chat under "
+        "it as pickers. Nothing about how AI calls run changes. Off by default.",
         "control": "toggle",
     },
     "features.llm_model_routing_enabled": {
@@ -5533,6 +5657,15 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_recently_opened": {
+        "label": "Recently opened artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Each person gets their own history of the artifacts they opened in the browser. Only they "
+        "can see it, shorten how long it is kept or clear it.",
+        "control": "toggle",
+    },
     "features.artifact_live_cursors": {
         "label": "Live cursors on artifact documents",
         "area": "integrations",
@@ -5560,6 +5693,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The page a person lands on after opening an artifact link they cannot read shows who owns the "
         "artifact, who the request goes to and when it was last updated, before they send the request.",
+        "control": "toggle",
+    },
+    "features.artifact_quick_share": {
+        "label": "Share dialog and share from email",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Share opens one dialog with access requests, people and groups, their roles and who can open the "
+        "link. An owner answers an access request with a role, also straight from the request email.",
         "control": "toggle",
     },
     "features.artifact_watch_manager_events": {
@@ -5757,6 +5899,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An admin can bind a hosted app to a service account; the app then reads with that account's grants "
         "instead of its owner's.",
+        "control": "toggle",
+    },
+    "features.claude_enterprise_analytics": {
+        "label": "Claude Enterprise usage sync",
+        "area": "data",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Tables from a Claude Enterprise connection refresh on the sync schedule with per-user token usage "
+        "and engagement. Off: they are skipped and keep what they hold.",
         "control": "toggle",
     },
     "features.service_accounts_v2": {
@@ -5959,6 +6110,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
         "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
+    },
+    "google_chat.enabled": {
+        "label": "Google Chat notifications",
+        "area": "integrations",
+        "group": "Google Chat",
+        "tier": "advanced",
+        "help": "Sends people direct messages in Google Chat as the Agnes Chat app. Shows the Google Chat card, where "
+        "you store the service account key and send yourself a test message. Each person can turn the messages off.",
     },
     "teams.app_id": {
         "label": "Teams app ID",
@@ -6227,7 +6386,7 @@ FIELDS: dict[str, _Field] = {
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
     },
     "features.copilot_model_providers": {
-        "label": "Copilot on named providers",
+        "label": "Chat on models from other providers",
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
@@ -6972,6 +7131,14 @@ FIELDS: dict[str, _Field] = {
         "help": "The server id in Authentication-Results that vouches for a reply's sender domain. A reply is "
         "accepted only with a DMARC pass from this server.",
     },
+    "workflows.instance_freshness_minutes": {
+        "label": "Escalate a failing instance workflow after",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
+    },
     "workflows.approver_budget_usd": {
         "label": "Most one approver check may cost",
         "area": "ai",
@@ -7174,6 +7341,7 @@ class _OnlyWhen(TypedDict):
 _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
+    (("chat.copilot.choice.models",), {"key": "features.copilot_model_choice", "values": [True]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
     (
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),

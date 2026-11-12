@@ -31,6 +31,19 @@ CHART_IMAGE_ZOOM = 1.0
 CHART_IMAGE_COLORS = 32
 CHART_IMAGE_MAX_BYTES = 18_000
 CHART_ALT_MAX_CHARS = 300
+CHART_TITLE_MAX_CHARS = 200
+CHART_LABEL_MAX_CHARS = 80
+CHART_COLORS = (
+    "categoricalBlue",
+    "categoricalTeal",
+    "categoricalMarigold",
+    "categoricalPurple",
+    "categoricalLightBlue",
+    "categoricalGreen",
+    "categoricalLavender",
+    "categoricalLime",
+    "categoricalRed",
+)
 SUMMARY_MAX_CHARS = 200
 TOO_LARGE_NOTE = "This part of the answer is too large for Teams. Open the answer in the web chat."
 
@@ -214,6 +227,66 @@ def _chart_text_items(chart: Chart) -> list[dict[str, Any]]:
     return [*head, *_preformatted(chart_text(chart))]
 
 
+def _chart_color(index: int) -> str:
+    return CHART_COLORS[index % len(CHART_COLORS)]
+
+
+def _chart_points(chart: Chart, values: tuple[float, ...]) -> list[dict[str, Any]]:
+    return [
+        {"x": plain_cell(category, CHART_LABEL_MAX_CHARS), "y": value}
+        for category, value in zip(chart.categories, values)
+    ]
+
+
+def _chart_series(chart: Chart) -> list[dict[str, Any]]:
+    return [
+        {"legend": plain_cell(s.name, CHART_LABEL_MAX_CHARS), "color": _chart_color(i), "values": points}
+        for i, s in enumerate(chart.series)
+        if (points := _chart_points(chart, s.values))
+    ]
+
+
+def _chart_data(chart: Chart) -> tuple[str, dict[str, Any]] | None:
+    if chart.kind == "pie" and chart.series:
+        slices = [
+            {"legend": plain_cell(category, CHART_LABEL_MAX_CHARS), "value": value}
+            for category, value in zip(chart.categories, chart.series[0].values)
+            if value > 0
+        ]
+        colored = [{**piece, "color": _chart_color(i)} for i, piece in enumerate(slices)]
+        return ("Chart.Pie", {"data": colored}) if colored else None
+    if chart.kind == "bar" and len(chart.series) == 1:
+        points = _chart_points(chart, chart.series[0].values)
+        return ("Chart.VerticalBar", {"color": _chart_color(0), "data": points}) if points else None
+    series = _chart_series(chart)
+    if not series:
+        return None
+    if chart.kind == "bar":
+        return "Chart.VerticalBar.Grouped", {"data": series}
+    if chart.kind == "line":
+        return "Chart.Line", {"data": series}
+    return None
+
+
+def native_chart(chart: Chart) -> dict[str, Any] | None:
+    shape = _chart_data(chart)
+    if shape is None:
+        return None
+    kind, data = shape
+    title = {"title": plain_cell(chart.title, CHART_TITLE_MAX_CHARS)} if chart.title else {}
+    fallback = {"type": "Container", "items": _chart_text_items(chart)}
+    return {"type": kind, **title, **data, "fallback": fallback}
+
+
+def _chart_items(chart: Chart, image: str | None) -> list[dict[str, Any]]:
+    native = native_chart(chart)
+    if native is not None:
+        return [native, _note(chart.subtitle)] if chart.subtitle else [native]
+    if image is not None:
+        return [{"type": "Image", "url": image, "altText": chart_alt_text(chart, CHART_ALT_MAX_CHARS)}]
+    return _chart_text_items(chart)
+
+
 def chart_image_url(chart: Chart) -> str | None:
     try:
         png = chart_png(chart, zoom=CHART_IMAGE_ZOOM, colors=CHART_IMAGE_COLORS)
@@ -227,9 +300,9 @@ def chart_image_url(chart: Chart) -> str | None:
 
 
 def chart_images(card: ReplyCard) -> dict[int, str]:
-    charts = [(i, e) for i, e in enumerate(card.elements) if isinstance(e, Chart)][:CHART_IMAGES_MAX]
+    charts = [(i, e) for i, e in enumerate(card.elements) if isinstance(e, Chart) and _chart_data(e) is None]
     images: dict[int, str] = {}
-    for index, chart in charts:
+    for index, chart in charts[:CHART_IMAGES_MAX]:
         url = chart_image_url(chart)
         if url is not None:
             images[index] = url
@@ -281,9 +354,7 @@ def _piece(element: Element, image: str | None) -> list[dict[str, Any]]:
             return _preformatted("  ".join(element.headers))
         return _table_items(element, TABLE_MAX_ROWS)
     if isinstance(element, Chart):
-        if image is not None:
-            return [{"type": "Image", "url": image, "altText": chart_alt_text(element, CHART_ALT_MAX_CHARS)}]
-        return _chart_text_items(element)
+        return _chart_items(element, image)
     if isinstance(element, Code):
         return _preformatted(element.text, element.language)
     if isinstance(element, Divider):

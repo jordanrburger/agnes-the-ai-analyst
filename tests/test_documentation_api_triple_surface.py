@@ -498,6 +498,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/secrets": ("app secrets ls", "data_app_secrets_list"),
     "/api/data-apps/{slug}/secrets/{name}": ("app secrets unset", "data_app_secret_unset"),
     "/api/data-apps/{slug}/stop": ("app stop", "data_app_stop"),
+    "/api/data-apps/{slug}/trash": ("app trash", "data_app_trash"),
+    "/api/data-apps/{slug}/restore": ("app restore", "data_app_restore"),
     "/api/data-apps/{slug}/readiness": ("app readiness", "data_app_readiness"),
     "/api/data-apps/{slug}/files/{path}": ("app files put", "data_app_file_put"),
     "/api/data-apps/{slug}/deployments": ("app deployments ls", "data_app_deployments_list"),
@@ -707,6 +709,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
     "/api/me/artifact-follows": ("artifact follow add", "artifact_follow_add"),
     "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
+    "/api/me/recent-artifacts": ("artifact recent", "artifact_recent"),
+    "/api/me/recent-artifacts/remove": ("artifact recent remove", "artifact_recent_remove"),
+    "/api/me/recent-artifacts/settings": ("artifact recent retention", "artifact_recent_settings"),
     "/api/v1/collaborative-sessions": ("collab list", "collaborative_sessions_list"),
     "/api/v1/collaborative-sessions/{session_id}": ("collab show", "collaborative_session_get"),
     "/api/v1/collaborative-sessions/{session_id}/guard-rails/me": (
@@ -1555,6 +1560,15 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/workflows/{artifact_id}/job-grant": (
+        "an admin's one-time setup of an instance workflow; the CLI has `agnes workflow grant-job` / `revoke-job`, "
+        "and MCP is left out on purpose because instance workflows are operated by admins, not agents (TEAG-1344 "
+        "decision Q114)"
+    ),
+    "/api/artifacts/{artifact_id}/opened": (
+        "web-app open signal for the person's own Recently opened history; CLI and agent reads must not count as "
+        "opens, so there is no CLI or MCP analogue by design"
+    ),
     "/api/artifact-ownership-transfers/{transfer_id}": (
         "the single-offer read behind the inbox panel and the artifact page banner; `agnes artifact transfer list` "
         "and `artifact_transfers` return the same fields for every pending offer, so one offer needs no separate "
@@ -1978,6 +1992,10 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/artifacts/access-requests/mine": (
         "requester's own browser-flow state for the access-request page; no CLI/MCP by design"
+    ),
+    "/api/artifacts/access-requests/{request_id}": (
+        "the page an owner's request email links to; CLI and MCP read the same request through "
+        "`agnes artifact access-requests list` / `artifact_access_requests` and answer it with approve|decline"
     ),
     "/api/artifacts/{artifact_id}/context": (
         "graph view model for the detail page; the same authorized relations are returned by "
@@ -2589,25 +2607,40 @@ _EXEMPT: dict[str, str] = {
         "already lists, served without the service accounts v2 gate so the web "
         "warning works while only Service apps is on"
     ),
-    "/api/sync/groups": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/sync/cancel": (
+        "admin operations action on the instance's own data sync (#6955), on REST and "
+        "`agnes admin sync-cancel` like its sibling /api/sync/trigger, which has no MCP "
+        "tool either: stopping a sync is not an agent task"
     ),
-    "/api/sync/groups/add-members": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
-    "/api/sync/groups/delete": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups/{group_id}": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
-    "/api/sync/groups/remove-members": (
-        "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
-        "service account token carrying the Agnes-minted write:sync-groups scope "
-        "may call it, which a person, the CLI and MCP never hold"
+    "/api/own-groups/{group_id}/members": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
+    ),
+    "/api/own-groups/{group_id}/members/add": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
+    ),
+    "/api/own-groups/{group_id}/members/remove": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted write:own-groups job right may call it, which a "
+        "person, the CLI and MCP never hold"
+    ),
+    "/api/users/lookup": (
+        "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
+        "token carrying the Agnes-minted read:user-lookup job right may call it, which a "
+        "person, the CLI and MCP never hold"
     ),
     "/api/service-problems": (
         "machine endpoint of service app jobs (TEAG-1344 W23): only a service "
@@ -2874,6 +2907,34 @@ _EXEMPT: dict[str, str] = {
         "in CONTRIBUTING.md: an agent-invokable tool that stores the credential an "
         "external provider authenticates with is a privilege-escalation seam"
     ),
+    "/api/admin/google-chat": (
+        "Google Chat notifications' key presence and status (never a value) - "
+        "CLI-reachable via `agnes admin google-chat status`, deliberately never "
+        "MCP-exposed per the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md: it reports which credential Agnes "
+        "authenticates to Google with"
+    ),
+    "/api/admin/google-chat/service-account-key": (
+        "Google Chat service account key set/rotate/clear (write-only vault write) - "
+        "CLI-reachable via `agnes admin google-chat set-key|unset-key`, deliberately never "
+        "MCP-exposed per the 'admin credential-provisioning writes' standing exemption "
+        "in CONTRIBUTING.md: an agent-invokable tool that stores the credential an "
+        "external provider authenticates with is a privilege-escalation seam"
+    ),
+    "/api/admin/google-chat/bindings/{user_id}": (
+        "forget one person's Google Chat binding so the next message looks them up "
+        "again - CLI-reachable via `agnes admin google-chat forget-binding`, "
+        "deliberately never MCP-exposed: it decides which Google Chat user a "
+        "person's notifications go to, an identity-binding repair an admin makes "
+        "after checking the Workspace change, never an agent's action"
+    ),
+    "/api/admin/google-chat/test": (
+        "Google Chat test message to the calling admin, with a setup diagnosis - "
+        "CLI-reachable via `agnes admin google-chat test`, deliberately never "
+        "MCP-exposed per the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md: its answer names which Google permission "
+        "the instance's service account lacks"
+    ),
     "/api/admin/voice-secrets": (
         "voice-call secrets presence (never a value) - CLI-reachable via "
         "`agnes admin voice-secret status`, deliberately never MCP-exposed per "
@@ -2932,6 +2993,11 @@ _EXEMPT: dict[str, str] = {
     "/api/me/preferences/artifact-comment-emails": (
         "caller's own choice of which artifact comments email them - profile "
         "page only; a personal notification setting, never an agent's choice"
+    ),
+    "/api/me/preferences/google-chat-notifications": (
+        "caller's own choice of whether Agnes sends them Google Chat direct "
+        "messages - profile page only; a personal notification setting, never "
+        "an agent's choice"
     ),
     "/api/me/preferences/approval-level": (
         "caller's own choice of how much their agents may do without asking - "
@@ -5168,6 +5234,11 @@ _EXEMPT: dict[str, str] = {
     # compact-tables (task G) — same exemption class as reap-idle immediately
     # above: a scheduler-triggered admin maintenance op over every declared
     # app-owned table, not an analyst query surface.
+    "/api/data-apps/purge-trash": (
+        "scheduler-driven daily cleanup of apps that stayed in trash past data_apps.trash_retention_days — "
+        "admin/scheduler maintenance op, mirrors the reap-idle exemption; admins reach the same cleanup "
+        "through `agnes admin apps gc --trash`"
+    ),
     "/api/data-apps/rotate-credentials": (
         "scheduler-driven hosted-app credential rotation sweep — "
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "

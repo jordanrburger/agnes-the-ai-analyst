@@ -33,19 +33,8 @@ out of the way; every call site still writes its own bytes with its own
 writer and its own options, visible at the call site, not funneled through a
 lowest-common-denominator wrapper here.
 
-Mechanism (unchanged from the Jira original — see git history for
-``connectors/jira/transform.py::write_parquet_atomic`` prior to this move):
-write the full file to a **per-process** temp path beside the destination,
-``chmod`` it ``0o644``, then ``os.replace`` it onto the destination.
-``os.replace`` is atomic within a filesystem, so every reader sees either the
-whole previous file or the whole new one, never a prefix.
-
 Two incidents shaped this, both worth keeping in mind before changing it:
 
-- The temp name is per-process (``<dest name>.<pid>.tmp``), not a fixed name
-  derived only from ``dest``. A shared name let two writers each
-  ``os.replace`` the other's in-flight file, with the loser's cleanup then
-  deleting the winner's temp out from under it (Devin Review on #1274).
 - This deliberately does not use ``tempfile.mkstemp``: it creates the file
   ``0600``, and ``os.replace`` preserves the mode, so the published parquet
   would silently drop from ``0644`` to ``0600`` (incident #203). The explicit
@@ -74,8 +63,6 @@ The temp name never matches a reader's ``*.parquet`` glob (it always ends in
 ``.tmp``), so a stray one left behind by a hard kill (SIGKILL, OOM) is inert —
 never served, never hashed — until an operator or a later run cleans it up.
 
-Two call shapes, one protocol:
-
 - Most writers fit inside a single ``with`` block::
 
       with atomic_publish(dest) as tmp:
@@ -86,19 +73,15 @@ Two call shapes, one protocol:
       with atomic_publish(dest) as tmp:
           safe = str(tmp).replace("'", "''")
           conn.execute(f"COPY (...) TO '{safe}' (FORMAT PARQUET)")
-
-- A few writers span control flow too complex to nest cleanly inside one
-  ``with`` (retries, several branches that may each populate the same temp).
-  Those compute the temp path once with `atomic_publish_temp_path`, write to
-  it however many steps that takes — cleaning up on their own failure paths,
-  same as before this module existed — and call `atomic_publish_finalize`
-  once, at the end, to commit.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
+import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -109,8 +92,11 @@ __all__ = [
     "atomic_publish",
     "atomic_publish_finalize",
     "atomic_publish_temp_path",
+    "claim_publish_temp",
+    "discard_publish_temp",
     "partition_dir_supersedes_flat",
     "retire_superseded_parquet",
+    "sweep_orphaned_publish_temps",
 ]
 
 #: Characters a table-derived path segment may never contain. A `*`/`?`/`[`
@@ -121,25 +107,102 @@ __all__ = [
 _UNSAFE_SEGMENT_CHARS = frozenset({"/", "\\", "\x00", "*", "?", "[", "]"})
 
 
-def atomic_publish_temp_path(dest: Path | str) -> Path:
-    """The per-process temp path a publish to *dest* must stage through.
+def _temp_token() -> str:
+    return os.urandom(_TEMP_TOKEN_BYTES).hex()
 
-    Exposed so callers that can't use the `atomic_publish` context manager
-    directly (a write spanning retries/branches — see the module docstring)
-    can still get the exact same per-process name, and so tests can assert
-    against it without duplicating the naming scheme. Two processes (or two
-    calls with a different ``os.getpid()``) publishing to the same *dest*
-    always get two different temp paths.
-    """
+
+def atomic_publish_temp_path(dest: Path | str) -> Path:
     dest = Path(dest)
-    return dest.parent / f"{dest.name}.{os.getpid()}.tmp"
+    return dest.parent / f"{dest.name}.{os.getpid()}.{_temp_token()}.tmp"
+
+
+_OWNER_LOCK_SUFFIX = ".lock"
+_OWNER_LOCKS_SUPPORTED = sys.platform != "win32"
+_TEMP_TOKEN_BYTES = 4
+_PUBLISH_TEMP_NAME = re.compile(rf"^[^.].*\.\d+\.[0-9a-f]{{{_TEMP_TOKEN_BYTES * 2}}}\.tmp$")
+_STAGED_SUFFIX = ".staged"
+_held_owner_locks: dict[Path, int] = {}
+
+
+def _owner_lock_path(tmp: Path) -> Path:
+    return tmp.with_name(f"{tmp.name}{_OWNER_LOCK_SUFFIX}")
+
+
+def _fd_is_path(fd: int, path: Path) -> bool:
+    try:
+        on_disk = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    held = os.fstat(fd)
+    return (on_disk.st_dev, on_disk.st_ino) == (held.st_dev, held.st_ino)
+
+
+def _staged_lock_path(lock_path: Path) -> Path:
+    return lock_path.with_name(f"{lock_path.name}.{_temp_token()}{_STAGED_SUFFIX}")
+
+
+def _hold_owner_lock(tmp: Path) -> int:
+    import fcntl
+
+    lock_path = _owner_lock_path(tmp)
+    while True:
+        staged = _staged_lock_path(lock_path)
+        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o644)
+        try:
+            os.fchmod(fd, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            os.link(staged, lock_path)
+            staged.unlink(missing_ok=True)
+            return fd
+        except FileNotFoundError:
+            os.close(fd)
+        except BaseException:
+            os.close(fd)
+            staged.unlink(missing_ok=True)
+            raise
+
+
+def _release_owner_lock(tmp: Path, *, keep_lock_file: bool = False) -> None:
+    fd = _held_owner_locks.pop(tmp, None)
+    if fd is None:
+        return
+    try:
+        if not keep_lock_file:
+            _owner_lock_path(tmp).unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning("Could not remove the owner lock of %s, a later sweep removes it: %s", tmp, e)
+    finally:
+        os.close(fd)
+
+
+def claim_publish_temp(dest: Path | str) -> Path:
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        tmp = atomic_publish_temp_path(dest)
+        if not _OWNER_LOCKS_SUPPORTED:
+            return tmp
+        try:
+            _held_owner_locks[tmp] = _hold_owner_lock(tmp)
+        except FileExistsError:
+            continue
+        return tmp
+
+
+def discard_publish_temp(tmp: Path | str) -> None:
+    tmp = Path(tmp)
+    if _OWNER_LOCKS_SUPPORTED and tmp not in _held_owner_locks:
+        return
+    try:
+        tmp.unlink(missing_ok=True)
+    except BaseException:
+        _release_owner_lock(tmp, keep_lock_file=True)
+        raise
+    _release_owner_lock(tmp)
 
 
 def atomic_publish_finalize(tmp: Path | str, dest: Path | str) -> Path:
     """Commit a completed temp write: ``chmod 0644``, then atomically replace.
-
-    Pairs with `atomic_publish_temp_path` for call sites whose write is too
-    spread out to nest inside `atomic_publish`'s ``with`` block.
 
     The split of responsibility is by half, not by function: cleaning up
     ``tmp`` if the **write** fails is still the caller's job along the way
@@ -168,45 +231,22 @@ def atomic_publish_finalize(tmp: Path | str, dest: Path | str) -> Path:
         # to this function and none of them wrap it (Devin review).
         # Idempotent: after a successful `os.replace` the temp is already
         # gone, and `missing_ok=True` makes a second unlink a no-op.
-        tmp.unlink(missing_ok=True)
+        discard_publish_temp(tmp)
         raise
+    _release_owner_lock(tmp)
     return dest
 
 
 @contextmanager
 def atomic_publish(dest: Path | str) -> Iterator[Path]:
-    """Publish *dest* so no reader ever observes a partial file.
-
-    Yields the per-process temp path (see `atomic_publish_temp_path`) to
-    write the FULL new content of *dest* to. Write it with whatever writer
-    and options belong at your call site — ``pq.write_table(table, tmp,
-    **your_options)``, ``df.to_parquet(tmp)``, or a DuckDB
-    ``conn.execute(f"COPY (...) TO '{tmp}' (FORMAT PARQUET)")`` all work
-    identically; this context manager has no opinion on format.
-
-    On a clean exit, the temp is committed onto *dest* via
-    `atomic_publish_finalize` (``chmod 0o644`` then ``os.replace`` — atomic
-    within a filesystem). On any exception raised inside the ``with`` block,
-    the temp is removed and the exception propagates; *dest* is left exactly
-    as it was before the call. See the module docstring for the
-    per-process-naming and cleanup-not-``finally`` reasoning (incidents
-    #1274, #203).
-    """
     dest = Path(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = atomic_publish_temp_path(dest)
+    tmp = claim_publish_temp(dest)
     try:
         yield tmp
-        atomic_publish_finalize(tmp, dest)
-        # Inside the guard, not in an `else:`. `atomic_publish_finalize` already
-        # cleans up after its own failure, so this is belt-and-braces — but it
-        # keeps THIS function's stated contract ("on any exception the temp is
-        # removed and *dest* is left exactly as it was") true on its own terms,
-        # rather than resting on an internal detail of another function that a
-        # later change could move. The extra unlink is a no-op (`missing_ok`).
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        discard_publish_temp(tmp)
         raise
+    atomic_publish_finalize(tmp, dest)
 
 
 def partition_dir_supersedes_flat(flat: Path | str, table_dir: Path | str) -> bool:
@@ -380,3 +420,88 @@ def retire_superseded_parquet(dest: Path | str, *, root: Path | str) -> bool:
         # between the two steps.
         logger.warning("Retired %s but could not reclaim %s: %s", dest, staged, e)
     return True
+
+
+def _open_lock_for_probe(path: Path) -> int:
+    try:
+        return os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    except PermissionError:
+        return os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+
+
+def _reclaim_if_owner_gone(tmp: Path, lock_path: Path) -> bool:
+    import fcntl
+
+    try:
+        fd = _open_lock_for_probe(lock_path)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        if not _fd_is_path(fd, lock_path):
+            return False
+        try:
+            tmp.unlink()
+            removed = True
+        except FileNotFoundError:
+            removed = False
+        lock_path.unlink(missing_ok=True)
+        return removed
+    finally:
+        os.close(fd)
+
+
+def _reclaim_staged_lock(staged: Path, modified_before: float) -> None:
+    import fcntl
+
+    try:
+        fd = _open_lock_for_probe(staged)
+    except FileNotFoundError:
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if _fd_is_path(fd, staged) and os.fstat(fd).st_mtime < modified_before:
+            staged.unlink(missing_ok=True)
+    finally:
+        os.close(fd)
+
+
+def sweep_orphaned_publish_temps(root: Path | str, *, staged_max_age_seconds: float) -> int:
+    if not _OWNER_LOCKS_SUPPORTED:
+        return 0
+    root = Path(root)
+    if not root.is_dir():
+        return 0
+    removed = 0
+    modified_before = time.time() - staged_max_age_seconds
+    for dirpath, _dirnames, filenames in os.walk(root):
+        base = Path(dirpath)
+        for name in filenames:
+            tmp_name = name[: -len(_OWNER_LOCK_SUFFIX)] if name.endswith(_OWNER_LOCK_SUFFIX) else None
+            try:
+                if tmp_name is not None and _PUBLISH_TEMP_NAME.match(tmp_name):
+                    tmp = base / tmp_name
+                    if not _reclaim_if_owner_gone(tmp, base / name):
+                        continue
+                else:
+                    if name.endswith(_STAGED_SUFFIX):
+                        lock_name = name[: -len(_STAGED_SUFFIX)].rpartition(".")[0]
+                        if lock_name.endswith(_OWNER_LOCK_SUFFIX) and _PUBLISH_TEMP_NAME.match(
+                            lock_name[: -len(_OWNER_LOCK_SUFFIX)]
+                        ):
+                            _reclaim_staged_lock(base / name, modified_before)
+                    continue
+            except OSError as e:
+                logger.warning("Failed to sweep orphaned publish temp under %s: %s", base / name, e)
+                continue
+            removed += 1
+            logger.info("Swept orphaned publish temp %s (owner process gone)", tmp)
+    if removed:
+        logger.info("Orphaned publish-temp sweep removed %d file(s) under %s", removed, root)
+    return removed

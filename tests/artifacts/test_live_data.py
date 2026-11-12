@@ -629,19 +629,18 @@ def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos
             }
         },
     }
-    calls = {"n": 0}
+    key = live._viewer_cache_key(pub, VIEWER)
+    original_run = runner.run
 
-    def cached(artifact, viewer):
-        calls["n"] += 1
-        # First read (carry-forward) sees nothing; the re-read before the
-        # write sees the newer run that finished meanwhile.
-        return None if calls["n"] == 1 else newer
+    def run_while_a_newer_run_commits(sql, **kw):
+        cache.kv_set(key, json.dumps(newer), ttl_s=3600)
+        return original_run(sql, **kw)
 
-    monkeypatch.setattr(live, "_viewer_cached", cached)
+    monkeypatch.setattr(runner, "run", run_while_a_newer_run_commits)
     out = live.refresh_viewer(pub, viewer=VIEWER)
     assert out["refreshed"] is False
     assert out["results"]["revenue"]["rows"] == [[42]]
-    assert not cache.values, "the older run must not write over the newer one"
+    assert json.loads(cache.values[key]) == newer, "the older run must not write over the newer one"
 
 
 def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
@@ -1781,20 +1780,19 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
     runner.run = run  # type: ignore[method-assign]
     in_gap = threading.Event()
     release = threading.Event()
-    original = live._viewer_cached
+    original = live._viewer_entry_at
     calls: dict[str, int] = {}
 
-    def cached(artifact, viewer):
+    def cached(key):
         name = threading.current_thread().name
         calls[name] = calls.get(name, 0) + 1
-        value = original(artifact, viewer)
-        # older: 1 = cadence, 2 = carry-forward, 3 = the commit's re-read
+        value = original(key)
         if name == "older" and calls[name] == 3:
             in_gap.set()
             release.wait(10)
         return value
 
-    monkeypatch.setattr(live, "_viewer_cached", cached)
+    monkeypatch.setattr(live, "_viewer_entry_at", cached)
     older = threading.Thread(name="older", target=refresh_as, args=("older",))
     older.start()
     assert in_gap.wait(10)

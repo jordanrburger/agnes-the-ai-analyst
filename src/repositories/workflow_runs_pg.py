@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
-from src.repositories.workflow_engine_pg import OPEN_RUN_STATES
+from src.repositories.workflow_engine_pg import OPEN_RUN_STATES, OpenRunExists
 from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
 from src.workflows import form as form_rules
 from src.workflows.dsl import MAX_NESTING_DEPTH
@@ -52,6 +52,41 @@ STATUS_GROUP_SQL: dict[str, str] = {
 }
 
 
+def last_live_finish_in(conn: Connection, artifact_id: str) -> datetime | None:
+    return conn.execute(
+        sa.text(
+            "SELECT MAX(finished_at) FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL "
+            "AND mode = 'live' AND finished_at IS NOT NULL"
+        ),
+        {"a": artifact_id},
+    ).scalar()
+
+
+def refuse_concurrent_live_run(
+    conn: Connection, activation: dict[str, Any], *, mode: str, trigger_kind: str, trigger_key: str | None
+) -> None:
+    if mode != "live" or not activation.get("schedule"):
+        return
+    if (
+        trigger_key is not None
+        and conn.execute(
+            sa.text(
+                "SELECT 1 FROM workflow_runs WHERE activation_id = :act AND trigger_kind = :kind AND trigger_key = :key"
+            ),
+            {"act": activation["id"], "kind": trigger_kind, "key": trigger_key},
+        ).first()
+    ):
+        return
+    if conn.execute(
+        sa.text(
+            "SELECT 1 FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL AND mode = 'live' "
+            "AND state = ANY(CAST(:states AS VARCHAR[])) LIMIT 1"
+        ),
+        {"a": activation["artifact_id"], "states": list(OPEN_RUN_STATES)},
+    ).first():
+        raise OpenRunExists("a run of this workflow is still open; it runs one at a time")
+
+
 def _row(mapping: Any) -> dict[str, Any] | None:
     return dict(mapping) if mapping is not None else None
 
@@ -74,8 +109,11 @@ class WorkflowRunsPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT a.id, a.artifact_id, a.owner_user_id, a.authority_epoch, a.state AS activation_state, "
-                    "w.authority_epoch AS current_epoch, w.paused_at FROM workflow_activations a "
-                    "JOIN workflows w ON w.artifact_id = a.artifact_id WHERE a.id = :id FOR SHARE OF w"
+                    "a.activated_at, w.authority_epoch AS current_epoch, w.paused_at, "
+                    "v.definition->'trigger'->>'schedule' AS schedule FROM workflow_activations a "
+                    "JOIN workflows w ON w.artifact_id = a.artifact_id "
+                    "LEFT JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
+                    "AND v.version_number = a.version_number WHERE a.id = :id FOR SHARE OF w"
                 ),
                 {"id": activation_id},
             )
@@ -170,6 +208,7 @@ class WorkflowRunsPgRepository:
         activation = self._runnable_activation(conn, activation_id)
         if guard is not None:
             guard(conn, activation)
+        refuse_concurrent_live_run(conn, activation, mode=mode, trigger_kind=trigger_kind, trigger_key=trigger_key)
         replay_context: dict[str, Any] | None = None
         replayed_from: str | None = None
         if seed_run_id is not None and grant is not None:

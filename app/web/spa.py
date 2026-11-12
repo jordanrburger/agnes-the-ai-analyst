@@ -64,6 +64,7 @@ from app.instance_config import (
     get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
+    get_data_app_trash_enabled,
     get_inline_agent_output_enabled,
     get_instance_brand,
     get_instance_brand_short,
@@ -915,6 +916,17 @@ def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> 
     return artifact is not None and effective_level(user, artifact) is not None
 
 
+def _artifact_access_request_exists(request_id: str, user: dict[str, Any]) -> bool:
+    from src.artifacts import access_requests
+    from src.artifacts.errors import ArtifactError
+
+    try:
+        access_requests.get_for_decider(request_id, user)
+    except ArtifactError:
+        return False
+    return True
+
+
 def _artifact_exists(artifact_id: str, user: dict[str, Any]) -> bool:
     from app.artifacts.access import effective_level
     from src.repositories import artifacts_repo
@@ -1140,16 +1152,22 @@ def _service_account_exists(service_account_id: str, user: dict[str, Any]) -> bo
 def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    return row is not None and row.get("state") != "linked_hidden"
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("state") == "linked_hidden":
+        return False
+    if row.get("trashed_at") is not None:
+        from app.api.data_apps import _trash_visible_to
+
+        return _trash_visible_to(user, row)
+    return True
 
 
 def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     from app.auth.data_app_viewer import can_view_data_app
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    if row is None or can_view_data_app(user["id"], row):
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("trashed_at") is not None or can_view_data_app(user["id"], row):
         return None
     return f"not_shared:data app:{slug}"
 
@@ -1559,6 +1577,9 @@ ENTITIES: dict[str, EntityLookup] = {
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
     "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
     "artifact": EntityLookup(exists=_artifact_exists, not_found="artifact_not_found"),
+    "artifact_access_request": EntityLookup(
+        exists=_artifact_access_request_exists, not_found="access_request_not_found"
+    ),
     "artifact_ask": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_for_query=_artifact_ask_readable
     ),
@@ -2164,6 +2185,7 @@ def build_bootstrap(
     from app.chat.copilot_policy import copilot_enabled
     from app.chat.early_admission import enabled as early_admission_enabled
     from app.switches import switch_value
+    from src.repositories import use_pg
 
     chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
     copilot = copilot_enabled(chat_config)
@@ -2174,6 +2196,7 @@ def build_bootstrap(
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
@@ -2189,8 +2212,12 @@ def build_bootstrap(
         "mcp_display_names": bool(switch_value("mcp_display_names")),
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
+        "person_initials_avatars": bool(switch_value("person_initials_avatars")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
+        "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
+        "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
+        "owned_groups": bool(switch_value("owned_groups")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

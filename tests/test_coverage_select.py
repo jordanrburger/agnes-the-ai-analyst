@@ -196,6 +196,24 @@ def test_a_dependency_manifest_or_an_unknown_file_type_asks_for_the_full_suite(r
     assert any("pyproject.toml" in reason for reason in full)
 
 
+def test_only_a_manifest_section_every_test_depends_on_asks_for_the_full_suite(tmp_path):
+    repo_dir = tmp_path / "manifest"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    manifest = '[project]\nname = "x"\ndependencies = ["a"]\n\n[tool.ruff]\nline-length = 100\n'
+    base = _commit(repo_dir, {"pyproject.toml": manifest, ".test_durations": "{}", "scripts/ci/tool.py": "X = 1\n"})
+    ruff = _commit(repo_dir, {"pyproject.toml": manifest.replace("100", "120"), ".test_durations": '{"a": 1}'})
+    assert not _select(repo_dir, base, ruff, None).full
+    deps = _commit(repo_dir, {"pyproject.toml": manifest.replace('["a"]', '["a", "b"]')})
+    assert any("pyproject.toml" in reason for reason in _select(repo_dir, ruff, deps, None).full)
+    script = _commit(repo_dir, {"scripts/ci/tool.py": "X = 2\n"})
+    assert not _select(repo_dir, deps, script, None).full
+    harness = _commit(repo_dir, {"scripts/ci/quarantine.py": "X = 1\n"})
+    assert _select(repo_dir, script, harness, None).full
+
+
 def test_a_path_rule_selects_the_whole_surface_tests_without_a_map(tmp_path):
     repo_dir = tmp_path / "rules"
     repo_dir.mkdir()
@@ -386,6 +404,19 @@ def test_a_migration_whose_tables_cannot_all_be_read_runs_the_whole_postgres_tie
     assert {"tests/db_pg/test_widgets_pg.py", "tests/db_pg/test_gadgets_pg.py"} <= files
 
 
+def test_a_migration_on_a_table_named_by_many_tests_selects_every_test_naming_it_not_the_whole_postgres_tier(tmp_path):
+    repo_dir, base = _pg_repo(tmp_path)
+    crowd = {f"tests/test_crowd_{n}.py": "def test_c(): run('SELECT 1 FROM widgets')\n" for n in range(45)}
+    base = _commit(repo_dir, {**crowd, "tests/db_pg/test_widgets_detach_api_pg.py": "def test_d(): repo().detach()\n"})
+    migration = 'def upgrade():\n    op.add_column("widgets", sa.Column("size", sa.Integer()))\n'
+    head = _commit(repo_dir, {"migrations/versions/0002_b.py": migration})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/db_pg/test_widgets_pg.py" in selection.files
+    assert "tests/db_pg/test_gadgets_pg.py" not in selection.files
+    assert set(crowd) <= selection.files
+    assert "tests/db_pg/test_widgets_detach_api_pg.py" in selection.files
+
+
 def test_test_data_selects_the_tests_naming_it_and_its_directory_only_when_none_does(repo):
     repo_dir, _ = repo
     base = _commit(
@@ -516,3 +547,63 @@ def test_a_hot_scope_runs_its_close_tests_and_one_sampled_test_per_area_only_in_
     _git(repo_dir, "commit", "-q", "-m", "delete")
     deleted = Selector(Repo(repo_dir, base, _git(repo_dir, "rev-parse", "HEAD")), coverage_map, True).run()
     assert deleted.tests == set(tests)
+
+
+def test_map_filter_drops_hub_scopes_and_names_the_phase():
+    from scripts.ci.coverage_map import context_phase, drop_hub_scopes
+
+    assert context_phase("tests/test_a.py::test_x|setup") == "setup"
+    assert context_phase("tests/test_a.py::test_x") == ""
+    tests = [f"tests/test_{index}.py::test_a" for index in range(20)]
+    files = {"src/mod.py": {"hub": list(range(20)), "rare": [1, 2], "<module>": []}}
+    assert drop_hub_scopes(files, tests, 0.10) == 1
+    assert files["src/mod.py"] == {"hub": [], "rare": [1, 2], "<module>": []}
+
+
+def test_a_python_change_selects_the_named_whole_tree_guards_and_no_other_source_scanner(tmp_path):
+    repo_dir = tmp_path / "guards"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "src/mod.py": "X = 1\n",
+            "tests/test_backend_split_guard.py": "def test_guard(): pass\n",
+            "tests/test_other_scanner.py": "def test_scan():\n    list(Path('.').rglob('*.py'))\n",
+            "tests/test_cli_auth_status.py": "def test_the_server_and_cli_literal_cannot_silently_drift(): pass\n\n\n"
+            "def test_status(): pass\n",
+        },
+    )
+    head = _commit(repo_dir, {"src/mod.py": "X = 2\n"})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/test_backend_split_guard.py" in selection.files
+    assert "tests/test_other_scanner.py" not in selection.files
+    assert (
+        "tests/test_cli_auth_status.py::test_the_server_and_cli_literal_cannot_silently_drift"
+        in selection.pytest_args()
+    )
+    assert "tests/test_cli_auth_status.py" not in selection.files
+
+
+def test_the_pairwise_roundtrip_runs_only_when_a_migration_changes(tmp_path):
+    repo_dir = tmp_path / "roundtrip"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    roundtrip = "tests/db_pg/test_alembic_roundtrip.py"
+    base = _commit(
+        repo_dir,
+        {
+            "src/db_pg.py": "X = 1\n",
+            "migrations/versions/0001_a.py": "def upgrade():\n    pass\n",
+            roundtrip: "def test_full_chain_roundtrip(): pass\n\n\ndef test_pairwise_roundtrip(): pass\n",
+        },
+    )
+    model = _commit(repo_dir, {"src/db_pg.py": "X = 2\n"})
+    held = _select(repo_dir, base, model, None)
+    assert held.pytest_args() == [f"{roundtrip}::test_full_chain_roundtrip"]
+    migration = _commit(repo_dir, {"migrations/versions/0002_b.py": "def upgrade():\n    pass\n"})
+    assert roundtrip in _select(repo_dir, model, migration, None).files

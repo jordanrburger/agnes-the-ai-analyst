@@ -1,0 +1,13 @@
+{
+  "apply": [
+    "0529_data_app_trash",
+    "0530_owned_groups",
+    "0531_workflow_run_error_code",
+    "0532_drop_required_identity",
+    "0533_workflow_job_grants",
+    "0534_google_chat",
+    "0535_artifact_recent_opens",
+    "0536_extraction_coverage"
+  ],
+  "stamp": "0542_capability_evidence_asks"
+}

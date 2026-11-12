@@ -180,6 +180,7 @@ __all__ = [
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
+    "extraction_coverage_repo",
     # Fleet-level provider-refusal conditions (TCRD-296 synthesis F.25)
     "extraction_conditions_repo",
     # Table access-policy revision history (#1979)
@@ -294,8 +295,8 @@ __all__ = [
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
-    "powerbi_sync_groups_repo",
-    "sync_writer_watermarks_repo",
+    "owned_groups_repo",
+    "user_lookup_repo",
     "source_enforcement_snapshot_repo",
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
@@ -335,6 +336,7 @@ __all__ = [
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
+    "artifact_recent_opens_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
@@ -361,6 +363,8 @@ __all__ = [
     "workflow_engine_repo",
     "workflow_event_webhooks_repo",
     "workflow_triggers_repo",
+    "workflow_retention_repo",
+    "workflow_job_grants_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
@@ -409,6 +413,7 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
     "agent_voice_extensions_repo",
@@ -824,6 +829,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "extraction_conditions": {
         PG: ("src.repositories.extraction_conditions_pg", "ExtractionConditionsPgRepository"),
     },
+    "extraction_coverage": {
+        PG: ("src.repositories.extraction_coverage_pg", "ExtractionCoveragePgRepository"),
+    },
     # Table access-policy revision history (#1979 K1-sweep finding 1) —
     # PG-only, A3 ratchet: no DuckDB backend. Deliberately NOT audit_log:
     # `audit_log.params` redacts `access_policy_sql`, so the trail records
@@ -1187,11 +1195,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "group_sync_state": {
         PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
     },
-    "powerbi_sync_groups": {
-        PG: ("src.repositories.powerbi_sync_groups_pg", "PowerBiSyncGroupsPgRepository"),
+    "owned_groups": {
+        PG: ("src.repositories.owned_groups_pg", "OwnedGroupsPgRepository"),
     },
-    "sync_writer_watermarks": {
-        PG: ("src.repositories.sync_writer_watermarks_pg", "SyncWriterWatermarksPgRepository"),
+    "user_lookup": {
+        PG: ("src.repositories.user_lookup_pg", "UserLookupPgRepository"),
     },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
@@ -1357,6 +1365,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "workflow_triggers": {
         PG: ("src.repositories.workflow_triggers_pg", "WorkflowTriggersPgRepository"),
     },
+    "workflow_retention": {
+        PG: ("src.repositories.workflow_retention_pg", "WorkflowRetentionPgRepository"),
+    },
+    "workflow_job_grants": {
+        PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
+    },
     "workflow_watch": {
         PG: ("src.repositories.workflow_watch_pg", "WorkflowWatchPgRepository"),
     },
@@ -1365,6 +1379,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_follows": {
         PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "artifact_recent_opens": {
+        PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
@@ -1550,6 +1567,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "google_chat_bindings": {
+        PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
     },
     "agent_voice_extensions": {
         PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
@@ -1978,6 +1998,10 @@ def extraction_runs_repo() -> Any:
     return _build("extraction_runs")
 
 
+def extraction_coverage_repo() -> Any:
+    return _build("extraction_coverage")
+
+
 def extraction_conditions_repo() -> Any:
     """Fleet-level provider-refusal conditions (workspace/usage-limit
     exhaustion, a saturated region×model quota bucket, billing disabled)
@@ -2362,12 +2386,12 @@ def group_sync_state_repo() -> Any:
     return _build("group_sync_state")
 
 
-def powerbi_sync_groups_repo() -> Any:
-    return _build("powerbi_sync_groups")
+def owned_groups_repo() -> Any:
+    return _build("owned_groups")
 
 
-def sync_writer_watermarks_repo() -> Any:
-    return _build("sync_writer_watermarks")
+def user_lookup_repo() -> Any:
+    return _build("user_lookup")
 
 
 def source_enforcement_snapshot_repo() -> Any:
@@ -2518,6 +2542,11 @@ def artifact_follows_repo() -> Any:
     return _build("artifact_follows")
 
 
+def artifact_recent_opens_repo() -> Any:
+    """Each person's own history of artifacts they opened (PG-only)."""
+    return _build("artifact_recent_opens")
+
+
 def artifact_working_copies_repo() -> Any:
     return _build("artifact_working_copies")
 
@@ -2632,6 +2661,14 @@ def workflow_event_webhooks_repo() -> Any:
 
 def workflow_triggers_repo() -> Any:
     return _build("workflow_triggers")
+
+
+def workflow_retention_repo() -> Any:
+    return _build("workflow_retention")
+
+
+def workflow_job_grants_repo() -> Any:
+    return _build("workflow_job_grants")
 
 
 def report_action_runs_repo() -> Any:
@@ -2826,6 +2863,10 @@ def home_pins_repo() -> Any:
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def google_chat_bindings_repo() -> Any:
+    return _build("google_chat_bindings")
 
 
 def agent_voice_extensions_repo() -> Any:

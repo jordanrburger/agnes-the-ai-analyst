@@ -78,6 +78,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_handoff_permissions": ["owner_user_id", "from_agent_id", "to_agent_id"],
     "workflow_event_webhooks": ["workflow_artifact_id"],
     "workflow_triggers": ["workflow_artifact_id"],
+    "workflow_job_grants": ["workflow_artifact_id"],
     "workflow_run_inputs": ["run_id"],
     "workflow_run_event_sequences": ["root_run_id"],
     "product_events": ["event_id"],
@@ -135,6 +136,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
     "teams_identities": ["user_id"],
+    "google_chat_bindings": ["user_id"],
     "teams_binding_codes": ["tenant_id", "aad_object_id"],
     "teams_threads": ["chat_id"],
     "agent_instruction_artifacts": ["agent_id"],
@@ -274,8 +276,6 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
-    "powerbi_sync_models": ["model_id"],
-    "sync_writer_watermarks": ["owner_id"],
     "materialized_result_bases": ["table_id"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota
@@ -356,6 +356,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
     "artifact_follows": ["user_id", "artifact_id"],
+    "artifact_recent_opens": ["user_id", "artifact_id"],
     "personal_agent_settings": ["user_id"],
     "chat_channel_context_blocks": ["channel_id", "kind", "ref_id"],
     "chat_channel_context_policy": ["channel_id"],
