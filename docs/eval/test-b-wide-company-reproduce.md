@@ -77,6 +77,10 @@ Score a build's extraction, which is free:
 .venv/bin/python -m scripts.eval.run_eval score-build --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --out <results>/stage1r-score
 ```
 
+The score includes case completeness, by tier and per case. A case is complete when the build yields every fact its
+answer needs, and unsplit when none of those facts' entities appears under more than one id. The real build has 16
+of the 30 medium and wide cases complete and none unsplit; the perfect build has all 30 complete and unsplit.
+
 ## 2. The paid stack for arms A, B and C
 
 Load the key into a temporary file with `envtool copy`, start the stack, and delete the file once `up` returns:
@@ -164,9 +168,10 @@ scores only the new answers:
 
 - **Right values.** A hedged answer with the right value counts as honest-incomplete, not correct. The arms hedge at
   different rates, so the archive's notes also count right values whatever the hedge.
-- **Coverage.** The archive's `scripts/case_coverage.py` lists, for each case, how many of its required facts the
-  build holds and how many of its entities have split ids. That's how the cases split into the 19 the graph can answer
-  and the 11 it can't. Run it from the repository root with a scored `graded.jsonl` as its argument.
+- **Coverage.** `score-build`'s case completeness gives, for each case, how many of its required facts the build is
+  missing and how many of its entities have split ids. The 10 Nov notes split the cases into 19 and 11 by at most one
+  missing fact; 16 have none missing. The archive's `scripts/case_coverage.py` gives the same counts next to each arm's
+  result, with a scored `graded.jsonl` as its argument.
 
 ## When things go wrong
 

@@ -20,7 +20,7 @@ from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.bench_memory.env import default_base_url
 from scripts.eval.corpus_gen import EVERYONE, load_company, load_jsonl
-from scripts.eval.extraction_score import score_extraction, score_markdown
+from scripts.eval.extraction_score import case_completeness, score_extraction, score_markdown
 from scripts.eval.lock import Lock, LockMismatch, load_lock, tree_digest, verify_lock, write_lock
 from src.corporate_memory.check_expect import normalise_text
 from src.llm_pricing import call_cost_usd
@@ -1159,6 +1159,8 @@ def score_build(lock: Lock) -> dict[str, Any]:
     build = pinned_build(lock)
     fixture = load_fixture(lock)
     score = score_extraction(fixture.facts, build.extracted, fixture.heldout_facts)
+    if "evidence" in (lock.raw.get("files") or {}):
+        score["case_completeness"] = case_completeness(score, fixture.facts, load_jsonl(lock.file("evidence")))
     return score | {"build_provider": build.manifest.get("provider")}
 
 

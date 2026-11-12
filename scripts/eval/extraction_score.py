@@ -308,6 +308,48 @@ def score_extraction(
     }
 
 
+def case_completeness(
+    score: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], evidence: Iterable[Mapping[str, Any]]
+) -> dict[str, Any]:
+    missed = set(score["missed"])
+    split = score["entities_with_split_ids"]
+    by_id = {str(fact["id"]): fact for fact in facts}
+    cases: list[dict[str, Any]] = []
+    for row in sorted(evidence, key=lambda r: str(r["case_id"])):
+        needed = [str(fact_id) for fact_id in row["required_facts"]]
+        entities = {
+            str(by_id[fact_id][side])
+            for fact_id in needed
+            for side in ("subject", "object")
+            if by_id[fact_id].get(side)
+        }
+        cases.append(
+            {
+                "case_id": str(row["case_id"]),
+                "tier": str(row["case_id"]).rsplit("/", 1)[-1],
+                "needed": len(needed),
+                "missing": sum(fact_id in missed for fact_id in needed),
+                "split_entities": sum(entity in split for entity in entities),
+            }
+        )
+    tiers: dict[str, Counter[str]] = defaultdict(Counter)
+    for case in cases:
+        tier = tiers[case["tier"]]
+        tier["cases"] += 1
+        tier["complete"] += case["missing"] == 0
+        tier["unsplit"] += case["split_entities"] == 0
+        tier["complete_and_unsplit"] += case["missing"] == 0 and case["split_entities"] == 0
+    return {
+        "note": (
+            "A case is complete when the build yields every fact its answer needs (the facts case_evidence.jsonl "
+            "lists), found as recall counts it, and unsplit when none of those facts' entities appears under more than "
+            "one id. Complete and unsplit is what an exact answer over the graph needs."
+        ),
+        "by_tier": {tier: dict(counts) for tier, counts in sorted(tiers.items())},
+        "cases": cases,
+    }
+
+
 def score_markdown(score: Mapping[str, Any]) -> str:
     lines = [
         "## Extraction score (separate from the Test B verdict)",
@@ -328,4 +370,23 @@ def score_markdown(score: Mapping[str, Any]) -> str:
     lines += ["", "| Emitted type | Emitted | Correct | Precision |", "|---|---|---|---|"]
     for name, row in score["precision_by_emitted_type"].items():
         lines.append(f"| {name} | {row['emitted']} | {row['correct']} | {row['precision']} |")
+    completeness = score.get("case_completeness")
+    if completeness:
+        lines += [
+            "",
+            "## Case completeness",
+            "",
+            f"- {completeness['note']}",
+            "",
+            "| Tier | Cases | Complete | Unsplit | Complete and unsplit |",
+            "|---|---|---|---|---|",
+        ]
+        for tier, row in completeness["by_tier"].items():
+            lines.append(
+                f"| {tier} | {row['cases']} | {row.get('complete', 0)} | {row.get('unsplit', 0)} | "
+                f"{row.get('complete_and_unsplit', 0)} |"
+            )
+        lines += ["", "| Case | Facts needed | Missing | Split entities |", "|---|---|---|---|"]
+        for case in completeness["cases"]:
+            lines.append(f"| {case['case_id']} | {case['needed']} | {case['missing']} | {case['split_entities']} |")
     return "\n".join(lines) + "\n"
