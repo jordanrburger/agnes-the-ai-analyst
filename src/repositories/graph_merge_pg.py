@@ -120,7 +120,13 @@ def _restore_correction(conn: Connection, subject_id: str, correction: dict[str,
 
 
 def _absorb_claim_attrs(
-    conn: Connection, column: str, from_id: str, to_id: str, *, keep_canonical_attr_values: bool
+    conn: Connection,
+    column: str,
+    from_id: str,
+    to_id: str,
+    *,
+    keep_canonical_attr_values: bool,
+    keep_canonical_attr_keys: frozenset[str] = frozenset(),
 ) -> tuple[list[dict[str, Any]], int]:
     pairs = (
         conn.execute(
@@ -151,12 +157,13 @@ def _absorb_claim_attrs(
                 {"added": json.dumps(added), "id": pair["survivor"]},
             )
             additions.append({"claim_id": pair["survivor"], "keys": sorted(added)})
-    if conflicts and not keep_canonical_attr_values:
+    blocking = conflicts - keep_canonical_attr_keys
+    if blocking and not keep_canonical_attr_values:
         raise MergeRefused(
             "claim_attrs_conflict",
-            f"The same quote gives different values for {sorted(conflicts)} on {from_id} and {to_id}. Set "
+            f"The same quote gives different values for {sorted(blocking)} on {from_id} and {to_id}. Set "
             "keep_canonical_attr_values to keep the canonical's values; the others come back on undo.",
-            attr_keys=sorted(conflicts),
+            attr_keys=sorted(blocking),
         )
     return additions, dropped
 
@@ -399,6 +406,7 @@ class GraphMergePgRepository:
         allow_disjoint: bool,
         drop_internal_edges: bool,
         keep_canonical_attr_values: bool = False,
+        keep_canonical_attr_keys: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
         if canonical_id == merged_id:
             raise MergeRefused("same_node", f"Node {canonical_id} cannot be merged into itself.")
@@ -463,7 +471,12 @@ class GraphMergePgRepository:
             .all()
         )
         attr_additions, attr_values_dropped = _absorb_claim_attrs(
-            conn, "fact_id", merged_id, canonical_id, keep_canonical_attr_values=keep_canonical_attr_values
+            conn,
+            "fact_id",
+            merged_id,
+            canonical_id,
+            keep_canonical_attr_values=keep_canonical_attr_values,
+            keep_canonical_attr_keys=keep_canonical_attr_keys,
         )
         duplicate_claims = _take_duplicate_claims(conn, "fact_id", merged_id, canonical_id)
         claim_ids = _move_claims(conn, "fact_id", merged_id, canonical_id)
@@ -753,6 +766,7 @@ class GraphMergePgRepository:
             allow_disjoint=bool(entry.get("allow_disjoint")),
             drop_internal_edges=bool(entry.get("drop_internal_edges")),
             keep_canonical_attr_values=bool(entry.get("keep_canonical_attr_values")),
+            keep_canonical_attr_keys=frozenset(entry.get("keep_canonical_attr_keys") or ()),
         )
         return {
             **result,

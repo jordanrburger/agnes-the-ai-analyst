@@ -451,6 +451,103 @@ def test_reconcile_works_without_write_time_attach(pg_env, graph):
     assert report["resolution"]["merged"] == {"identifier": 1}
 
 
+def _fact_ids(order: str):
+    from types import SimpleNamespace
+
+    counter = iter(range(1, 10_000))
+
+    def token_hex(_n: int = 8) -> str:
+        step = next(counter)
+        return f"{step if order == 'ascending' else 0xFFFFFFFF - step:016x}"
+
+    return patch("src.repositories.graph_pg.secrets", SimpleNamespace(token_hex=token_hex))
+
+
+def _reconciling_only():
+    return (
+        _switches("graph_auto_reconcile"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+    )
+
+
+def test_a_legal_form_pair_merges_although_its_names_differ_but_other_attribute_conflicts_still_refuse(pg_env, graph):
+    quote = "Foxglove Fasteners GmbH and Bramble Bolts Ltd supply bolts."
+    doc = _doc("d1", quote)
+    switches, identity = _reconciling_only()
+    with switches, identity:
+        report = graph.ingest_batch(
+            nodes=[
+                _node("supplier:foxglove-fasteners", doc, quote, name="Foxglove Fasteners"),
+                _node("supplier:foxglove-fasteners-gmbh", doc, quote, name="Foxglove Fasteners GmbH"),
+                _node("supplier:bramble-bolts", doc, quote, country="DE"),
+                _node("supplier:bramble-bolts-ltd", doc, quote, country="AT"),
+            ]
+        )
+    owners = _owners(pg_env)
+    fox = owners["supplier:foxglove-fasteners"]
+    assert owners["supplier:foxglove-fasteners-gmbh"] == fox
+    assert owners["supplier:bramble-bolts"] != owners["supplier:bramble-bolts-ltd"]
+    assert report["resolution"]["merged"] == {"strict_name": 1}
+    assert report["resolution"]["merges_refused"] == 1
+    with pg_env.connect() as conn:
+        names = conn.execute(sa.text("SELECT attrs->>'name' FROM claims WHERE fact_id = :id"), {"id": fox}).scalars()
+        assert list(names) == ["Foxglove Fasteners"]
+
+
+def test_a_canonical_that_nests_with_no_one_still_lets_the_compatible_pair_merge(pg_env, graph, all_evidence):
+    ops = _doc("d1", "Bracken Foams ships foam.", corpus=CORPUS_A)
+    everyone = _doc("d2", "Bracken Foams GmbH is a supplier.", corpus=CORPUS_B)
+    finance = _doc("d3", "Bracken Foams GmbH invoiced. Bracken Foams Gesellschaft was paid.", corpus=CORPUS_C)
+    switches, identity = _reconciling_only()
+    with switches, identity, _fact_ids("descending"):
+        report = graph.ingest_batch(
+            nodes=[
+                _node("supplier:bracken-foams", ops, "Bracken Foams ships foam."),
+                {
+                    "id": "supplier:bracken-foams-gmbh",
+                    "type": "supplier",
+                    "attrs": {},
+                    "evidence": [
+                        {"doc_id": everyone, "quote": "Bracken Foams GmbH is a supplier."},
+                        {"doc_id": finance, "quote": "Bracken Foams GmbH invoiced."},
+                    ],
+                },
+                _node("supplier:bracken-foams-gesellschaft", finance, "Bracken Foams Gesellschaft was paid."),
+            ]
+        )
+    owners = _owners(pg_env)
+    assert owners["supplier:bracken-foams-gmbh"] == owners["supplier:bracken-foams-gesellschaft"]
+    assert owners["supplier:bracken-foams"] != owners["supplier:bracken-foams-gmbh"]
+    with pg_env.connect() as conn:
+        merges = conn.execute(sa.text("SELECT COUNT(*) FROM graph_merge_log WHERE kind = 'merge'")).scalar()
+    assert merges == 1
+    assert report["resolution"]["merges_refused"] == 0
+
+
+@pytest.mark.parametrize("order", ["ascending", "descending"])
+def test_the_same_input_gives_the_same_merges_whatever_order_fact_ids_take(pg_env, graph, all_evidence, order):
+    x = _doc("d1", "Alder Ltd ships. Alder signed.", corpus=CORPUS_A)
+    y = _doc("d2", "Alder renewed. Alder Limited paid.", corpus=CORPUS_B)
+    switches, identity = _reconciling_only()
+    with switches, identity, _fact_ids(order):
+        report = graph.ingest_batch(
+            nodes=[
+                _node("supplier:alder-ltd", x, "Alder Ltd ships."),
+                {
+                    "id": "supplier:alder",
+                    "type": "supplier",
+                    "attrs": {},
+                    "evidence": [{"doc_id": x, "quote": "Alder signed."}, {"doc_id": y, "quote": "Alder renewed."}],
+                },
+                _node("supplier:alder-limited", y, "Alder Limited paid."),
+            ]
+        )
+    owners = _owners(pg_env)
+    assert owners["supplier:alder"] == owners["supplier:alder-limited"]
+    assert owners["supplier:alder-ltd"] != owners["supplier:alder"]
+    assert report["resolution"]["merged"] == {"strict_name": 1}
+
+
 def test_evidence_the_gate_rejects_leaves_no_keys_behind(pg_env, graph, resolving):
     doc = _doc("d1", "OMTP-6952106 | USD 640 |")
     report = graph.ingest_batch(

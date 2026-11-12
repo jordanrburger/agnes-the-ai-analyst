@@ -1062,7 +1062,15 @@ from forming in the first place:
   SKU arrives after both of its names were written. At most 50 merges a batch;
   each appears in `agnes admin graph merges` and can be undone like yours. It
   works without the first setting too: names are recorded but not joined as
-  they arrive.
+  they arrive. The entity kept is the one with the most names, then the first
+  by name, so the same documents give the same merges every time. When the
+  match is on the name, a different spelling of the name itself does not block
+  the merge: the kept entity keeps its name and the other stays one of its
+  names. A different value for any other attribute still turns the merge into a
+  review item. When matching entities cannot all be merged together, because
+  of their collections or a keep-apart, each one joins the first group, in
+  that same order, it can join with every member; the groups that result
+  become review items against each other.
 
 Whether a match may join entities from different collections follows **Who can
 see a graph node**:

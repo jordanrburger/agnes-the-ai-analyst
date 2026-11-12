@@ -6,6 +6,7 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 import sqlalchemy as sa
@@ -15,9 +16,15 @@ from src.facts.match_keys import (
     INITIAL_FORM,
     INITIAL_INDEX,
     MERGE,
+    RULE_ALIAS,
+    RULE_IDENTIFIER_SUFFIX,
     RULE_MERGE,
     RULE_PERSON_INITIAL,
     RULE_PERSON_INITIAL_AMBIGUOUS,
+    RULE_PERSON_ORDER,
+    RULE_QUALIFIER,
+    RULE_STRICT,
+    RULE_TYPE_WORD,
     MatchKey,
     TypeIdentity,
     identity_from_models,
@@ -548,6 +555,55 @@ def _nested(held: frozenset[str], incoming: frozenset[str]) -> bool:
     return bool(held) and bool(incoming) and (held <= incoming or incoming <= held)
 
 
+_NAME_RULES = frozenset(
+    {
+        RULE_STRICT,
+        RULE_TYPE_WORD,
+        RULE_IDENTIFIER_SUFFIX,
+        RULE_ALIAS,
+        RULE_QUALIFIER,
+        RULE_PERSON_ORDER,
+        RULE_PERSON_INITIAL,
+        RULE_MERGE,
+    }
+)
+
+
+def _name_attrs(type_: str, rule: str) -> list[str]:
+    if not _NAME_RULES & set(rule.split("+")):
+        return []
+    identity = identity_config().get(type_) or TypeIdentity()
+    return sorted({"name"} | identity.aliases | identity.person_names)
+
+
+def _rank(aliases: dict[str, list[str]], fact_id: str) -> tuple[int, list[str], str]:
+    names = aliases.get(fact_id, [])
+    return (-len(names), names[:1], fact_id)
+
+
+def _first_name(aliases: dict[str, list[str]], item: tuple[str, Sequence[str]]) -> str:
+    return min(n for f in item[1] for n in aliases.get(f) or [f])
+
+
+def _merge_components(
+    members: Sequence[str], apart: set[frozenset[str]], collections: dict[str, frozenset[str]], crosses: bool
+) -> list[list[str]]:
+    def compatible(a: str, b: str) -> bool:
+        if frozenset((a, b)) in apart:
+            return False
+        return crosses or _nested(collections.get(a, frozenset()), collections.get(b, frozenset()))
+
+    components: list[list[str]] = []
+    for member in members:
+        for component in components:
+            if all(compatible(member, other) for other in component):
+                component.append(member)
+                break
+        else:
+            components.append([member])
+    return components
+
+
 def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict[str, str]]) -> list[dict[str, Any]]:
     from src.facts.merge_plan import evidence_collections
 
@@ -556,26 +612,36 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
     with engine.connect() as conn:
         for type_, touched in batch.touched.items():
             ordered = sorted(touched, key=lambda k: (k.kind, k.value))
-            for rule, group in connected_groups(reconcile_groups(conn, type_, ordered)):
-                aliases = aliases_of(conn, group)
-                collections = evidence_collections(conn, list(group))
-                canonical = max(group, key=lambda f: (len(aliases.get(f, [])), f))
-                clash = any(
-                    kept_apart(conn, type_, aliases.get(a, []), aliases.get(b, []))
-                    for i, a in enumerate(group)
-                    for b in group[i + 1 :]
-                )
-                for other in group:
-                    if other == canonical:
-                        continue
-                    held = collections.get(canonical, frozenset())
-                    if clash or not (crosses or _nested(held, collections.get(other, frozenset()))):
+            groups = connected_groups(reconcile_groups(conn, type_, ordered))
+            facts = [f for _, group in groups for f in group]
+            aliases = aliases_of(conn, facts)
+            collections = evidence_collections(conn, facts)
+            for rule, group in sorted(groups, key=partial(_first_name, aliases)):
+                members = sorted(group, key=partial(_rank, aliases))
+                apart = {
+                    frozenset((a, b))
+                    for i, a in enumerate(members)
+                    for b in members[i + 1 :]
+                    if kept_apart(conn, type_, aliases.get(a, []), aliases.get(b, []))
+                }
+                components = _merge_components(members, apart, collections, crosses)
+                keep = _name_attrs(type_, rule)
+                for component in components:
+                    for other in component[1:]:
+                        entries.append(
+                            {
+                                "canonical_id": component[0],
+                                "merged_id": other,
+                                "rule": rule,
+                                "allow_disjoint": crosses,
+                                "keep_canonical_attr_keys": keep,
+                            }
+                        )
+                for i, left in enumerate(components):
+                    for right in components[i + 1 :]:
+                        clash = any(frozenset((a, b)) in apart for a in left for b in right)
                         reason = "kept_apart" if clash else "different_collection"
-                        proposals.append({"src": other, "dst": canonical, "reason": f"{rule}:{reason}"})
-                        continue
-                    entries.append(
-                        {"canonical_id": canonical, "merged_id": other, "rule": rule, "allow_disjoint": crosses}
-                    )
+                        proposals.append({"src": right[0], "dst": left[0], "reason": f"{rule}:{reason}"})
     return entries
 
 
@@ -593,6 +659,7 @@ def _apply_reconcile(entries: list[dict[str, Any]], proposals: list[dict[str, st
                 "canonical_id": entry["canonical_id"],
                 "merged_id": entry["merged_id"],
                 "allow_disjoint": entry["allow_disjoint"],
+                "keep_canonical_attr_keys": entry["keep_canonical_attr_keys"],
             }
         )
     merged: dict[str, int] = {}
