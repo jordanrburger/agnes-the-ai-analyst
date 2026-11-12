@@ -14201,6 +14201,15 @@ def _validate_keboola_filter_spec(sq: str) -> None:
         raise ValueError(str(e)) from e
 
 
+def _has_where_filters(raw: Any) -> bool:
+    from connectors.keboola.where_filters import InvalidFilterError, parse_filters
+
+    try:
+        return bool(parse_filters(raw))
+    except InvalidFilterError:
+        return True
+
+
 class RegisterTableRequest(BaseModel):
     name: str
     folder: str | None = None
@@ -14334,7 +14343,7 @@ class RegisterTableRequest(BaseModel):
         if (
             data.get("source_type") == "keboola"
             and (data.get("sync_strategy") or "full_refresh") == "full_refresh"
-            and not data.get("where_filters")
+            and not _has_where_filters(data.get("where_filters"))
             and str(data.get("bucket") or "").strip()
         ):
             from app.switches import switch_value
@@ -14637,13 +14646,14 @@ def _rebuild_databricks_remote_extract() -> str | None:
 def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
     if request.source_type != "keboola":
         return []
-    if not (request.bucket and request.source_table):
+    source_table = request.source_table or request.name
+    if not (request.bucket and source_table):
         return []
 
     from app.api.sync import _KeboolaCredentialError, _resolve_keboola_credentials
     from connectors.keboola import storage_api
 
-    table_id = f"{request.bucket}.{storage_api.normalize_source_table(request.bucket, request.source_table)}"
+    table_id = f"{request.bucket}.{storage_api.normalize_source_table(request.bucket, source_table)}"
     try:
         url, token = _resolve_keboola_credentials(request.connection_id)
     except _KeboolaCredentialError:
@@ -14670,6 +14680,8 @@ def _keboola_large_local_table_warnings(table_id: str, table_info: Any) -> list[
 
     threshold = get_value("data_source", "keboola", "local_rows_warning_threshold", default=5_000_000)
     rows = table_info.get("rowsCount") if isinstance(table_info, dict) else None
+    if isinstance(rows, str) and rows.isdecimal():
+        rows = int(rows)
     if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold <= 0:
         return []
     if not isinstance(rows, int) or isinstance(rows, bool) or rows <= threshold:

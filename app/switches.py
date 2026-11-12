@@ -5774,7 +5774,7 @@ SWITCHES: tuple[Switch, ...] = (
             "extension is tried; a table with row filters (`where_filters`) also goes through the parquet export "
             "and is no longer loaded into memory whole. A Keboola full-refresh table with a bucket and no row filters "
             "registered without a query mode (REST, CLI, MCP) becomes `materialized`, as the Add data source wizard and the "
-            "Register panel already send. Off: as before. Read at the start of every sync and on every registration."
+            "Register panel already send. Off: as before. Read when each credential group of a sync starts extracting, and on every registration."
         ),
     ),
 )
