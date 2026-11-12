@@ -190,9 +190,13 @@ and archives it so the next message starts a new one. `TeamsSinkBridge`
 suggested questions as an Adaptive Card (schema 1.5, built by
 `services/teams_bot/cards.py`): a native `Table` (at most 30 rows and 8 columns,
 numeric columns right-aligned, signed change columns coloured, a note for what
-was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
-quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
-the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
+was cut), each chart as a native Adaptive Card chart drawn by the Teams client
+(bar as `Chart.VerticalBar`, or `Chart.VerticalBar.Grouped` for several series,
+line as `Chart.Line`, pie as `Chart.Pie`, with explicit `categorical*` colours and
+the chart's text rendering as the element `fallback`), an area chart, which Teams
+cannot draw, as an inline PNG (`app/chat/chart_image.py` at zoom 1, quantised to
+32 colours, sent as a `data:` URL of at most 18,000 bytes, else the text
+rendering), code in a `CodeBlock` with a monospace fallback for
 mobile, the suggested questions as `messageBack` buttons that send the question
 back as an ordinary message, and an "Open in web chat" button. A button's data carries
 `agnes_prompt` with the session ID, so a click counts as addressed to the bot (in a
