@@ -46,6 +46,8 @@ uplink="$(ip -o route show default | awk '{print $5; exit}')"
 while iptables -D DOCKER-USER -i incusbr0 -j ACCEPT 2>/dev/null; do :; done
 iptables -C DOCKER-USER -i incusbr0 -o "$uplink" -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i incusbr0 -o "$uplink" -j ACCEPT
 iptables -C DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+while iptables -D DOCKER-USER -i incusbr0 -d 169.254.169.254 -j REJECT 2>/dev/null; do :; done
+iptables -I DOCKER-USER -i incusbr0 -d 169.254.169.254 -j REJECT
 SCRIPT
 sudo chmod 0755 /usr/local/sbin/agnes-lab-incus-forward
 sudo tee /etc/systemd/system/agnes-lab-incus-forward.service >/dev/null <<'UNIT'

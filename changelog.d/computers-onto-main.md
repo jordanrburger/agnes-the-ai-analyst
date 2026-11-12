@@ -26,6 +26,11 @@
     shared computer, with the computer's shared login store;
   - `computer_snapshots`: restore points of a computer.
 
+  An agent has passwordless `sudo` inside its computer and nowhere else: the
+  host rejects the cloud metadata server for every computer and mounts the
+  data disk `nosuid,nodev`, so root in a computer cannot reach the VM's
+  service account or plant a setuid file in a shared folder.
+
   The host needs Incus 6.0.1 or newer and a boot disk with about 30 GB free
   for the storage pool; `docs/computers.md` has the host requirements and
   the fleet steps. The Action Review and the computer's list of reviewed

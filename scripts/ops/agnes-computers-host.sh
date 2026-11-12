@@ -157,10 +157,12 @@ uplink="$(ip -o route show default | awk '"'"'{print $5; exit}'"'"')"
 [ -n "$uplink" ]
 while iptables -D DOCKER-USER -i incusbr0 -j ACCEPT 2>/dev/null; do :; done
 iptables -C DOCKER-USER -i incusbr0 -o "$uplink" -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i incusbr0 -o "$uplink" -j ACCEPT
-iptables -C DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT' && changed=0
+iptables -C DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+while iptables -D DOCKER-USER -i incusbr0 -d 169.254.169.254 -j REJECT 2>/dev/null; do :; done
+iptables -I DOCKER-USER -i incusbr0 -d 169.254.169.254 -j REJECT' && changed=0
   chmod 0755 /usr/local/sbin/agnes-incus-forward
   put /etc/systemd/system/agnes-incus-forward.service "[Unit]
-Description=Let Incus instances reach the network past Docker's FORWARD policy, egress only
+Description=Let Incus instances reach the network past Docker's FORWARD policy, egress only, never the cloud metadata server
 After=docker.service
 Requires=docker.service
 
@@ -176,6 +178,30 @@ WantedBy=multi-user.target" && changed=0
     systemctl enable agnes-incus-forward.service >/dev/null 2>&1
   fi
   /usr/local/sbin/agnes-incus-forward
+}
+
+data_nosuid() {
+  local target options wanted=1 tmp
+  target="$(findmnt -no TARGET -T "$STATE_DIR" 2>/dev/null || true)"
+  if [ -z "$target" ] || [ "$target" = / ]; then
+    log "the data directory is not a mount of its own, so it is not made nosuid; mount it nosuid,nodev by hand"
+    return 0
+  fi
+  options="$(findmnt -no OPTIONS "$target")"
+  case ",$options," in *,nosuid,*) ;; *) wanted=0 ;; esac
+  case ",$options," in *,nodev,*) ;; *) wanted=0 ;; esac
+  if [ "$wanted" = 0 ]; then
+    mount -o remount,nosuid,nodev "$target"
+  fi
+  tmp="$(mktemp)"
+  awk -v t="$target" '$1 !~ /^#/ && $2 == t {
+    if ($4 !~ /(^|,)nosuid(,|$)/) $4 = $4 ",nosuid"
+    if ($4 !~ /(^|,)nodev(,|$)/) $4 = $4 ",nodev"
+  } { print }' /etc/fstab > "$tmp"
+  if ! cmp -s "$tmp" /etc/fstab; then
+    cat "$tmp" > /etc/fstab
+  fi
+  rm -f "$tmp"
 }
 
 env_lines() {
@@ -306,6 +332,7 @@ main() {
   running_incus && restart=0
   preseed
   egress
+  data_nosuid
   env_lines && restart=0
   sidecar "$restart"
   image

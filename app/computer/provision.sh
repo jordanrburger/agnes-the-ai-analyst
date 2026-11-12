@@ -8,7 +8,7 @@ export PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 apt-get update
 apt-get install -y --no-install-recommends \
-    ca-certificates curl git jq gnupg openssl tini \
+    ca-certificates curl git jq gnupg openssl sudo tini \
     xvfb openbox x11vnc websockify novnc x11-utils \
     fonts-liberation fonts-dejavu-core fonts-noto-color-emoji
 
@@ -66,6 +66,9 @@ if ! id agent >/dev/null 2>&1; then
     fi
 fi
 usermod -aG docker agent
+printf 'agent ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/agnes-agent
+chmod 0440 /etc/sudoers.d/agnes-agent
+visudo -cf /etc/sudoers.d/agnes-agent
 chown -R agent: /home/agent
 chown -R agent:agent "$RUNNER"
 install -d -o agent -g agent -m 0755 /work

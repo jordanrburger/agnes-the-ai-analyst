@@ -97,7 +97,9 @@ def computer_rail(
 ) -> str:
     rail = (
         "You are working on your owner's Computer: a persistent Linux machine with Docker. "
-        "Files you write there and containers you start stay for later conversations. "
+        "You have sudo without a password there, so install what a task needs with `sudo apt-get install -y`; "
+        "if `sudo -n true` fails, the Computer is on an older image: use pip, npm or a container instead. "
+        "Files you write there, packages you install and containers you start stay for later conversations. "
         f"From the Computer, the Agnes server is at {server_url}; use that address wherever another one is named."
     )
     if browser_missing:
