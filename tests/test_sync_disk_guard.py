@@ -351,7 +351,7 @@ def test_materialized_pass_estimates_from_the_size_of_the_last_run(monkeypatch, 
     assert tight["materialized"] == []
 
     _free_space(monkeypatch, 30)
-    roomy = sync_api._run_materialized_pass(MagicMock(), MagicMock())
+    roomy = sync_api._run_materialized_pass(MagicMock(), MagicMock(), tables=["web_sessions"])
     assert roomy["materialized"] == ["web_sessions"]
 
 
