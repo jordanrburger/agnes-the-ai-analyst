@@ -488,7 +488,8 @@ def _render_markdown(bundle: dict) -> str:
         "### Disk",
         "",
         f"- [{_status_mark(disk.get('status'))}] {disk.get('data_dir')}: "
-        f"{_human_bytes(disk.get('free_bytes'))} free of {_human_bytes(disk.get('total_bytes'))}",
+        f"{_human_bytes(disk.get('free_bytes'))} free of {_human_bytes(disk.get('total_bytes'))}"
+        + (f", floor {_human_bytes(disk['floor_bytes'])}" if disk.get("floor_bytes") else ""),
         f"- system.duckdb: {_human_bytes(disk.get('system_db_bytes'))}; "
         f"analytics: {_human_bytes(disk.get('analytics_db_bytes'))}",
         "",

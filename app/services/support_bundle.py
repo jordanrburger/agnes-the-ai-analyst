@@ -251,9 +251,39 @@ def _collect_sync() -> dict:
     return {"status": worst, "sources": sources}
 
 
-def _collect_disk() -> dict:
+def _collect_disk_graded() -> dict:
+    from src import disk_guard
     from src.db import _get_data_dir, _get_state_dir
 
+    data_dir = _get_data_dir()
+    reading = disk_guard.reading(data_dir)
+    if reading is None:
+        return {"status": "unknown", "data_dir": str(data_dir), "detail": "disk usage could not be read"}
+
+    def _size(p: Path) -> int | None:
+        try:
+            return p.stat().st_size
+        except OSError:
+            return None
+
+    return {
+        "status": reading.status,
+        "data_dir": str(data_dir),
+        "total_bytes": reading.total_bytes,
+        "used_bytes": reading.used_bytes,
+        "free_bytes": reading.free_bytes,
+        "floor_bytes": reading.floor_bytes,
+        "system_db_bytes": _size(_get_state_dir() / "system.duckdb"),
+        "analytics_db_bytes": _size(data_dir / "analytics" / "server.duckdb"),
+    }
+
+
+def _collect_disk() -> dict:
+    from src import disk_guard
+    from src.db import _get_data_dir, _get_state_dir
+
+    if disk_guard.enabled():
+        return _collect_disk_graded()
     data_dir = _get_data_dir()
     usage = shutil.disk_usage(data_dir)
 

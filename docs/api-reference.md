@@ -128,6 +128,12 @@ are the unit of curation and user-facing discovery.
 > row, or for a Keboola row nothing has synced or checked yet. The admin dashboard (`/admin/sync`)
 > renders them as the Refresh / Upstream changed / Downloaded / Last checked columns.
 
+> **`last_sync_wait_until` (read-only, `GET /api/admin/registry`).** The ISO time a table held back
+> by the disk guard is next retried, `null` for every other row (a table is waiting while its
+> `last_sync_status` is `skipped` and `last_sync_error` starts with `waiting_for_disk`).
+> `agnes admin list-tables` prints it as "waiting for disk until <time>". A finished `data-refresh`
+> job lists the held-back tables in `payload.result.waiting_for_disk`, shown by `agnes admin jobs show`.
+
 > **`source_table` standard: BARE table name, `bucket` = dataset.**
 > The server resolves the physical path as `{server-config default project}.{bucket}.{source_table}`,
 > so `source_table` carries ONLY the table name (e.g. `orders_daily`) and `bucket` carries
@@ -9296,6 +9302,8 @@ paginating a table.
 ### `/api/health` — Health checks
 
 `GET /api/health` reports `super_admin`: `off` (the switch is off), `on`, `misconfigured` (switch on, no email listed in `access.super_admins`) or `unsupported_backend` (switch on, DuckDB app-state); the last two behave as `off`.
+
+With the `disk_guard` switch on, `GET /api/health/detailed` carries `services.disk`: `{status, free_bytes, total_bytes, floor_bytes, waiting_tables, detail}` for the data disk. `floor_bytes` is the larger of `disk_guard.floor_gib` and `disk_guard.floor_pct` of the disk (the same floor the disk guard uses); `status` is `error` below the floor, `warning` below twice the floor or while a table waits for disk, else `ok`, and `unknown` (byte fields `null`, reason in `detail`) when the disk cannot be read. `waiting_tables` counts tables held back by the disk guard The disk reports its own status but does not change the overall `status`. The check is operator-audience: a non-admin caller sees only `{status, audience}`. With the switch on, the disk section of `GET /api/admin/doctor/support` (`agnes doctor`) grades the same reading, so the two agree; with it off that section keeps its fixed 5 % free rule.
 
 - /api/health
 - /api/health/detailed
