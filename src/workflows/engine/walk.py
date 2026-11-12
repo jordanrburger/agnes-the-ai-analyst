@@ -431,12 +431,16 @@ class Walk:
                 return self.fail_step(sr, decision.get("last_error") or "no attempts are left")
             sr = updated
             decision = dict(sr["decision"] or {})
-        resolved = {
-            "task": resolve(body.get("task"), scope),
-            "input": resolve(body.get("input") or {}, scope),
-        }
-        if kind == "agent":
-            resolved["task"], resolved["task_values"] = resolve_untrusted(body.get("task"), scope)
+        try:
+            resolved = {
+                "task": resolve(body.get("task"), scope),
+                "input": resolve(body.get("input") or {}, scope),
+            }
+            untrusted = resolve_untrusted(body.get("task"), scope) if kind == "agent" else None
+        except EvaluationError as exc:
+            return self.fail_step(sr, str(exc))
+        if untrusted is not None:
+            resolved["task"], resolved["task_values"] = untrusted
             resolved["human_sources"] = sorted(
                 {
                     ref.root
@@ -501,7 +505,10 @@ class Walk:
 
     def deadline_for(self, body: dict[str, Any], now: datetime) -> datetime | None:
         minutes = (body.get("budget") or {}).get("minutes")
-        return now + timedelta(minutes=int(minutes)) if minutes else None
+        try:
+            return now + timedelta(minutes=int(minutes)) if minutes else None
+        except OverflowError:
+            return None
 
     def executor_done(
         self,
@@ -619,7 +626,10 @@ class Walk:
         executor = self.co.registry.action_executor(contract.name)
         if executor is None:
             return S.blocked(f"no executor is installed for {contract.name}", self.co.after(S.BLOCKED_RECHECK_SECONDS))
-        resolved = {"input": resolve(body.get("input") or {}, scope)}
+        try:
+            resolved = {"input": resolve(body.get("input") or {}, scope)}
+        except EvaluationError as exc:
+            return self.fail_step(sr, str(exc))
         keys: list[str] = []
         if "dedupe_by" in body:
             try:
