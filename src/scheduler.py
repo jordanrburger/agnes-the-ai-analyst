@@ -889,9 +889,10 @@ def filter_due_tables(
         # filter to "always sync" and defeating the schedule.
         name = tc.get("name") or tc.get("id")
         table_id = tc.get("id") or name
-        if wait_gate and disk_guard.wait_pending(
-            fetch_sync_state_row_for_registry_row(tc, sync_state_repo.get_table_state), now
-        ):
+        fetched_state = (
+            fetch_sync_state_row_for_registry_row(tc, sync_state_repo.get_table_state) if wait_gate else None
+        )
+        if wait_gate and disk_guard.wait_pending(fetched_state, now):
             logger.info("Table %s skipped: waiting for disk, retry not due yet", table_id)
             continue
         schedule = tc.get("sync_schedule")
@@ -918,7 +919,7 @@ def filter_due_tables(
         # and refuses only a hit the row's own provenance contradicts.
         _get_state = getattr(sync_state_repo, "get_table_state", None)
         if _get_state is not None:
-            state = fetch_sync_state_row_for_registry_row(tc, _get_state)
+            state = fetched_state if wait_gate else fetch_sync_state_row_for_registry_row(tc, _get_state)
             last_sync = (state or {}).get("last_sync")
         else:
             # Older duck-typed stand-in: timestamps only, no provenance.
