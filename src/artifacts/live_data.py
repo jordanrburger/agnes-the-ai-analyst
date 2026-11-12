@@ -923,8 +923,7 @@ class LiveDataService:
         # by a timer, so a stalled holder cannot lose it mid-write.
         with self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
-            newer_stamp = str((self._viewer_entry_at(key) or {}).get("refreshed_at") or "")
-            catalog_newer = newer_stamp > attempt
+            catalog_newer = str((self._viewer_entry_at(key) or {}).get("refreshed_at") or "") > attempt
             # Cached, never stored: a viewer-mode result belongs to one
             # reader, and an object in the bucket is one bug away from
             # belonging to all of them. Kept for two cadences, not one: the
@@ -936,23 +935,24 @@ class LiveDataService:
                 self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
                 self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
             fetched = batch.commit(conn, finished) if batch is not None else {}
-        latest = self._viewer_cached(artifact, viewer) if catalog_newer else None
-        if catalog_newer and latest is None:
-            catalog_newer = not self._replace_rejected_viewer_entry(
-                artifact, viewer, key, newer_stamp, payload, results, enforcement_mode, ttl_s
-            )
-        if latest is not None and batch is None:
+        validated = self._viewer_cached if batch is None else self._viewer_cached_catalog
+        current = (validated(artifact, viewer) if catalog_newer else None) or {}
+        deferred = str(current.get("refreshed_at") or "") > attempt
+        if catalog_newer and not deferred:
+            with self.data_repo.engine.begin() as conn:
+                self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
+        if deferred and batch is None:
             return {
                 "generation": 0,
-                "results": self._entitled(manifest, viewer, latest.get("results") or {}),
-                "refreshed_at": latest.get("refreshed_at"),
+                "results": self._entitled(manifest, viewer, current.get("results") or {}),
+                "refreshed_at": current.get("refreshed_at"),
                 "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
                 "refreshed": False,
             }
-        if latest is not None:
+        if deferred:
             results = {
                 name: entry
-                for name, entry in (latest.get("results") or {}).items()
+                for name, entry in (current.get("results") or {}).items()
                 if not getattr(manifest.get(name), "over_fetches", False)
             }
         results = {
@@ -972,29 +972,10 @@ class LiveDataService:
             # Carried-forward rows pass the same serve-time check as cached
             # ones: a failed refresh is not a way around it.
             "results": self._entitled(manifest, viewer, results),
-            "refreshed_at": latest.get("refreshed_at") if latest is not None else payload["refreshed_at"],
+            "refreshed_at": current.get("refreshed_at") if deferred else payload["refreshed_at"],
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": not catalog_newer,
         }
-
-    def _replace_rejected_viewer_entry(
-        self,
-        artifact: dict,
-        viewer: dict,
-        key: str,
-        rejected_stamp: str,
-        payload: dict,
-        results: dict[str, Any],
-        enforcement_mode: str,
-        ttl_s: int,
-    ) -> bool:
-        with self.data_repo.engine.begin() as conn:
-            self.data_repo.lock_viewer_cache(conn, key)
-            replaced = str((self._viewer_entry_at(key) or {}).get("refreshed_at") or "") == rejected_stamp
-            if replaced:
-                self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
-            self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
-        return replaced
 
     def _viewer_entry(
         self,
