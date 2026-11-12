@@ -13,8 +13,20 @@ const computer = (over: Partial<Computer> = {}): Computer =>
     held: false,
     view_path: '/computers/c1/view/vnc.html',
     screens: [
-      { display: ':100', agent_id: 'a1', agent_name: 'Analyst', session_id: 'chat_one', view_path: '/s/100' },
-      { display: ':101', agent_id: 'a2', agent_name: 'Writer', session_id: 'chat_two', view_path: '/s/101' },
+      {
+        display: ':100',
+        agent_id: 'a1',
+        agent_name: 'Analyst',
+        session_id: 'chat_one',
+        view_path: '/s/100',
+      },
+      {
+        display: ':101',
+        agent_id: 'a2',
+        agent_name: 'Writer',
+        session_id: 'chat_two',
+        view_path: '/s/101',
+      },
     ],
     ...over,
   }) as Computer
@@ -37,14 +49,20 @@ const shownScreen = (node: Computer, follow?: { sessionId?: string; agentId?: st
 
 describe('a computer screen beside a conversation', () => {
   it('shows the screen of the conversation that is watching it', () => {
-    expect(shownScreen(computer(), { sessionId: 'chat_two', agentId: 'a1' })).toBe('Screen of Writer')
+    expect(shownScreen(computer(), { sessionId: 'chat_two', agentId: 'a1' })).toBe(
+      'Screen of Writer',
+    )
   })
 
   it('falls back to the agent’s screen, then to the owner’s', () => {
-    expect(shownScreen(computer(), { sessionId: 'chat_gone', agentId: 'a1' })).toBe('Screen of Analyst')
+    expect(shownScreen(computer(), { sessionId: 'chat_gone', agentId: 'a1' })).toBe(
+      'Screen of Analyst',
+    )
   })
 
   it('shows the owner’s screen while the owner has control', () => {
-    expect(shownScreen(computer({ held: true }), { sessionId: 'chat_two' })).toBe('Screen of My computer')
+    expect(shownScreen(computer({ held: true }), { sessionId: 'chat_two' })).toBe(
+      'Screen of My computer',
+    )
   })
 })
