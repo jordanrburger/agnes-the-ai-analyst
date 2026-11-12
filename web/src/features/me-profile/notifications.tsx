@@ -173,6 +173,57 @@ function TelegramControl({ profile, api }: { profile: Profile; api: MeProfileApi
   )
 }
 
+function googleChatState(profile: Profile, brand: string): string {
+  switch (profile.google_chat) {
+    case 'ready':
+      return 'On'
+    case 'opted_out':
+      return 'Off'
+    case 'not_configured':
+      return profile.is_admin
+        ? 'On, but Google Chat is not set up on this instance yet.'
+        : 'On, but Google Chat is not set up on this instance yet. Ask your admin.'
+    default:
+      return profile.is_admin
+        ? `On, but ${brand} can't reach you in Google Chat. A test message from the Google Chat card in the integrations settings says why.`
+        : `On, but ${brand} can't reach you in Google Chat. Ask your admin.`
+  }
+}
+
+function GoogleChatControl({
+  profile,
+  api,
+  brand,
+}: {
+  profile: Profile
+  api: MeProfileApi
+  brand: string
+}) {
+  const queryClient = useQueryClient()
+  const on = profile.google_chat !== 'opted_out'
+  const change = useMutation({
+    mutationFn: (next: boolean) => api.setGoogleChatNotifications(next),
+    onSuccess: async (_data, next) => {
+      toast.success(next ? 'Google Chat messages turned on' : 'Google Chat messages turned off')
+      await queryClient.invalidateQueries({ queryKey: profileKeys.profile })
+    },
+    onError: () => toast.error('Changing Google Chat messages failed.'),
+  })
+  return (
+    <span className="tw:flex tw:items-center tw:gap-3">
+      <span>{googleChatState(profile, brand)}</span>
+      <Button
+        variant="secondary"
+        size="small"
+        disabled={change.isPending}
+        onClick={() => change.mutate(!on)}
+      >
+        {on ? 'Disable' : 'Enable'}
+      </Button>
+    </span>
+  )
+}
+
 export const notificationsMeta = (profile: Profile) =>
   profile.telegram.linked ? 'Telegram connected' : undefined
 
@@ -191,6 +242,12 @@ export function NotificationsBody({
       key: 'telegram',
       label: 'Telegram',
       value: <TelegramControl profile={profile} api={api} />,
+    })
+  if (profile.google_chat)
+    facts.push({
+      key: 'google-chat',
+      label: 'Google Chat',
+      value: <GoogleChatControl profile={profile} api={api} brand={brand} />,
     })
   if (hasNotificationApi())
     facts.push({ key: 'browser', label: 'This browser', value: <BrowserControl /> })

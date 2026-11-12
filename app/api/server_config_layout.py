@@ -6018,8 +6018,8 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Google Chat",
         "tier": "advanced",
-        "help": "Sends people direct messages in Google Chat as the Agnes Chat app. Store the service account key "
-        "and send a test message with `agnes admin google-chat`. Each person can turn the messages off.",
+        "help": "Sends people direct messages in Google Chat as the Agnes Chat app. Shows the Google Chat card, where "
+        "you store the service account key and send yourself a test message. Each person can turn the messages off.",
     },
     "teams.app_id": {
         "label": "Teams app ID",

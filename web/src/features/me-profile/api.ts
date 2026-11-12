@@ -114,6 +114,12 @@ export function meProfileApi(api: ApiClient) {
           body: { artifact_comment_emails: value },
         }),
       ),
+    setGoogleChatNotifications: (on: boolean) =>
+      unwrap(
+        api.PUT('/api/me/preferences/google-chat-notifications', {
+          body: { google_chat_notifications: on },
+        }),
+      ),
     setApprovalLevel: (level: ApprovalLevel) =>
       unwrap(api.PUT('/api/me/preferences/approval-level', { body: { level } })),
     setPin: (pin: string) => unwrap(api.PUT('/api/me/phone-pin', { body: { pin } })),
