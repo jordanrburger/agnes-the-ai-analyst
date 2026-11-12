@@ -16,6 +16,9 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     generate = sub.add_parser("generate", help="Rebuild the documents, truth tables, cases and lock from the seed.")
     generate.add_argument("--out", type=Path, default=DEFAULT_FIXTURE)
+    generate.add_argument(
+        "--seed", type=int, default=None, help="Another company from the same generator; the lock version names it"
+    )
     check = sub.add_parser("check", help="Check every case against the truth tables and every fact against the text.")
     check.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     prove = sub.add_parser("prove", help="Upload and index every document on a stack, then time search.")
@@ -77,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "generate":
             from scripts.eval.wide_company.generate import write_fixture
 
-            lock = write_fixture(args.out)
+            lock = write_fixture(args.out) if args.seed is None else write_fixture(args.out, args.seed)
             print(f"wrote {lock.path} sha256={lock.sha256}", file=sys.stderr)
             report = check_lock(lock.path)
         elif args.command == "check":

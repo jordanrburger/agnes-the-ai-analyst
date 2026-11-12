@@ -26,6 +26,7 @@ from src.corporate_memory.check_expect import normalise_text
 from src.llm_pricing import call_cost_usd
 
 BUILD_KEY = "build"
+ONTOLOGY_KEY = "ontology"
 BUILD_DIR = "saved_build"
 ONTOLOGY_FILE = "ontology.yaml"
 EXTRACTED_FILE = "extracted.jsonl"
@@ -959,6 +960,14 @@ def _ontology_cost_file(cache_dir: Path, ontology_text: str) -> Path:
     return cache_dir / "build" / f"ontology-{key}.json"
 
 
+def pinned_ontology_text(lock: Lock) -> str | None:
+    if ONTOLOGY_KEY not in (lock.raw.get("files") or {}):
+        return None
+    text = lock.file(ONTOLOGY_KEY).read_text(encoding="utf-8")
+    parse_ontology(text)
+    return text
+
+
 def author_ontology(
     out: Path,
     fixture: Fixture,
@@ -969,8 +978,17 @@ def author_ontology(
     provider: str,
     *,
     log: Callable[[str], None],
+    pinned: str | None = None,
 ) -> str:
     path = out / ONTOLOGY_FILE
+    if pinned is not None:
+        if path.exists() and path.read_text(encoding="utf-8") != pinned:
+            raise BuildRefused(f"{path} differs from the ontology the lock pins; delete it to build again")
+        log("build: using the ontology the lock pins; no ontology call")
+        out.mkdir(parents=True, exist_ok=True)
+        path.write_text(pinned, encoding="utf-8")
+        budget.settle("ontology", 0.0, 0.0)
+        return pinned
     if path.exists():
         log(f"build: reusing the ontology already at {path}")
         text = path.read_text(encoding="utf-8")
@@ -1129,7 +1147,8 @@ def build_company(
 
     longest = max(len(d.text) for d in fixture.documents)
     per_document = document_estimate(len(DEFAULT_EXTRACTION_PROMPT) * 2, longest, extraction_model, estimate)
-    ontology_cost = ontology_estimate(system, user, ontology_model, estimate)
+    pinned_ontology = pinned_ontology_text(lock)
+    ontology_cost = 0.0 if pinned_ontology is not None else ontology_estimate(system, user, ontology_model, estimate)
     calls = document_calls(fixture.documents, table_part_limits(lock))
     total = round(per_document * calls + ontology_cost, 2)
     key = f"${request.api_key_env}" if request.provider == "anthropic" else request.provider
@@ -1171,7 +1190,15 @@ def build_company(
     await_indexed(driver, fixture, collections)
 
     ontology_text = author_ontology(
-        out, fixture, ontology_client, ontology_call_model, budget, request.cache_dir, request.provider, log=log
+        out,
+        fixture,
+        ontology_client,
+        ontology_call_model,
+        budget,
+        request.cache_dir,
+        request.provider,
+        log=log,
+        pinned=pinned_ontology,
     )
     leaks = heldout_leaks(ontology_text, fixture)
     if leaks:

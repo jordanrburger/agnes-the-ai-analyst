@@ -118,11 +118,11 @@ def _shapes_rows() -> list[dict[str, Any]]:
     return [{"shape": s.number, "name": s.name, "question_shape": s.description} for s in SHAPES.values()]
 
 
-def _lock_settings() -> dict[str, Any]:
+def _lock_settings(version: str = VERSION) -> dict[str, Any]:
     thresholds = {k: v for k, v in LOCK_SETTINGS["thresholds"].items() if k != "test_bars"}
     return {
         **LOCK_SETTINGS,
-        "version": VERSION,
+        "version": version,
         "answer_time_limit_s": ANSWER_TIME_LIMIT_S,
         "thresholds": {**thresholds, "test_b": TEST_B_THRESHOLDS},
         "estimate": {**LOCK_SETTINGS["estimate"], **SCORE_ESTIMATE},
@@ -150,7 +150,8 @@ def write_fixture(out: Path, seed: int = SEED) -> Lock:
         yaml.safe_dump(_shapes_rows(), sort_keys=False, width=120), encoding="utf-8"
     )
     spec: dict[str, Any] = {"protocol": "company-brain-change-check", "seed": seed, "repo_commit": None}
-    spec |= _lock_settings() | {"judge_prompt_sha256": judge_prompt_sha256()}
+    version = VERSION if seed == SEED else f"{VERSION}-seed{seed}"
+    spec |= _lock_settings(version) | {"judge_prompt_sha256": judge_prompt_sha256()}
     spec["tiers"] = {name: list(bounds) for name, bounds in TIERS.items()}
     spec["list_cap"] = LIST_CAP
     spec["files"] = {name: {"path": path} for name, path in LOCK_FILES.items()}

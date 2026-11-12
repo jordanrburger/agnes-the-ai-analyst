@@ -95,6 +95,23 @@ GRAPH_DSN=postgresql+psycopg://postgres@127.0.0.1:5455/agnes_bench .venv/bin/pyt
 (`graph_auto_reconcile`), it reads the merge log, so `graph_merge_tools` must be on. Each type must then hold exactly
 the build's count less the nodes merged away, and no asker may see more than the build.
 
+### The next round: stage2 and a held-out company
+
+- **Stage2** (`protocol.stage2.lock`) is `protocol.lock` plus a pinned ontology, `ontology.stage2.yaml`. That's stage 1's
+  ontology with store sales and rating added, each with its fiscal year. A lock that pins an ontology builds with it
+  and makes no ontology call, so a stage2 build differs from stage 1r only in that field and in the code it runs on.
+  `build-company --plan-only` estimates $10.14 for it. Stage 1r stays as it is, so its numbers stay comparable.
+- **The held-out company** (`tests/fixtures/eval/outfitters_wide_heldout/`) is the same generator and settings with
+  seed 20261114, version `outfitters-wide-2-seed20261114`. Like the first company, its documents are git-ignored, so
+  generate them before using its lock:
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company generate --out tests/fixtures/eval/outfitters_wide_heldout --seed 20261114
+```
+
+Seeds 20261112 and 20261113 stop with "no case fits shape 8 in tier medium": the generator found no medium
+intersection case for them. 20261114 is the first seed after them that fits every case.
+
 ## 2. The paid stack for arms A, B and C
 
 Load the key into a temporary file with `envtool copy`, start the stack, and delete the file once `up` returns:
