@@ -1065,6 +1065,10 @@ def part_replies(calls: Sequence[Mapping[str, Any]], replies: Sequence[str]) -> 
     return out
 
 
+def empty_parts(work: Any) -> list[int]:
+    return [p.part.position for p in work.parts or () if p.part and getattr(p.part, "empty", False)]
+
+
 def parts_asked_again(calls: Sequence[Mapping[str, Any]]) -> int:
     counts = Counter(call.get("part") for call in calls if call.get("part"))
     return sum(1 for n in counts.values() if n > 1)
@@ -1103,6 +1107,7 @@ def extract_all(
         "documents_in_parts": 0,
         "table_parts": 0,
         "table_parts_asked_again": 0,
+        "table_parts_empty": 0,
     }
     truncated_documents: list[str] = []
     for index, document in enumerate(fixture.documents, 1):
@@ -1145,7 +1150,9 @@ def extract_all(
                     "documents_in_parts": int(bool(work.parts)),
                     "table_parts": len(work.parts or ()),
                     "table_parts_asked_again": parts_asked_again(recorder.calls),
+                    "table_parts_empty": len(empty_parts(work)),
                 },
+                "empty_parts": empty_parts(work),
                 "usage": {k: after[k] - before[k] for k in after},
                 "cost_usd": cost,
                 "replies": part_replies(recorder.calls, recorder.replies),
