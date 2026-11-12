@@ -360,13 +360,4 @@ def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(see
         "chat_main_provider_not_claude",
         "ai.provider",
     )
-    from app.chat.llm_main import ChatLlmRoute
-
-    leave = {"chat": {"llm": {"provider": None}}, "features": {"ai_settings_redesign": False}}
-    off = (422, "chat_main_provider_switch_off", "features.ai_settings_redesign")
-    assert refused(leave) == off
-    monkeypatch.setattr("app.api.server_config_overview.chat_main_awaits_restart", lambda: False)
-    monkeypatch.setattr("app.chat.llm_main.running_route", lambda: ChatLlmRoute("anthropic", True, "anthropic", "", ""))
-    assert refused(leave) == off
-    monkeypatch.setattr("app.chat.llm_main.running_route", lambda: ChatLlmRoute("anthropic", False, "", "", ""))
-    assert refused(leave) == (200, "", "")
+    assert refused({"chat": {"llm": {"provider": None}}, "features": {"ai_settings_redesign": False}}) == (200, "", "")

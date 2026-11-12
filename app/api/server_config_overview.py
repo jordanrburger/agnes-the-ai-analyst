@@ -258,22 +258,16 @@ def _same(a: Any, b: Any) -> bool:
     return (a in empty and b in empty) or a == b
 
 
-def _applied_by_start(at: datetime, section: str, started_at: datetime, acks: bool) -> bool:
-    from app.api import admin
-    from app.startup_guards import is_multi_process
-
-    targets = set(admin._SECTION_RESTART_TARGETS.get(section, ("api",)))
-    covered = targets <= {"api"} or (not is_multi_process() and targets <= {"api", "gateway", "worker"})
-    return at <= started_at and (not acks or covered)
-
-
 def compute_pending_restart(
     rows: list[dict[str, Any]], started_at: datetime, acks: bool = False
 ) -> list[PendingRestart]:
     from app.api import admin
+    from app.startup_guards import is_multi_process
 
     def applied_by_start(at: datetime, section: str) -> bool:
-        return _applied_by_start(at, section, started_at, acks)
+        targets = set(admin._SECTION_RESTART_TARGETS.get(section, ("api",)))
+        covered = targets <= {"api"} or (not is_multi_process() and targets <= {"api", "gateway", "worker"})
+        return at <= started_at and (not acks or covered)
 
     found: dict[str, tuple[datetime, Any, str]] = {}
     latest: dict[str, Any] = {}
@@ -325,11 +319,13 @@ def compute_pending_restart(
     return pending
 
 
-def _restart_rows() -> tuple[list[dict[str, Any]], datetime]:
+def _restart_state() -> RestartState:
     from app.api.health import _DEPLOYED_AT
+    from src.process_restart import supervisor_detected
     from src.repositories import audit_repo, use_pg
 
     started_at = _aware(_DEPLOYED_AT) or datetime.now(UTC)
+    can_restart = bool(use_pg() and supervisor_detected())
     since = started_at - timedelta(days=7) if use_pg() else started_at
     try:
         rows, _ = audit_repo().query(
@@ -337,35 +333,6 @@ def _restart_rows() -> tuple[list[dict[str, Any]], datetime]:
         )
     except Exception:  # noqa: BLE001 - a broken audit read must not hide the rest of the overview
         rows = []
-    return rows, started_at
-
-
-def chat_main_awaits_restart() -> bool:
-    from app.chat.llm_main import PROVIDER
-    from src.repositories import use_pg
-
-    rows, started_at = _restart_rows()
-    acks = use_pg()
-    for row in rows:
-        at = _aware(row.get("timestamp"))
-        if at is None or row.get("action") != _CONFIG_UPDATE:
-            continue
-        for item in _diff_items(row):
-            if item["path"] != "chat.llm.provider":
-                continue
-            if _applied_by_start(at, "chat", started_at, acks) or _acked_restart("chat", at):
-                return False
-            if PROVIDER in (item.get("before"), item.get("after")):
-                return True
-    return False
-
-
-def _restart_state() -> RestartState:
-    from src.process_restart import supervisor_detected
-    from src.repositories import use_pg
-
-    rows, started_at = _restart_rows()
-    can_restart = bool(use_pg() and supervisor_detected())
     return RestartState(
         can_restart=can_restart,
         reason=None if can_restart else "This server can't restart itself. Ask whoever runs it to restart Agnes.",

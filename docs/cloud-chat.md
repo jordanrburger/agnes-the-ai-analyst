@@ -2503,14 +2503,13 @@ chat:
   `503 chat_main_provider_no_key` and nothing goes upstream.
 - **Rollout:** setting `main` through `POST /api/admin/server-config` or
   `agnes admin config apply` needs the `ai_settings_redesign` switch on
-  (`422 chat_main_provider_switch_off`). With the switch off `main` does not
-  run: turning the switch off while chat follows the main provider is refused
-  with the same code (give chat its own provider and restart first; the
-  refusal also holds while a saved change of chat's provider away from `main`
-  still waits for that restart, in every process), chat does
-  not start on an instance file that has both, and the broker answers
-  `503 chat_main_provider_switch_off`. Unset still means `anthropic` with the
-  chat key; no default changed.
+  (`422 chat_main_provider_switch_off`). With the switch off chat does not
+  start on `main`: turning the switch off while `chat.llm.provider` is `main`
+  is refused with the same code (give chat its own provider first), and an
+  instance file that has both does not start chat. The switch is read when
+  chat starts, like the rest of `chat.llm`: a chat that is already running
+  keeps the route it started with until the restart that leaving `main` needs
+  anyway. Unset still means `anthropic` with the chat key; no default changed.
 - **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
   after Agnes restarts. While chat follows the main provider, a change of
   `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat

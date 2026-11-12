@@ -1136,16 +1136,6 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         )
 
 
-def _chat_still_runs_on_main() -> bool:
-    from app.api.server_config_overview import chat_main_awaits_restart
-    from app.chat.llm_main import running_route
-
-    running = running_route()
-    if running is not None:
-        return running.follows_main
-    return chat_main_awaits_restart()
-
-
 def _validate_chat_main(before: dict, prospective: dict) -> None:
     from app.chat.llm_main import (
         NOT_CLAUDE,
@@ -1167,13 +1157,6 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     features = raw_features if isinstance(raw_features, dict) else {}
     was_on = bool(switch_value(SWITCH))
     stays_on = coerce_flag_value(features[SWITCH], False) if SWITCH in features else was_on
-    if was_on and not stays_on and not following and _chat_still_runs_on_main():
-        raise _ai_routing_refusal(
-            SWITCH_OFF,
-            f"features.{SWITCH}",
-            "Chat may still run on the main provider until Agnes restarts, and that needs this switch on. Restart "
-            "Agnes first, then turn it off.",
-        )
     if not following:
         return
     before_kind, after_kind = main_kind(_ai_block(before)), main_kind(_ai_block(prospective))

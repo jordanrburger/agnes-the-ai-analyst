@@ -81,10 +81,8 @@ def resolve_credentials(
 
 
 def _main_credentials(llm_provider: str, vertex: tuple[str, str] | None) -> LlmCredentials:
-    from app.chat.llm_main import main_anthropic_key, switch_on
+    from app.chat.llm_main import main_anthropic_key
 
-    if not switch_on():
-        raise LlmCredentialsUnavailable("chat follows the main AI provider, but its rollout switch is off")
     if llm_provider == "vertex":
         if vertex is None or not all(vertex):
             raise LlmCredentialsUnavailable("chat follows a Vertex main provider without a project and region")

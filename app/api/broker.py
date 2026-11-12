@@ -2204,8 +2204,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     # Never in vertex mode: the dispatcher speaks the first-party Messages
     # API. The boot gate refuses the combination; this guard is belt-and-braces.
     follows_main = bool(getattr(chat_cfg, "follows_main", False))
-    if follows_main:
-        _require_main_provider_switch(chat_cfg)
     use_dispatcher = (
         bool(dispatcher_url) and is_messages_post and not vertex_mode and not gateway_mode and not follows_main
     )
@@ -3244,14 +3242,6 @@ def _record_completion_timing(
         ttfb_ms=int((first_byte_at - started) * 1000),
         turn_id=turn_id,
     )
-
-
-def _require_main_provider_switch(chat_cfg: Any) -> None:
-    from app.chat.llm_main import SWITCH_OFF, refusal_message, switch_on
-
-    if not switch_on():
-        kind = getattr(chat_cfg, "main_kind", "")
-        raise HTTPException(status_code=503, detail={"code": SWITCH_OFF, "message": refusal_message(SWITCH_OFF, kind)})
 
 
 async def _main_provider_key(chat_cfg: Any) -> str:
