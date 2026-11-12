@@ -9209,6 +9209,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "none. Empty means document_status, doc_status, status. Read on every ingest."
             ),
         },
+        "document_status_routes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Where a document's status may come from: source, node, status_line, heading, filename. Drop a route "
+                "that marks finals by mistake; each ingest and extraction pass counts the documents each route "
+                "marked in document_status_routes. Empty means all five. Read on every ingest."
+            ),
+        },
         "provisional_document_statuses": {
             "kind": "array",
             "item_kind": "string",

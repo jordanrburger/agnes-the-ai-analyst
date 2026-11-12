@@ -2404,6 +2404,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Attributes of a document's own node that hold its status, used when the source reports none. "
         "Empty means document_status, doc_status and status.",
     },
+    "graph.document_status_routes": {
+        "label": "Where document status comes from",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Any of source, node, status_line, heading and filename. Each ingest and extraction pass counts how many "
+        "documents each one marked, so drop one that marks final documents by mistake. Empty means all five.",
+    },
     "graph.provisional_document_statuses": {
         "label": "Provisional document statuses",
         "area": "knowledge",

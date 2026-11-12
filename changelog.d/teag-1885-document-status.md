@@ -7,4 +7,6 @@
   `agnes graph aggregate`, `POST /api/graph/aggregate`) leave provisional values out, count them as `provisional`,
   and include them with `include_provisional` / `--include-provisional`. Which statuses count is
   `graph.provisional_document_statuses` (draft, proposed, superseded by default), and which node attributes hold a
-  status is `graph.document_status_attributes`. Graph Ingest accepts an optional `status` on each document row.
+  status is `graph.document_status_attributes`. `graph.document_status_routes` turns a route off, and each Graph
+  Ingest response and extraction pass report counts the documents each route marked (`document_status_routes`).
+  Graph Ingest accepts an optional `status` on each document row.

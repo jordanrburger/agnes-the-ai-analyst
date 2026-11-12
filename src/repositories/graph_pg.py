@@ -50,7 +50,7 @@ import re
 import secrets
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -5331,7 +5331,7 @@ class GraphPgRepository:
         # site below for why a file_id key silently drops the date on a
         # TCRD-241 duplicate-copy override.
         doc_dates: Dict[str, date] = {}
-        doc_statuses = graph_document_status.statuses_for_batch(documents, nodes)
+        doc_statuses: Dict[str, Tuple[str, str]] = graph_document_status.statuses_for_batch(documents, nodes)
         # O7 follow-up: a `source_url` the validator dropped — itemized so a
         # non-zero count on the run report tells the operator "your producer
         # is sending urls Agnes won't store" instead of a citation silently
@@ -5642,14 +5642,17 @@ class GraphPgRepository:
                 chunk_cache[file_id] = [c["text"] for c in chunks_repo.list_for_file(file_id) if c.get("text")]
             return chunk_cache[file_id]
 
-        text_status_cache: Dict[str, Optional[str]] = {}
+        status_routes: Dict[str, str] = {}
 
-        def _text_status(file_id: str, frow: dict) -> Optional[str]:
-            if file_id not in text_status_cache:
-                text_status_cache[file_id] = graph_document_status.status_from_text(
-                    "\n".join(_chunk_texts(file_id)[:1]), frow.get("filename")
-                )
-            return text_status_cache[file_id]
+        def _document_status(doc_id: Optional[str], file_id: str, frow: dict) -> Optional[str]:
+            key = doc_id or file_id
+            if key not in doc_statuses:
+                text = "\n".join(_chunk_texts(file_id)[:1])
+                doc_statuses[key] = graph_document_status.status_from_text(text, frow.get("filename")) or ("", "")
+            status, route = doc_statuses[key]
+            if route:
+                status_routes[key] = route
+            return status or None
 
         joined_cache: Dict[str, str] = {}
 
@@ -5864,7 +5867,7 @@ class GraphPgRepository:
                     # have been refused with a 422; this stores
                     # whatever survived that gate, verbatim.
                     audience=ev.get("audience"),
-                    document_status=doc_statuses.get(doc_id) or _text_status(file_id, frow),
+                    document_status=_document_status(doc_id, file_id, frow),
                     conn=conn,
                 )
                 for alias_type, alias_natural_key in alias_targets or []:
@@ -6199,6 +6202,7 @@ class GraphPgRepository:
             # not the fact, and an identity-grounded quote grounds even
             # less).
             "claims_accepted_via_identity": claims_accepted_via_identity,
+            "document_status_routes": dict(Counter(status_routes.values())),
             "claims_rejected": claims_rejected,
             "source_urls_rejected": source_urls_rejected,
             "deferred": deferred,

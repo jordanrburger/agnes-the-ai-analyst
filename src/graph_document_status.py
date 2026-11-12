@@ -52,9 +52,16 @@ def is_provisional(status: str | None, values: Iterable[str] | None = None) -> b
     return re.search(pattern, status, re.IGNORECASE) is not None
 
 
+ROUTES = ("source", "node", "status_line", "heading", "filename")
 OPENING_LINES = 15
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _TOKEN = re.compile(r"[^0-9A-Za-z]+")
+Found = tuple[str, str]
+
+
+def routes() -> tuple[str, ...]:
+    configured = _words(get_value("graph", "document_status_routes", default=None), ROUTES)
+    return tuple(route for route in ROUTES if route in configured) or ROUTES
 
 
 def _labels(names: tuple[str, ...]) -> tuple[str, ...]:
@@ -68,23 +75,25 @@ def _provisional_word(text: str, values: tuple[str, ...]) -> str | None:
     return None
 
 
-def status_from_text(text: str | None, filename: str | None) -> str | None:
-    names, values = attributes(), provisional_values()
+def status_from_text(text: str | None, filename: str | None) -> Found | None:
+    names, values, allowed = attributes(), provisional_values(), routes()
     lines = [line for line in (text or "").splitlines() if line.strip()][:OPENING_LINES]
-    label = "|".join(re.escape(item) for item in _labels(names))
-    status_line = re.compile(r"^[\s>*_\-|]*(?:" + label + r")[\s*_]*[:：][\s*_]*(.+)$", re.IGNORECASE)
-    for line in lines:
-        found = status_line.match(line)
-        if found:
-            return clean(found.group(1).strip(" *_|"))
+    if "status_line" in allowed:
+        label = "|".join(re.escape(item) for item in _labels(names))
+        status_line = re.compile(r"^[\s>*_\-|]*(?:" + label + r")[\s*_]*[:：][\s*_]*(.+)$", re.IGNORECASE)
+        for line in lines:
+            found = status_line.match(line)
+            status = clean(found.group(1).strip(" *_|")) if found else None
+            if status:
+                return status, "status_line"
     heading = next((m.group(1) for m in map(_HEADING.match, lines) if m), None)
-    if heading:
-        word = _provisional_word(heading, values)
-        if word:
-            return word
+    word = _provisional_word(heading, values) if heading and "heading" in allowed else None
+    if word:
+        return word, "heading"
     stem = (filename or "").rsplit("/", 1)[-1].rsplit(".", 1)[0]
     tokens = {token.lower() for token in _TOKEN.split(stem) if token}
-    return next((word for word in values if word in tokens), None)
+    word = next((w for w in values if w in tokens), None) if "filename" in allowed else None
+    return (word, "filename") if word else None
 
 
 def _own_node_status(doc_id: str, nodes: Iterable[Mapping[str, Any]], names: tuple[str, ...]) -> str | None:
@@ -107,26 +116,25 @@ def _own_node_status(doc_id: str, nodes: Iterable[Mapping[str, Any]], names: tup
     return found.pop() if len(found) == 1 else None
 
 
-def statuses_for_batch(documents: Iterable[Mapping[str, Any]], nodes: Iterable[Mapping[str, Any]]) -> dict[str, str]:
-    names = attributes()
-    node_list = list(nodes)
-    out: dict[str, str] = {}
-    for doc in documents:
-        doc_id = doc.get("doc_id")
-        if not isinstance(doc_id, str) or not doc_id:
-            continue
-        status = clean(doc.get("status")) or _own_node_status(doc_id, node_list, names)
-        if status:
-            out[doc_id] = status
+def statuses_for_batch(documents: Iterable[Mapping[str, Any]], nodes: Iterable[Mapping[str, Any]]) -> dict[str, Found]:
+    names, allowed = attributes(), routes()
+    doc_list, node_list = list(documents), list(nodes)
+    out: dict[str, Found] = {}
+    for doc in doc_list if "source" in allowed else ():
+        doc_id, status = doc.get("doc_id"), clean(doc.get("status"))
+        if isinstance(doc_id, str) and doc_id and status:
+            out[doc_id] = (status, "source")
+    if "node" not in allowed:
+        return out
+    candidates = {str(doc.get("doc_id") or "") for doc in doc_list}
     for node in node_list:
         node_id = node.get("id")
-        if not isinstance(node_id, str) or not node_id.startswith(DOCUMENT_NODE_PREFIX):
-            continue
-        doc_id = node_id[len(DOCUMENT_NODE_PREFIX) :]
-        if doc_id and doc_id not in out:
-            status = _own_node_status(doc_id, node_list, names)
-            if status:
-                out[doc_id] = status
+        if isinstance(node_id, str) and node_id.startswith(DOCUMENT_NODE_PREFIX):
+            candidates.add(node_id[len(DOCUMENT_NODE_PREFIX) :])
+    for doc_id in sorted(candidates - set(out) - {""}):
+        status = _own_node_status(doc_id, node_list, names)
+        if status:
+            out[doc_id] = (status, "node")
     return out
 
 
