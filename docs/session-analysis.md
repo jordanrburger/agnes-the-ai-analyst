@@ -164,9 +164,6 @@ before anything else happens:
     seconds and the conversation is re-extracted once, on the merged
     transcript, unless the merged transcript renders the same prompt. A file analysed before its telemetry arrived is likewise
     re-extracted once by the store pass. Either way there is one row.
-  - **Stopping it.** `session_analysis_telemetry_sessions` stops this pass
-    from analysing telemetry: see
-    [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions).
   - **Budget.** Both producers run in the same `facets` tick. The store pass
     runs first with half the attempt cap (rounded up) and a deadline at half
     the time budget, measured from the start of the tick so its candidate
@@ -182,11 +179,7 @@ before anything else happens:
     also show. `waiting_count` is the number of store sessions the next pass
     would analyse. These are sessions with an owner, not marked private, quiet
     for 30 minutes and with no ledger row at their current revision and prompt
-    version. While `session_analysis_telemetry_sessions` is off, the count
-    follows that pass too. It counts only sessions whose merged file is on disk
-    and readable. It leaves out a session an `upload-only:` pass already
-    covered at its revision, so it can be lower than the number of sessions
-    with unanalysed telemetry. `oldest_waiting_at` is the latest event time of the
+    version. `oldest_waiting_at` is the latest event time of the
     session that has waited longest. Both are `null` while the analyst corpus
     is off and on a DuckDB app-state instance. Files with no store session are
     not counted. A `waiting_count` that grows from one run to the next means
@@ -218,66 +211,15 @@ shared.
 `source` is part of the row's primary key specifically so a chat thread id
 and an analyst session id can never collide with each other.
 
-### Stopping analysis of telemetry sessions
-
-`session_analysis.corpora` turns uploads and telemetry off together. The
-`session_analysis_telemetry_sessions` switch
-(`session_analysis.telemetry_sessions_enabled`, **Analyse telemetry sessions**
-in `/admin/server-config`, on by default) stops telemetry alone. It is read for
-each session in a pass, so turning it off takes effect on a running instance
-with no restart; a call already in flight finishes. It has no environment
-override.
-
-While it is off:
-
-| Session | What happens |
-|---|---|
-| Telemetry only | Not analysed: no AI call, no facets, no memory signals, no ledger row. It waits. |
-| Telemetry with a merged file (`has_telemetry` and `has_file`) | Analysed as an upload, from the file on disk alone, and its memory signals are captured. One call for each file that has not been analysed, even when `conversation_end` did not move, because a file can add an earlier turn. No call when this exact file was already analysed (its `facets` ledger row holds the file's hash with items extracted), so telemetry arriving later does not pay for the same file again; a pending memory capture is retried without a new extraction. No call either when the stored row ends later than the file, because the file's analysis could not replace it. |
-| The same, marked private by its owner | Not read, because a private mark erases stored events but leaves the uploaded file on disk. |
-| The same, with its file missing or retracted | Skipped with no ledger row, so it is retried. |
-| Uploaded file with no telemetry session, or a file the merge refused | Unchanged: the file driver analyses it. |
-| Chat conversation | Unchanged. |
-
-`POST /api/admin/session-analysis/facets/analyst/{thread_id}/reextract` answers
-`409` for any session with telemetry, with or without a merged file, because it
-reads the stored events. `GET /api/admin/session-analysis/status` carries
-`telemetry_sessions`, and `/admin/session-analysis` shows **Telemetry sessions:
-Not analysed**.
-
-**It stops new analysis and deletes nothing.** Facets, Conversation Topics,
-embeddings, findings and memory signals that already came from telemetry
-sessions stay, and later stages keep reading them. To erase a session, purge it
-or mark it private; both work as usual while the switch is off. Telemetry keeps
-arriving and is stored, its usage is counted, and admins can still read the
-transcripts. A memory signal capture pending for a telemetry session is not
-retried while the switch is off, and one for a merged session is retried from the
-file.
-
-**Turning it back on.** Waiting sessions are picked up by the next pass, oldest
-first, within the usual cap. A merged session already analysed from its file is
-not analysed again at the same revision. The exception is a session whose stored
-events hold a prompt or reply from telemetry that the file does not, such as one
-that arrived after the upload: its ledger value carries an `upload-only:` marker, so it is re-offered
-and analysed once from the store, and those turns are not lost. A file analysed
-while the switch was off whose session had not merged by the time it came back on is
-re-extracted once, the same as when the switch has always been on.
-
-**One extra call to expect.** A merged session the store pass analysed before the
-switch went off, and that receives more telemetry while it is off, can cost one more
-call, on its file text only, when the stored row does not end later than the file.
-The store pass does not record which file it read, so this pass cannot tell that the
-file is unchanged, and it prefers one call to missing a turn. It happens once for
-each such file.
-
-**Reading a session's extraction while off.** `GET
-/api/admin/session-analysis/facets/analyst/{thread_id}/extraction` rebuilds the
-transcript from the stored events, so for a session analysed from its file it can
-show telemetry turns the model did not see.
-
 ## Configuration
 
 All keys live under `session_analysis:` in `instance.yaml`:
+
+The cadence, the quiet wait, concurrency, the cold-refit interval, every
+`taxonomy`, `failure_issues` and `findings` threshold, `taxonomy.model` and
+`correct_refusal.model` are tuning keys with code defaults.
+`/admin/server-config` leaves them out, but a value set in `instance.yaml` or
+with `agnes admin config apply` is still read.
 
 | Key | Default | Bounds / notes |
 |---|---|---|
@@ -287,8 +229,7 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `interval` | `1 hour` | How often each enabled corpus is swept, as a duration: `1 day`, `1 week`, `12h`, `90m`, `every 6 hours`, or a bare number meaning minutes. Clamped to `[5 minutes, 1 week]`. Wins over `interval_minutes` when both are set. A value this cannot read falls through to `interval_minutes` (and then to the default) with a logged warning rather than raising — same posture as every other knob here. `/admin/server-config` rejects an unreadable value at save time, which is the only moment a typo is visible to the operator who made it. |
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
-| `telemetry_sessions_enabled` | `true` | The `session_analysis_telemetry_sessions` kill switch: see [Stopping analysis of telemetry sessions](#stopping-analysis-of-telemetry-sessions). Read for each session in a pass, so a save applies with no restart. |
-| `quiet_minutes` | `5` | Honoured only while the `session_analysis_quiet_window` switch (`quiet_window_enabled`, off by default) is on; off, the walk uses the 5-minute floor whatever this says. Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
+| `quiet_minutes` | `5` | Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
 `get_session_analysis_config()` (`app/instance_config.py`) is the single
@@ -516,16 +457,19 @@ verdict, because a person's own thumb outranks the classifier.
 
 Two ways run it:
 
-- **On the schedule.** With the `session_analysis_correct_refusal` switch
-  on, each facets tick checks up to `max_conversations_per_run` unchecked
-  rows after extraction, on `session_analysis.correct_refusal.model` (empty
+- **On the schedule.** Each facets tick checks up to `max_conversations_per_run` unchecked
+  rows extracted since the first facets tick that ran with this check (the
+  `session_facets:correct_refusal_since` watermark, set once at the start of a
+  chat or analyst tick, before it extracts anything), after extraction. Rows extracted before it are never checked automatically, so an
+  upgrade does not work through the instance's history; check them by hand
+  with the route below. The check runs on `session_analysis.correct_refusal.model` (empty
   uses the facets model; pick the cheapest model the instance can call).
 - **By hand.** `POST /api/admin/session-analysis/correct-refusal-checks`
   (admin plus Transcript access; `agnes admin session-analysis
   correct-refusals`) reads up to `limit` rows (default 50, at most 500). It is
   a dry run by default: it returns each label and the calls, tokens and cost
   the run spent from the ledger and stores nothing. `dry_run=false`
-  (`--store`) saves the marks and needs the switch on. There is no MCP tool,
+  (`--store`) saves the marks. There is no MCP tool,
   because the run spends money.
 
 ## Facet definitions
@@ -594,8 +538,7 @@ to the rule that produced it rather than being a black box:
    (`last_run_status == "error"` or a non-empty `error_types`, sourced from
    the `llm_calls` ledger — not inferred from the transcript's tone). A hard
    override: Agnes's error signal is a fact, not a heuristic guess.
-4. **`run_end`** — with the `session_analysis_run_end` switch on, the
-   conversation's latest agent run ended in a way the platform recorded as a
+4. **`run_end`** — the conversation's latest agent run ended in a way the platform recorded as a
    stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
    `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
    the kai engine report even when they finish well, is not evidence and
@@ -729,7 +672,7 @@ the list to one agent.
 
 ### Who started a conversation
 
-With the `session_analysis_started_by` switch on, every chat row also answers
+Every chat row also answers
 who or what set it going, from the agent runs recorded for that conversation.
 It is computed when read, so it needs no column, no migration and no
 re-extraction, and it covers rows extracted long ago:
@@ -754,8 +697,7 @@ multi-turn session API (`agnes chat`) records no run either, so it reads as
 `agent_id` and answers `by_started_by`, `by_person` and `by_agent`, each
 leaving out its own filter so a choice can be changed without clearing it.
 `GET .../facets` takes `started_by` and `user_id`. Both stay behind Transcript
-access. With the switch off these parameters answer
-`404 session_analysis_started_by_disabled` and the breakdowns are empty.
+access.
 `by_person` lists names only, with no counts or rates, because it exists to fill
 a filter and not to rank people; a person's rates appear only once an admin
 chooses them. Private conversations are left out of all of it. Filters reach
@@ -827,15 +769,20 @@ extracted.
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
 | `source_401` | a source rejecting the sign-in with HTTP 401, the person's own or the shared credential (a 403 is not matched) | yes |
 | `foreign_link_host` | an assistant link to a host a browser cannot open: a dotless host such as `app` or `localhost`, or a private or loopback address, unless it is the public URL's host (chat only) | yes |
-| `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request (chat only) | no |
+| `claimed_no_tool` | the assistant says, in English or Czech, that it has no tool for the request, in a turn that made no `ToolSearch` call and got no tool result carrying another code (chat only) | no |
 | `source_not_connected` | the person has not connected the source; the reply already tells them how | no |
 | `egress_denied` | the sandbox's egress allowlist or egress proxy blocked a host | no |
 
 The table is `FAILURE_SIGNATURES` in `src/session_analysis/deterministic.py`;
 its order is the priority order and its second column says whether the code
-files a report. `claimed_no_tool` is counted only: on the 35 conversations it
-was calibrated on, 2 of its 4 hits were wrong, which is below the 90% precision
-a filing trigger needs. A check on text that only says "the tool call failed" never matches:
+files a report. `claimed_no_tool` marks a claim made without looking: a turn
+that searched for tools (`ToolSearch`, which is also how the Copilot runtime
+records `agnes_tools_search`) or hit another code, such as an egress block,
+has a reason for the claim and is not counted. The turn is the `turn_id` the
+chat export puts on each message and tool call. It is counted only: on the 35
+conversations it was calibrated on, 2 of its 3 hits claimed a tool was missing
+when it existed, below the 90% precision a filing trigger needs, and the third
+was a true claim made without searching. A check on text that only says "the tool call failed" never matches:
 each pattern is the fixed part of a string Agnes itself writes.
 
 ## Content policy: full transcripts reach the LLM
@@ -1125,8 +1072,7 @@ here is delivered to agents yet; this is the capture stage only.
 
 The sweep never captures a conversation again while its `conversation_end` stays
 where its completed capture left it, so a chat conversation re-extracted without
-changing, whose stored signals changed, keeps its old memory signals. With the
-`session_analysis_manual_capture` switch on (off by default),
+changing, whose stored signals changed, keeps its old memory signals.
 `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture` runs the sweep's
 own capture for one such conversation, synchronously: it reads the stored facet
 row's `knowledge_signals`, reads the conversation the way the sweep does, and calls
@@ -1343,30 +1289,49 @@ the only way to pick up accumulated feedback.
 
 ## Recurring failures become issues
 
-Tool failures and capability gaps are platform problems, not knowledge. They
-never become a memory or skill proposal (spec §3.4). When they recur, a daily
-job files them as an issue report for the team that runs Agnes, with the
-failing conversations attached by link.
+Platform failures and tool failures are problems with Agnes, not knowledge.
+They never become a memory or skill proposal (spec §3.4). When they recur, a
+daily job files them as an issue report, with the failing conversations
+attached by link.
 
-- **What counts.** A failed conversation (`task_succeeded = false`) whose
-  `failure_type` is `tool_error` or `capability_gap`, ending inside the
-  window. A conversation with neither an end nor a start timestamp is left
-  out: when it was extracted says nothing about when it happened.
-- **Clusters.** A `tool_error` is keyed by the tool that errored, taken from
-  `tool_error_count_by_name`. Both drivers fill it when they extract, from the
-  `is_error` flag on each tool call. A conversation with errors in two tools
-  counts toward both. Rows extracted before the column existed have no
-  per-tool counts: one of them counts only when it used exactly one tool.
-  An error whose tool cannot be named (`unknown`) is not clustered. A
-  `capability_gap` is keyed by the conversation's Conversation Topic id,
-  read through `session_conversation_paths`; one with no Topic is keyed
-  `unplaced`. The report names the Topic by its id, never by its name, which
-  the LLM wrote. Reports filed under the old `task_category` keys get no more
-  evidence: a recurring gap files a new report under its Topic. The model's `failure_detail` is never part of the key:
-  it is free text worded differently in every conversation and would split
-  every cluster. A tool or category name that is not a plain identifier
-  (letters, digits, `_ . : -`, up to 80 characters) is not clustered, since
-  it ends up in a report that can leave the instance.
+- **What counts.** A failed conversation (`task_succeeded = false`) ending
+  inside the window that either carries a filing code in
+  `failure_signatures` (see [Failure signatures](#failure-signatures)),
+  whatever its `failure_type`, `technical_error` and `abrupt_termination`
+  included, or whose `failure_type` is `tool_error`. A `capability_gap` without
+  a filing code is not filed: the data, access or skill a person lacked is the
+  instance admins' to see on the session-analysis page, not a report. Open
+  reports filed under capability-gap keys get no more evidence. A conversation
+  that hit a code but still succeeded keeps the code in `failure_signatures`
+  and files nothing. A conversation with neither an end nor a start timestamp is
+  left out: when it was extracted says nothing about when it happened.
+- **Clusters.** A conversation with a filing code is keyed
+  `platform:<code>` by its highest-priority code only, the first of its codes
+  in `FAILURE_SIGNATURES`; its other codes are listed in the report but do not
+  key it. A conversation with no filing code and `failure_type = tool_error`
+  is keyed by the tool that errored, taken from `tool_error_count_by_name`.
+  Both drivers fill it when they extract, from the `is_error` flag on each
+  tool call. Rows extracted before the column existed have no per-tool
+  counts: one of them counts only when it used exactly one tool. An error whose
+  tool cannot be named (`unknown`) is not clustered. The model's
+  `failure_detail` is never part of the key: it is free text worded
+  differently in every conversation and would split every cluster. Only tool
+  names Agnes itself knows reach a report: the chat runtime's built-in tools,
+  the foundation MCP tools and the tools in the tool registry, matched exactly
+  under the `agnes`, `agnes-foundation` and kai `host` MCP servers
+  (`mcp__agnes-foundation__<tool>`, `mcp__host__<tool>`,
+  `mcp__agnes__<exposed_name>`, `mcp__agnes__<source>.<exposed_name>` or
+  `mcp__agnes__<source>_<exposed_name>`). Any other name, such as one an
+  uploaded analyst session recorded, a malformed one included, is replaced by
+  `unregistered_tool` before grouping: such conversations still cluster, under
+  `tool_error:unregistered_tool` or in a code's tool list, but the name never
+  leaves the instance.
+- **One report per conversation.** A conversation attached to any open
+  platform or tool-error report within the window is not attached to another,
+  so a conversation whose tools errored in two places, or whose code changed
+  between two runs, lands in one report. Clusters are processed in priority
+  order, platform codes first, so a conversation goes to its code's report
+  before a tool's.
 - **Threshold.** A cluster is filed once it has at least `min_conversations`
   failing conversations from at least `min_users` distinct users
   (`session_facets.user_id`) within `window_days`. Rows extracted before
@@ -1386,24 +1351,50 @@ failing conversations attached by link.
   finds that open report by its cluster and adopts it rather than filing
   again. Evidence is recorded before its comment is posted, so a run that
   stops in between loses that one comment rather than posting it twice.
-- **What the issue carries.** The tool or category, counts (conversations,
-  distinct users, window) and a link per conversation to
-  `/admin/session-analysis?thread=<id>&source=<corpus>`, which only an
-  administrator can open. It carries no user identity, no transcript text and
-  no model-written text such as `failure_detail`: the report can reach the
-  support tracker, and a model's summary of a conversation can repeat what was
-  said in it. What failed is read on the instance through the links.
-  A retracted or purged conversation has no facet row, so it is never
-  attached; one attached earlier is a dead link afterwards. Links are
-  absolute when the instance has a public URL (`server.public_url`,
-  `PUBLIC_URL` or the pinned base URL) and root-relative otherwise.
+- **What the issue carries.** Identifiers and counts only:
+  - the code or the tool, conversations, distinct users and the window;
+  - for a code, the tools that returned it, and the other codes the same
+    conversations hit, with counts;
+  - who started the conversations (`person`, `automated`, `api`, as in the
+    page's *Started by*), and the runtime (`routed` when the Copilot runtime
+    handled a turn, else `native`);
+  - the build that filed it (`APP_VERSION`).
+
+  The same values sit in the report's `context` (`tools`, `other_codes`,
+  `started_by`, `runtime`, `build`). It carries no user identity, no transcript
+  text and no model-written text such as `failure_detail`: the report can reach
+  the support tracker, and a model's summary of a conversation can repeat what
+  was said in it. The report carries no conversation links or thread ids
+  either: they stay on the instance. The report's panel in `/admin/issues`
+  lists its conversations, newest first and up to `max_sessions_per_update`,
+  each linking to `/admin/session-analysis?thread=<id>&source=<corpus>`, and
+  only for people with Transcript access (`GET /api/issues/{id}` →
+  `session_analysis_conversations`). Every conversation a report was filed with
+  or given as evidence is kept for that report in
+  `session_failure_issue_conversations` (Postgres-only, migration `0520`), apart
+  from the `session_failure_issues.attached` map the run uses to dedupe within
+  the window, so the panel keeps a report's conversations after the window
+  moves on or the cluster files a new report. A retracted or purged
+  conversation has no facet row, so it is never attached; one attached earlier
+  is a dead link afterwards.
+- **Reports filed before this change** (`source_surface = 'session_analysis'`,
+  links in the body) are frozen: they get no more evidence, never hold a
+  conversation back from a new report, are never adopted, and a new report is
+  never told it follows one of them. Their conversations file under a new
+  report like any other. They stay restricted as before: Transcript access to
+  read, no triage classification, withheld from outside services in super
+  admin mode.
 - **Where it goes.** An `issue_reports` row created by
-  `system:session-analysis` with `source_surface = 'session_analysis'`
-  (`kind = bug` for a tool error, `request` for a capability gap). It appears
-  in `/admin/issues` when issue reporting (`features.issue_reports_enabled`)
-  is on, and the support mirror sends it and its comments to the support
-  tracker whenever `support:` is configured, the same as a report a person
-  filed. Each filing and each comment is audited as
+  `system:session-analysis` with `source_surface = 'session_analysis_signals'`
+  (`kind = bug`). It appears in `/admin/issues` when issue reporting
+  (`features.issue_reports_enabled`) is on, to admins with or without
+  Transcript access, since it holds no conversation. It goes through the
+  instance's issue triage like a person's report: with the rubric on, it is
+  classified on its title, body and context, so a responder group gets the
+  codes it takes and the support tracker the rest; with triage off, the
+  support mirror sends it and its comments wherever `support:` sends a
+  person's report. While super admin mode is on it still never reaches the
+  tracker. Each filing and each comment is audited as
   `session_analysis.failure_issue.filed` /
   `session_analysis.failure_issue.evidence_appended` with
   `client_kind = system`.
@@ -1422,7 +1413,7 @@ overlaps it (a manual enqueue, a reclaimed lease) skips with
 | `min_conversations` | `3` | 1-10000 |
 | `min_users` | `2` | 1-1000 |
 | `window_days` | `14` | 1-365 |
-| `max_sessions_per_update` | `25` | 1-200: links listed per issue or comment, within about 6,000 characters of links; the rest are counted |
+| `max_sessions_per_update` | `25` | 1-200: conversations a report's admin panel lists, newest first |
 
 **Rollout.** Off by default. It is turned on first for the internal dev
 instance only, and a week of real output (issues filed, clusters, false
@@ -1955,10 +1946,8 @@ slice built to read it. Design: spec §3.1.
 
 A daily, deterministic `session-topic-findings` job (no LLM calls) flags the
 Conversation Topics and Categories that need attention, from node health
-over a trailing window. Design: spec §3.5. It is off by default behind the
-`session_analysis_topic_findings` rollout switch
-(`session_analysis.findings.enabled`), needs `session_analysis` and
-clustering on, and is Postgres-only. The scheduler registers its row at
+over a trailing window. Design: spec §3.5. It runs whenever `session_analysis`
+and clustering are on, and is Postgres-only. The scheduler registers its row at
 `daily 07:00`.
 
 - **What it evaluates.** Every active Topic and every active Category,
@@ -2098,7 +2087,7 @@ workspace prompt, and not a deleted one. Design: spec
 A low-success Topic Finding whose failures are procedural (how to do the
 work, not what is true) becomes a skill proposal: an `improvement_proposals`
 row with `target_kind='skill'`. Design: spec §3.6. It is off by default
-behind the `session_analysis_skill_proposals` rollout switch
+behind the `session_analysis_skill_proposals` admin setting
 (`session_analysis.skill_proposals.enabled`), needs Topic Findings on, and
 is Postgres-only.
 
@@ -2171,7 +2160,7 @@ is Postgres-only.
 
 ### Skill checks and apply
 
-Behind the `session_analysis_skill_apply` rollout switch
+Behind the `session_analysis_skill_apply` admin setting
 (`session_analysis.skill_proposals.apply`, off by default, needs
 `session_analysis_skill_proposals` and corporate memory checks), a skill
 proposal is checked like a memory proposal and an admin can apply it. Design:

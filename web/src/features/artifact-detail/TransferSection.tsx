@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
-import { ConfirmAction } from '../../patterns'
+import { AppLink, ConfirmAction, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { humanError } from '../../api/errorMessages'
@@ -9,9 +9,11 @@ import { humanError } from '../../api/errorMessages'
 export function TransferSection({
   client,
   artifactId,
+  dataMode,
 }: {
   client: ArtifactDetailApi
   artifactId: string
+  dataMode: string | null
 }) {
   const id = useId()
   const queryClient = useQueryClient()
@@ -29,7 +31,9 @@ export function TransferSection({
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
       <p className="tw:m-0 tw:text-muted-foreground">
-        The new owner gets full control; you keep your current level.
+        The new owner gets full control; you keep your current level. To hand over many artifacts,
+        for example a leaver&apos;s, use the{' '}
+        <AppLink href="/admin/artifact-handover">artifact handover page</AppLink>.
       </p>
       <FormGroup>
         <Label htmlFor={id}>New owner user ID</Label>
@@ -55,7 +59,19 @@ export function TransferSection({
         error={transfer.error ? humanError(transfer.error) : undefined}
         onCancel={() => setConfirming(false)}
         onConfirm={() => transfer.mutate()}
-      />
+      >
+        {dataMode !== 'none' && (
+          <Note tone="warn">
+            {dataMode === null
+              ? 'This artifact may have live data. '
+              : 'This artifact has live data. '}
+            Moving it does not change whose data it reads or which version it runs. If that data
+            runs under an inactive account, or its author is no longer an approved live-data author,
+            it stays held until someone picks an active account or an approved author publishes a
+            new version.
+          </Note>
+        )}
+      </ConfirmAction>
     </div>
   )
 }

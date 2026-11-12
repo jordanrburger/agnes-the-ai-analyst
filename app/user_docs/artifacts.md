@@ -127,6 +127,53 @@ prefer to start from scratch. A design system's short name for links uses
 lower-case letters, digits and hyphens; `resolve` is reserved and refused,
 whether you create a design system or fork one.
 
+### Embedding a video, a design or a Google file
+
+Where your administrator has turned on embeds, an HTML page can show a video,
+a design or a Google file. Mark an ordinary link with `data-agnes-embed` and
+write the title you want readers to see as its text:
+
+```html
+<a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" data-agnes-embed>How the budget works</a>
+```
+
+What a reader sees depends on the link:
+
+- **YouTube, Vimeo, Loom and Figma** show as a card with the provider's name
+  and your title. Pressing **Play** opens the video in a separate window (a new
+  tab on a phone). Inside {{ brand }}, for example in the preview, a compare or
+  a chat, it opens in a dialog instead; unless the reader has just clicked inside the
+  page itself, the dialog first shows a **Play** button and loads nothing from
+  the provider until the reader presses it. **Open on** the provider's site is always on the
+  card. Unlisted Vimeo links keep their hash, Figma links keep their frame
+  (`node-id`).
+- **Google Sheets and Google Docs** links (`.../spreadsheets/d/ID`,
+  `.../document/d/ID`, with `/edit`, `/view` or `/preview`) show inside the
+  page, with an **Open on Google Sheets** link below. This works only on a page
+  that has no live data and no form responses; on any other page, and in the
+  small previews on the Artifacts page, the reader gets the link and a note.
+  When you publish such a page the response says so (`embeds_google_hidden`).
+- Anything else with the marker, and every link when embeds are off, in a
+  program that does not run the page's scripts, or when an agent reads the
+  page, stays an ordinary link that works.
+
+Limits and what to expect:
+
+- Up to 50 marked links are processed on a page and up to 10 Google files are
+  shown inline; the rest stay links. Links your own script adds after the page
+  loaded are not picked up.
+- Google, YouTube and the others follow their own sharing rules. A file
+  restricted to your organisation asks a reader who is signed in to another
+  Google account to sign in, and some browsers block that inside a page; the
+  link below the frame always works. Embedding a file does not share it, and
+  taking someone's access to the artifact away does not take back a link they
+  copied.
+- YouTube plays from its privacy-enhanced address, which limits what YouTube
+  stores but is not a promise of no tracking. A video its owner has not allowed
+  to be embedded shows YouTube's own message; use **Open on YouTube**.
+- Google Forms, Slides, Drive, published-to-web links and Looker are not
+  supported and stay links.
+
 ## Writing and editing in the browser
 
 Where your administrator has turned on the browser editor, you can write a
@@ -461,6 +508,8 @@ styles, scripts, SVG and images. Supply the HTML together with its Markdown
 companion. Pages use the same sandbox as an artifact's authored content.
 They do not inherit the homepage's live-query or form-response helper.
 
+To link one page to another, in Markdown or in HTML, see [Page links and backlinks](/documentation/artifact-page-links#writing-a-link-to-another-page).
+
 ## Spaces
 
 When your instance enables Spaces, an artifact can serve as a
@@ -624,6 +673,34 @@ external-access setting, so sharing reports it as a public link instead. An
 artifact in the bin can be opened only by its owner and admins, whatever its
 settings say.
 
+### Access end dates
+
+Any way into an artifact can stop on a date: the **public link**, **Everyone
+signed in**, one **group** or one **person**. Where focused artifact settings are enabled, open the **Sharing** section and
+pick a day under **Access ends** next to that choice or row. The **People &
+access** section shows an end date of the link read-only. Access lasts through the
+whole of that day and stops at midnight in your time zone; the row shows the
+resolved moment, for example "Access ends Dec 31, 2026, 11:59 PM CET". Choose a
+different day to change it, or **Clear** to remove it, then save. A date
+that was not touched is left as it is when you save, including one set from the
+command line to a time of day.
+
+After the date, that way into the artifact opens for nobody, on every path
+(the web, the API, the agent and anonymous readers of a public link). It shows
+as **Ended on** the date and stays listed until you remove it or set a new
+date. Someone who also has access another way, through another group, a direct
+role, Everyone or the public link, keeps it, and you are never affected. A page
+someone already opened, a file they downloaded, a notification already sent and
+a cover image cached up to five minutes earlier are not taken back.
+
+The date needs access to end, so share with the group or person first. The
+owner and admins can set, change and clear dates; an Editor cannot change who
+Everyone reaches while it has a date. The date is separate from **Valid until**,
+which says how long the document's content stays valid and does not remove anyone's access.
+
+An artifact shared with everyone does not reach service accounts: share it
+with the service account's own group or with the account directly.
+
 People outside {{ brand }} can read a public link but cannot comment.
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
@@ -702,6 +779,9 @@ asked, their message and when. **Approve as Reader** gives them Reader access;
 person can already open it, the request closes by itself. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
 From a terminal, use `agnes artifact access-requests`.
+
+To hand an artifact you own to someone else, offer it to them; it changes hands only when they accept
+and you stay an Editor. See [Handing an artifact to someone else](/documentation/artifact-ownership-offers).
 
 Two more switches control comments: whether anyone who can open the
 artifact may comment, and whether everyone sees all comments or each person
@@ -1125,6 +1205,10 @@ settings until you choose **Save data settings**.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
+A query over a warehouse table that is queried live can be published in one
+step when you create the artifact: `agnes artifact create ... --queries q.json
+--mode viewer --remote`. Live data for each reader (`viewer`) needs an author an
+admin approved; if you are not one, nothing is published.
 
 Each query returns at most as many rows as your admin allows per live-data
 query (5,000 unless they changed it). A query can ask for fewer with its own
@@ -1139,7 +1223,10 @@ with. A report starts with live data off, so its numbers appear once its
 queries are published and a mode is chosen. Per-reader numbers are computed
 when a reader first opens the report: nothing runs when you publish. If the
 version's security check is still running, the page shows the data as held and
-loads the numbers by itself when the check passes. For shared data, the first
+loads the numbers by itself when the check passes. A report built only from
+Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
+filters) passes the check at once; a report with scripts of its own waits for
+the check to read them. For shared data, the first
 run is queued as soon as the queries and settings are valid. A new version
 with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
@@ -1232,7 +1319,9 @@ container; a design system can restyle the grid and card sizes.
 
 A report can also offer filters, such as a region or a period. Choosing one
 re-runs the numbers it covers and shows what was applied; while it runs the
-cards say so instead of showing old numbers. A card the filter does not
+cards say so instead of showing old numbers. A long period can take a few
+minutes: the cards then say it is still running and fill in when the numbers
+are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
 offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
@@ -1245,6 +1334,52 @@ container, a card or a table, and `data-agnes-key="<row key>"` on anything
 that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
+
+### Numbers from your connected tools
+
+When your admin has turned this on, a report can also take its numbers from
+a tool you are signed in to, such as Linear or GitHub: open issues by
+status, pull requests merged this month. The report asks the tool as you,
+with your own sign-in, so you see only what that tool lets you see, and
+nobody else sees your numbers. This works only in a report that shows each
+reader their own data, and only with tools your admin has approved as
+read-only. Anyone opening the report through a public link sees no numbers.
+
+The report's status bar tells you when something stands in the way, whether
+or not the report shows its document menu:
+
+- **Connect** *tool* **to see these numbers.** (with the tool's name, such
+  as github). You have not connected that tool yet, or your connection
+  expired. The **Connect** link next to it opens
+  [Connections](/settings/connections) for that tool in a new tab; connect,
+  come back and reload the report.
+- **No access to** *tool* **for these numbers.** The tool, your access to
+  it, or the report's permission to use it was turned off. Connecting again
+  does not help; ask the report's author or your admin.
+- **Numbers may be incomplete.** The tool returned more results than the
+  report reads, or said itself that its answer was incomplete. The numbers
+  shown are real but may undercount.
+- **Daily limit reached for these numbers.** The report has used up its
+  calls to the tool for today (the day is counted in UTC). It keeps showing
+  the numbers from its last refresh, with their date, until they expire,
+  which is at most two refresh periods after that refresh.
+
+When the last refresh failed for a passing reason, such as the tool being
+slow or busy, the report keeps showing the last numbers it had, with their
+date; the document menu says they are from an earlier refresh.
+
+When your admin changes something on the {{ brand }} side (turns the feature
+or the tool off, removes your access, or you disconnect the tool), the report
+stops showing those numbers the next time it is opened. Signing in to the
+tool again also computes your numbers afresh; the automatic renewal of your
+sign-in does not. A change made inside the tool itself, such as being
+removed from a Linear team, shows up only when the report next asks the
+tool, which is at most two refresh periods later.
+
+Asking a tool page by page is not an exact snapshot: an item that changes
+while the report reads can be repeated or missed. Use these reports
+for an up-to-date view, not as a record you need to reconcile to the last
+item.
 
 ### Actions in a report
 
@@ -1323,6 +1458,12 @@ creates one there, and admins can add the starter set that ships with
 document follows) and writing styles (how its sentences read) you can use,
 built in and from the Store, each with a link to its guide.
 **Trash** holds what you moved to the trash.
+
+The public design-system gallery on the reader host shows the most recently
+updated systems first, up to 200 at a time. Select **Next page** to browse
+older systems. A system edited while you browse moves to the first page;
+start again from the gallery if you need to see those changes. If a later
+page has no more systems, select **Back to the gallery** to start again.
 
 #### Saving a view
 
@@ -1957,6 +2098,10 @@ succeeds but readers keep seeing the pinned one. `agnes artifact update` and
 `agnes artifact page update` on the home page then print which version readers still see and how to
 show the new one (`agnes artifact head <id> latest`); the API and the `artifact_update`
 and `artifact_page_publish` tools return `head_version` and `head_pinned` for the same purpose.
+
+To publish a report from a nightly job or a CI pipeline, run it as a service
+account rather than with your own token, so it keeps working when you leave; see
+[Publishing an artifact on a schedule](/documentation/artifact-scheduled-publishing).
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,
 the bundled artifact publishing skills let your assistant create, update and

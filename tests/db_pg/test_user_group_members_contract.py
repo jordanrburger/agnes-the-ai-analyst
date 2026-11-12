@@ -18,6 +18,7 @@ Pattern matches test_users_contract.py / test_audit_contract.py.
 from __future__ import annotations
 
 import pytest
+from tests._system_db import migrated_system_db
 
 
 # ---------------------------------------------------------------------------
@@ -31,14 +32,11 @@ def _make_duckdb_repos(tmp_path):
     # the session timezone is pinned to UTC — keeps `tests/db_pg/`'s
     # `test_no_bare_duckdb_connect_in_production_code` regression guard
     # quiet for new test additions.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.user_groups import UserGroupsRepository
     from src.repositories.users import UserRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return (
         UserGroupsRepository(conn),
         UserGroupMembersRepository(conn),
@@ -207,6 +205,24 @@ def test_list_groups_with_meta_ordering_system_groups_first(repos):
     assert system_block == sorted(system_block)
     assert custom_block == sorted(custom_block)
     assert custom_block == ["a-custom@example.com", "b-custom@example.com"]
+
+
+def test_list_groups_with_meta_for_users_matches_single_user_reads(repos):
+    from src.db import SYSTEM_ADMIN_GROUP
+
+    ug, members, users, _, _ = repos
+    _seed_user_and_two_groups(ug, members, users)
+    users.create(id="u-5", email="eve@example.com", name="Eve")
+    users.create(id="u-6", email="fay@example.com", name="Fay")
+    members.add_member("u-1", ug.ensure_system(SYSTEM_ADMIN_GROUP, "System admins")["id"], source="google_sync")
+    members.add_member("u-6", ug.ensure("z-team@example.com")["id"], source="admin")
+    members.add_member("u-6", ug.ensure("a-team@example.com")["id"], source="admin")
+
+    batched = members.list_groups_with_meta_for_users(["u-6", "u-1", "u-5", "u-1", "u-missing"])
+
+    assert batched == {uid: members.list_groups_with_meta_for_user(uid) for uid in ("u-6", "u-1", "u-5", "u-missing")}
+    assert batched["u-5"] == []
+    assert members.list_groups_with_meta_for_users([]) == {}
 
 
 def test_replace_google_sync_groups_is_idempotent(repos):

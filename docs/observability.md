@@ -517,7 +517,14 @@ Two honesty markers, both load-bearing:
   a floor. A cache-blind zero read as a measurement is exactly the mistake
   this endpoint exists to prevent.
 - **`priced_as`** per row states the four rates used, so any figure here can
-  be re-derived rather than taken on trust.
+  be re-derived rather than taken on trust. A streamed completion cut before
+  the provider's closing usage frame (a stopped turn, status `incomplete`, or
+  a stream the upstream ended with an error) prices the recorded
+  `completion_chars` at one token per four characters and says so with
+  `output_tokens_estimated: true`. `completion_chars` is the size of the
+  serialized completion, so the estimate runs slightly high, most on a very
+  short answer. A provider-reported count that is higher wins and carries no
+  such flag.
 
 The same rows carry the session's **measured LLM latency**: `llm_calls`,
 `llm_duration_ms` and `llm_ttfb_ms` are the number of completions the
@@ -2001,6 +2008,32 @@ plus two hours), `ops_export_paused` and `ops_export_resumed`. Lines carry the
 class and status of a failure, never a response body, a row or the token. A
 failed run backs off 1, 2, 4, 8 then 12 hours; after five failed runs in a row it
 is marked paused and keeps probing every 12 hours.
+
+### Reading error rates from the events table
+
+One definition, so every report of `agnes_event` reads the same:
+
+| Rate | Rows | Counts as an error | Left out |
+|---|---|---|---|
+| Agent run failure rate | `event = 'agent.run_ended'`, `status` in the `attrs` JSON | `status = 'failed'` | `needs_attention` and `cancelled` are reported as their own outcomes |
+| Tool call error rate, people | `event = 'tool.called'`, `actor_kind = 'person'`, with a known `ok` | `ok = false` | rows with an empty `ok`; calls by `actor_kind = 'system'` (service accounts) or `'agent'` are reported as their own rates |
+
+`ok` is false for `failed`, `needs_attention` and `cancelled` runs alike, so a rate
+from `ok` alone overstates failures. `needs_attention` does not mean the run failed:
+it produced an answer, and an unattended tool approval was automatically denied
+(`app/agnes_features/pages/technical.md`, *When an unattended run needs a person*). The
+fix for a denied tool call is the agent owner's tool pre-approvals, not a retry; a plan
+approval is never auto-approved, so a run that would otherwise succeed and asks for
+one ends `needs_attention` whatever the pre-approvals say, while a run that already
+failed stays `failed`.
+
+A table that was filled by an earlier hand-made load as well as by the event
+backfill can hold the same action twice under different event ids. A people metric
+(active people, retention) is unaffected, because it counts distinct `person_id`.
+For a count of actions, drop the row with the earlier `captured_at` when two rows of
+one `instance` share `person_id`, `occurred_at` and `event`; two genuinely
+simultaneous actions by one person can still collapse into one, which is rare at
+millisecond resolution.
 
 ## No telemetry vendor
 

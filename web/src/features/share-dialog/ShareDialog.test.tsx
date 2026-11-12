@@ -252,7 +252,7 @@ describe('artifact sharing panels', () => {
     await userEvent.click(
       screen.getByRole('checkbox', { name: /Anyone who can open it may comment/ }),
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Save comment rules' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save collaboration settings' }))
     await waitFor(() => expect(settingsCalls).toHaveLength(1))
   })
 

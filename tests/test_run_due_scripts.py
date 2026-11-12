@@ -1,7 +1,6 @@
 """Tests for the scheduled-script runner — repo claim/release primitives,
 the run-due endpoint, and Pydantic validation on DeployScriptRequest."""
 
-from datetime import datetime, timezone
 
 import pytest
 from pydantic import ValidationError

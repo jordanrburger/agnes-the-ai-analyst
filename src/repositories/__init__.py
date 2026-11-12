@@ -295,6 +295,7 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_deployments_repo",
+    "data_app_jobs_repo",
     "data_app_usage_repo",
     "data_app_collaborators_repo",
     "data_app_files_repo",
@@ -312,6 +313,7 @@ __all__ = [
     "product_events_repo",
     "ops_export_repo",
     "artifact_access_requests_repo",
+    "artifact_ownership_transfers_repo",
     "artifact_comments_repo",
     "design_systems_repo",
     "content_system_example_imports_repo",
@@ -321,6 +323,7 @@ __all__ = [
     "artifact_visits_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
+    "data_app_alerts_repo",
     "data_app_user_tags_repo",
     "data_app_scaling_decisions_repo",
     "artifact_watches_repo",
@@ -338,6 +341,7 @@ __all__ = [
     "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
+    "artifact_access_ends_repo",
     "workflows_repo",
     "workflow_activations_repo",
     "workflow_borrowed_copies_repo",
@@ -1194,6 +1198,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
     },
+    "data_app_jobs": {
+        PG: ("src.repositories.data_app_jobs_pg", "DataAppJobsPgRepository"),
+    },
     "data_app_usage": {
         PG: ("src.repositories.data_app_usage_pg", "DataAppUsagePgRepository"),
     },
@@ -1237,6 +1244,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_access_requests": {
         PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
     },
+    "artifact_ownership_transfers": {
+        PG: ("src.repositories.artifact_ownership_transfers_pg", "ArtifactOwnershipTransfersPgRepository"),
+    },
     "notifications_inbox": {
         PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
     },
@@ -1275,6 +1285,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_user_tags": {
         PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
     },
+    "data_app_alerts": {
+        PG: ("src.repositories.data_app_alerts_pg", "DataAppAlertsPgRepository"),
+    },
     "data_app_user_tags": {
         PG: ("src.repositories.data_app_user_tags_pg", "DataAppUserTagsPgRepository"),
     },
@@ -1288,6 +1301,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
+    "artifact_access_ends": {
+        PG: ("src.repositories.artifact_access_ends_pg", "ArtifactAccessEndsPgRepository"),
     },
     "workflows": {
         PG: ("src.repositories.workflows_pg", "WorkflowsPgRepository"),
@@ -2356,6 +2372,10 @@ def data_app_deployments_repo() -> Any:
     return _build("data_app_deployments")
 
 
+def data_app_jobs_repo() -> Any:
+    return _build("data_app_jobs")
+
+
 def data_app_usage_repo() -> Any:
     return _build("data_app_usage")
 
@@ -2384,6 +2404,10 @@ def ops_export_repo() -> Any:
 def artifact_access_requests_repo() -> Any:
     """Artifact access requests (PG-only)."""
     return _build("artifact_access_requests")
+
+
+def artifact_ownership_transfers_repo() -> Any:
+    return _build("artifact_ownership_transfers")
 
 
 def notifications_inbox_repo() -> Any:
@@ -2443,6 +2467,10 @@ def artifact_webhooks_repo() -> Any:
 def artifact_user_tags_repo() -> Any:
     """Private per-user artifact tags (PG-only)."""
     return _build("artifact_user_tags")
+
+
+def data_app_alerts_repo() -> Any:
+    return _build("data_app_alerts")
 
 
 def data_app_user_tags_repo() -> Any:
@@ -2521,6 +2549,11 @@ def personal_agent_spend_repo() -> Any:
 def artifact_decisions_repo() -> Any:
     """Decisions recorded against an artifact (PG-only)."""
     return _build("artifact_decisions")
+
+
+def artifact_access_ends_repo() -> Any:
+    """End dates of an artifact's access targets (PG-only)."""
+    return _build("artifact_access_ends")
 
 
 def workflows_repo() -> Any:

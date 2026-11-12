@@ -118,10 +118,12 @@ def plan_identity_change(user: dict, row: dict, requested: str) -> IdentityChang
 
 def _revoke_runtime_credentials(row: dict, *holders: str | None) -> None:
     from app.api.data_apps import _revoke_container_git_tokens_for_row, _revoke_quietly
+    from app.services.data_app_jobs import revoke_running_run_credentials
 
     if row.get("service_token_id"):
         _revoke_quietly(row["service_token_id"])
     _revoke_container_git_tokens_for_row(row, holders=holders)
+    revoke_running_run_credentials(row)
 
 
 def revoke_account_credentials(account_id: str) -> list[str]:
@@ -142,6 +144,7 @@ async def apply_identity_change(repo: Any, conn: Any, user: dict, row: dict, cha
         _propagate_data_identity_to_drafts,
         _redeploy_for_data_identity_locked,
     )
+    from app.services.data_app_jobs import report_job_problems
 
     if not change.changes:
         return {"triggered": False}
@@ -149,6 +152,7 @@ async def apply_identity_change(repo: Any, conn: Any, user: dict, row: dict, cha
     repo.set_data_identity(slug, change.target)
     if change.previous_account is not None or change.target_account is not None:
         await run_in_threadpool(_revoke_runtime_credentials, row, change.previous_account, change.target_account)
+        await run_in_threadpool(report_job_problems, [row["id"]])
     redeploy = await _redeploy_for_data_identity_locked(repo.get_by_slug(slug) or row)
     draft_outcomes = await _propagate_data_identity_to_drafts(repo, row, draft_identity_for(change.target))
     if draft_outcomes:

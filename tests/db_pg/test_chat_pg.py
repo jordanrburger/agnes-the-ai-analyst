@@ -25,6 +25,7 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -98,7 +99,7 @@ def test_slack_dm_partial_unique_index(sessions, engine):
     found = sessions.get_slack_dm_session("C1")
     assert found is not None
     # Second slack_dm for the same channel violates the partial unique index.
-    with pytest.raises(Exception):
+    with pytest.raises(sa.exc.IntegrityError):
         sessions.create_session(user_email="other@x.com", surface=Surface.SLACK_DM, slack_channel_id="C1")
 
 
@@ -118,7 +119,7 @@ def test_slack_thread_partial_unique_index(sessions):
         slack_channel_id="C1",
         slack_thread_ts="200.2",
     )
-    with pytest.raises(Exception):
+    with pytest.raises(sa.exc.IntegrityError):
         sessions.create_session(
             user_email="u@x.com",
             surface=Surface.SLACK_THREAD,
@@ -1024,11 +1025,7 @@ def _chat_env(state_backend, tmp_path, monkeypatch):
         return ChatRepository(conn)
     else:
         # PG path: ChatRepository's __init__ detects use_pg() and delegates.
-        from src.db import _ensure_schema
-        from src.duckdb_conn import _open_duckdb
-
-        conn = _open_duckdb(":memory:")
-        _ensure_schema(conn)
+        conn = migrated_system_db(":memory:")
         from app.chat.persistence import ChatRepository
 
         return ChatRepository(conn)

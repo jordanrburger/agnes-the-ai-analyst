@@ -96,6 +96,7 @@ from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import alerts as app_alerts
 from src.data_apps import files, query_cost, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
@@ -632,14 +633,14 @@ def _finish_deployment(
     sha: str | None = None,
     error: str = "",
     deploy_check: dict | None = None,
-) -> None:
+) -> bool:
     if deployment_id is None:
-        return
+        return False
     from src.data_apps import deployments
     from src.repositories import data_app_deployments_repo
 
     try:
-        data_app_deployments_repo().finish(
+        finished = data_app_deployments_repo().finish(
             deployment_id,
             state=state,
             sha=deployments.cap_sha(sha) if sha is not None else None,
@@ -649,6 +650,9 @@ def _finish_deployment(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not record deployment result for data app %s: %s", row.get("slug"), exc)
+        return False
+    app_alerts.emit_deploy_result(row, finished)
+    return True
 
 
 def _op_lease_held(slug: str) -> bool:
@@ -674,15 +678,16 @@ def _finish_pending_deployment(row: dict) -> None:
         logger.warning("could not finalize pending deployment for data app %s: %s", row.get("slug"), exc)
 
 
-def _fail_pending_deployment(row: dict, error: str) -> None:
+def _fail_pending_deployment(row: dict, error: str) -> bool:
     from src.repositories import data_app_deployments_repo
 
     try:
         latest = data_app_deployments_repo().latest(row["id"])
         if latest is not None and latest["state"] == "deploying":
-            _finish_deployment(latest["id"], row, state="failed", error=error)
+            return _finish_deployment(latest["id"], row, state="failed", error=error)
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not fail pending deployment for data app %s: %s", row.get("slug"), exc)
+    return False
 
 
 @contextlib.contextmanager
@@ -691,7 +696,8 @@ def recorded_deployment(row: dict, *, sha: str, trigger: str, triggered_by: str)
 
     deployment_id = _begin_deployment(row, sha=sha, trigger=trigger, triggered_by=triggered_by)
     try:
-        yield
+        with app_alerts.deploy_scope(deployment_id is not None):
+            yield
     except BaseException as exc:
         _finish_deployment(deployment_id, row, state="failed", error=deployments.failure_text(exc))
         raise
@@ -707,6 +713,30 @@ def _purge_app_deployments(app_id: str) -> None:
         return
     except Exception as exc:  # noqa: BLE001
         logger.warning("_purge_app_deployments: delete failed for app %s: %s", app_id, exc)
+
+
+def _purge_app_jobs(row: dict) -> int:
+    from app.services import data_app_jobs
+
+    try:
+        return data_app_jobs.purge_for_app(row)
+    except Exception as exc:
+        logger.warning("_purge_app_jobs: purge failed for app %s: %s", row.get("slug"), exc)
+        return 0
+
+
+def _revoke_job_credentials(row: dict) -> None:
+    from app.services.data_app_jobs import revoke_running_run_credentials
+
+    revoke_running_run_credentials(row)
+
+
+def _apply_jobs(row: dict, payload: DeployRequest, sha: str, deployment_id: str | None, actor_id: str) -> dict:
+    from app.services import data_app_jobs
+
+    return data_app_jobs.apply_on_deploy(
+        row, dev_mode=payload.mode == "dev", sha=sha, deployment_id=deployment_id, actor_id=actor_id
+    )
 
 
 def _purge_app_collaborators(app_id: str) -> None:
@@ -1382,7 +1412,14 @@ def _mint_service_token(slug: str, holder: dict) -> tuple[str, str]:
     return token_id, jwt_token
 
 
-def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tuple[str, str]:
+def _mint_container_git_token(
+    repo_slug: str,
+    app_slug: str,
+    owner: dict,
+    *,
+    lifetime: timedelta | None = None,
+    name: str | None = None,
+) -> tuple[str, str]:
     """Mint the credential the CONTAINER clones its repo with.
 
     This has to exist separately from `_mint_service_token`, and the deploy
@@ -1403,7 +1440,7 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
       the parent's repo. Callers pass `repo_slug`, already resolved.
     """
     token_id = str(uuid.uuid4())
-    ttl = timedelta(days=MAX_PAT_TTL_DAYS)
+    ttl = lifetime or timedelta(days=MAX_PAT_TTL_DAYS)
     expires_at = datetime.now(UTC) + ttl
     jwt_token = create_access_token(
         user_id=owner["id"],
@@ -1416,7 +1453,7 @@ def _mint_container_git_token(repo_slug: str, app_slug: str, owner: dict) -> tup
     access_token_repo().create(
         id=token_id,
         user_id=owner["id"],
-        name=_container_git_token_name(repo_slug, app_slug),
+        name=name or _container_git_token_name(repo_slug, app_slug),
         token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
         prefix=token_id.replace("-", "")[:8],
         expires_at=expires_at,
@@ -1867,7 +1904,7 @@ def revoke_preview_tokens_for_user(user_id: str) -> None:
 
 def _handle_runner_failure(repo, app_id: str, exc: Exception) -> None:
     detail = getattr(exc, "detail", None) or str(exc)
-    repo.set_state(app_id, "error", plain_text_line(detail))
+    app_alerts.mark_error(repo, app_id, plain_text_line(detail), reason_code="runner_failure")
 
 
 def _runner_http_error(exc: Exception) -> HTTPException:
@@ -2341,6 +2378,7 @@ class DataAppDetailOut(DataAppOut):
     drafts: list[DataAppDraftOut] | None = None
     visibility: Literal["private", "shared", "workspace"]
     last_deployment: DataAppLastDeploymentOut | None = None
+    alerts_available: bool | None = None
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -2361,6 +2399,13 @@ class DataAppDeployOut(BaseModel):
     ready: bool
     deployed_sha: str
     tables: dict[str, Any]
+    jobs: dict[str, Any] | None = Field(
+        default=None,
+        description="What the deploy did with the app's `agnes-config/jobs.json`: `status` `applied`, `skipped` "
+        "(no file, an external repository or a draft) or `error` (the file was refused and the app has no jobs), "
+        "the jobs it now has and which were added, changed, removed or left unchanged, and `enabled`, whether new "
+        "job runs start on this instance.",
+    )
     deploy_check: dict[str, Any] | None = None
 
 
@@ -2619,12 +2664,24 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
     except (OwnerNotFoundError, ServiceAccountUnavailableError, DraftParentMissingError, ValueError) as exc:
         # These leave the row's state untouched — but a container still
         # running the old mode IS the failure here, so record it.
-        repo.set_state(row["id"], "error", f"data_identity redeploy failed: {exc}")
+        await run_in_threadpool(
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            f"data_identity redeploy failed: {exc}",
+            reason_code="data_identity_redeploy_failed",
+        )
         return {"triggered": True, "ok": False, "detail": str(exc)}
     repo.set_state(row["id"], "deploying", "starting")
     readiness = await run_in_threadpool(_await_container_ready, row["slug"], _deploy_wait_seconds())
     if readiness == "failed":
-        repo.set_state(row["id"], "error", "container exited during redeploy")
+        await run_in_threadpool(
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            "container exited during redeploy",
+            reason_code="container_exited_during_redeploy",
+        )
         return {"triggered": True, "ok": False, "detail": "app_failed_to_start"}
     if readiness == "ready":
         repo.set_state(row["id"], "running")
@@ -3247,6 +3304,14 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
+    if (
+        out["kind"] == "hosted"
+        and not row.get("is_draft")
+        and out["my_role"] in ("owner", "admin")
+        and use_pg()
+        and app_alerts.enabled()
+    ):
+        out["alerts_available"] = True
     # Drafts are hidden from the list endpoint (`include_drafts=False`);
     # this is where they surface instead — inlined on their PROD parent's
     # detail response. Empty for a draft's own detail (drafts don't have
@@ -3315,16 +3380,18 @@ async def run_recorded_deploy(
         rollback_of=rollback_of,
     )
     try:
-        result = await _deploy_locked(
-            slug,
-            payload,
-            user,
-            conn,
-            row,
-            holder,
-            audit_action,
-            {"rollback_of": rollback_of} if rollback_of else {},
-        )
+        with app_alerts.deploy_scope(deployment_id is not None):
+            result = await _deploy_locked(
+                slug,
+                payload,
+                user,
+                conn,
+                row,
+                holder,
+                audit_action,
+                {"rollback_of": rollback_of} if rollback_of else {},
+                deployment_id=deployment_id,
+            )
     except BaseException as exc:
         detail = getattr(exc, "detail", None)
         failed_check = detail.get("deploy_check") if isinstance(detail, dict) else None
@@ -3359,6 +3426,8 @@ async def _deploy_locked(
     holder: str,
     audit_action: str,
     audit_params: dict,
+    *,
+    deployment_id: str | None = None,
 ) -> dict | JSONResponse:
     try:
         repo = data_apps_repo()
@@ -3467,9 +3536,11 @@ async def _deploy_locked(
                     limits=tables_service.TableLimits.from_config(_effective_config()),
                     may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
-            except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
+            except Exception as exc:
                 logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
                 tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
+
+        jobs_result = await run_in_threadpool(_apply_jobs, row, payload, sha, deployment_id, user["id"])
 
         try:
             # OFF the event loop. `redeploy_current` ends in a synchronous
@@ -3499,7 +3570,13 @@ async def _deploy_locked(
         repo.set_state(row["id"], "deploying", "starting")
         readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
         if readiness == "failed":
-            repo.set_state(row["id"], "error", "container exited during deploy")
+            await run_in_threadpool(
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                "container exited during deploy",
+                reason_code="container_exited_during_deploy",
+            )
             _audit(
                 conn, user["id"], audit_action, f"data_app:{slug}", {"sha": sha, "outcome": "failed", **audit_params}
             )
@@ -3518,6 +3595,7 @@ async def _deploy_locked(
             "ready": readiness == "ready",
             "deployed_sha": sha,
             "tables": tables_result,
+            "jobs": jobs_result,
         }
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
@@ -3868,7 +3946,7 @@ async def stop_data_app(
         try:
             await run_in_threadpool(_runner().stop, slug, "recreate")
         except (RunnerUnavailable, RunnerError) as exc:
-            _handle_runner_failure(repo, row["id"], exc)
+            await run_in_threadpool(_handle_runner_failure, repo, row["id"], exc)
             raise _runner_http_error(exc)
 
         repo.set_state(row["id"], "stopped")
@@ -3878,6 +3956,7 @@ async def stop_data_app(
         # the app isn't coming back on its own; the credential goes with it.
         _revoke_service_token(row)
         repo.update(row["id"], service_token_id="")
+        _revoke_job_credentials(row)
         _audit(conn, user["id"], "data_app.stop", f"data_app:{slug}")
         return {"state": "stopped"}
     finally:
@@ -3978,6 +4057,7 @@ async def delete_data_app(
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
         _revoke_service_token(current)
+        await run_in_threadpool(_purge_app_jobs, current)
         tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])
@@ -4329,7 +4409,12 @@ def rotate_data_app_credentials(user: dict = Depends(require_admin)) -> dict[str
                                 current = repo.get(row["id"])
                                 if current and current["state"] in ("deploying", "error"):
                                     if _container_confirmed_dead(row["slug"]):
-                                        repo.set_state(row["id"], "error", "credential rotation failed")
+                                        app_alerts.mark_error(
+                                            repo,
+                                            row["id"],
+                                            "credential rotation failed",
+                                            reason_code="credential_rotation_failed",
+                                        )
                                     else:
                                         repo.set_state(row["id"], "running", "credential rotation failed")
                                 raise
@@ -4428,7 +4513,13 @@ async def reap_idle_data_apps(
             stopped = True
         except (RunnerUnavailable, RunnerError) as exc:
             detail = getattr(exc, "detail", None) or str(exc)
-            repo.set_state(row["id"], "error", f"reap-idle stop failed: {detail}")
+            await run_in_threadpool(
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                f"reap-idle stop failed: {detail}",
+                reason_code="reap_idle_stop_failed",
+            )
             logger.warning("reap-idle: runner stop failed for %s: %s", row["slug"], detail)
         finally:
             # The state write must happen while still holding the lease —
@@ -4469,14 +4560,21 @@ async def reap_idle_data_apps(
             logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
         if ready:
             repo.set_state(row["id"], "running")
-            _finish_pending_deployment(row)
+            await run_in_threadpool(_finish_pending_deployment, row)
             logger.info("reap-idle: %s was actually ready; recovered to running", row["slug"])
             recovered.append(row["slug"])
             continue
         if not stale:
             continue
-        repo.set_state(row["id"], "error", "wake/deploy timed out")
-        _fail_pending_deployment(row, "wake/deploy timed out")
+        reported = await run_in_threadpool(_fail_pending_deployment, row, "wake/deploy timed out")
+        await run_in_threadpool(
+            app_alerts.mark_error,
+            repo,
+            row["id"],
+            "wake/deploy timed out",
+            reason_code="start_timeout",
+            reported_by_deploy=reported,
+        )
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
 
@@ -4617,7 +4715,13 @@ async def reap_idle_data_apps(
                     container,
                 )
                 continue
-            repo.set_state(row["id"], "error", f"container {container} while state=running")
+            await run_in_threadpool(
+                app_alerts.mark_error,
+                repo,
+                row["id"],
+                f"container {container} while state=running",
+                reason_code="container_not_running",
+            )
             logger.warning("reap-idle: %s state=running but container %s; marked error", row["slug"], container)
             reconciled.append(row["slug"])
         finally:

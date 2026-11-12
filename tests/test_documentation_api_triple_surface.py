@@ -509,6 +509,22 @@ _COHORT: dict[str, tuple[str, str]] = {
     ),
     "/api/data-apps/{slug}/collaborators": ("app collaborators ls", "data_app_collaborators"),
     "/api/data-apps/{slug}/labels": ("app label", "data_app_label"),
+    "/api/data-apps/{slug}/alerts": ("app alerts show", "data_app_alerts_set"),
+    "/api/data-apps/{slug}/alerts/slack-channels": ("app alerts slack add", "data_app_alert_slack_channel_add"),
+    "/api/data-apps/{slug}/alerts/slack-channels/{channel_id}": (
+        "app alerts slack remove",
+        "data_app_alert_slack_channel_remove",
+    ),
+    "/api/data-apps/{slug}/alerts/webhooks": ("app alerts webhook add", "data_app_alert_webhook_add"),
+    "/api/data-apps/{slug}/alerts/webhooks/{webhook_id}": (
+        "app alerts webhook remove",
+        "data_app_alert_webhook_remove",
+    ),
+    "/api/data-apps/{slug}/alerts/test": ("app alerts test", "data_app_alerts_test"),
+    "/api/data-apps/{slug}/alerts/deliveries": ("app alerts log", "data_app_alerts_deliveries"),
+    "/api/data-apps/{slug}/jobs": ("app jobs list", "data_app_jobs_list"),
+    "/api/data-apps/{slug}/jobs/{name}/runs": ("app jobs run", "data_app_job_run"),
+    "/api/data-apps/{slug}/jobs/{name}/runs/{run_id}": ("app jobs show", "data_app_job_runs"),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,
@@ -631,6 +647,14 @@ _COHORT: dict[str, tuple[str, str]] = {
         "artifact access-requests approve",
         "artifact_access_request_decide",
     ),
+    "/api/artifacts/{artifact_id}/ownership-transfer": ("artifact transfer offer", "artifact_transfer_offer"),
+    "/api/artifact-ownership-transfers/{transfer_id}/accept": ("artifact transfer accept", "artifact_transfer_accept"),
+    "/api/artifact-ownership-transfers/{transfer_id}/decline": (
+        "artifact transfer decline",
+        "artifact_transfer_decline",
+    ),
+    "/api/artifact-ownership-transfers/{transfer_id}/cancel": ("artifact transfer cancel", "artifact_transfer_cancel"),
+    "/api/me/artifact-ownership-transfers": ("artifact transfer list", "artifact_transfers"),
     "/api/artifacts/{artifact_id}/actions": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
@@ -651,6 +675,12 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin artifacts transfer",
         "admin_artifacts_transfer",
     ),
+    "/api/admin/artifacts/deactivated-owners": (
+        "admin artifacts deactivated-owners",
+        "admin_artifacts_deactivated_owners",
+    ),
+    "/api/admin/artifacts/owned-by/{user_id}": ("admin artifacts owned-by", "admin_artifacts_owned_by"),
+    "/api/admin/artifacts/reassign": ("admin artifacts reassign", "admin_artifacts_reassign"),
     "/api/design-systems/{ref}/versions": ("design-system version", "design_system_version_add"),
     "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
     "/api/design-systems/{ref}/versions/{number}": ("design-system delete", "design_system_delete"),
@@ -1512,6 +1542,11 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/artifact-ownership-transfers/{transfer_id}": (
+        "the single-offer read behind the inbox panel and the artifact page banner; `agnes artifact transfer list` "
+        "and `artifact_transfers` return the same fields for every pending offer, so one offer needs no separate "
+        "CLI or MCP path"
+    ),
     "/api/admin/data-apps/autoscaling/passes": (
         "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
         "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
@@ -1673,10 +1708,6 @@ _EXEMPT: dict[str, str] = {
         "the person lists and adds standing rules for their Chief of Staff, reached by `agnes cos rules` and "
         "`agnes cos rule`; an agent captures a rule through `remember_standing_instruction`, which keeps its own "
         "confirmation step"
-    ),
-    "/api/v1/conversational-agents": (
-        "only a verified human turn inside an owner agent session may create through this route, so it is "
-        "MCP-only (`create_agent_from_conversation`); people create directly with `agnes agent create`"
     ),
     "/api/v1/own-settings": (
         "only the agent's own session in its owner's live chat may call it, so it is MCP-only "
@@ -2158,8 +2189,7 @@ _EXEMPT: dict[str, str] = {
         "call, so an agent must not hold that lever"
     ),
     "/api/admin/session-analysis/facets/chat/{thread_id}/capture": (
-        "admin operator action behind the session_analysis_manual_capture "
-        "switch: sends ONE chat conversation's stored signals to corporate "
+        "admin operator action: sends ONE chat conversation's stored signals to corporate "
         "memory, for a conversation re-extracted after it was captured. Same "
         "reasoning as /reextract above -- a single-row repair, not a "
         "scriptable task; and it SPENDS MONEY per call and rewrites stored "
@@ -2539,6 +2569,17 @@ _EXEMPT: dict[str, str] = {
         "class as the credential-provisioning writes above, since deactivating "
         "is what makes the account's already-minted PATs stop authenticating, "
         "and the GET lists those tokens with where they were last used"
+    ),
+    "/api/admin/service-accounts/{service_account_id}/bound-apps": (
+        "UI support for the service account's Deactivate and Delete dialogs "
+        "(TEAG-1344 W11c): the same bound apps `agnes admin service-account show` "
+        "already lists, served without the service accounts v2 gate so the web "
+        "warning works while only Service apps is on"
+    ),
+    "/api/sync/cancel": (
+        "admin operations action on the instance's own data sync (#6955), on REST and "
+        "`agnes admin sync-cancel` like its sibling /api/sync/trigger, which has no MCP "
+        "tool either: stopping a sync is not an agent task"
     ),
     "/api/sync/groups": (
         "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
@@ -4445,6 +4486,24 @@ _EXEMPT: dict[str, str] = {
         "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
         "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/source-gaps": (
+        "admin reads source gaps with their domain, status and linked questions; CLI only "
+        "(agnes admin memory gaps list), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/source-gaps/{gap_id}/domain": (
+        "admin sets an open source gap's domain; CLI only (agnes admin memory gaps domain), never MCP (spec §7)"
+    ),
+    "/api/memory/source-gaps/domain-confirmations": (
+        "admin confirms the suggested domains of open source gaps; CLI only "
+        "(agnes admin memory gaps confirm-domains), never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/domain-confirmations": (
+        "admin confirms the suggested domains of open knowledge questions; CLI only "
+        "(agnes admin memory questions confirm-domains), never MCP (spec §7)"
+    ),
+    "/api/memory/source-gaps/merge": (
+        "admin merges open source gaps into one; CLI only (agnes admin memory gaps merge), never MCP (spec §7)"
+    ),
     "/api/memory/curated-questions": (
         "a curator reads the open knowledge questions in their domains; CLI only "
         "(agnes admin memory questions curated), never MCP: an agent never curates (spec §7)"
@@ -4754,6 +4813,7 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/anthropic": _BROKER_REASON,
     "/api/broker/anthropic/{subpath}": _BROKER_REASON,
     "/api/broker/openai/chat/completions": _BROKER_REASON,
+    "/api/broker/openai/responses": _BROKER_REASON,
     "/api/broker/agnes-api": _BROKER_REASON,
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,
@@ -4884,6 +4944,15 @@ _EXEMPT: dict[str, str] = {
         "web chat history-panel affordance — hoists one of the caller's own "
         "conversations into the Pinned group in the rendered list; no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/chat/sessions/{chat_id}/model": (
+        "web chat composer affordance — holds one of the caller's own "
+        "conversations to a model the admin allowed; `agnes chat sessions "
+        "model` reaches it, and it has no MCP analogue"
+    ),
+    "/api/chat/models": (
+        "the list behind the web chat composer's model choice; `agnes chat "
+        "sessions model <id>` prints it, and it has no MCP analogue"
     ),
     "/api/chat/sessions/{chat_id}/title": (
         "web chat history-panel affordance — renames one of the caller's own "

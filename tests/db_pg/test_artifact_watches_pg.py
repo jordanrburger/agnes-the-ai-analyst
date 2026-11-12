@@ -838,12 +838,12 @@ def test_an_agent_no_longer_runnable_counts_as_a_failure(env, monkeypatch, pg_en
 
 
 def _finished_run(pg_engine, channel_id, answer="The policy now allows business class above 6 hours."):
+    from src.artifacts.service import service
     from src.repositories import jobs_repo
 
-    job = jobs_repo().enqueue(
-        "agent_response",
-        {"owner_user_id": READER, "metadata": {"trigger": "artifact_watch", "channel_id": channel_id}},
-    )
+    source = _artifact(service())["id"]
+    metadata = {"trigger": "artifact_watch", "channel_id": channel_id, "artifact_ids": [source]}
+    job = jobs_repo().enqueue("agent_response", {"owner_user_id": READER, "metadata": metadata})
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE jobs SET payload_json = CAST(:p AS JSONB) WHERE id = :id"),
@@ -852,7 +852,7 @@ def _finished_run(pg_engine, channel_id, answer="The policy now allows business 
                 "p": json.dumps(
                     {
                         "owner_user_id": READER,
-                        "metadata": {"trigger": "artifact_watch", "channel_id": channel_id},
+                        "metadata": metadata,
                         "result": {"answer": answer, "session_id": "chat_1"},
                     }
                 ),
@@ -1224,7 +1224,9 @@ def test_watched_artifacts_are_flagged_and_filterable_in_the_list(env):
     a, b = _artifact(env), _artifact(env, title="Expenses")
     w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     env.create_watch(actor={"id": READER}, artifact_id=a["id"], channel="hook")
-    rows, _ = env.repo.list_view(READER, group_ids=_group_ids(READER), view="shared")
+    rows, _ = env.repo.list_view(READER, group_ids=_group_ids(READER), view="shared", include_everyone=True)
     assert {r["id"]: r["i_watch"] for r in rows} == {a["id"]: True, b["id"]: False}
-    only, total = env.repo.list_view(READER, group_ids=_group_ids(READER), view="shared", watching=True)
+    only, total = env.repo.list_view(
+        READER, group_ids=_group_ids(READER), view="shared", watching=True, include_everyone=True
+    )
     assert [r["id"] for r in only] == [a["id"]] and total == 1

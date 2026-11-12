@@ -20,6 +20,7 @@ const proposal = (): ProposalSummary => ({
   support_distinct_users: 2,
   evidence_count: 3,
   evidence_people: 2,
+  single_person_org_wide: false,
   evidence_conversations: 3,
   signal_kinds: {},
   shared_with: { kind: 'everyone', groups: [], unshared_domains: [], narrowed_by: [] },

@@ -2187,6 +2187,18 @@ def facts_config(
     clear_exclude_paths: bool = typer.Option(
         False, "--clear-exclude-paths", help="Remove every exclude path — all documents are extracted again."
     ),
+    extract_since: Optional[str] = typer.Option(
+        None,
+        "--extract-since",
+        help="A date (YYYY-MM-DD): fact extraction reads only documents last changed in SharePoint on or "
+        "after it, so older documents are neither read nor counted as pending. Needs the "
+        "facts_extract_since switch. Left untouched when not given.",
+    ),
+    clear_extract_since: bool = typer.Option(
+        False,
+        "--clear-extract-since",
+        help="Remove the start date — documents changed before it become pending again.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Set or clear this connection's Claim Extraction settings.
@@ -2241,6 +2253,10 @@ def facts_config(
         typer.echo("Error: pass either --exclude-path or --clear-exclude-paths, not both", err=True)
         raise typer.Exit(1)
     touching_exclude_paths = clear_exclude_paths or bool(exclude_path)
+    if clear_extract_since and extract_since is not None:
+        typer.echo("Error: pass either --extract-since or --clear-extract-since, not both", err=True)
+        raise typer.Exit(1)
+    touching_extract_since = clear_extract_since or extract_since is not None
     if (
         not clear
         and retry_mode is None
@@ -2249,12 +2265,14 @@ def facts_config(
         and not touching_vertex_region
         and not touching_cache_user_turn
         and not touching_exclude_paths
+        and not touching_extract_since
     ):
         typer.echo(
             "Error: one of --retry-mode or --clear is required "
             "(or --transport / --clear-transport / --provider / --clear-provider / "
             "--vertex-region / --clear-vertex-region / --cache-user-turn / "
-            "--clear-cache-user-turn / --exclude-path / --clear-exclude-paths)",
+            "--clear-cache-user-turn / --exclude-path / --clear-exclude-paths / "
+            "--extract-since / --clear-extract-since)",
             err=True,
         )
         raise typer.Exit(1)
@@ -2284,6 +2302,7 @@ def facts_config(
             or touching_vertex_region
             or touching_cache_user_turn
             or touching_exclude_paths
+            or touching_extract_since
         )
     ):
         current = api_get(f"/api/admin/source-connections/{connection_id}")
@@ -2306,6 +2325,8 @@ def facts_config(
         payload["cache_user_turn"] = None if clear_cache_user_turn else cache_user_turn
     if touching_exclude_paths:
         payload["exclude_paths"] = None if clear_exclude_paths else list(exclude_path)
+    if touching_extract_since:
+        payload["extract_since"] = None if clear_extract_since else extract_since
 
     resp = api_patch(
         f"/api/admin/sharepoint/connections/{connection_id}/extraction/facts-config",
@@ -2337,6 +2358,8 @@ def facts_config(
     if "exclude_paths" in body:
         patterns = body.get("exclude_paths") or []
         typer.echo(f"exclude_paths: {', '.join(patterns) if patterns else '(none)'}")
+    if "extract_since" in body:
+        typer.echo(f"extract_since: {body.get('extract_since') or '(none)'}")
 
 
 @admin_sharepoint_app.command("crawl-config", rich_help_panel=_SECTION_SETTINGS)

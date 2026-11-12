@@ -187,6 +187,41 @@ for pages. A label on an app and the same label on a page are the same label: th
 While your administrator has this switched off, apps cannot be labelled and
 the filter lists only pages.
 
+## Alerts for your app
+
+When your administrator has turned **Alerts** on, the owner of an app is told
+when a production deploy succeeds or fails and when the app errors. Only the
+owner is told; collaborators and readers are not. Open the app's page and find
+**Alerts** (an admin sees it too). Everything is set per app.
+
+- **Alert me when**: Deploy succeeded, Deploy failed, App error. All three are on to
+  begin with. A failed manual deploy or rollback always reaches the Agnes bell. The
+  same app error, a failed wake of the app, or a repeat of the same deploy failure
+  alerts Telegram, Slack channels and webhooks once per cooldown (an hour unless
+  your administrator changed it), so a crashing app or a failing pipeline does not
+  flood them.
+- **Send to**: the Agnes bell (on to begin with) and My Telegram, which is offered
+  once you have linked Telegram on your profile page.
+- **Slack channels**: add as many as you like by channel ID or a link to the channel.
+  To find the ID, open the channel in Slack, choose the channel name at the top and
+  copy the ID at the bottom of the window (it starts with C or G). Invite the {{ brand }}
+  bot to the channel (`/invite` and the bot's name) or alerts will fail with a hint to do
+  so. A channel name cannot be used, and nothing is posted when you add a channel.
+- **Webhook**: an https address that receives a signed message. Its signing secret is
+  shown once; each request carries an `x-agnes-signature` header, `sha256=` and the
+  HMAC-SHA256 of the raw body made with that secret. A webhook gets the event, the app
+  and deployment details and a reason code, with no email address and no error text. It
+  is tried three times, a minute apart, and switched off after several failed deliveries
+  in a row, with a notice on the bell.
+- **Send test** sends one test alert to every place the app's alerts go and shows how
+  each went. The **Delivery log** lists the last 50 deliveries.
+
+When the app changes owner, its webhooks are switched off and its Telegram and Slack
+destinations are cleared; the new owner sets them again. Alerts are not available for
+drafts or linked apps.
+
+From a terminal use `agnes app alerts <slug>`, or `agnes app alerts show <slug>` when the slug is also a subcommand name (`show`, `set`, `log`, `test`, `slack`, `webhook`), and from an agent the `data_app_alerts` tools.
+
 ## Managing an app from its page
 
 Everything above can also be done from the app's own page, so
@@ -254,6 +289,79 @@ Deleting an app {{ brand }} hosts also deletes its code with the whole git histo
 is shared with, the tables it collected, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
 creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
+
+## Running jobs on a schedule
+
+When your admin has turned on **App jobs**, an app can also run commands on
+its own, without anyone having it open: a nightly import from another
+system into one of its tables, a report rebuilt every morning, a cleanup
+every hour. You
+declare them in the app's repository, in `agnes-config/jobs.json`:
+
+```json
+[
+  {"name": "sync", "command": "python sync.py", "schedule": "daily 05:00", "timeout_s": 1800},
+  {"name": "rebuild", "command": "python rebuild.py", "schedule": "manual"}
+]
+```
+
+Each job has a `name` (lowercase letters, digits, `-` and `_`, starting with a
+letter), the `command` to run, a `schedule`, and how long it may take
+(`timeout_s`, from 30 seconds to 6 hours; one hour if you leave it out). The
+schedule is written the way table refreshes are: `every 15m` or `every 2h`
+(never more often than every 5 minutes), `daily 05:00` or `daily 07:00,19:00`
+(UTC), a `cron` expression such as `cron 0 6 * * 1-5`, or `manual` for a job
+you only start by hand. An app can have up to 20 jobs.
+
+The jobs come with the code: each deploy reads the file of the version it
+deploys and replaces the app's jobs with the ones it lists, and rolling back
+brings back the jobs of the version you roll back to. A file {{ brand }} cannot
+use (broken JSON, a schedule more often than every 5 minutes, two jobs with one
+name) is reported when you deploy, and the app then has no jobs until a deploy
+fixes it; the deploy itself still goes ahead. An app with jobs still needs its
+web page, which is also a good place to show what its jobs did.
+
+Each run starts its own container from the app's deployed code, with the
+app's secrets and tokens made for that run only, under the same limits as the
+app. The tokens stop working at the run's time limit plus 10 minutes, and
+{{ brand }} deletes them as soon as the run ends. A job of an app an admin
+bound to a [service account](/documentation/service-accounts) works with that
+account's grants. Any other app runs its jobs as its owner, with the owner's
+grants, also when the app shows each viewer their own data, because a job has
+no viewer. A run's token reaches data and its own app's tables and files,
+never another app's, and stops working as soon as the run ends. A job of an
+app bound to a service account also gets the account's
+[job rights](/documentation/service-accounts#job-rights), if an admin gave it
+any, such as reporting a problem to every admin. The command runs in the app's code
+directory after the app's
+`keboola-config/setup.sh`. A run reaches the internet only through the same
+proxy as the app, which allows any public host and refuses private networks;
+a list of hosts for one app is not available yet.
+
+A job runs on its schedule while the app is running or asleep, not while it
+is stopped or failed, and **Run now** is refused then too. A new job first
+runs at its first scheduled time after the deploy that added it. Only one run of a job runs at a time, and a
+run that takes longer than its `timeout_s` is stopped and shows as **Failed**,
+stopped at its time limit.
+
+The **Jobs** section of the app's page lists the jobs with their last run
+(when, how it ended and the last line it printed, or why it was stopped) and
+a **Run now** button, and each job's runs show the exit code and the last
+64 KiB the run printed.
+The owner, collaborators and admins see them and start runs; people the app
+is only shared with do not. {{ brand }} keeps the last 50 runs of each job.
+The page of a service account shows the last run of the jobs of every app
+bound to it.
+
+When the last finished run of a job of an app bound to a service account
+failed, hit its time limit or lost its container, every admin gets a
+notification in their inbox, one per job. It closes when the job next runs
+well, when the job is removed from the file, when the app is moved off the
+account, or when the app is deleted. Jobs of other apps do not notify admins;
+check their runs on the app's page.
+
+If your admin turns **App jobs** off again, no new run starts, but a run that
+is already running finishes or is stopped at its time limit as usual.
 
 ## Query speed
 
@@ -398,6 +506,18 @@ everyone who can see an app sees its number of opens and of different people in
 names are kept: **Who opened it** lists only opens counted while tracking was on,
 so nobody is named for opening an app whose tracking was off.
 
+While **Count opens of artifacts and apps** is on, the Usage section and
+`agnes app usage` also list each page of the app (for example `/tab-1` and `/tab-2`) with its opens,
+different people, the share of the app's people who opened it and when it was last opened, so you can
+see which pages are used and retire the rest. Only pages the app's own server serves successfully are
+counted: a view that the app switches in the browser, such as `#/tab-2`, is not seen. Query strings and
+fragments are not kept, and upper case is folded to lower case. Only the first part of the path counts, so `/customers/acme` is
+counted as `/customers`. A number or id shows as `:id`, and a part with anything other than letters, digits and `.-_~`
+(an e-mail address, say) shows as `:other`. {{ brand }} keeps at most 200 different pages per app, replacing the
+least opened when a new one arrives, and drops pages not opened for a year. Each page counts an open once per person
+per 15 minutes on its own, so the pages' opens can add up to more than the app's opens. Opens before the switch was
+turned on are not counted per page.
+
 When your administrator has turned on **Count opens of artifacts and apps**,
 they see opens, different people and last opened for every app on the Apps page
 of the Activity center, for the window chosen at the top of it. They can search
@@ -517,6 +637,10 @@ agnes app set-identity <slug> viewer            # or: owner
 agnes app set-identity <slug> service_account:sync-hr   # admin: run it as a service account
 agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
+agnes app jobs list <slug>                      # the app's jobs and their last run
+agnes app jobs run <slug> <job> --wait          # run one now and wait until it ends
+agnes app jobs runs <slug> <job>                # its recent runs
+agnes app jobs show <slug> <job> <run-id> --log # what one run printed
 agnes app files ls <slug>                       # the files the app stores
 agnes app files put <slug> logo.png --as brand/logo.png
 agnes app files rm <slug> brand/logo.png        # owner, collaborator or admin

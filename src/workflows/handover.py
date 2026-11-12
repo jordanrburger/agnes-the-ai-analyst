@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict[str, Any]:
-    from app.api.artifacts_admin import transfer_ownership_locked
+    from src.artifacts.ownership import transfer_ownership
     from src.repositories import artifacts_repo, workflows_repo
 
     if new_owner_user_id == user_id:
@@ -29,13 +29,15 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
         if pub.get("owner_user_id") != user_id:
             raise NotEligible("only the workflow's owner hands it over")
 
-    outcome = transfer_ownership_locked(
-        artifacts_repo(),
-        artifact_id,
-        new_owner_user_id,
-        precheck=precheck,
-        check=check,
-        expected_workflow_owner=user_id,
+    outcome = dict(
+        transfer_ownership(
+            artifacts_repo(),
+            artifact_id,
+            new_owner_user_id,
+            precheck=precheck,
+            check=check,
+            expected_workflow_owner=user_id,
+        ).handover
     )
     epoch = outcome.pop("authority_epoch", None)
     _notify(new_owner_user_id, user_id, artifact_id, epoch)

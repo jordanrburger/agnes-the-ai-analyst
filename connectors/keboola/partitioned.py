@@ -138,10 +138,6 @@ def merge_partition(
     if pyarrow_schema is not None:
         table = apply_schema_to_table(table, pyarrow_schema)
 
-    # Published atomically (#1359) via `atomic_publish` — per-process temp,
-    # chmod 0644, os.replace. The previous shared (non-per-process) temp name
-    # raced two writers (#1274) and skipped the chmod a restrictive umask
-    # needs (#203); see that module's docstring for the full mechanism.
     with atomic_publish(partition_path) as tmp_path:
         pq.write_table(table, tmp_path, compression="snappy")
 

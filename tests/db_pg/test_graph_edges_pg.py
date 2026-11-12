@@ -311,7 +311,7 @@ def test_edges_extension_hop_follows_a_second_edge_type_from_the_chosen_endpoint
 
 def test_edges_extension_is_capped_and_flagged_independently(pg_env, repo):
     _seed_two_collections()
-    ids = _seed_g1_graph(repo)
+    _seed_g1_graph(repo)
     rex = _reader(pg_env, "rex", CORPUS_A)
 
     result = repo.edges(_scope(rex), edge_type="owned_by", extend_edge_type="in_industry", extend_from="src", limit=1)

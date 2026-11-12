@@ -11,6 +11,7 @@ from src.db_pg import Base
 PREFERRED_LANGUAGES = ("cs", "en")
 ARTIFACT_COMMENT_EMAILS = ("all", "mentions", "none")
 APPROVAL_LEVELS = ("ask", "except_critical", "everything")
+ARTIFACT_LIVE_CURSORS = ("visible", "hidden")
 
 
 class UserPreference(Base):
@@ -20,6 +21,7 @@ class UserPreference(Base):
     language: Mapped[str | None] = mapped_column(String, nullable=True)
     artifact_comment_emails: Mapped[str | None] = mapped_column(String, nullable=True)
     approval_level: Mapped[str | None] = mapped_column(String, nullable=True)
+    artifact_live_cursors: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sql_text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -33,6 +35,10 @@ class UserPreference(Base):
         CheckConstraint(
             "approval_level IN ('ask', 'except_critical', 'everything')",
             name="ck_user_preferences_approval_level",
+        ),
+        CheckConstraint(
+            "artifact_live_cursors IN ('visible', 'hidden')",
+            name="ck_user_preferences_artifact_live_cursors",
         ),
     )
 

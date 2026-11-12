@@ -491,7 +491,7 @@ def test_direct_grant_new_badge_clears_on_open_even_with_readership_off(client, 
         )
         repo.replace_user_grants(conn, artifact_id, {"grantee1": "read"}, actor_id=OWNER)
 
-    rows, _total = repo.list_view("grantee1", group_ids=[], view="shared")
+    rows, _total = repo.list_view("grantee1", group_ids=[], view="shared", include_everyone=True)
     assert next(r for r in rows if r["id"] == artifact_id)["new_for_me"] is True
 
     monkeypatch.setattr(
@@ -506,7 +506,7 @@ def test_direct_grant_new_badge_clears_on_open_even_with_readership_off(client, 
     response = client.get(f"/p/{share}", headers={"x-test-user": "grantee1"})
     assert response.status_code == 200
 
-    rows, _total = repo.list_view("grantee1", group_ids=[], view="shared")
+    rows, _total = repo.list_view("grantee1", group_ids=[], view="shared", include_everyone=True)
     assert next(r for r in rows if r["id"] == artifact_id)["new_for_me"] is False
     # Never wrote a readership row -- the marker is entirely independent.
     with repo.engine.begin() as conn:

@@ -872,7 +872,16 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
         return
     typer.echo(f"Profile   : {payload['profile']} ({get_server_url()})")
     if not payload["signed_in"]:
-        typer.echo("Signed in: no   (run: agnes auth login)")
+        from cli.token_status import service_account_renewal_hint, service_account_slug
+
+        try:
+            sa_slug = service_account_slug(get_token())
+        except Exception:
+            sa_slug = None
+        if sa_slug:
+            typer.echo(f"Signed in: no   ({service_account_renewal_hint(sa_slug)})")
+        else:
+            typer.echo("Signed in: no   (run: agnes auth login)")
         return
     if payload.get("verified") is None:
         typer.echo("Signed in : yes (stored token, not verified: the server could not be reached)")
@@ -993,9 +1002,7 @@ def import_token(
         typer.echo(f"Could not decode token as JWT: {e}", err=True)
         raise typer.Exit(1)
 
-    # 1) Seed server URL so the verify call below uses the right base URL.
     if server:
-        save_config({"server": server})
         os.environ["AGNES_SERVER"] = server
     else:
         cfg = load_config()
@@ -1017,7 +1024,7 @@ def import_token(
     #    from an overloaded endpoint — must NOT fail a token that already decoded
     #    locally: that turned a slow verify into a failed install. Those cases
     #    warn and proceed, exactly as --skip-verify would.
-    verify_url = get_server_url()
+    verify_url = server or get_server_url()
     if not skip_verify:
         headers = {"Authorization": f"Bearer {token}"}
         resp = None
@@ -1072,7 +1079,7 @@ def import_token(
         raise typer.Exit(1)
 
     # 6) Persist in the canonical on-disk format used by cli/config.py.
-    save_token(token, resolved_email)
+    save_token(token, resolved_email, server=server)
     typer.echo(f"Imported token for {resolved_email}.")
 
 

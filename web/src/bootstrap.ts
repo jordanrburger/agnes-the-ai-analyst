@@ -221,7 +221,9 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
+      curator_routing: z.boolean().optional(),
       skill_proposals: z.boolean().optional(),
       skill_apply: z.boolean().optional(),
       questions: z.boolean().optional(),
@@ -261,6 +263,7 @@ export const BootstrapSchema = z.object({
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
+      artifact_embeds: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
     })
     .optional(),

@@ -6,13 +6,13 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.api.workflows import require_workflows_enabled
+from app.api.workflows import require_workflows_authoring
 from app.artifacts.access import require_person
 from app.auth.dependencies import get_current_user, require_session_token
 from src.workflows import approvals
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, WorkflowError
 
-router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_authoring)])
 
 
 class OriginSourceOut(BaseModel):

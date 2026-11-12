@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
 
 
 def _setup_state(tmp_path: Path, monkeypatch, backend_yaml: str):

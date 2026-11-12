@@ -499,10 +499,12 @@ def build_claude_md_context(
     for the former; template sections that need to say something different
     for a laptop workspace branch on this flag.
     """
+    from app.auth.public_url import shareable_origin
     from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 
     now = datetime.now(UTC) if now is None else now
     parsed = urlparse(server_url)
+    public_url = shareable_origin() or ("" if is_sandbox else server_url)
     reader = user if access_reader is None else access_reader
     tables = _list_tables(conn, user=reader)
     semantic_models = _semantic_layer_models(conn, user=reader)
@@ -514,6 +516,7 @@ def build_claude_md_context(
         "server": {
             "url": server_url,
             "hostname": parsed.hostname or "",
+            "public_url": public_url,
         },
         "sync_interval": get_sync_interval(),
         "data_source": {

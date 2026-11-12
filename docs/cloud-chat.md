@@ -110,7 +110,7 @@ Migration checklist:
   are always applied, and `chat.docker_max_total_sandboxes` (default 10)
   caps the host-wide total.
 
-**Multi-worker / multi-replica.** ChatManager state must be shared across
+**Multi-worker / multi-replica** (opt-in multi-process shapes only; a default instance runs chat in its one app process with the in-memory backend). ChatManager state must be shared across
 processes for chat to run on `UVICORN_WORKERS > 1` or a role-split
 topology — that requires `coordination.backend: redis` (see
 `docs/DEPLOYMENT.md` → *Multi-replica chat HA*). With the default
@@ -194,15 +194,48 @@ was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
 quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
 the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
 mobile, the suggested questions as `messageBack` buttons that send the question
-back as an ordinary message, and an "Open in web chat" button. One card stays
+back as an ordinary message, and an "Open in web chat" button. A button's data carries
+`agnes_prompt` with the session ID, so a click counts as addressed to the bot (in a
+channel it has no mention) and is refused privately when the clicker's current session
+in that conversation is a different one (someone else's thread, or a session `new`
+replaced), as the Slack bot refuses a foreign or stale prompt. A text answer links to
+the web chat once per turn. One card stays
 under 26,000 bytes of UTF-8 JSON including the image and 38,000 bytes of UTF-16
 without it, below the 28 KB webhook limit and the 40 KB bot figure Microsoft
 gives; a longer answer is split across several cards by element, and the
 buttons go on the last one. If a card cannot be built or Teams refuses it, the
 rest of the answer goes as text. Any other answer is posted in markdown chunks
-of at most 4000 characters. The sink keeps the typing indicator alive during a turn, and sends one
+of at most 4000 characters. The sink keeps the typing indicator alive during a turn; Teams draws no typing in a
+channel, so a mention in a channel is acknowledged the way the Slack bot's :eyes: reaction does it
+(a Teams bot cannot add reactions): once every gate has passed, before the session starts,
+`events.py` posts one "working on it" note, the sink takes it over and replaces it with the first
+message of the answer, and the note is deleted if no answer follows. A redelivered activity posts no
+second note (a `teams:ack:` lease on its ID). When the session is owned by another gateway, the
+message is forwarded and the note deleted, so that answer arrives without one. A message that waits for its
+session to start waits up to two minutes (`LIVE_WAIT_SECONDS`) for the bot's own sink to be
+seated on the session, and gives up early when `attach()` ends without seating it; the question
+is sent only once the sink is seated, so an early answer cannot miss it. Sink setup is
+serialized per chat, and a sink that never seated is closed so a late seat posts nothing.
+It sends one
 nudge with a link to the chat on the web when a tool approval, a question or the
-tool-call budget needs an answer (the sink takes no part in approvals). When the
+tool-call budget needs an answer (the sink takes no part in approvals): the nudge
+names the command, the plan or the change preview and the questions, as the Slack
+bot's does, and the outcome is reported in words once decided. In a channel or a
+group chat the budget nudge asks for a mention with `continue`, since a plain reply
+does not reach the bot. A sender-limit refusal of a message the bot is sending is
+explained by the handler in a private note, so the sink drops that error frame while the
+send runs (`explaining_limits`); a refusal outside it still reaches the conversation. `stop` (or `/stop`) cancels the
+running turn through `ChatManager.cancel`, which forwards to the owning gateway; the sink
+answers the `cancelled` frame with "(stopped)" and the turn's web link, and drops the
+partial `assistant_message` (`interrupted_reason: stopped_by_user`) that follows it, which
+would otherwise land below "(stopped)". When `attach()` fails with a refusal
+(`SessionRuntimeUnavailable`, `ConcurrencyCapHit`, `ChatShuttingDown`), the user gets that
+refusal, as a failed send would give, instead of the "still starting up" reply kept for a
+sink that is not seated in time.
+On `done`, files the run produced are posted as signed download links in a personal
+chat (`app/chat/session_file_delivery.py`, surface `teams`), and only counted with a
+link to the web chat in a shared one; a `teams:file:` lease per conversation and file
+keeps a re-attached sink from announcing them again. When the
 webhook lands on a gateway that does not own the session, the message is
 forwarded with a `reply_origin` (`{"kind": "teams", "service_url", "conversation_id"}`);
 the owner builds the sink through `app/chat/reply_origins.py`, which maps a
@@ -2076,7 +2109,9 @@ of its own, so the setting does not shorten it. Three other clocks still apply t
 are not changed by it: the runner's per-turn idle limit
 (`AGNES_TURN_IDLE_SECONDS`, 300 s without any agent activity, so a long step
 should print progress), the per-turn tool-call budget
-(`chat.tool_calls_per_turn_budget`, 50), and the session's active-time cap
+(`chat.tool_calls_per_turn_budget`, 50; it counts the agent's own tool calls,
+not those of the subagents it starts, and reaching it interrupts the turn, so the
+user's next message starts a new one), and the session's active-time cap
 (`chat.max_session_seconds`, four hours).
 
 ### Sandbox templates
@@ -2428,10 +2463,11 @@ Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 
 ## LLM provider: a named provider's model (Copilot engine)
 
-On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) an
-agent can run on a model that is not Claude, with no translating gateway. It is
-behind the `copilot_model_providers` rollout switch and needs
-`llm_model_routing`, which manages named providers:
+On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a
+conversation can run on a model that is not Claude, with no translating
+gateway: an agent that pins such a model, or every conversation with no pinned
+model once the instance names one. It is behind the `copilot_model_providers`
+rollout switch and needs `llm_model_routing`, which manages named providers:
 
 ```yaml
 features:
@@ -2444,48 +2480,140 @@ ai:
       base_url: https://llm.example.internal/v1
       models: [qwen-3-coder]
       reasoning_effort: low    # optional
+    openai:
+      provider: openai         # needs features.inprocess_llm_runtime_enabled
+      models: [gpt-5-mini]
+    gcp:
+      provider: vertex         # no key: the server's Google credentials
+      vertex:
+        project_id: my-project
+        region: global
+      models: [gemini-3-flash-preview]
+chat:
+  copilot:
+    conversation:
+      model: qwen-3-coder      # optional: interactive conversations with no pinned model
+    work:
+      model: qwen-3-coder      # optional: unattended and delegated runs with no pinned model
 ```
 
 - **Which conversations.** An agent whose pinned model (`agents.model`) a
-  named provider of kind `openai_compat` lists. The agent's conversations and
-  its agent API runs then go to that provider. Everything else on the Copilot
-  engine stays on Claude through `chat.llm.provider`: conversations of an
-  agent with no pinned model, automatic model tiers, fast replies and
-  background runs. So does a pinned Claude model the engine serves itself,
-  even when a named provider lists the same id, and a model two providers
-  list is served by neither.
-- **The wire.** It follows the provider's kind: an `openai_compat` provider is
-  spoken to with the OpenAI Chat Completions API. The in-sandbox Copilot
-  runtime sends `POST /chat/completions` to the loopback relay's `/openai`
-  prefix; the relay adds the session's `main` ticket and the broker route
-  `POST /api/broker/openai/chat/completions` forwards the call to the
-  provider's `base_url` + `/chat/completions`. No other path exists on that
-  route.
+  named provider of kind `openai_compat`, `openai` or `vertex` lists. The
+  agent's conversations and its agent API runs then go to that provider. A
+  `vertex` provider serves chat its models that are not Claude; Claude stays
+  on `chat.llm.provider`.
+- **A model for every conversation with no pinned model.** Set
+  `chat.copilot.conversation.model` to such a model and every interactive
+  conversation whose agent pins no model runs on it; `chat.copilot.work.model`
+  does the same for agent API runs and delegated work. Set both and chat needs
+  no Claude provider. Such a conversation runs as one fixed model, exactly
+  like an agent that pins it: no automatic model tiers, no fast replies and no
+  background runs. An agent's pinned model still wins. Left on a Claude model
+  (the default), the two settings change nothing and automatic model tiers
+  choose the model. Both are read at each turn, with no restart: a
+  conversation that is already open moves to the model with its next message,
+  and back to automatic model tiers once the setting names a Claude model
+  again.
+- **Automatic model tiers on named providers' models.** The three tiers,
+  `chat.copilot.routing.light.model`, `standard.model` and `heavy.model`, take
+  such a model too. A conversation with no pinned model whose kind has no
+  fixed model (the two settings above left on a Claude model) then runs on
+  the tiers exactly as it does on Claude: it starts on the light tier, the
+  model asks for a higher tier before harder work, and the broker picks the
+  tier's model for each call, ties the call to the conversation's active turn
+  and counts tier changes against `chat.copilot.routing.max_changes`. The
+  three tiers are all Claude models or all named providers' models that speak
+  one wire: `openai_compat` and `vertex` providers share Chat Completions and
+  can be combined, an `openai` provider (Responses) only with itself. A tier's
+  `reasoning_effort` (`low`, `medium` or `high`) is sent with that tier's
+  calls; without it the provider's own `reasoning_effort` applies, and with
+  neither the call carries no effort. The Copilot runtime builds every
+  request for the light tier's model and the broker changes only the model
+  and the effort, so choose tiers whose models take the same request, such
+  as models of one family (`gpt-5.4-mini` with `gpt-5.4`,
+  `gemini-3-flash-preview` with `gemini-3.1-pro-preview`). The light model
+  must itself accept what the runtime sends: OpenAI refuses `gpt-5.4-nano`
+  there (`400`, a tool the model lacks). A sandbox reaches a tier's model
+  only through its tier: on the provider route the request must name the
+  light tier's model and carry the tier (`403 model_not_allowed` without it),
+  a tier sent on a route of another wire is `403 copilot_routing_unavailable`,
+  and the Claude path refuses such a conversation (`403 model_not_allowed`).
+- **What stays on Claude.** Fast replies and background runs, through
+  `chat.llm.provider`; both are off while the tiers are not Claude models. So
+  does a pinned Claude model the engine serves itself, even when a named
+  provider lists the same id, and a model two providers list is served by
+  neither.
+- **The wire.** It follows the provider's kind; an admin does not choose it.
+  An `openai_compat` provider is spoken to with the OpenAI Chat Completions
+  API: the in-sandbox Copilot runtime sends `POST /chat/completions` to the
+  loopback relay's `/openai` prefix, the relay adds the session's `main`
+  ticket and the broker route `POST /api/broker/openai/chat/completions`
+  forwards the call to the provider's `base_url` + `/chat/completions`. An
+  `openai` provider is spoken to with the OpenAI Responses API: the runtime
+  sends `POST /responses` to the same prefix and the broker route
+  `POST /api/broker/openai/responses` forwards the call to OpenAI's own
+  address, `https://api.openai.com/v1/responses`; such a provider has no
+  `base_url`. A `vertex` provider is spoken to with Chat Completions as well,
+  at Vertex AI's OpenAI-compatible endpoint of the provider's project and
+  region
+  (`/v1/projects/<project_id>/locations/<region>/endpoints/openapi/chat/completions`
+  on the region's Vertex host). That endpoint wants `<publisher>/<model>`, so
+  the broker sends a listed id with no publisher as `google/<id>` and leaves
+  an id that names one (`meta/...`) as it is; the conversation and the ledger
+  keep the listed id. Each route serves only the models of its own wire
+  (`403 model_not_allowed` for the other's), and no other path exists under
+  that prefix.
 - **The key.** The provider's own vault row, `ai/providers/<name>/api_key`
   (`agnes admin ai-key set --provider <name>` or the provider's card), read by
   the broker on every call and sent as a bearer token. The sandbox holds a
   placeholder key only. Only `Content-Type`, `Accept` and the key go upstream.
+  A `vertex` provider has no key: the broker signs each call with a Google
+  access token from the server's Application Default Credentials, the ones
+  `chat.llm.provider: vertex` uses, so they need access to Vertex AI in the
+  provider's project.
 - **What the broker checks.** The ticket is the session's `main` ticket of a
-  Copilot session; the request's model is exactly the agent's pinned model,
-  anything else is `403 model_not_allowed`; the agent's monthly token budget and run
-  budget, as on the Claude path. The broker turns on `stream_options.include_usage`
-  for a streamed call, so the tokens are always reported.
+  Copilot session; the request's model is exactly the agent's pinned model or,
+  for an agent with no pinned model, the model the instance names for that
+  kind of conversation, anything else is `403 model_not_allowed`; the agent's
+  monthly token budget and run budget, as on the Claude path. A conversation
+  held to a named provider's model is also refused on the Claude path
+  (`403 model_not_allowed`), so it cannot reach another provider. The broker
+  turns on `stream_options.include_usage` for a streamed Chat Completions
+  call, so the tokens are always reported. On the Responses route it sets
+  `store: false` on every call, so OpenAI keeps no copy of the response for
+  later retrieval; the Copilot runtime sends the whole conversation with each
+  call and needs none. For a Gemini model on a `vertex` provider it adds a
+  placeholder thought signature to a tool call in the history that carries
+  none, as in a conversation that moved there from another model; Vertex AI
+  refuses such a call otherwise (`400`).
 - **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
   `high`) is sent with every call for its models. Leave it out for a model
   that takes no reasoning effort; the call then carries a temperature instead.
   A model that requires one of the two refuses the other, and the provider's
-  refusal reaches the chat as the turn's error.
+  refusal reaches the chat as the turn's error. For a model id it knows, the
+  Copilot runtime asks for reasoning even with the setting left out: a
+  reasoning summary on the Responses API, a default effort on Chat
+  Completions. OpenAI refuses that (`400`) for its models without reasoning,
+  such as the GPT-4.1 family, on either kind of provider, so list OpenAI's
+  reasoning models.
 - **No fallback.** With either switch off, no key, a `base_url` whose host is
-  not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, or `verify_ssl: false` on the
-  provider, the broker answers `503` with a code naming the cause
+  not on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, `verify_ssl: false` on the
+  provider, an `openai` provider while `inprocess_llm_runtime` is off, or a
+  `vertex` provider while the server has no usable Google credentials, the
+  broker answers `503` with a code naming the cause
   (`copilot_model_providers_disabled`, `chat_provider_key_missing`,
-  `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`)
-  and nothing goes to another provider.
-- **What is recorded.** One `llm_calls` row per call with `provider`
-  `openai_compat` and the provider's name in `upstream`, priced with
-  `ai.prices` or the bundled price snapshot; a model neither knows is priced at
-  the most expensive tier. The call counts in the turn's usage and the
-  agent's budgets.
+  `chat_provider_host_not_allowed`, `chat_provider_tls_verification_required`,
+  `chat_provider_runtime_off`, `chat_provider_credentials_unavailable`) and
+  nothing goes to another provider. What Vertex AI itself refuses comes back
+  with its own status: `403` when the credentials may not use Vertex AI in
+  that project, `404` for a model the project or region does not serve.
+- **What is recorded.** One `llm_calls` row per call with the provider's kind
+  in `provider` (`openai_compat`, `openai` or `vertex`) and the provider's
+  name in `upstream`, priced with `ai.prices` or the bundled price snapshot; a
+  model neither knows is priced at the most expensive tier. Cached input the
+  provider reports is recorded as cache reads, and reasoning tokens a provider
+  reports apart from its completion tokens, as Vertex AI does, are counted as
+  output. The call counts in the turn's usage and the agent's budgets.
 - **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
   model it does not know and compacts the conversation before that.
 - **Rollout.** The sandbox image must be of the same release as the server: an
@@ -2493,6 +2621,84 @@ ai:
   pins a model that is not Claude fails to start (the agent API answers
   `502 outcome_unknown`), and chat still starts after a restart. Removing a model from a provider while a sandbox agent still pins it
   is refused on save (`ai_provider_model_still_pinned`).
+- **Saving the model for conversations with no pinned model.** A save is
+  refused when it would leave `chat.copilot.conversation.model` or
+  `chat.copilot.work.model` on a named provider's model that chat cannot use:
+  with `copilot_model_providers` or `llm_model_routing` off
+  (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
+  while the model comes from an `openai` provider (the same code), on a model
+  no provider lists, or with tiers that mix Claude and named providers'
+  models or two wires
+  (`copilot_policy_invalid`), or by removing the model from its provider
+  (`ai_provider_model_still_default`). An instance file edited by hand into
+  that state still starts chat, and every turn with no pinned model then fails
+  to start until the setting or the switch is corrected.
+
+## A person's model choice (Copilot engine)
+
+Behind the `copilot_model_choice` rollout switch a person holds one of their
+web conversations to a model an admin allowed:
+
+```yaml
+features:
+  copilot_model_choice: true
+chat:
+  copilot:
+    choice:
+      models: [claude-opus-5-5, claude-sonnet-5-5, gemini-3-flash-preview]
+```
+
+- **What can be chosen.** The entries of `chat.copilot.choice.models` the
+  engine can serve now: the Claude models it serves itself and the models
+  [named providers serve to chat](#llm-provider-a-named-providers-model-copilot-engine).
+  `GET /api/chat/models` lists them. An entry no provider serves is refused
+  on save (`copilot_policy_invalid`); one whose provider is removed later, or
+  whose switch is turned off, is left out of the list.
+- **Setting it.** `PUT /api/chat/sessions/{chat_id}/model` with `{model}`
+  sets the choice and `{model: null}` clears it; `POST /api/chat/sessions`
+  takes `model` for a new conversation; `agnes chat sessions model <chat_id>
+  [<model> | --auto]` does the same from a terminal. The choice is stored on
+  the conversation (`chat_sessions.model`).
+- **What it does.** The conversation runs on the chosen model as one fixed
+  model, exactly like an agent that pins it: no automatic model tiers, no fast
+  replies and no background runs, and the broker refuses its model calls for
+  any other model on every model path. It is read at each turn, so a change
+  applies to the next message; the runtime keeps the conversation and moves
+  it to the new model, reopening its session when the new model speaks
+  another wire. Cleared, the conversation goes back to what the instance
+  decides: the automatic tiers or the fixed model for its kind.
+- **What wins.** An agent's pinned model. The choice is refused for such an
+  agent (`409 model_choice_locked`), and the conversation list reports the
+  pinned model as `agent_model`.
+- **What can be chosen is what can run.** A model of an `openai` named
+  provider is offered only while `inprocess_llm_runtime` is on, and a save
+  that lists one with that switch off, or any named provider's model with
+  `copilot_model_providers` or `llm_model_routing` off, is refused
+  (`copilot_model_providers_required`).
+- **Refusals.** Setting a model: `409 model_choice_unavailable` while the
+  switch is off, nothing is listed, or the conversation is not a web
+  conversation with an agent; `422 model_not_allowed` for a model that is
+  not listed. Clearing is accepted in all of those. A change and a clear
+  both answer `409 turn_in_progress` while a reply is running, because the
+  broker would refuse the rest of that reply.
+- **A stored choice that no longer applies** (the switch turned off, the
+  model taken off the list) is ignored, not refused: the conversation runs as
+  if none were set, and the list reports `model: null`.
+- **The cache.** A provider keeps a conversation's prefix cached for a few
+  minutes after a reply, and another model cannot use that cache: the first
+  message after a change resends the whole conversation at full price.
+  `GET /api/chat/models` reports the window as `cache_seconds` (300), so a
+  client can warn before a change inside it.
+- **In the web chat.** The composer shows the model next to Send
+  (`web/src/features/chat/ModelPicker.tsx`): the listed models and
+  *Automatic*. A choice made before the first message is set on the
+  conversation right after it is created and before that message is sent;
+  if that is refused, the message is not sent and stays in the composer. A
+  change while the last reply is younger than `cache_seconds` asks first,
+  with the cost in the dialog. The control is disabled while a reply is
+  running, and for an agent that pins a model it shows that model with no
+  choice (`GET /api/v1/agents?view=picker` carries the pinned `model`).
+- Slack, Telegram and agent API conversations take no choice.
 
 ## Operator setup details
 
@@ -2571,7 +2777,9 @@ return to light for routine work. The internal `request_model_tier` tool
 selects a tier for the next provider request within the same native turn;
 it neither starts another user turn nor repeats a completed business tool.
 It adds no separate classifier inference. The default tier settings under
-`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high.
+`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high;
+the tiers can be named providers' models instead, see
+[a named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
 All requests retain adaptive thinking and the native message history,
 including opaque signed thinking blocks. An explicit agent model disables
 automatic choice. The maximum number of accepted tier requests is eight
@@ -3078,6 +3286,13 @@ The selected Docker/Copilot lightweight policy covers genuinely fresh ordinary
 chats and main agent conversations, alongside topics. Existing adaptive sessions
 are not converted into a fixed role. Ownership, privacy, model-pin,
 audience, profile and durable-turn checks still apply on every turn.
+A conversation on this policy leaves it when it gets one fixed model or the
+tiers stop being Claude models: its agent is given a pinned model,
+`chat.copilot.conversation.model` names a
+[named provider's model](#llm-provider-a-named-providers-model-copilot-engine),
+or the automatic model tiers are set to named providers' models. Its executor
+is then retired and replaced before the next turn, and the conversation
+continues on that model or those tiers.
 
 Eligible selected Copilot conversations can create one owned empty
 conversation on deliberate opening and prepare its Docker executor

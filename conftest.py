@@ -613,6 +613,17 @@ def _duckdb_default_threads() -> str:
         return f"unavailable({type(exc).__name__})"
 
 
+def _cpu_model() -> str:
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("model name"):
+                    return line.partition(":")[2].strip() or "unavailable"
+    except OSError:
+        return "unavailable"
+    return "unavailable"
+
+
 def _host_facts_line() -> str:
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     node = os.environ.get("NODE_NAME") or os.environ.get("KUBERNETES_NODE_NAME") or "unset"
@@ -621,7 +632,7 @@ def _host_facts_line() -> str:
         f"os_cpu_count={os.cpu_count()} sched_affinity="
         f"{len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else 'n/a'} "
         f"cgroup_cpu_max={_cgroup_cpu_quota()} duckdb_threads={_duckdb_default_threads()} "
-        f"python={platform.python_version()}"
+        f"python={platform.python_version()} cpu_model={_cpu_model()}"
     )
 
 

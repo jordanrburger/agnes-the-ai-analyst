@@ -351,8 +351,7 @@ wallet:
 corporate_memory_v2:
   enabled: true
 session_analysis:
-  findings:
-    enabled: true
+  enabled: true
 company_decisions:
   enabled: true
 graph:

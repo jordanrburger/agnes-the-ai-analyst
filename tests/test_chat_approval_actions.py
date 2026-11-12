@@ -188,6 +188,35 @@ def test_share_defaults_to_reader_and_counts_people(readable):
     assert _facts(p)["People"] == "a@x.com, b@x.com, c@x.com"
 
 
+def test_share_end_only_names_the_end_and_keeps_the_role(readable):
+    p = _preview(
+        "artifact_share",
+        {"artifact_id": ARTIFACT["id"], "users": ["a@x.com"], "ends_at": "2026-12-31T00:00:00+01:00"},
+    )
+    assert _sentence(p) == "set when access to Q3 board deck ends for a@x.com."
+    assert _facts(p)["Access ends"] == "2026-12-31T00:00:00+01:00"
+    assert "Role" not in _facts(p)
+    cleared = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "group_id": "everyone", "ends_at": "none"})
+    assert _facts(cleared)["Access ends"] == "No end date"
+    assert cleared["warnings"] == ["Everyone signed in keeps access with no end date."]
+
+
+def test_share_end_only_says_people_without_access_get_reader(readable):
+    p = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "users": ["new@example.com"], "ends_at": "none"})
+    assert "People or groups named who cannot open it yet get Reader access." in p["notes"]
+    everyone = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "group_id": "everyone", "ends_at": "none"})
+    assert "People or groups named who cannot open it yet get Reader access." not in everyone["notes"]
+
+
+def test_settings_name_the_everyone_and_public_link_ends(readable):
+    p = _preview(
+        "artifact_settings",
+        {"artifact_id": ARTIFACT["id"], "everyone_ends_at": "2026-12-31T00:00:00+01:00", "public_link_ends_at": "none"},
+    )
+    assert _facts(p)["Access for Everyone ends"] == "2026-12-31T00:00:00+01:00"
+    assert _facts(p)["Public link works until"] == "No end date"
+
+
 def test_share_names_the_group_from_the_share_dialogs_list(readable, monkeypatch):
     from app.services.library_sharing import ShareTarget
 
@@ -242,6 +271,48 @@ def test_create_shows_the_title_the_audience_and_the_document(readable):
     assert _facts(p)["Live data"] == "1 query (rev)"
     assert p["body"] == "# Hello" and p["body_format"] == "markdown" and p["body_truncated"] is False
     assert any("Anyone with the link" in w for w in p["warnings"])
+
+
+_LOOSE = {
+    "data_mode": "shared",
+    "public_snapshot_allowed": "true",
+    "remote_allowed": "yes",
+    "refresh_min_interval_s": 3600.0,
+}
+_STRICT = {
+    "data_mode": "shared",
+    "public_snapshot_allowed": True,
+    "remote_allowed": True,
+    "refresh_min_interval_s": 3600,
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "loose", "strict"),
+    [
+        ("artifact_create", {"data_settings": _LOOSE}, {"data_settings": _STRICT}),
+        ("artifact_create", {"data_settings": json.dumps(_LOOSE)}, {"data_settings": _STRICT}),
+        (
+            "artifact_data_settings",
+            {"artifact_id": ARTIFACT["id"], **_LOOSE},
+            {"artifact_id": ARTIFACT["id"], **_STRICT},
+        ),
+    ],
+)
+def test_live_data_settings_on_the_card_read_values_the_way_the_api_will(readable, tool, loose, strict):
+    shown, expected = _preview(tool, loose), _preview(tool, strict)
+    assert _facts(shown) == _facts(expected)
+    assert shown["warnings"] == expected["warnings"] and expected["warnings"]
+
+
+def test_an_unknown_live_data_setting_on_create_is_named_as_a_refusal(readable):
+    known = _preview("artifact_create", {"markdown": "# KPIs", "data_settings": {"data_mode": "viewer"}})
+    typo = _preview(
+        "artifact_create",
+        {"markdown": "# KPIs", "data_settings": {"data_mode": "viewer", "refresh_min_intervals_s": 7200}},
+    )
+    assert known["refusals"] == []
+    assert len(typo["refusals"]) == 1 and "refresh_min_intervals_s" in typo["refusals"][0]
 
 
 def test_create_body_is_an_excerpt(readable):
@@ -509,6 +580,9 @@ def test_every_argument_visibly_changes_the_card(tool, readable):
         ("artifact_comment_delete", "thread_id"),
         ("artifact_comment_status", "thread_id"),
         ("artifact_access_request_decide", "request_id"),
+        ("artifact_transfer_accept", "transfer_id"),
+        ("artifact_transfer_decline", "transfer_id"),
+        ("artifact_transfer_cancel", "transfer_id"),
         ("artifact_link_add", "target"),
         ("artifact_link_remove", "target"),
         ("workflow_update", "definition"),

@@ -322,7 +322,9 @@ with one next step:
   the agent that sets them; a cause only an admin can fix says so.
 
 **Run details** on a card opens the run in the **Runs** tab of the agent's
-panel, with what happened and its full conversation. With the Agents and
+panel, with what happened and its full conversation. **Continue in chat**
+there opens that run's conversation in chat, so you can pick it up where it
+stopped and reach the files it saved under **Files**. With the Agents and
 Inbox workflow switched on, a run's report stays in the chat instead: a long
 one is folded until you choose **Show full report**, and the line at the top
 of the card (the schedule and the time) opens that run's row in the **Runs**
@@ -958,6 +960,8 @@ already took is not repeated.
 already have and exits with the answer. It never opens a new conversation and never
 closes the existing one, whatever happens. If the agent is still working on an earlier
 message in that conversation, the command says so and exits without sending.
+An empty or blank `--once` message is refused before anything is opened or sent, so it
+never leaves an empty conversation behind.
 Resuming a conversation interactively with `agnes chat --session <id>` prints its web link under the banner.
 
 **When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`

@@ -794,6 +794,22 @@ FIELDS: dict[str, _Field] = {
         "Before enabling, the operator must set persistent memory limits on every active "
         "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
     },
+    "data_apps.alerts.cooldown_minutes": {
+        "label": "App error alert cooldown",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long the same app error, or a failed wake of an app, alerts its owner only once, "
+        "1 to 10080 minutes. A failed deploy always reaches the Agnes bell.",
+    },
+    "data_apps.alerts.tests_per_hour": {
+        "label": "Alert tests per app per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "Most Send test requests an owner may make per app in an hour, 1 to 1000.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
@@ -1002,6 +1018,43 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Above this many, measuring is skipped and the document still opens.",
     },
+    "artifacts.live_cursors.max_sockets_per_user": {
+        "label": "Live cursor connections per person",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections one person may hold on one document version, for example several tabs.",
+    },
+    "artifacts.live_cursors.max_sockets_per_room": {
+        "label": "Live cursor connections per document",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections per document version on one app process. Above it, new readers see no cursors.",
+    },
+    "artifacts.live_cursors.max_sockets_per_process": {
+        "label": "Live cursor connections per app process",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Open cursor connections on one app process, all documents together.",
+    },
+    "artifacts.live_cursors.max_unauthenticated_sockets": {
+        "label": "Live cursor connections waiting to sign in",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
+    },
+    "artifacts.handover.request_budget_s": {
+        "label": "Time one bulk reassign request may run",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A request that hands a person's artifacts to another owner stops starting new artifacts after "
+        "this long and reports the rest as not attempted. 1 to 60.",
+    },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",
         "area": "integrations",
@@ -1020,6 +1073,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Makes every artifact use the default reminder lead time. "
         "Attempts to set a different number of days are then "
         "refused.",
+    },
+    "artifacts.access_end_reminder_hours": {
+        "label": "Remind owners before an access end",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How many hours before an access end date on an artifact its owner "
+        "is reminded. 0 turns the reminder off.",
     },
     "artifacts.usage_telemetry.enabled": {
         "label": "Send artifact usage telemetry",
@@ -1471,6 +1533,60 @@ FIELDS: dict[str, _Field] = {
         "help": "How many versions one artifact keeps, 1 to 100,000; for a page, every revision of that page "
         "counts. A publish at the cap is refused; lowering it never deletes versions.",
     },
+    "artifacts.mcp_fetch_tools": {
+        "label": "MCP tools reports may fetch from",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "control": "chips",
+        "help": 'Tools a report\'s live data may call as each reader, written "source/tool". Only read-only '
+        "tools of a source where everyone signs in with their own account are used. An empty list allows none.",
+    },
+    "artifacts.limits.max_fetches_per_artifact": {
+        "label": "MCP tool fetches per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most MCP tool fetches one report may declare, 1 to 50. Checked when a version is published.",
+    },
+    "artifacts.limits.max_fetch_pages": {
+        "label": "Pages per MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most pages one MCP tool fetch may read in a refresh, 1 to 100. Checked when a version is published.",
+    },
+    "artifacts.limits.max_fetch_rows": {
+        "label": "Rows per MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most rows one MCP tool fetch may return, 1 to 1,000,000. A fetch over it fails.",
+    },
+    "artifacts.limits.max_fetch_bytes": {
+        "label": "Largest MCP tool fetch",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most data one MCP tool fetch may read, 64 KiB to 64 MiB. A fetch over it fails.",
+    },
+    "artifacts.limits.max_fetch_run_bytes": {
+        "label": "Largest MCP tool fetches per refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most data all MCP tool fetches of one reader's refresh may read together, 64 KiB to 256 MiB.",
+    },
+    "artifacts.limits.max_fetch_calls_per_day": {
+        "label": "MCP tool calls per report per day",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
+        "readers together.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
@@ -1583,6 +1699,7 @@ FIELDS: dict[str, _Field] = {
         "help": "How often analysis runs, for example 1 day, 12h or 90m. A bare "
         "number means minutes. Between 5 minutes and 1 week. Wins over the "
         "legacy minutes setting.",
+        "hidden": "tuning",
     },
     "session_analysis.interval_minutes": {
         "label": "Analyse every (legacy)",
@@ -1603,24 +1720,6 @@ FIELDS: dict[str, _Field] = {
         "type. Each one is an AI call, so this caps spend "
         "per run. 1 to 10000.",
     },
-    "session_analysis.telemetry_sessions_enabled": {
-        "label": "Analyse telemetry sessions",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Turn off to stop analysing sessions received as telemetry: no AI calls, facets or memory signals "
-        "from them. Uploaded sessions and chat conversations are still analysed, and a session with an uploaded "
-        "file is analysed from the file alone. Existing facets and signals stay.",
-        "control": "toggle",
-    },
-    "session_analysis.quiet_window_enabled": {
-        "label": "Use a longer wait after the last message",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Turn on to apply the wait below. Off: chat conversations are analysed after 5 quiet minutes.",
-        "control": "toggle",
-    },
     "session_analysis.quiet_minutes": {
         "label": "Wait after the last message",
         "area": "knowledge",
@@ -1629,6 +1728,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long a chat conversation must be quiet before it is analysed. A longer wait merges "
         "bursts of one conversation into one AI call. 5 to 1440.",
+        "hidden": "tuning",
     },
     "session_analysis.max_concurrent": {
         "label": "Parallel extractions",
@@ -1637,6 +1737,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many analyses run at the same time, 1 to 32. Higher is "
         "faster but loads your AI provider's shared rate limit.",
+        "hidden": "tuning",
     },
     "session_analysis.clustering.enabled": {
         "label": "Group conversations into topics",
@@ -1655,6 +1756,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Topics are normally refitted from the current ones, so they "
         "stay stable. Every this many days they are refitted from scratch "
         "instead. 1 to 3650.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.match_threshold": {
         "label": "How alike a Conversation Topic must be to keep its identity",
@@ -1664,6 +1766,7 @@ FIELDS: dict[str, _Field] = {
         "help": "After each refit, a new group of conversations keeps an existing "
         "Conversation Topic's name and history only if it is at least this similar. "
         "Lowering it merges different work into one Conversation Topic. 0.5 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.retire_after_cold_refits": {
         "label": "Full refits before an unused Conversation Topic retires",
@@ -1672,6 +1775,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many full refits in a row a Conversation Topic can go unmatched "
         "before it is retired. Until then it is paused and can come back. 1 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.model": {
         "label": "Model for naming Conversation Topics",
@@ -1679,6 +1783,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Writes Conversation Topic names and groups them into Conversation Categories and Themes. Blank uses the session analysis model.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.rename_check_below": {
         "label": "When to recheck a Conversation Topic's name",
@@ -1686,6 +1791,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "When a Conversation Topic's conversations have moved this far from where it was named, the next run asks whether the name still fits. 0.5 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.max_name_fit_checks_per_run": {
         "label": "Conversation Topic name checks per run",
@@ -1693,6 +1799,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most Conversation Topics one naming run checks because their name no longer matches their conversations; one AI call each. 0 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.name_fit_below": {
         "label": "When a Conversation Topic's name needs checking",
@@ -1700,6 +1807,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "A Conversation Topic is checked when fewer than this share of its conversations' labels and summaries share a word with its name. 0 to 1.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.name_fit_recheck_days": {
         "label": "Days between Conversation Topic name checks",
@@ -1707,6 +1815,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Days before a Conversation Topic that was named or checked is checked again. 1 to 365.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.max_naming_calls_per_run": {
         "label": "Naming calls per run",
@@ -1714,6 +1823,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most AI calls one naming run makes; the rest wait for the next run. 0 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.max_new_categories_per_run": {
         "label": "New Conversation Categories per run",
@@ -1721,6 +1831,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most new Conversation Categories one run may add; more go to the closest existing one. 0 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.max_new_themes_per_run": {
         "label": "New Conversation Themes per run",
@@ -1728,6 +1839,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most new Conversation Themes one run may add; more go to the closest existing one. 0 to 50.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.induction_max_topics": {
         "label": "Conversation Topics per grouping call",
@@ -1735,6 +1847,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Most Conversation Topics sent in one grouping call; above it they are grouped in batches. 20 to 5000.",
+        "hidden": "tuning",
     },
     "session_analysis.taxonomy.naming_backfill_threshold": {
         "label": "Wait for embeddings before naming",
@@ -1742,6 +1855,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.hierarchy.enabled": {
         "label": "Show the Conversation Taxonomy on the page",
@@ -1753,55 +1867,13 @@ FIELDS: dict[str, _Field] = {
         "Theme, Topic and text search on Conversations. Off by default; while off, "
         "the taxonomy CLI commands and the agent tool refuse as well.",
     },
-    "session_analysis.needs_attention.enabled": {
-        "label": "Open the page with what needs attention",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Shows open Topic Findings and the worst problems in the selected window at the "
-        "top of Session analysis, each linking to its conversations. No AI call. Off by default.",
-    },
-    "session_analysis.run_end.enabled": {
-        "label": "Use how a run ended in the verdict",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Files a run the platform recorded as stopped as a technical failure, even "
-        "where the model called it a success. No AI call. Applies to conversations analysed "
-        "from now on. Off by default.",
-    },
-    "session_analysis.started_by.enabled": {
-        "label": "Filter the page by who started a conversation",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Adds Started by, Person and Agent filters to Session analysis, so "
-        "success rates can be read without automated conversations. Off by default.",
-    },
-    "session_analysis.correct_refusal.enabled": {
-        "label": "Find correct refusals",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Reads failed conversations for a request the assistant rightly withheld, so it "
-        "leaves failure rates and stays visible. One small AI call per failed conversation, from "
-        "stored text only. Off by default.",
-    },
     "session_analysis.correct_refusal.model": {
         "label": "Model for finding correct refusals",
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Use the cheapest model this instance can call.",
-    },
-    "session_analysis.manual_capture.enabled": {
-        "label": "Let admins send one conversation to memory",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Turns on an admin route that sends one chat conversation's stored signals to "
-        "corporate memory now, for a conversation re-extracted after it was captured. Each call "
-        "spends one capture's AI calls. Off by default.",
+        "hidden": "tuning",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -1819,6 +1891,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many failing conversations about one tool or gap, within "
         "the window, before a report is filed. 1 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.failure_issues.min_users": {
         "label": "Different people before a report",
@@ -1826,6 +1899,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people those conversations must come from. 1 to 1000.",
+        "hidden": "tuning",
     },
     "session_analysis.failure_issues.window_days": {
         "label": "Days to look back for failures",
@@ -1833,20 +1907,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many days back each daily run looks for failing conversations. 1 to 365.",
+        "hidden": "tuning",
     },
     "session_analysis.failure_issues.max_sessions_per_update": {
-        "label": "Conversation links per report",
+        "label": "Conversations listed per report",
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
-    },
-    "session_analysis.findings.enabled": {
-        "label": "Flag Topics that need attention",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "A daily check that lists Conversation Topics where work keeps failing, knowledge keeps being missed or people keep teaching the assistant, on the Improvement page. A finding changes nothing by itself. Off by default.",
+        "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.window_days": {
         "label": "Days each Topic check covers",
@@ -1854,6 +1923,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many days of conversations each daily check covers; a finding closes itself once its condition has stayed clear this long. 1 to 365.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.low_success_gap_points": {
         "label": "Success gap that flags a Topic",
@@ -1861,6 +1931,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many percentage points below the instance's success rate a Topic must sit. 1 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.low_success_min_conversations": {
         "label": "Conversations before a success check",
@@ -1868,6 +1939,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many conversations a Topic needs within the window before its success rate is judged. 1 to 100000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.low_success_min_users": {
         "label": "People before a success check",
@@ -1875,6 +1947,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people those conversations must come from. 1 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.low_success_min_behavioral_share": {
         "label": "Share of failures that are behavioural",
@@ -1882,6 +1955,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How much of a Topic's failure must be misunderstanding, incomplete or poor answers rather than technical errors. 0.0 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.missing_knowledge_min_signals": {
         "label": "Missing-knowledge signals that flag a Topic",
@@ -1889,6 +1963,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many times, within the window, conversations in a Topic ran into knowledge the organisation had not written down. 1 to 100000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.missing_knowledge_min_users": {
         "label": "People missing knowledge before a flag",
@@ -1896,6 +1971,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people those signals must come from. 1 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.teaching_rate_multiple": {
         "label": "Teaching rate that flags a Topic",
@@ -1903,6 +1979,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many times the instance's rate of people teaching or correcting the assistant, per conversation, a Topic must reach. 1 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.teaching_min_users": {
         "label": "People teaching before a flag",
@@ -1910,6 +1987,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
+        "hidden": "tuning",
     },
     "session_analysis.skill_proposals.enabled": {
         "label": "Draft skills for failing Topics",
@@ -1931,6 +2009,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many percentage points below the rest of the instance, on the same Topics, an agent's success rate must sit. 1 to 100.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_conversations": {
         "label": "Conversations before an agent check",
@@ -1938,6 +2017,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many of an agent's conversations, within the window, are needed before its success rate is judged. 1 to 100000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_users": {
         "label": "People before an agent check",
@@ -1945,6 +2025,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many different people those conversations, and the failures behind an Instruction Proposal, must come from. 3 to 10000; never fewer than 3.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_behavioral_share": {
         "label": "Share of an agent's failures that are behavioural",
@@ -1952,6 +2033,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How much of an agent's failure must be misunderstanding, incomplete or poor answers. 0.0 to 1.0.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_topics": {
         "label": "Topics an agent's failures must span",
@@ -1959,6 +2041,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many Conversation Topics an agent's failures must span before an Instruction Proposal is considered; failures in one Topic are a skill question. 2 to 1000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.min_failures_per_topic": {
         "label": "Failures that count a Topic",
@@ -1966,6 +2049,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "How many of an agent's behavioural failures a Topic needs before it counts towards that span. 1 to 100000.",
+        "hidden": "tuning",
     },
     "session_analysis.findings.agent.max_person_share": {
         "label": "Largest share one person may hold",
@@ -1973,6 +2057,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "The largest share of an agent's failures one person may account for before an Instruction Proposal is considered; above it, the behaviour is that person's preference. 0.05 to 0.333; never above a third.",
+        "hidden": "tuning",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -2851,6 +2936,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
     },
+    "features.agent_workflows_engine": {
+        "label": "Workflows engine only",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
+        "people get 404, admins see only instance workflows. Off by default.",
+    },
     "features.workflow_shared_agents": {
         "label": "Other people's agents in workflows",
         "area": "server",
@@ -3066,6 +3159,16 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.data_app_owner_alerts_enabled": {
+        "label": "Owner alerts for apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Tells the owner of an app when a deploy succeeds or fails and when the app errors, on the "
+        "Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs a Postgres-backed "
+        "instance. Off by default.",
+        "control": "toggle",
+    },
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",
@@ -3120,6 +3223,15 @@ FIELDS: dict[str, _Field] = {
         "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
+    "features.product_events_access_denials": {
+        "label": "Report why a table was refused",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "A refused table read is reported with the reason and the next step, so the product events show "
+        "where people are blocked. Needs product events turned on. Off by default.",
+        "control": "toggle",
+    },
     "features.admin_queue_skips_linked_reports": {
         "label": "Leave reports sent to the support tracker out of Needs you",
         "area": "integrations",
@@ -3136,6 +3248,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
         "row in Tables naming those columns. Off by default.",
+        "control": "toggle",
+    },
+    "features.keboola_export_full_refresh": {
+        "label": "Read Keboola Direct extract tables through the Storage API export",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
+        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
+        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
+        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.native_table_definition_push": {
@@ -3791,6 +3915,17 @@ FIELDS: dict[str, _Field] = {
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
     },
+    "data_source.keboola.local_rows_warning_threshold": {
+        "label": "Warn when a large Keboola table is registered as Direct extract",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
+        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
+        "read through the export. "
+        "0 turns the warning off. Default 5,000,000.",
+    },
     "data_source.databricks.host": {
         "label": "Databricks workspace URL",
         "area": "data",
@@ -4118,6 +4253,16 @@ FIELDS: dict[str, _Field] = {
         "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
         "control": "toggle",
     },
+    "features.facts_extract_since": {
+        "label": "Start fact extraction from a date",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Each SharePoint connection can set a date, and fact extraction then reads only documents "
+        "changed in SharePoint on or after it, so turning extraction on does not read the whole backlog. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.memory_defined_term_guard": {
         "label": "Keep changes to agreed definitions out of automatic approval",
         "area": "knowledge",
@@ -4134,6 +4279,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
         "Off by default.",
+        "control": "toggle",
+    },
+    "features.memory_team_hint_scope": {
+        "label": "Keep one team's knowledge with that team",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "New knowledge hinted as one team's reaches only the author's group, and only a person can widen it. "
+        "An author in several groups waits for a person to choose. Review also shows the hint and flags knowledge "
+        "reaching everyone on one person's word. Off by default.",
         "control": "toggle",
     },
     "corporate_memory_v2.knowledge_groups": {
@@ -4170,6 +4325,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Review page filters and counts every proposal on the server, not only the loaded page, and "
         "the Review tab, Overview, Inbox and Improvement badge show the same waiting number.",
+        "control": "toggle",
+    },
+    "features.memory_check_recovery": {
+        "label": "Recover memory checks that wait for ever",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Checks that ran out of the daily check budget run again once there is room, proposals whose "
+        "checks never run go to a person, and Loop health shows what waits on a person and what is stuck.",
         "control": "toggle",
     },
     "memory.rules_budget_tokens": {
@@ -4243,6 +4407,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
+    },
+    "features.data_sync_cancel": {
+        "label": "Cancel a running data sync",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
+        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
+        "control": "toggle",
     },
     "features.google_group_source": {
         "label": "Manage Google group sync here",
@@ -4397,6 +4570,59 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a leftover lock from a crashed refresh is kept before "
         "the next attempt reclaims it, in seconds. Default is 24 hours.",
+    },
+    "features.disk_guard": {
+        "label": "Hold syncs back while the disk is low",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "help": "A table sync waits and retries by itself instead of failing when the data disk is below "
+        "the disk floor. Only the Keboola table sync and the materialized sync are held back so far. Off by default.",
+        "control": "toggle",
+    },
+    "disk_guard.floor_gib": {
+        "label": "Disk floor",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "GiB",
+        "help": "Free space the data disk should keep, in GiB.",
+        "control": "number",
+    },
+    "disk_guard.floor_pct": {
+        "label": "Disk floor as a share of the disk",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "%",
+        "help": "Free space the data disk should keep as a percentage of the disk, above 0 and up to 100.",
+        "control": "number",
+    },
+    "disk_guard.transient_backoff_minutes": {
+        "label": "Waits between retries",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long to wait before each successive retry after a disk shortage. Whole numbers above 0.",
+    },
+    "disk_guard.max_wait_minutes": {
+        "label": "Longest wait for disk",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Longest any wait for disk lasts: a waiting table is checked again at least this often.",
+        "control": "number",
+    },
+    "disk_guard.alert_reminder_hours": {
+        "label": "Remind admins every",
+        "area": "server",
+        "group": "Storage",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How often admins are reminded while a disk shortage lasts.",
+        "control": "number",
     },
     "guardrails.min_description_chars": {
         "label": "Minimum description length",
@@ -4570,7 +4796,10 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for interactive Copilot conversations. Read at each turn; an agent's pinned model wins.",
+        "help": "Model for interactive Copilot conversations with no pinned model. A model that an OpenAI, "
+        "OpenAI-compatible or Google Cloud (Vertex) named provider lists runs them all on that provider as one fixed model, while Copilot on named "
+        "providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each turn; "
+        "an agent's pinned model wins.",
     },
     "chat.copilot.conversation.reasoning_effort": {
         "label": "Copilot conversation reasoning effort",
@@ -4585,7 +4814,10 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Model for unattended and delegated Copilot work. Read at each turn; an agent's pinned model wins.",
+        "help": "Model for unattended and delegated Copilot work with no pinned model. A model that an OpenAI, "
+        "OpenAI-compatible or Google Cloud (Vertex) named provider lists runs it all on that provider as one fixed model, while Copilot on "
+        "named providers is on. Left on a Claude model, automatic model tiers choose the model. Read at each "
+        "turn; an agent's pinned model wins.",
     },
     "chat.copilot.work.reasoning_effort": {
         "label": "Copilot work reasoning effort",
@@ -4606,6 +4838,22 @@ FIELDS: dict[str, _Field] = {
         "Read at admission and dispatch; smaller agent and conversation limits still apply. "
         "Increasing it does not enlarge an admitted run. This is not an invoice guarantee.",
     },
+    "chat.copilot.choice.models": {
+        "label": "Models people can choose",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Models a person may choose for a Copilot conversation in the message box: Claude models and models "
+        "a named provider serves to chat. Empty offers no choice. Needs Model choice in chat.",
+    },
+    "features.copilot_model_choice": {
+        "label": "Model choice in chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lets a person choose the model of a Copilot conversation from the models listed under Models "
+        "people can choose. An agent's pinned model still wins. Off by default.",
+    },
     "chat.copilot.routing.max_changes": {
         "label": "Copilot tier changes per turn",
         "area": "server",
@@ -4620,7 +4868,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the light Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.light.reasoning_effort": {
         "label": "Copilot light reasoning effort",
@@ -4628,7 +4879,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the light Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "chat.copilot.routing.standard.model": {
@@ -4637,7 +4889,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the standard Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.standard.reasoning_effort": {
         "label": "Copilot standard reasoning effort",
@@ -4645,7 +4900,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the standard Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "chat.copilot.routing.heavy.model": {
@@ -4654,7 +4910,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Model for the heavy Copilot tier. Read on every provider attempt; an agent's pinned model wins.",
+        "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat while "
+        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
+        "attempt; an agent's pinned model wins.",
     },
     "chat.copilot.routing.heavy.reasoning_effort": {
         "label": "Copilot heavy reasoning effort",
@@ -4662,7 +4921,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "control": "text",
-        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max. "
+        "help": "Reasoning effort for the heavy Copilot tier: low, medium, high or max; low, medium or high for "
+        "a named provider's model, where unset uses the provider's own. "
         "Read on every provider attempt; an agent's pinned model determines its effort.",
     },
     "access_policies.native_preview_enabled": {
@@ -5204,6 +5464,15 @@ FIELDS: dict[str, _Field] = {
         "so the list opens faster.",
         "control": "toggle",
     },
+    "features.artifact_mcp_live_data": {
+        "label": "MCP tool data in artifact queries",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A report's live data may fetch rows from approved MCP tools as each reader, with their own "
+        "sign-in, and query them with SQL.",
+        "control": "toggle",
+    },
     "features.artifact_reader_parameters": {
         "label": "Reader parameters for artifact queries",
         "area": "integrations",
@@ -5231,6 +5500,26 @@ FIELDS: dict[str, _Field] = {
         "and selecting other text no longer replaces the passage of a comment you have started (on a computer, not a "
         "phone). Cmd/Ctrl+Enter sends a comment and Esc closes an empty comment box. The reader menu of every "
         "document shows the Open comments count.",
+        "control": "toggle",
+    },
+    "features.artifact_live_cursors": {
+        "label": "Live cursors on artifact documents",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Signed-in readers of the same document see each other's cursor and name, and the reader menu "
+        "shows who is reading now. Each reader chooses whether they are shown, and an artifact's Editors can "
+        "turn it off for that artifact.",
+        "control": "toggle",
+    },
+    "features.artifact_embeds": {
+        "label": "Embeds in artifact pages",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A link marked data-agnes-embed to YouTube, Vimeo, Loom or Figma becomes a card that plays in "
+        "a separate window, and a marked Google Sheets or Docs link shows inline on pages without live data or "
+        "form responses. Off, every such link stays an ordinary link.",
         "control": "toggle",
     },
     "features.artifact_access_request_context": {
@@ -5418,6 +5707,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
         "queries in one call, limited to what the person it works for may see.",
+        "control": "toggle",
+    },
+    "features.data_app_jobs": {
+        "label": "App jobs",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Commands an app's agnes-config/jobs.json declares run on their schedule in one-off containers "
+        "started from the app's deployed code; the app's owner, Collaborators and admins can start one by hand and "
+        "read each run's state and output. Off stops new runs; running ones are still finished and cleaned up.",
         "control": "toggle",
     },
     "features.data_app_service_identity": {
@@ -5901,9 +6200,9 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI-compatible named provider: pin "
-        "the model on the agent and list it under that provider. Needs Route AI calls by task, the provider's key "
-        "and an allowed address. Automatic model tiers, fast replies and background runs stay on Claude. Off by "
+        "help": "Lets an agent on the Copilot engine run on a model from an OpenAI, OpenAI-compatible or Google "
+        "Cloud (Vertex) named provider: pin the model on the agent and list it under that provider. Needs Route AI calls by task, the "
+        "provider's key and, for a compatible service, an allowed address. The three Copilot tiers take such models too. Fast replies and background runs stay on Claude. Off by "
         "default.",
     },
     "features.chat_durable_turns": {
@@ -6730,6 +7029,15 @@ FIELDS: dict[str, _Field] = {
         "checks again once when they fail with and without it.",
         "control": "toggle",
     },
+    "corporate_memory_v2.check_fair_scoring": {
+        "label": "Score memory checks fairly",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Flag checks that may give their answer away, let a reliable neighbouring item's check fail a "
+        "proposal only when it clearly got worse, and hold proposals whose only evidence was withdrawn.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",
@@ -6737,6 +7045,25 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.curator_routing": {
+        "label": "Route open questions and source gaps to curators",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
+        "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.impact_honest_numbers": {
+        "label": "Honest numbers on Health & impact",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Make the item and conversation counts agree, show success rates only from 10 conversations on "
+        "each side, flag where conversations an item reached do worse, and split automatic approvals from a "
+        "reviewer's.",
         "control": "toggle",
     },
     "features.memory_decision_effects": {
@@ -6829,6 +7156,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
+    (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
         {"key": "features.chat_durable_turns", "values": [True]},

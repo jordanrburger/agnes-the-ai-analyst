@@ -111,9 +111,7 @@ def list_data_app_collaborators(slug: str, user: dict = Depends(get_current_user
     response_model=CollaboratorsOut,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-def set_data_app_collaborators(
-    slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)
-):
+def set_data_app_collaborators(slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)):
     """Replace the app's collaborators with the listed users and groups — owner, Admin or a collaborator.
 
     A collaborator can change the app (deploy, settings, secrets, files, tables), share it and manage
@@ -142,10 +140,13 @@ def set_data_app_collaborators(
     owner_mode_exposed = row.get("repo_mode") != "linked" and not viewer_mode(row) and bool(newly_added)
     if owner_mode_exposed and not payload.confirm_owner_data_access:
         bound = service_account_of(row)
-        account_name = (users_repo().get_by_id(bound) or {}).get("name") if bound is not None else None
+        account = (users_repo().get_by_id(bound) or {}) if bound is not None else {}
+        account_name = account.get("name")
+        rights = ", ".join(account.get("job_scopes") or [])
         exposure = (
             f"This app runs as the service account {account_name or bound}. A collaborator can deploy their own code to it and so "
-            "read, and publish to its viewers, any data that account can reach. "
+            "read, and publish to its viewers, any data that account can reach"
+            + (f", and its jobs act with the account's job rights ({rights}). " if rights else ". ")
             if bound is not None
             else "This app runs with its owner's data access. A collaborator can deploy their own code "
             "to it and so read, and publish to its viewers, any data the owner can reach. "

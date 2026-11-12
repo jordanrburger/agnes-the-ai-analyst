@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app import switches
-from app.auth.token_scopes import SYNC_GROUPS_SCOPE, require_token_scope
+from app.auth.token_scopes import SYNC_GROUPS_SCOPE, job_audit_context, require_token_scope
 from src.powerbi_sync import groups as sync_groups
 from src.powerbi_sync.groups import GroupMembers, GroupOutcome, SyncGroupRefused
 
@@ -116,7 +116,11 @@ def remove_sync_group_members(payload: SyncGroupsWrite, user: dict = Depends(req
     """Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction."""
     _guard_switch()
     try:
-        return _result(sync_groups.remove_members(user["id"], payload.read_at, payload.identity, _members(payload)))
+        return _result(
+            sync_groups.remove_members(
+                user["id"], payload.read_at, payload.identity, _members(payload), job_audit_context(user)
+            )
+        )
     except SyncGroupRefused as exc:
         raise _refusal(exc) from exc
 
@@ -126,7 +130,11 @@ def add_sync_group_members(payload: SyncGroupsWrite, user: dict = Depends(requir
     """Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes."""
     _guard_switch()
     try:
-        return _result(sync_groups.add_members(user["id"], payload.read_at, payload.identity, _members(payload)))
+        return _result(
+            sync_groups.add_members(
+                user["id"], payload.read_at, payload.identity, _members(payload), job_audit_context(user)
+            )
+        )
     except SyncGroupRefused as exc:
         raise _refusal(exc) from exc
 
@@ -136,6 +144,6 @@ def delete_sync_groups(payload: SyncGroupsDelete, user: dict = Depends(require_t
     """Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants."""
     _guard_switch()
     try:
-        return _result(sync_groups.delete_groups(user["id"], payload.read_at, payload.names))
+        return _result(sync_groups.delete_groups(user["id"], payload.read_at, payload.names, job_audit_context(user)))
     except SyncGroupRefused as exc:
         raise _refusal(exc) from exc
