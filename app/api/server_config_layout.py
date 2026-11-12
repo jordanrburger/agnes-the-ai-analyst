@@ -4907,7 +4907,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the light Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -4928,7 +4928,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the standard Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -4949,7 +4949,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "Model for the heavy Copilot tier: a Claude model, or a model a named provider serves to chat while "
-        "Copilot on named providers is on. The three tiers are all Claude models or all named providers' models: "
+        "Chat on models from other providers is on. The three tiers are all Claude models or all named providers' models: "
         "OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex) together. Read on every provider "
         "attempt; an agent's pinned model wins.",
     },
@@ -5186,7 +5186,8 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "Shows every AI provider of this instance, including chat's, as one list with forms to add and edit "
-        "them, instead of separate fields and a JSON block. Nothing about how AI calls run changes. Off by default.",
+        "them, instead of separate fields and a JSON block, and the models for Agnes's own work and for chat under "
+        "it as pickers. Nothing about how AI calls run changes. Off by default.",
         "control": "toggle",
     },
     "features.llm_model_routing_enabled": {
@@ -6261,7 +6262,7 @@ FIELDS: dict[str, _Field] = {
         "cancellation. Turning it off refuses new Copilot model calls while keeping Stop and history available.",
     },
     "features.copilot_model_providers": {
-        "label": "Copilot on named providers",
+        "label": "Chat on models from other providers",
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
@@ -7216,6 +7217,7 @@ class _OnlyWhen(TypedDict):
 _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
+    (("chat.copilot.choice.models",), {"key": "features.copilot_model_choice", "values": [True]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
     (
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),

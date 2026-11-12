@@ -5870,9 +5870,15 @@ SWITCHES: tuple[Switch, ...] = (
             "provider from `chat.llm.provider` while chat is on), each with its kind, models, whether its key is "
             "stored and what uses it, and adds and edits providers through forms instead of the raw `ai.provider`, "
             "`ai.base_url`, `ai.vertex.project_id`, `ai.vertex.region` and `ai.providers` fields. "
-            "`GET /api/admin/server-config/overview` adds `ai_providers`. The forms save through the same "
-            "`POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do not "
-            "change. Off: the AI area as before and `ai_providers` is null. Read on every request."
+            "Under the list, the model `ai.model` reads as the model for Agnes's own work, and on the Copilot chat "
+            "engine the chat models move there from the Server area as pickers (`chat.copilot.conversation`, `work` "
+            "and `routing.*` models and efforts, `chat.copilot.choice.models`, the `copilot_model_providers` and "
+            "`copilot_model_choice` switches), offering only the models chat can run and showing the others "
+            "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
+            "The area's summary names what Agnes's own work and chat run on. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers` and `ai_chat`. The forms save through the "
+            "same `POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do "
+            "not change. Off: the AI and Server areas as before and both fields are null. Read on every request."
         ),
     ),
     Switch(

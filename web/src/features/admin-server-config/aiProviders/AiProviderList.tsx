@@ -12,7 +12,9 @@ import type { OverviewResponse, ServerConfigApi, SettingsResponse } from '../api
 import { AiKeyConnection } from '../connections/ai'
 import { NamedProviderCards, namedProviders } from '../connections/namedProviders'
 import { ConnectionTestsProvider, EditProvider } from '../connections/shared'
+import { OWN_WORK_MODEL } from '../copy'
 import { areaHref } from '../model'
+import { isChatSetting } from './chatModels'
 import { ProviderDialog, type DialogTarget } from './ProviderDialog'
 import {
   isOn,
@@ -52,13 +54,12 @@ function UsedBy({ uses }: { uses: ProviderUse[] }): ReactNode {
 }
 
 function areaOf(setting: string): string {
-  if (setting.startsWith('chat.copilot.')) return 'server'
-  if (setting.startsWith('chat.')) return 'chat'
+  if (setting.startsWith('chat.') && !isChatSetting(setting)) return 'chat'
   return 'ai'
 }
 
 function modelsText(row: ProviderRow): string {
-  return row.models.length ? row.models.join(', ') : 'Set in “AI model” below'
+  return row.models.length ? row.models.join(', ') : `Set in “${OWN_WORK_MODEL.label}” below`
 }
 
 function ChatProviderCard({ row }: { row: ProviderRow }) {
