@@ -17246,6 +17246,7 @@ def register_foundation_tools(
         reader_menu: bool | None = None,
         reader_menu_hidden: list[str] | None = None,
         readership_enabled: bool | None = None,
+        live_cursors: bool | None = None,
         presentation: str | None = None,
         expires_at: str | None = None,
         expiry_reminder_days: int | str | None = None,
@@ -17292,6 +17293,10 @@ def register_foundation_tools(
                                    ``versions``, ``markdown``, ``chat``,
                                    ``copy_for_ai``, ``about``.
             readership_enabled:   Record who opens the artifact (``artifact_reads``).
+            live_cursors:         Signed-in readers see each other's cursor and name
+                                   (default on). Only while the instance switch
+                                   ``artifact_live_cursors`` is on, else
+                                   ``409 live_cursors_disabled``.
             presentation:         ``"off"`` (no "Present" item in the reader menu; the
                                    ``#present`` link still works) | ``"available"``
                                    (today's behaviour, the default) | ``"start"``
@@ -17357,6 +17362,7 @@ def register_foundation_tools(
                 "reader_menu": reader_menu,
                 "reader_menu_hidden": reader_menu_hidden,
                 "readership_enabled": readership_enabled,
+                "live_cursors": live_cursors,
                 "presentation": presentation,
                 "expiry_remind_editors": expiry_remind_editors,
                 "chat_enabled": chat_enabled,

@@ -44123,6 +44123,8 @@ export interface components {
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** Next Version */
@@ -44411,6 +44413,8 @@ export interface components {
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** Next Version */
@@ -45231,6 +45235,8 @@ export interface components {
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** My Tags */
@@ -45477,6 +45483,8 @@ export interface components {
              * @description The last real publish after an import; absent until one happens.
              */
             last_edited_at?: string | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** Next Version */
@@ -79364,6 +79372,8 @@ export interface components {
             form_responses?: boolean | null;
             /** Instance Audience */
             instance_audience?: ("everyone" | "shared") | null;
+            /** Live Cursors */
+            live_cursors?: boolean | null;
             /** Presentation */
             presentation?: string | null;
             /** Reader Menu */
