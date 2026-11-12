@@ -77521,6 +77521,11 @@ export interface components {
             /** Constraints */
             constraints: components["schemas"]["SemanticOverviewConstraint"][];
             counts: components["schemas"]["SemanticOverviewCounts"];
+            /**
+             * Dataset Links Enabled
+             * @default false
+             */
+            dataset_links_enabled: boolean;
             /** Datasets */
             datasets: components["schemas"]["SemanticOverviewDataset"][];
             /** Description */
@@ -77689,6 +77694,21 @@ export interface components {
             name: string;
             /** Source */
             source?: string | null;
+            table?: components["schemas"]["SemanticOverviewDatasetTable"] | null;
+        };
+        /** SemanticOverviewDatasetTable */
+        SemanticOverviewDatasetTable: {
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "linked" | "unmapped";
+            /** Table Id */
+            table_id?: string | null;
+            /** Via */
+            via?: ("manual" | "automatic") | null;
         };
         /** SemanticOverviewGlossaryTerm */
         SemanticOverviewGlossaryTerm: {

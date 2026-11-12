@@ -1,8 +1,15 @@
 import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { AppLink, type Column } from '../../patterns'
+import { Button } from '@keboola/design'
+import { AppLink, StatusMark, type Column } from '../../patterns'
 import { crossHref, objectHref } from './links'
-import type { OverviewRow, OverviewTab, SemanticModelOverview } from './types'
+import type {
+  DatasetLinkActions,
+  DatasetTable,
+  OverviewRow,
+  OverviewTab,
+  SemanticModelOverview,
+} from './types'
 
 const MUTED = 'tw:text-muted-foreground'
 
@@ -50,6 +57,62 @@ export const TAB_COLUMNS: Record<OverviewTab, Column<OverviewRow>[]> = {
   ],
 }
 
+export const DATASET_COLUMNS_WITH_TABLE: Column<OverviewRow>[] = [
+  column('name', 'Name'),
+  column('source', 'Source'),
+  column('table', 'Table'),
+  column('fields', 'Fields'),
+  column('description', 'Description'),
+  column('related', 'Related'),
+]
+
+const UNMAPPED_REASONS: Record<string, string> = {
+  no_source: 'The dataset names no source.',
+  not_db_schema_table: 'Its source is not DATABASE.SCHEMA.TABLE.',
+  no_registered_table: 'No registered table matches its source.',
+  link_target_missing: 'The linked table is no longer registered.',
+}
+
+function tableCell(
+  name: string,
+  table: DatasetTable | null | undefined,
+  actions?: DatasetLinkActions,
+) {
+  if (!table) return dash
+  const manual = table.status === 'linked' && table.via === 'manual'
+  return (
+    <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
+      {table.status === 'linked' ? (
+        <>
+          <code className="tw:text-xs">{table.table_id}</code>
+          {manual && (
+            <Badge variant="pill" color="gray-inverse">
+              Linked by an admin
+            </Badge>
+          )}
+        </>
+      ) : (
+        <>
+          <StatusMark tone="needs-you" label="Unmapped" />
+          <span className={MUTED}>
+            {UNMAPPED_REASONS[table.reason ?? ''] ?? 'No registered table matches.'}
+          </span>
+        </>
+      )}
+      {actions && (
+        <Button type="button" variant="invisible" onClick={() => actions.link(name)}>
+          {table.status === 'linked' ? 'Change table' : 'Link table'}
+        </Button>
+      )}
+      {actions && manual && (
+        <Button type="button" variant="invisible" onClick={() => actions.unlink(name)}>
+          Remove link
+        </Button>
+      )}
+    </span>
+  )
+}
+
 function dataset(
   slug: string,
   name: string,
@@ -66,6 +129,7 @@ function dataset(
 export function overviewRows(
   overview: SemanticModelOverview,
   modelId: string | undefined,
+  linkActions?: DatasetLinkActions,
 ): OverviewRow[] {
   const { slug } = overview
   switch (overview.active_tab) {
@@ -75,6 +139,7 @@ export function overviewRows(
         cells: {
           name: <AppLink href={objectHref(slug, 'dataset', d.name, modelId)}>{d.name}</AppLink>,
           source: d.source ?? dash,
+          table: tableCell(d.name, d.table, linkActions),
           fields: d.field_count,
           description: d.description ?? '',
           related: (

@@ -111597,6 +111597,11 @@
           "counts": {
             "$ref": "#/components/schemas/SemanticOverviewCounts"
           },
+          "dataset_links_enabled": {
+            "default": false,
+            "title": "Dataset Links Enabled",
+            "type": "boolean"
+          },
           "datasets": {
             "items": {
               "$ref": "#/components/schemas/SemanticOverviewDataset"
@@ -112217,6 +112222,16 @@
               }
             ],
             "title": "Source"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticOverviewDatasetTable"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -112224,6 +112239,60 @@
           "field_count"
         ],
         "title": "SemanticOverviewDataset",
+        "type": "object"
+      },
+      "SemanticOverviewDatasetTable": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "linked",
+              "unmapped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "automatic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SemanticOverviewDatasetTable",
         "type": "object"
       },
       "SemanticOverviewGlossaryTerm": {
