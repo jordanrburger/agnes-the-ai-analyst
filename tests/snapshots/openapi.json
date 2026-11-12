@@ -62621,6 +62621,108 @@
         "title": "GoogleAdminGroupReport",
         "type": "object"
       },
+      "GoogleChatKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "GoogleChatKeyBody",
+        "type": "object"
+      },
+      "GoogleChatNotifications": {
+        "description": "Whether Agnes may send the caller direct messages in Google Chat. `true` until they turn it off.",
+        "properties": {
+          "google_chat_notifications": {
+            "title": "Google Chat Notifications",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "google_chat_notifications"
+        ],
+        "title": "GoogleChatNotifications",
+        "type": "object"
+      },
+      "GoogleChatStatus": {
+        "description": "Whether Google Chat notifications can send. Never the key itself.",
+        "properties": {
+          "client_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Email"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_key": {
+            "title": "Has Key",
+            "type": "boolean"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "has_key",
+          "usable"
+        ],
+        "title": "GoogleChatStatus",
+        "type": "object"
+      },
+      "GoogleChatTestBody": {
+        "properties": {
+          "rebind": {
+            "default": false,
+            "title": "Rebind",
+            "type": "boolean"
+          }
+        },
+        "title": "GoogleChatTestBody",
+        "type": "object"
+      },
+      "GoogleChatTestResult": {
+        "description": "The outcome of a test message to the calling admin: `status` is `sent`, `not_linked` or `failed`.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "sent",
+              "not_linked",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "detail"
+        ],
+        "title": "GoogleChatTestResult",
+        "type": "object"
+      },
       "GoogleConfigBody": {
         "properties": {
           "admin_group": {
@@ -98213,6 +98315,23 @@
                 "type": "null"
               }
             ]
+          },
+          "google_chat": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ready",
+                  "not_configured",
+                  "opted_out",
+                  "not_reachable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Chat"
           },
           "google_group_prefix": {
             "anyOf": [
@@ -155686,6 +155805,306 @@
         "summary": "Doctor Support",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/google-chat": {
+      "get": {
+        "description": "Whether a service account key is stored and usable, and the service account's email. Never the key.",
+        "operationId": "google_chat_status_api_admin_google_chat_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Google Chat Status",
+        "tags": [
+          "admin-google-chat"
+        ]
+      }
+    },
+    "/api/admin/google-chat/bindings/{user_id}": {
+      "delete": {
+        "description": "Forget one person's Google Chat binding, so the next message looks them up in the Workspace directory again. Use it after their Workspace user changed.",
+        "operationId": "forget_google_chat_binding_api_admin_google_chat_bindings__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forget Google Chat Binding",
+        "tags": [
+          "admin-google-chat"
+        ]
+      }
+    },
+    "/api/admin/google-chat/service-account-key": {
+      "delete": {
+        "description": "Clear the Google Chat service account key. Google Chat messages stop until a new key is stored.",
+        "operationId": "delete_google_chat_key_api_admin_google_chat_service_account_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Google Chat Key",
+        "tags": [
+          "admin-google-chat"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the Google Chat app's service account key (the JSON key file). Write-only; the next message uses it.",
+        "operationId": "set_google_chat_key_api_admin_google_chat_service_account_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleChatKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Chat Key",
+        "tags": [
+          "admin-google-chat"
+        ]
+      }
+    },
+    "/api/admin/google-chat/test": {
+      "post": {
+        "description": "Send a test direct message to the calling admin in Google Chat and say what happened. `rebind` forgets your stored Google Chat binding first.",
+        "operationId": "send_google_chat_test_api_admin_google_chat_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GoogleChatTestBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Google Chat Test",
+        "tags": [
+          "admin-google-chat"
         ]
       }
     },
@@ -228481,6 +228900,126 @@
           }
         },
         "summary": "Set Artifact Comment Emails",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
+    "/api/me/preferences/google-chat-notifications": {
+      "get": {
+        "description": "Whether Agnes may send the caller direct messages in Google Chat. On until they turn it off.",
+        "operationId": "get_google_chat_notifications_api_me_preferences_google_chat_notifications_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatNotifications"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Google Chat Notifications",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Turn Google Chat direct messages from Agnes on or off for the caller. Agnes notifications, email, Slack and Telegram are unchanged.",
+        "operationId": "set_google_chat_notifications_api_me_preferences_google_chat_notifications_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleChatNotifications"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatNotifications"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Chat Notifications",
         "tags": [
           "me-preferences"
         ]

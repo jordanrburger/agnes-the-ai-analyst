@@ -4839,6 +4839,57 @@ params always empty. Deliberately not MCP-exposed.
 - /api/admin/teams-secrets
 - /api/admin/teams-secrets/{name}
 
+### `/api/admin/google-chat` - Google Chat notifications
+
+Admin-only, behind the `google_chat_notifications` switch: while it is off
+every route answers 404 `{"kind": "google_chat_disabled"}` and Agnes makes no
+call to Google. Set-up: `/documentation/admin-google-chat`.
+
+`GET /api/admin/google-chat` returns `{enabled, has_key, usable,
+client_email}`: whether the service account key is stored and readable, and
+the service account's email address (never the key). Audit action
+`google_chat.secret.read`.
+
+`PUT /api/admin/google-chat/service-account-key` with `{"value": "<the JSON
+key file>"}` stores or rotates the key in the vault row
+`google_chat/service_account_key` (writes need a super admin while super admin
+mode is on) and answers the same body as `GET`. Only a service account key is
+accepted: a JSON object with `type` `service_account`, `client_email`,
+`private_key`, `token_uri` `https://oauth2.googleapis.com/token` and, when
+present, `universe_domain` `googleapis.com`; anything else answers 422
+`{"kind": "invalid_service_account_key", "message"}`, which never repeats the
+value. 409 `vault_key_not_configured` without `AGNES_VAULT_KEY`.
+`DELETE /api/admin/google-chat/service-account-key` clears it (204). Read on
+every message, so a write applies without a restart. Audit actions
+`google_chat.secret.set|clear`, params always empty.
+
+`POST /api/admin/google-chat/test` with `{"rebind": false}` sends "Agnes
+Google Chat test message" to the calling admin and returns `{status, reason,
+detail}`: `status` is `sent`, `not_linked` (a confirmed reason the person
+cannot be reached: `disabled`, `not_configured`, `opted_out`, `inactive`,
+`not_in_directory`, `inactive_in_workspace`, `dm_not_found`) or `failed`
+(`key_invalid`, `directory_forbidden`, `chat_forbidden`, `identity_mismatch`,
+`rate_limited`, `unavailable`, `uncertain`, `rejected`); `detail` says what to
+fix. `rebind: true` forgets the caller's stored Workspace match and looks it
+up again, which is how an admin confirms that the Workspace user behind their
+email address changed. Audit action `google_chat.test` with the status, reason
+and `rebind`.
+
+`DELETE /api/admin/google-chat/bindings/{user_id}` forgets one person's
+stored Workspace match (204; 404 `{"kind": "user_not_found"}` for an unknown
+user), so the next message looks them up in the directory again. This is how an
+admin clears `identity_mismatch` for someone else after checking that their
+Workspace user changed. Audit action `google_chat.binding.clear` with the
+target user id.
+
+CLI: `agnes admin google-chat status|set-key --file PATH|unset-key|test
+[--rebind]|forget-binding EMAIL_OR_USER_ID`. Deliberately not MCP-exposed.
+
+- /api/admin/google-chat
+- /api/admin/google-chat/bindings/{user_id}
+- /api/admin/google-chat/service-account-key
+- /api/admin/google-chat/test
+
 ### `/api/admin/search/api-key` - artifact search models' API key
 
 Admin-only, write-only vault row `search/api_key` (writes need a super admin
@@ -10408,6 +10459,26 @@ stored value. Any other value → `422`. Audit action
 surface; the page is `/settings/notifications`.
 
 - /api/me/preferences/artifact-comment-emails
+
+### `/api/me/preferences/google-chat-notifications` — Google Chat notifications
+
+Whether Agnes may send the caller direct messages in Google Chat. Session
+token or user PAT, own value only. Behind the rollout switch
+`google_chat_notifications`: while it is off both methods answer
+`404 {"kind": "google_chat_disabled"}`. Postgres-only
+(`501 requires_postgres_backend` on DuckDB).
+
+`GET /api/me/preferences/google-chat-notifications` →
+`200 {"google_chat_notifications": true | false}` (`true` until set).
+
+`PUT /api/me/preferences/google-chat-notifications` with
+`{"google_chat_notifications": false}` → `200` with the stored value. Audit
+action `user.google_chat_notifications.update` carries the new value. No CLI or
+MCP surface. `GET /api/me/profile` reports the caller's Google Chat state in
+`google_chat`: `ready`, `not_configured`, `opted_out` or `not_reachable`, and
+`null` while the switch is off.
+
+- /api/me/preferences/google-chat-notifications
 
 ### `/api/memory` — Corporate memory (knowledge base)
 

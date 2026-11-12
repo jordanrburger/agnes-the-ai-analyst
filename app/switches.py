@@ -2987,6 +2987,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="google_chat_notifications",
+        purpose="rollout",
+        issue=7341,
+        introduced="2026-11-12",
+        config_keys=("google_chat", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
+            "next to Slack and Telegram, for the notices those already carry and the personal artifact agent's "
+            "important messages. Needs the Chat app installed for the organization and the service account key "
+            "stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
+            "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
+        ),
+    ),
+    Switch(
         name="voice_calls",
         purpose="rollout",
         introduced="2026-10-08",
