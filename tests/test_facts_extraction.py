@@ -3264,3 +3264,30 @@ def test_a_table_part_retry_that_returns_only_unrelated_facts_drops_every_failed
     assert dropped == 2
     assert retried is True
     assert sorted(n["id"] for n in nodes) == ["concept:price-list", "product:sku-005"]
+
+
+def test_the_table_row_rule_joins_the_prompt_only_with_its_switch_and_a_row_quote_passes():
+    from connectors.sharepoint.facts_ontology import render_ontology
+    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, TABLE_ROW_RELATIONSHIPS_RULE
+
+    datasets = [
+        {"name": t, "source": f"ontology_node_type:{t}", "fields": [{"name": "name"}]} for t in ("deal", "client")
+    ]
+    model = {"name": "o", "datasets": datasets, "relationships": [{"name": "deal_for", "from": "deal", "to": "client"}]}
+    ontology = render_ontology([{"slug": "o", "name": "o", "model": model}])
+    rule = TABLE_ROW_RELATIONSHIPS_RULE.strip()
+
+    off = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology)
+    on = fe.build_system_prompt(DEFAULT_EXTRACTION_PROMPT, ontology, table_relationships=True)
+    assert "deal_for: deal -> client" in off
+    assert rule not in off
+    assert on.index(rule) < on.index("The ontology (authoritative")
+    assert on.replace("\n\n" + rule, "", 1) == off
+
+    text = "| Deal | Client |\n|---|---|\n| Northwind renewal | Contoso Ltd |\n"
+    _nodes, edges, _ = fe.parse_streams(
+        "NODES\nEDGES\n"
+        '{"src": "deal:northwind-renewal", "type": "deal_for", "dst": "client:contoso-ltd", "attrs": {}, '
+        '"evidence": [{"quote": "| Northwind renewal | Contoso Ltd |"}]}'
+    )
+    assert fe.verbatim_failures(edges, chunk_texts=[text], filename="deals.xlsx", path="/deals.xlsx") == []

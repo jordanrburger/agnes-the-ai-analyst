@@ -2693,6 +2693,15 @@ FIELDS: dict[str, _Field] = {
         "header row, so a long price list keeps its facts.",
         "control": "toggle",
     },
+    "extraction.facts.table_relationships_enabled": {
+        "label": "Relationships from table rows",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Reads a table row as a statement, so a row naming both ends of an "
+        "ontology relationship yields that relationship, quoting the row.",
+        "control": "toggle",
+    },
     "extraction.facts.table_part_rows": {
         "label": "Rows per table part",
         "area": "knowledge",

@@ -3156,6 +3156,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_table_relationships",
+        purpose="rollout",
+        introduced="2026-11-12",
+        issue=6937,
+        config_keys=("extraction", "facts", "table_relationships_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction reads a table row as a statement. When a row names an entity of a "
+            "relationship type's source type and one of its target type, and the column headers fit "
+            "that relationship, the model emits the relationship for every such row, quoting the row "
+            "as its evidence. Driven by the ontology's relationship types, never by column names. "
+            "Off: the model treats two names in one row as co-occurrence and emits no relationship."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         purpose="config",
         config_keys=("extraction", "facts", "enabled"),
