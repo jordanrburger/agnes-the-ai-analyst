@@ -82,9 +82,12 @@ def test_a_flag_carrying_text_is_refused(stored):
     from src.repositories.extraction_coverage_pg import CoverageNotOffsets
 
     manifest = _manifest()
-    manifest["flags"] = [{**manifest["flags"][0], "start": "C. Eriksen"}]
-    with pytest.raises(CoverageNotOffsets):
-        stored.record(connection_id="conn1", file_id="cf_open", content_sha256="sha2", job_id="job1", manifest=manifest)
+    for flag in ({**manifest["flags"][0], "start": "C. Eriksen"}, {**manifest["flags"][0], "detail": "C. Eriksen"}):
+        manifest["flags"] = [flag]
+        with pytest.raises(CoverageNotOffsets):
+            stored.record(
+                connection_id="conn1", file_id="cf_open", content_sha256="sha2", job_id="job1", manifest=manifest
+            )
 
 
 def test_a_new_extraction_replaces_the_documents_older_manifest(stored, pg_engine_at_head):

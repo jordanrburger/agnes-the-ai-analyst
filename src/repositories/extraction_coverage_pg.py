@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 
 FLAG_KINDS = frozenset({"table_row", "amount", "id", "person"})
 _FLAG_OFFSETS = ("start", "end", "unit", "unit_start", "unit_end")
+_FLAG_FIELDS = frozenset({"kind", "table", *_FLAG_OFFSETS})
 _TABLE_FIELDS = {"table": int, "rows": int, "rows_quoted": int, "rows_tied": int, "columns": int, "layout": str}
 _PART_FIELDS = ("part", "rows", "rows_tied")
 _JSON_FIELDS = ("flag_counts", "flags", "tables", "parts", "second_pass")
@@ -29,6 +30,8 @@ def _int(value: Any) -> int:
 def offsets_only_flags(flags: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for flag in flags:
+        if not set(flag) <= _FLAG_FIELDS:
+            raise CoverageNotOffsets(f"a coverage flag holds only {sorted(_FLAG_FIELDS)}")
         kind = flag.get("kind")
         if kind not in FLAG_KINDS:
             raise CoverageNotOffsets(f"unknown coverage flag kind {kind!r}")
@@ -119,6 +122,11 @@ class ExtractionCoveragePgRepository:
             coverage_id = str(conn.execute(query, params).scalar_one())
             conn.execute(older, {"connection_id": connection_id, "file_id": file_id, "id": coverage_id})
             return coverage_id
+
+    def delete(self, coverage_id: str) -> bool:
+        query = sa.text("DELETE FROM extraction_coverage WHERE id = :id")
+        with self._engine.begin() as conn:
+            return conn.execute(query, {"id": coverage_id}).rowcount > 0
 
     def record_second_pass(self, coverage_id: str, state: Mapping[str, Any]) -> bool:
         query = sa.text("UPDATE extraction_coverage SET second_pass = CAST(:state AS JSONB) WHERE id = :id")
