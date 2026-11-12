@@ -124,11 +124,6 @@ class Repo:
         prefix = f"{self.head}:"
         return [line.removeprefix(prefix) for line in result.stdout.splitlines()]
 
-    def source_scanners(self) -> set[str]:
-        scanners = load_rules()["source_scanners"]
-        lines = self.grep_head(["-l", "-E", scanners["pattern"]], scanners["globs"])
-        return {path for path in lines if is_test_path(path)}
-
     def grep_routes(self, patterns: list[str]) -> set[str]:
         found: set[str] = set()
         for pattern in patterns:
@@ -265,7 +260,7 @@ class Selector:
             self.sel.full.append(f"{len(changes)} changed files, over the {MAX_CHANGED_FILES} the selector maps")
             return self.sel
         if any(is_python_source(c.path) or is_python_source(c.old_path) for c in changes):
-            self.sel.add_fixed("source scanners", self.repo.source_scanners())
+            self.sel.add_fixed("whole-tree guards", {p for p in load_rules()["whole_tree_guards"] if p in listing})
         for change in changes:
             self.select_rules(change)
             self.select_change(change)

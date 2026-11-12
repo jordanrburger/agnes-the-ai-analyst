@@ -527,3 +527,23 @@ def test_map_filter_drops_hub_scopes_and_names_the_phase():
     files = {"src/mod.py": {"hub": list(range(20)), "rare": [1, 2], "<module>": []}}
     assert drop_hub_scopes(files, tests, 0.10) == 1
     assert files["src/mod.py"] == {"hub": [], "rare": [1, 2], "<module>": []}
+
+
+def test_a_python_change_selects_the_named_whole_tree_guards_and_no_other_source_scanner(tmp_path):
+    repo_dir = tmp_path / "guards"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "src/mod.py": "X = 1\n",
+            "tests/test_backend_split_guard.py": "def test_guard(): pass\n",
+            "tests/test_other_scanner.py": "def test_scan():\n    list(Path('.').rglob('*.py'))\n",
+        },
+    )
+    head = _commit(repo_dir, {"src/mod.py": "X = 2\n"})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/test_backend_split_guard.py" in selection.files
+    assert "tests/test_other_scanner.py" not in selection.files
