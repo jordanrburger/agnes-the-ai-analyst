@@ -484,7 +484,10 @@ def _plain_number(value: int | float | Decimal) -> str:
 
 
 def _scaled_number(value: int | float, scale: int | float) -> Decimal:
-    scaled = Decimal(value) / Decimal(scale)
+    try:
+        scaled = Decimal(value / scale)
+    except OverflowError:
+        scaled = Decimal(value) / Decimal(scale)
     try:
         return scaled.quantize(_SCALED_DISPLAY_STEP, rounding=ROUND_HALF_UP)
     except InvalidOperation:
