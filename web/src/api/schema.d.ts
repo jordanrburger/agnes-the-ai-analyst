@@ -7197,14 +7197,14 @@ export interface paths {
          * Run Retention Prune
          * @description Trigger the opt-in retention sweep for ``sync_history``,
          *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-         *     ``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of
+         *     ``web_journeys``, ``artifact_visits``, ``artifact_recent_opens`` (each person's Recently
+         *     opened history, never kept forever: its window is 1 to 3650 days, 90 by default),
+         *     ``session_transcripts`` (the transcript files of
          *     the session store, each removed together with the rows derived from it),
          *     ``client_sessions`` (sessions received over OTLP or uploaded, with their
          *     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
          *     (OTLP request bodies the worker failed to process, fixed at 7 days) and
-         *     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only) and
-         *     ``session_not_saved`` (content of sessions session analysis decided not saved, after
-         *     ``session_analysis.sensitivity.not_saved_hold_days``).
+         *     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
          *     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -8693,40 +8693,6 @@ export interface paths {
          *     not a second one that could diverge from it.
          */
         post: operations["run_now_api_admin_session_analysis_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/session-analysis/sensitivity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Sensitivity Report */
-        get: operations["sensitivity_report_api_admin_session_analysis_sensitivity_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set Override */
-        put: operations["set_override_api_admin_session_analysis_sensitivity__source___thread_id__override_put"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16134,6 +16100,29 @@ export interface paths {
         get: operations["get_links_api_artifacts__artifact_id__links_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/opened": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Artifact Opened
+         * @description Record that you opened this artifact's page in the browser, for your own Recently opened history.
+         *
+         *     Answers 204 in every case; it records nothing for a token, an agent,
+         *     view-as, or while the feature is off.
+         */
+        post: operations["artifact_opened_api_artifacts__artifact_id__opened_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26282,6 +26271,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/recent-artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Recent Artifacts
+         * @description Your own Recently opened artifacts, newest first; only you see it.
+         *
+         *     An open is you opening an artifact in a browser: the reader page or the
+         *     artifact page. CLI and agent reads never count, and opens within about a
+         *     minute of each other count once, so the order is approximate within a
+         *     minute. Each item has ``artifact_id``, ``last_opened_at`` and
+         *     ``accessible``. An accessible item adds ``title``, ``owner_name``,
+         *     ``web_url``, ``reader_url``, ``status`` and ``updated_at``; one you can no
+         *     longer open carries only ``title_seen``, the title it had when you opened
+         *     it. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own
+         *     personal artifact agent sees only the items within its reach. Answers
+         *     ``404 recent_artifacts_disabled`` while the feature is off.
+         */
+        get: operations["list_recent_artifacts_api_me_recent_artifacts_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Recent Artifacts
+         * @description Clear your whole Recently opened history at once.
+         *
+         *     Works whether or not the feature is turned on. An open that was already
+         *     on its way when you cleared is not added back.
+         */
+        delete: operations["clear_recent_artifacts_api_me_recent_artifacts_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/recent-artifacts/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Recent Artifact
+         * @description Remove one artifact from your Recently opened history.
+         *
+         *     Opening it again adds it back. An id that is not in your history changes
+         *     nothing. Works whether or not the feature is turned on.
+         */
+        post: operations["remove_recent_artifact_api_me_recent_artifacts_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/recent-artifacts/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Recent Artifacts Settings
+         * @description How long your Recently opened history is kept: your choice, the server's limit and the effective days.
+         */
+        get: operations["get_recent_artifacts_settings_api_me_recent_artifacts_settings_get"];
+        /**
+         * Update Recent Artifacts Settings
+         * @description Choose how long your Recently opened history is kept.
+         *
+         *     ``retention_days`` is a whole number from 1 to the server's limit, or
+         *     ``null`` to follow the server. A shorter time deletes older entries at
+         *     once; they do not come back if you choose a longer time later. Works
+         *     whether or not the feature is turned on.
+         */
+        put: operations["update_recent_artifacts_settings_api_me_recent_artifacts_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/setup-code": {
         parameters: {
             query?: never;
@@ -30875,32 +30954,6 @@ export interface paths {
          *     copy of the session is not attributed to the caller.
          */
         put: operations["mark_session_private_api_upload_private_sessions__session_id__put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/upload/restricted-sessions/{session_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Mark Session Restricted
-         * @description Restrict one of the caller's own analyst sessions, or remove that restriction.
-         *
-         *     A restricted session stays stored but only its owner and a super admin can
-         *     read it, and the analysis built from it leaves the shared aggregates. The
-         *     restriction only adds to the model's decision: it never lowers a decision
-         *     the model or a super admin made. Answers 404 when the session is not
-         *     attributed to the caller.
-         */
-        put: operations["mark_session_restricted_api_upload_restricted_sessions__session_id__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -60493,6 +60546,8 @@ export interface components {
             enabled: boolean;
             /** Has Key */
             has_key: boolean;
+            /** Key Id */
+            key_id?: string | null;
             /** Usable */
             usable: boolean;
         };
@@ -61657,46 +61712,6 @@ export interface components {
              * @enum {string}
              */
             state: "refusing" | "missing_events" | "near_limit" | "ok";
-        };
-        /** HeldSession */
-        HeldSession: {
-            /** Classified At */
-            classified_at?: string | null;
-            /** Decision */
-            decision: string;
-            /** Override At */
-            override_at?: string | null;
-            /** Override By */
-            override_by?: string | null;
-            /** Override Decision */
-            override_decision?: string | null;
-            /**
-             * Owner Restricted
-             * @default false
-             */
-            owner_restricted: boolean;
-            /** Purged At */
-            purged_at?: string | null;
-            /**
-             * Reasons
-             * @default {}
-             */
-            reasons: {
-                [key: string]: string;
-            };
-            /**
-             * Scores
-             * @default {}
-             */
-            scores: {
-                [key: string]: number;
-            };
-            /** Source */
-            source: string;
-            /** Thread Id */
-            thread_id: string;
-            /** User Id */
-            user_id?: string | null;
         };
         /**
          * HistoryChange
@@ -70891,20 +70906,6 @@ export interface components {
              */
             type: string;
         };
-        /** OverrideBody */
-        OverrideBody: {
-            /** Decision */
-            decision?: ("normal" | "restricted" | "not_saved") | null;
-        };
-        /** OverrideResult */
-        OverrideResult: {
-            /** Override Decision */
-            override_decision?: string | null;
-            /** Source */
-            source: string;
-            /** Thread Id */
-            thread_id: string;
-        };
         /** OverviewDelivery */
         OverviewDelivery: {
             /** Auto People */
@@ -74264,6 +74265,82 @@ export interface components {
             /** Items */
             items: components["schemas"]["ReceivedItemOut"][];
         };
+        /** RecentArtifact */
+        RecentArtifact: {
+            /** Accessible */
+            accessible: boolean;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Last Opened At
+             * Format: date-time
+             */
+            last_opened_at: string;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Reader Url */
+            reader_url?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Title Seen */
+            title_seen?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Web Url */
+            web_url?: string | null;
+        };
+        /** RecentArtifactRemove */
+        RecentArtifactRemove: {
+            /** Artifact Id */
+            artifact_id: string;
+        };
+        /** RecentArtifactsResponse */
+        RecentArtifactsResponse: {
+            /** Effective Retention Days */
+            effective_retention_days: number;
+            /** Items */
+            items: components["schemas"]["RecentArtifact"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /**
+             * Source
+             * @default server
+             */
+            source: string;
+        };
+        /** RecentArtifactsSettings */
+        RecentArtifactsSettings: {
+            /**
+             * Effective Retention Days
+             * @description Days your history is kept now: your choice, capped by the server.
+             */
+            effective_retention_days: number;
+            /**
+             * Note
+             * @description Set when your choice is capped by a lower server limit.
+             */
+            note?: string | null;
+            /**
+             * Server Retention Days
+             * @description The server's limit; your choice can only be shorter.
+             */
+            server_retention_days: number;
+            /**
+             * User Retention Days
+             * @description Your own choice, or null to follow the server.
+             */
+            user_retention_days: number | null;
+        };
+        /** RecentArtifactsSettingsUpdate */
+        RecentArtifactsSettingsUpdate: {
+            /**
+             * Retention Days
+             * @description A whole number of days from 1 to the server's limit, or null to follow the server.
+             */
+            retention_days: unknown;
+        };
         /** RecipeDetail */
         RecipeDetail: {
             /** Color */
@@ -75678,18 +75755,6 @@ export interface components {
             pending: components["schemas"]["PendingRestart"][];
             /** Reason */
             reason?: string | null;
-        };
-        /** RestrictedSessionBody */
-        RestrictedSessionBody: {
-            /** Restricted */
-            restricted: boolean;
-        };
-        /** RestrictedSessionResponse */
-        RestrictedSessionResponse: {
-            /** Restricted */
-            restricted: boolean;
-            /** Session Id */
-            session_id: string;
         };
         /** ResumeAgentResponse */
         ResumeAgentResponse: {
@@ -77420,18 +77485,6 @@ export interface components {
             primary_model?: string | null;
             /** Processed */
             processed: boolean;
-            /**
-             * Restrictable
-             * @default false
-             */
-            restrictable: boolean;
-            /**
-             * Restricted By You
-             * @default false
-             */
-            restricted_by_you: boolean;
-            /** Sensitivity */
-            sensitivity?: string | null;
             /** Session File */
             session_file: string;
             /** Session Id */
@@ -77459,11 +77512,6 @@ export interface components {
             offset: number;
             /** Rows */
             rows: components["schemas"]["SelfSessionRow"][];
-            /**
-             * Sensitivity Enabled
-             * @default false
-             */
-            sensitivity_enabled: boolean;
             /** Total */
             total: number;
         };
@@ -78732,29 +78780,6 @@ export interface components {
             /** Sent */
             sent: number;
         };
-        /** SensitivityReport */
-        SensitivityReport: {
-            /** Can Override */
-            can_override: boolean;
-            /** Counts */
-            counts: {
-                [key: string]: number;
-            };
-            /** Days */
-            days: number;
-            /** Enabled */
-            enabled: boolean;
-            /** Held */
-            held: components["schemas"]["HeldSession"][];
-            /** Overridden */
-            overridden: number;
-            /** Purged */
-            purged: number;
-            /** Thresholds Version */
-            thresholds_version?: number | null;
-            /** Unclassified */
-            unclassified: number;
-        };
         /** SentimentRow */
         SentimentRow: {
             /** Total */
@@ -79219,11 +79244,6 @@ export interface components {
             model: string;
             /** Oldest Waiting At */
             oldest_waiting_at?: string | null;
-            /**
-             * Sensitivity Enabled
-             * @default false
-             */
-            sensitivity_enabled: boolean;
             /** Waiting Count */
             waiting_count?: number | null;
         };
@@ -79812,11 +79832,6 @@ export interface components {
             cache_read_tokens?: number | null;
             /** Client */
             client?: string | null;
-            /**
-             * Content Hidden
-             * @default false
-             */
-            content_hidden: boolean;
             /** Cost Basis */
             cost_basis?: string | null;
             /** Cost Models */
@@ -79848,8 +79863,6 @@ export interface components {
             priced_as?: string | null;
             /** Primary Model */
             primary_model?: string | null;
-            /** Sensitivity */
-            sensitivity?: string | null;
             /**
              * Session Dir
              * @default
@@ -109389,105 +109402,6 @@ export interface operations {
             };
         };
     };
-    sensitivity_report_api_admin_session_analysis_sensitivity_get: {
-        parameters: {
-            query?: {
-                days?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SensitivityReport"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_override_api_admin_session_analysis_sensitivity__source___thread_id__override_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source: string;
-                thread_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OverrideBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OverrideResult"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     status_api_admin_session_analysis_status_get: {
         parameters: {
             query?: never;
@@ -123356,6 +123270,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArtifactLinksResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifact_opened_api_artifacts__artifact_id__opened_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -145433,6 +145392,238 @@ export interface operations {
             };
         };
     };
+    list_recent_artifacts_api_me_recent_artifacts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentArtifactsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_recent_artifacts_api_me_recent_artifacts_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_recent_artifact_api_me_recent_artifacts_remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecentArtifactRemove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_recent_artifacts_settings_api_me_recent_artifacts_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentArtifactsSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_recent_artifacts_settings_api_me_recent_artifacts_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecentArtifactsSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentArtifactsSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_setup_code_api_me_setup_code_post: {
         parameters: {
             query?: never;
@@ -154792,57 +154983,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrivateSessionResponse"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    mark_session_restricted_api_upload_restricted_sessions__session_id__put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RestrictedSessionBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RestrictedSessionResponse"];
                 };
             };
             /** @description Not authenticated */

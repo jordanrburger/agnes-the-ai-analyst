@@ -853,6 +853,7 @@ from app.api.artifact_content_grants import router as artifact_content_grants_ro
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
+from app.api.artifact_recent_opens import router as artifact_recent_opens_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_starters import router as artifact_starters_router
@@ -4279,6 +4280,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_actions_router)
     app.include_router(artifact_watches_router)
     app.include_router(artifact_follows_router)
+    app.include_router(artifact_recent_opens_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)

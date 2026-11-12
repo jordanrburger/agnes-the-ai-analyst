@@ -606,6 +606,12 @@ auth:
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
 #   artifact_visits_days: 365         # artifact_visits rows, by closed_at or, stranded open, last_report_at. The one trail here
 #                                      # with a non-zero default; 0 keeps them forever.
+#   artifact_recent_opens_days: 90    # Each person's Recently opened history of artifacts, by last open.
+#                                      # 1-3650, never forever: unlike the keys around it, 0 (or any value
+#                                      # that is not a positive whole number) means the default 90, with a
+#                                      # warning in the log; above 3650 means 3650. A person may choose a
+#                                      # shorter time for their own history. Also pruned when the person
+#                                      # opens the list.
 #   workflow_runs_days:               # Finished workflow run detail, by finished_at. Unset: instance
 #                                      # workflows 30 days, people's workflows forever; a number applies
 #                                      # to all, 0 keeps forever. A run's audit record stays.

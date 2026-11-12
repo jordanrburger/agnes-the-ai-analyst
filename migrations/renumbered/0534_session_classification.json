@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0534_google_chat"
+    "0534_google_chat",
+    "0535_artifact_recent_opens"
   ],
-  "stamp": "0535_session_classification"
+  "stamp": "0536_session_classification"
 }
