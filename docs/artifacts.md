@@ -3747,7 +3747,10 @@ so each person sees only their own and Editors see all.
 handler or a form's bridged `submit` handler (below) after
 `DOMContentLoaded`: it opens the confirmation window with
 `window.open`, which a browser allows only for a user gesture. It resolves
-`{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
+`{opened: true}`, also when the browser opened the window but withheld its
+handle (the review page's `Cross-Origin-Opener-Policy` severs the opener of a
+window opened from the sandboxed frame), and rejects with `error.code`
+`popup_blocked` only when no user gesture was active, `too_large`
 (the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
 (missing or blank `body`). The document learns nothing else: it never
 sees whether the reader pressed Save.
