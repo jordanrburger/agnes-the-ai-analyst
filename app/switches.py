@@ -2967,6 +2967,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="google_chat_notifications",
+        purpose="rollout",
+        issue=7341,
+        introduced="2026-11-12",
+        config_keys=("google_chat", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
+            "next to Slack and Telegram, for the notices those already carry and the personal artifact agent's "
+            "important messages. Needs the Chat app installed for the organization and the service account key "
+            "stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
+            "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
+        ),
+    ),
+    Switch(
         name="voice_calls",
         purpose="rollout",
         introduced="2026-10-08",
@@ -4381,8 +4401,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The Artifacts grid shows each card as its stored cover image, or a generated placeholder when it has "
-            "none, and loads no live preview. "
+            "The Artifacts grid shows each card as its stored cover image, or without one a page sheet with its "
+            "title and summary (the generated cover image in the classic look), and loads no live preview. "
+            "On by default since 2026-11-11. "
             "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
         ),
     ),
@@ -4471,6 +4492,27 @@ SWITCHES: tuple[Switch, ...] = (
             "Cmd/Ctrl+Enter sends and Esc closes an empty comment box; the passage lock is on a computer, not on a phone; the reader menu shows the Open comments count. "
             "Off: selecting text replaces the passage as before and Cmd/Ctrl+C copies nothing from the document. "
             "Live, read per page load."
+        ),
+    ),
+    Switch(
+        name="artifact_recently_opened",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-12",
+        config_keys=("features", "artifact_recently_opened"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
+            "browser (the reader page or the artifact page), visible only to that person through "
+            "`GET /api/me/recent-artifacts`, `agnes artifact recent` and the `artifact_recent` assistant tool. "
+            "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
+            "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
+            "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
         ),
     ),
     Switch(

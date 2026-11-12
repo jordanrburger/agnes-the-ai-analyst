@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0534_google_chat",
+    "0535_artifact_recent_opens"
+  ],
+  "stamp": "0536_workflow_job_links"
+}

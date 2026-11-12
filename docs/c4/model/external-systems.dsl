@@ -142,6 +142,10 @@ msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed acti
     tags "Vendor" "Messaging"
 }
 
+googleChat = softwareSystem "Google Chat" "Chat API: direct messages from the organization's Agnes Chat app; Admin SDK Directory API: a person's Workspace user by email; OAuth token endpoint for the service account. Outbound only." {
+    tags "Vendor" "Messaging"
+}
+
 telegram = softwareSystem "Telegram" "Bot API: verification codes, notifications and watch digests." {
     tags "Vendor" "Messaging"
 }

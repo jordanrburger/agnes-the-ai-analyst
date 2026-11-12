@@ -868,6 +868,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How long to keep time and scroll per public-link load before the daily "
         "cleanup deletes them. 0 keeps them forever.",
     },
+    "retention.artifact_recent_opens_days": {
+        "label": "Keep Recently opened history for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long each person's own history of opened artifacts is kept, 1 to 3650 days. A person "
+        "can choose a shorter time for their own history.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -1596,6 +1605,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
         "readers together.",
+    },
+    "artifacts.limits.max_fetch_page_concurrency": {
+        "label": "Parallel MCP tool calls per refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most MCP tool calls one reader's refresh makes at once, across all its fetches and pages, "
+        "1 to 10.",
     },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
@@ -5568,6 +5585,15 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_recently_opened": {
+        "label": "Recently opened artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Each person gets their own history of the artifacts they opened in the browser. Only they "
+        "can see it, shorten how long it is kept or clear it.",
+        "control": "toggle",
+    },
     "features.artifact_live_cursors": {
         "label": "Live cursors on artifact documents",
         "area": "integrations",
@@ -6012,6 +6038,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
         "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
+    },
+    "google_chat.enabled": {
+        "label": "Google Chat notifications",
+        "area": "integrations",
+        "group": "Google Chat",
+        "tier": "advanced",
+        "help": "Sends people direct messages in Google Chat as the Agnes Chat app. Shows the Google Chat card, where "
+        "you store the service account key and send yourself a test message. Each person can turn the messages off.",
     },
     "teams.app_id": {
         "label": "Teams app ID",

@@ -329,6 +329,7 @@ __all__ = [
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
+    "artifact_recent_opens_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
@@ -406,6 +407,7 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
     "agent_voice_extensions_repo",
@@ -1365,6 +1367,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_follows": {
         PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
     },
+    "artifact_recent_opens": {
+        PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
+    },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
     },
@@ -1549,6 +1554,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "google_chat_bindings": {
+        PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
     },
     "agent_voice_extensions": {
         PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
@@ -2508,6 +2516,11 @@ def artifact_follows_repo() -> Any:
     return _build("artifact_follows")
 
 
+def artifact_recent_opens_repo() -> Any:
+    """Each person's own history of artifacts they opened (PG-only)."""
+    return _build("artifact_recent_opens")
+
+
 def artifact_working_copies_repo() -> Any:
     return _build("artifact_working_copies")
 
@@ -2828,6 +2841,10 @@ def home_pins_repo() -> Any:
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def google_chat_bindings_repo() -> Any:
+    return _build("google_chat_bindings")
 
 
 def agent_voice_extensions_repo() -> Any:

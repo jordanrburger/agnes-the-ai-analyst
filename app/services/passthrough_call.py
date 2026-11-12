@@ -82,6 +82,7 @@ class PassthroughContext:
     attribution: Attribution | None = None
     max_response_bytes: int | None = None
     executor: Any = None
+    sessions: Any = None
 
     @property
     def reader_only(self) -> bool:
@@ -350,6 +351,7 @@ async def call_passthrough(
                 **({"before_call": before_call} if before_call is not None else {}),
                 **({"reader_credential_only": True} if ctx.reader_credential_only or ctx.reader_only else {}),
                 **({"max_text_bytes": ctx.max_response_bytes} if ctx.max_response_bytes is not None else {}),
+                **({"sessions": ctx.sessions} if ctx.sessions is not None else {}),
             ),
         )
     except DispatchRefused as exc:

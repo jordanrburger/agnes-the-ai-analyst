@@ -358,7 +358,7 @@ apiArtifactsLiveData -> apiArtifactsBlobStore "One JSON object per query for sha
 apiArtifactsLiveData -> fetchSqlRunner "Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout" "subprocess, stdio"
 apiArtifactsLiveData -> wkRuntime "Queues artifacts-refresh" "job queue"
 apiArtifactsLiveData -> apiMcpSources "Runs viewer-mode MCP tool fetches as the reader through the reader-only passthrough service" "in-process"
-apiArtifactsLiveData -> coordination "Viewer-mode per-reader cache and the single-flight lease of a fetch run" "in-process or Redis"
+apiArtifactsLiveData -> coordination "Viewer-mode per-reader cache, the single-flight lease of a fetch run and its progress" "in-process or Redis"
 apiArtifactsLiveData -> appState "artifact_data snapshot rows" "SQL"
 apiArtifactsLiveData -> apiSourceAccess "Refuses passthrough BigQuery in shared mode and view-as; withholds rows the enforcement snapshot gates" "in-process"
 apiArtifactsLiveData -> apiGrants "Re-checks the viewer's table access on every serve" "in-process"
@@ -449,6 +449,7 @@ apiInstanceAdmin -> wkOrchestrator "Rebuilds the master views in the request aft
 
 apiVaultSecrets -> apiConfig "Fernet-encrypted system_secrets" "in-process"
 apiVaultSecrets -> appState "Vault rows and audit" "SQL"
+apiVaultSecrets -> googleChat "Test message to the calling admin: directory lookup, direct message lookup and send" "HTTPS"
 apiVaultSecrets -> coordination "Publishes slack-secrets-changed" "in-process or Redis"
 
 apiOnboarding -> apiWorkspaceTemplates "Initial workspace template and CLAUDE.md rendering" "in-process"
