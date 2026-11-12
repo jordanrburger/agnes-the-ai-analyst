@@ -329,8 +329,8 @@ apiArtifactsReader -> apiArtifactsLiveData "Serves live data and queues a refres
 apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access" "in-process"
 apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"
 apiArtifactsReader -> objectStore "Streams head documents and, by byte range, stored assets" "S3"
-apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed and preview codes" "in-process or Redis"
-apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions, the asset references of each revision and a public-link reader's visit reports" "SQL"
+apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes" "in-process or Redis"
+apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports and a reader's live-cursor choice" "SQL"
 apiArtifactsReader -> apiProductEvents "Records product events" "in-process"
 
 apiArtifactsService -> apiArtifactsBlobStore "Writes and streams version blobs; presigns raw downloads" "in-process"

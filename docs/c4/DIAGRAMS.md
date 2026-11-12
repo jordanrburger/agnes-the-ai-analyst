@@ -1774,7 +1774,7 @@ flowchart LR
   e_apiArtifactsReader -->|"Reads current curation and bounded hierarchy snapshots using reader-host…"| e_apiArtifactKnowledgeSpaces
   e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver
   e_apiArtifactsReader -->|"Streams head documents and, by byte range, stored assets [S3]"| e_objectStore
-  e_apiArtifactsReader -->|"Reader-session end markers, view-as epochs and the spending of embed and…"| e_coordination
+  e_apiArtifactsReader -->|"Reader-session end markers, view-as epochs and the spending of embed, preview…"| e_coordination
   e_apiArtifactsReader -->|"Artifacts, comments, shares, reader sessions, the asset references of each…"| e_appState
   e_apiArtifactsReader -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiArtifactsService -->|"Writes and streams version blobs; presigns raw downloads [in-process]"| e_apiArtifactsBlobStore

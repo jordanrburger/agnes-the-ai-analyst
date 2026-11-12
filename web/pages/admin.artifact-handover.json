@@ -1,0 +1,14 @@
+{
+  "path": "/admin/artifact-handover",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Artifact handover",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {}
+}

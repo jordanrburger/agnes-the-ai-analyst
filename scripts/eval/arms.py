@@ -257,6 +257,26 @@ def finished_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]
     return out
 
 
+class JobFailed(ArmExecutionError):
+    def __init__(self, message: str, code: str | None, session_id: str | None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.session_id = session_id
+
+
+def _response_failure(resp: httpx.Response) -> ArmExecutionError:
+    message = f"POST /responses -> {resp.status_code}: {resp.text[:500]}"
+    try:
+        body = resp.json()
+    except ValueError:
+        return ArmExecutionError(message)
+    details = body.get("detail") if isinstance(body, dict) and isinstance(body.get("detail"), dict) else body
+    if not isinstance(details, dict) or not details.get("code"):
+        return ArmExecutionError(message)
+    session_id = details.get("session_id")
+    return JobFailed(message, str(details["code"]), str(session_id) if session_id else None)
+
+
 class AskTimeLimit(ArmExecutionError):
     def __init__(self, message: str, result: dict[str, Any] | None = None) -> None:
         super().__init__(message)
@@ -302,7 +322,7 @@ class ChatSurface(AgentSurface):
             if resp.status_code == 202:
                 job_id = resp.json()["job_id"]
                 return self._poll_job(client, job_id, deadline, timeout_s)
-            raise ArmExecutionError(f"POST /responses -> {resp.status_code}: {resp.text[:500]}")
+            raise _response_failure(resp)
 
     @staticmethod
     def _session_id(result: dict[str, Any]) -> str | None:
@@ -441,8 +461,12 @@ class ChatSurface(AgentSurface):
                 raise AskTimeLimit(f"job {job_id} did not complete in {timeout_s:.0f}s (status={job.get('status')})")
             time.sleep(self._POLL_INTERVAL_S)
         if job.get("status") != "completed":
-            raise ArmExecutionError(
-                f"job {job_id} did not complete (status={job.get('status')}, error={str(job.get('error') or '')[:500]})"
+            error = job.get("error")
+            details = error if isinstance(error, dict) else {}
+            raise JobFailed(
+                f"job {job_id} did not complete (status={job.get('status')}, error={str(error or '')[:500]})",
+                str(details["code"]) if details.get("code") else None,
+                str(details["session_id"]) if details.get("session_id") else None,
             )
         result = job.get("result") or {}
         answer = {"answer": result.get("answer"), "raw": job}

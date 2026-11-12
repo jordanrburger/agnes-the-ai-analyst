@@ -1463,6 +1463,7 @@ class _Replay:
                 reader_menu=art.reader_menu,
                 reader_menu_hidden=normalize_reader_menu_hidden(list(art.reader_menu_hidden)),
                 form_responses=art.form_responses,
+                live_cursors=art.live_cursors,
                 presentation=art.presentation,
                 head_mode=head_mode,
                 head_version=head_version,

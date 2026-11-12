@@ -13,11 +13,11 @@ export const KEYS = {
 const CURATED = /^\/marketplace\/curated\/([^/?#]+)\/([^/?#]+)/
 const FLEA = /^\/marketplace\/flea\/([^/?#]+)/
 
-const formBody = (fields: Record<string, string | File[]>) => {
+const formBody = (fields: Record<string, string | (File | string)[]>) => {
   const form = new FormData()
   for (const [key, value] of Object.entries(fields)) {
     if (typeof value === 'string') form.append(key, value)
-    else for (const file of value) form.append(key, file)
+    else for (const item of value) form.append(key, item)
   }
   return form
 }
@@ -93,11 +93,19 @@ export function libraryApi(api: ApiClient) {
     },
     createCollection: async (name: string): Promise<CreatedCollection> =>
       (await unwrap(api.POST('/api/collections', { body: { name } }))) as CreatedCollection,
-    uploadFiles: async (collectionId: string, files: File[]): Promise<{ rejected: boolean }> => {
+    uploadFiles: async (
+      collectionId: string,
+      files: File[],
+      folder?: string,
+    ): Promise<{ rejected: boolean }> => {
+      const paths =
+        folder === undefined
+          ? []
+          : files.map((file) => (folder ? `${folder}/${file.name}` : file.name))
       const result = await api.POST('/api/collections/{collection_id}/files', {
         params: { path: { collection_id: collectionId } },
         body: { files: files as unknown as string[] },
-        bodySerializer: () => formBody({ files }),
+        bodySerializer: () => formBody(paths.length ? { files, paths } : { files }),
       })
       const rejected = result.response.status === 422
       if (!rejected) await unwrap(Promise.resolve(result))

@@ -28,6 +28,10 @@
       "kind": "debt",
       "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
     },
+    "routes/admin/artifact-handover.tsx": {
+      "kind": "bounded",
+      "reason": "The list endpoint pages by cursor and has no search; Find a person above the list opens anyone's artifacts by name or email."
+    },
     "routes/admin/extraction.tsx": {
       "kind": "bounded",
       "reason": "The reconciliation table is four fixed figures from code: files seen, indexed, accounted for and unexplained."
@@ -191,10 +195,6 @@
     "features/documentation/SearchForm.tsx": {
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
-    },
-    "features/library-collection/FilesBody.tsx": {
-      "kind": "not-a-draft",
-      "reason": "A file search box (role=search); a query is not a draft."
     },
     "features/login/LogoutPage.tsx": {
       "kind": "not-a-draft",
@@ -1696,11 +1696,6 @@
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/library-classic/LibraryDrawer.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "features/library-collection/FilesBody.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
