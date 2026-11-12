@@ -17,10 +17,11 @@ Before a Keboola table sync or a materialized sync starts, {{ brand }} compares
 the free space on the data disk with the floor (and does the same for the
 scratch disk when it is a separate one). It also estimates the disk each table
 needs: from the table size {{ brand }} reads from Keboola when it can, otherwise
-from the size of its last sync, multiplied by a safety factor for the way the
-table is fetched. A table whose estimate does not fit in the free space above the
-floor, together with the tables of the same run that were let through before it,
-waits; the others go on. When there is less free space than the floor, every
+from the size of its last sync (a materialized row always uses the size of its
+last run), multiplied by a safety factor for the way the table is fetched. A table whose estimate does not fit in the free space above the
+floor, together with the tables of the same pass that were let through before it
+(the Keboola tables and the materialized rows are checked in two separate
+passes), waits; the others go on. When there is less free space than the floor, every
 table of that run waits. A waiting table keeps the data it has, other sources
 still sync, and the table shows as skipped with the reason waiting for disk,
 which names the estimate when that was the cause. Each further try that still

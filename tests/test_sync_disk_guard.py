@@ -99,7 +99,7 @@ def test_unreadable_disk_fails_open(monkeypatch, tmp_path):
     monkeypatch.setattr(disk_guard, "enabled", lambda: True)
     monkeypatch.setattr(shutil, "disk_usage", broken)
     assert disk_guard.snapshot(tmp_path) is None
-    assert disk_guard.begin_pass(tmp_path) is None
+    assert disk_guard.begin_budget(tmp_path) is None
 
 
 @pytest.mark.parametrize(

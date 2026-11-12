@@ -238,11 +238,6 @@ def begin_budget(data_dir: str | os.PathLike[str], temp_root: str | None = None)
     return tightest
 
 
-def begin_pass(data_dir: str | os.PathLike[str], temp_root: str | None = None) -> LowDisk | None:
-    budget = begin_budget(data_dir, temp_root)
-    return budget.admit() if budget is not None else None
-
-
 def is_waiting(state_row: dict[str, Any] | None) -> bool:
     if not state_row or state_row.get("status") != "skipped":
         return False
