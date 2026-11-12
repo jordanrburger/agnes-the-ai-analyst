@@ -650,6 +650,26 @@ def test_a_scheduled_slot_starts_one_run(svc):
     assert jobs.start_due_schedules(soon) == 0
 
 
+def test_a_delay_schedule_counts_from_the_end_of_the_previous_run_and_runs_one_at_a_time(svc):
+    from src.repositories import workflow_runs_repo
+    from src.repositories.workflow_engine_pg import OpenRunExists
+    from src.workflows.engine import jobs
+
+    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'after 5m'}\nbudget: {minutes: 30}")
+    _, activation = _save(svc, definition)
+    manual = _root(activation)
+    with pytest.raises(OpenRunExists):
+        _root(activation)
+    _root(activation, mode="test")
+    assert jobs.start_due_schedules(activation["activated_at"] + timedelta(minutes=6)) == 0
+    assert _drive(manual, _scripted()).state == "succeeded"
+    ended = workflow_runs_repo().get(manual)["finished_at"]
+    assert jobs.start_due_schedules(ended + timedelta(minutes=4)) == 0
+    assert jobs.start_due_schedules(ended + timedelta(minutes=5)) == 1
+    with pytest.raises(OpenRunExists):
+        _root(activation)
+
+
 def test_the_job_handler_hands_the_wake_time_back_to_the_queue(svc):
     from app.worker.registry import ClaimContext, Deferred
     from src.workflows.engine.jobs import run_workflow_job

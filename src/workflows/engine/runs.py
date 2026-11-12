@@ -7,6 +7,7 @@ from typing import Any
 
 from src.workflows import form as form_rules
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
+from src.repositories.workflow_engine_pg import OpenRunExists
 from src.workflows.engine.jobs import kick_run
 from src.workflows.errors import ActivationInactive, ReplayRefused, SeedNotAllowed, WorkflowError, WorkflowPaused
 from src.workflows.rework import steps_in_rework
@@ -104,6 +105,8 @@ def start_run(*, caller_user_id: str, artifact_id: str, idempotency_key: str | N
         raise RunRefused("workflow_paused", exc.message) from exc
     except ActivationInactive as exc:
         raise RunRefused("activation_inactive", exc.message) from exc
+    except OpenRunExists as exc:
+        raise RunRefused(OpenRunExists.code, exc.message) from exc
     kick_run(run["id"])
     return {**run, "created": created}
 

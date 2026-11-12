@@ -6,7 +6,8 @@ from decimal import Decimal
 from typing import Any
 
 from src.repositories.workflow_runs_pg import STATUS_GROUP_SQL
-from src.workflows.engine.jobs import latest_slot, next_slot
+from src.workflows.engine.jobs import latest_slot, next_slot, schedule_anchor
+from src.workflows.schedule import is_after
 from src.workflows.field_origins import console_origins
 
 logger = logging.getLogger(__name__)
@@ -80,16 +81,20 @@ def next_schedule(artifact_id: str, now: datetime | None = None) -> dict[str, An
         return {"status": "inactive", "next_at": None}
     if workflow.get("paused_at") is not None:
         return {"status": "paused", "next_at": None}
-    due = latest_slot(schedule, activation["activated_at"], moment)
+    engine = workflow_engine_repo()
+    anchor = schedule_anchor(schedule, activation["activated_at"], engine.last_live_finish(artifact_id))
+    due = latest_slot(schedule, anchor, moment)
     unstarted = due is not None and (
         workflow_runs_repo().find_by_trigger(activation["id"], "schedule", due.astimezone(UTC).isoformat()) is None
     )
-    if workflow_engine_repo().has_open_run(activation["id"], "schedule"):
-        slot = due if unstarted else next_slot(schedule, activation["activated_at"], moment)
+    if engine.has_open_live_run(artifact_id):
+        if is_after(schedule):
+            return {"status": "previous_open", "next_at": None}
+        slot = due if unstarted else next_slot(schedule, anchor, moment)
         return {"status": "previous_open", "next_at": slot} if slot else None
     if unstarted:
         return {"status": "due", "next_at": due}
-    slot = next_slot(schedule, activation["activated_at"], moment)
+    slot = next_slot(schedule, anchor, moment)
     return {"status": "scheduled", "next_at": slot} if slot else None
 
 

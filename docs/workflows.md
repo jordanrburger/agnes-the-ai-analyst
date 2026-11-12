@@ -69,7 +69,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | Part | Meaning |
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
-| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes, at most 366 days) or `cron <5 fields>`, or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `form: {fields, by?}` (a person submits a form, see [Start from a form](#start-from-a-form)), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
+| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes, at most 366 days) or `cron <5 fields>` or `after <N>m\|h` (the next run starts N after the previous live run of the workflow finished, whatever its result and whoever started it; at least 1 minute, at most 366 days; `budget.minutes` is required, `time_limit_required` otherwise), or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `form: {fields, by?}` (a person submits a form, see [Start from a form](#start-from-a-form)), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
 | `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`), `web_domain` (only with `workflow_web_reads`) or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
@@ -299,7 +299,13 @@ repositories already enforce.
    initiator, credential subject and approver are stored separately.
 4. **Identity.** A root run has `id = root_run_id`; a nested run carries
    `parent_run_id`, the parent invocation key and a depth of at most 3 (a
-   `CHECK`). A schedule slot is deduplicated by `(activation, trigger_kind,
+   `CHECK`). A workflow with a schedule (`every`, `cron` or `after`) runs one live
+   root run at a time: creating a live root run while another one is open is
+   refused (`run_already_open`, `409` for a manual start; the sweep skips the
+   slot), checked under the workflow lock in `insert_root_run_in`; test runs
+   and replays are not counted. An `after` slot is the newest live root run's
+   end plus the delay (the activation time before any run), recomputed under
+   the same lock. A schedule slot is deduplicated by `(activation, trigger_kind,
    trigger_key)` and a nested run by `(parent_run, invocation_key)`. A logical
    invocation is `(root_run_id, invocation_key)` where the key spells the nested
    path, branch, iteration and action occurrence; it is unique, and planning it
