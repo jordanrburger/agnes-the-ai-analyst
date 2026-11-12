@@ -6,6 +6,7 @@ import { LongList, Note, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } fr
 import type { PeopleEditor } from '../share-dialog/ShareDialog'
 import type { ArtifactDetailApi, PersonMatch } from './api'
 import { ROLE_ITEMS, addPersonProblem } from './access'
+import { AccessEndField } from './AccessEndField'
 
 export interface PeopleGrantsProps {
   client: ArtifactDetailApi
@@ -59,36 +60,43 @@ export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
               <StateView state="nothing_found" message="No person with access matches." />
             ) : (
               visible.map((person) => (
-                <div key={person.id} className="tw:flex tw:items-center tw:gap-2">
-                  <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-                    <span className="tw:truncate" title={person.name}>
-                      {person.name}
-                    </span>
-                    {person.email && person.name !== person.email && (
-                      <span
-                        className="tw:truncate tw:text-xs tw:text-muted-foreground"
-                        title={person.email}
-                      >
-                        {person.email}
+                <div key={person.id} className="tw:flex tw:flex-col tw:gap-1">
+                  <div className="tw:flex tw:items-center tw:gap-2">
+                    <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
+                      <span className="tw:truncate" title={person.name}>
+                        {person.name}
                       </span>
-                    )}
-                  </span>
-                  <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-                    <Select
-                      aria-label={`Role for ${person.name}`}
-                      items={ROLE_ITEMS}
-                      value={person.level}
-                      onValueChange={(level) => level && editor.setLevel(person.id, level)}
-                    />
-                    <Button
-                      variant="danger"
-                      size="small"
-                      aria-label={`Remove ${person.name}`}
-                      onClick={() => editor.remove(person.id)}
-                    >
-                      Remove
-                    </Button>
-                  </span>
+                      {person.email && person.name !== person.email && (
+                        <span
+                          className="tw:truncate tw:text-xs tw:text-muted-foreground"
+                          title={person.email}
+                        >
+                          {person.email}
+                        </span>
+                      )}
+                    </span>
+                    <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
+                      <Select
+                        aria-label={`Role for ${person.name}`}
+                        items={ROLE_ITEMS}
+                        value={person.level}
+                        onValueChange={(level) => level && editor.setLevel(person.id, level)}
+                      />
+                      <Button
+                        variant="danger"
+                        size="small"
+                        aria-label={`Remove ${person.name}`}
+                        onClick={() => editor.remove(person.id)}
+                      >
+                        Remove
+                      </Button>
+                    </span>
+                  </div>
+                  <AccessEndField
+                    target={person.name}
+                    endsAt={person.endsAt ?? null}
+                    onChange={(endsAt) => editor.setEnds(person.id, endsAt)}
+                  />
                 </div>
               ))
             )

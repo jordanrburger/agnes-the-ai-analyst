@@ -1,4 +1,6 @@
 import type { ExtraSave } from '../share-dialog/ShareDialog'
+import { AccessEndField } from './AccessEndField'
+import { endErrorCode, endErrorMessage } from './accessEnds'
 import { Button, Checkbox, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -23,12 +25,18 @@ export interface LinkReachProps {
   register?: (entry: ExtraSave | null) => void
 }
 
+interface ReachEnds {
+  everyone: string | null | undefined
+  public: string | null | undefined
+}
+
 async function saveReach(
   client: ArtifactDetailApi,
   artifact: ArtifactDetail,
   reach: Reach,
   requirePassword: boolean,
   password: string,
+  ends: ReachEnds,
 ) {
   const id = artifact.id
   const was = reachOf(artifact)
@@ -36,14 +44,17 @@ async function saveReach(
   if (reach !== 'public') {
     await client.updateSettings(id, {
       instance_audience: reach === 'everyone' ? 'everyone' : 'shared',
+      ...(reach === 'everyone' && ends.everyone !== undefined
+        ? { everyone_ends_at: ends.everyone }
+        : {}),
     })
     if (was === 'public') await client.setVisibility(id, 'instance')
     if (dropPassword) await client.clearPassword(id)
     return
   }
   const replacement = requirePassword ? password.trim() : ''
-  if (was !== 'public' || replacement)
-    await client.setVisibility(id, 'public', replacement || undefined)
+  if (was !== 'public' || replacement || ends.public !== undefined)
+    await client.setVisibility(id, 'public', replacement || undefined, ends.public)
   if (dropPassword) await client.clearPassword(id)
 }
 
@@ -60,6 +71,16 @@ export function LinkReach({
   const [reach, setReach] = useState<Reach>(() => reachOf(artifact))
   const [requirePassword, setRequirePassword] = useState(Boolean(artifact.has_password))
   const [password, setPassword] = useState('')
+  const savedPublicEnd = artifact.public_link_ends_at ?? null
+  const savedEveryoneEnd = artifact.everyone_ends_at ?? null
+  const [publicEnd, setPublicEnd] = useState<string | null>(savedPublicEnd)
+  const [everyoneEnd, setEveryoneEnd] = useState<string | null>(savedEveryoneEnd)
+  useEffect(() => setPublicEnd(savedPublicEnd), [savedPublicEnd])
+  useEffect(() => setEveryoneEnd(savedEveryoneEnd), [savedEveryoneEnd])
+  const ends: ReachEnds = {
+    public: reach === 'public' && publicEnd !== savedPublicEnd ? publicEnd : undefined,
+    everyone: reach === 'everyone' && everyoneEnd !== savedEveryoneEnd ? everyoneEnd : undefined,
+  }
   const [problem, setProblem] = useState<string | null>(null)
   const [fieldProblem, setFieldProblem] = useState<string | null>(null)
   const edit =
@@ -72,16 +93,25 @@ export function LinkReach({
   const dirty =
     reach !== reachOf(artifact) ||
     requirePassword !== Boolean(artifact.has_password) ||
-    password.trim() !== ''
+    password.trim() !== '' ||
+    ends.public !== undefined ||
+    ends.everyone !== undefined
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const save = useMutation({
-    mutationFn: () => saveReach(client, artifact, reach, requirePassword, password),
+    mutationFn: () => saveReach(client, artifact, reach, requirePassword, password, ends),
     onSuccess: async () => {
       if (!register) toast.success('Link access saved')
       setPassword('')
       await queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },
-    onError: (error) => setProblem(`Could not save who can open the link: ${serverMessage(error)}`),
+    onError: (error) => {
+      const code = endErrorCode(error)
+      setProblem(
+        code
+          ? `Could not save the access end date: ${endErrorMessage(code)}`
+          : `Could not save who can open the link: ${serverMessage(error)}`,
+      )
+    },
   })
   const check = () => {
     if (!dirty) return true
@@ -161,7 +191,18 @@ export function LinkReach({
                     {fieldProblem && <FormGroup.Error role="alert">{fieldProblem}</FormGroup.Error>}
                   </FormGroup>
                 )}
+                <AccessEndField
+                  target="the public link"
+                  endsAt={publicEnd}
+                  onChange={edit(setPublicEnd)}
+                />
               </div>
+            ) : choice.value === 'everyone' ? (
+              <AccessEndField
+                target="everyone signed in"
+                endsAt={everyoneEnd}
+                onChange={edit(setEveryoneEnd)}
+              />
             ) : undefined,
         }))}
       />

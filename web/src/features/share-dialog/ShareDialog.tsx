@@ -24,6 +24,9 @@ import {
   changeSummary,
   clearedDeclines,
   desiredGroupIds,
+  endKey,
+  groupEndsBody,
+  isEveryoneId,
   groupName,
   groupsDirty,
   needsMarkReady,
@@ -34,6 +37,8 @@ import {
   peopleBody,
   removePerson,
   savedToast,
+  setGroupEnds,
+  setPersonEnds,
   setPersonLevel,
   sharingSaveError,
   type Act,
@@ -50,6 +55,7 @@ import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
 import { pluralWord } from '../../patterns/pluralize'
+import { AccessEndField } from '../artifact-detail/AccessEndField'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -94,6 +100,7 @@ export interface PeopleEditor {
   people: SharePerson[]
   add: (person: SharePerson) => void
   setLevel: (id: string, level: string) => void
+  setEnds: (id: string, endsAt: string | null) => void
   remove: (id: string) => void
   registerSave: (key: string, entry: ExtraSave | null) => void
 }
@@ -276,6 +283,7 @@ export function ShareDialog({
     }
     const ids = desiredGroupIds(model)
     const users = model.editPeople ? peopleBody(model) : null
+    const groupEnds = groupEndsBody(model)
     const sendGroups = !users || groupsDirty(model)
     const levels =
       model.levelOptions.length > 0
@@ -324,6 +332,7 @@ export function ShareDialog({
           confirm_broad_share: confirmBroadShare,
           ...(sendGroups && levels ? { levels } : {}),
           ...(users ? { users } : {}),
+          ...(groupEnds ? { group_ends_at: groupEnds } : {}),
         },
       })
       const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
@@ -395,6 +404,7 @@ export function ShareDialog({
     people: model?.people ?? [],
     add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
     setLevel: (personId, level) => setModel((m) => (m ? setPersonLevel(m, personId, level) : m)),
+    setEnds: (personId, endsAt) => setModel((m) => (m ? setPersonEnds(m, personId, endsAt) : m)),
     remove: (personId) => setModel((m) => (m ? removePerson(m, personId) : m)),
     registerSave,
   }
@@ -575,6 +585,20 @@ export function ShareDialog({
                         focusAfter.current = null
                         setModel((m) => (m ? { ...m, levels: { ...m.levels, [r.id]: level } } : m))
                       }}
+                      end={
+                        model.artifact &&
+                        !r.removing &&
+                        (r.kind === 'granted' || r.kind === 'added') &&
+                        !(isEveryoneId(model, r.id) && model.audience === 'everyone') ? (
+                          <AccessEndField
+                            target={r.name}
+                            endsAt={model.groupEnds[endKey(model, r.id)] ?? null}
+                            onChange={(endsAt) =>
+                              setModel((m) => (m ? setGroupEnds(m, r.id, endsAt) : m))
+                            }
+                          />
+                        ) : undefined
+                      }
                     />
                   ))}
                 </ul>
@@ -684,11 +708,13 @@ function ShareRow({
   levelOptions,
   onAct,
   onLevel,
+  end,
 }: {
   row: Row
   levelOptions: readonly (readonly [string, string])[]
   onAct: (a: Act) => void
   onLevel: (level: string) => void
+  end?: ReactNode
 }) {
   const tile = TILE[r.tone]
   const state = rowState(r)
@@ -778,6 +804,11 @@ function ShareRow({
         >
           {r.quote}
         </blockquote>
+      )}
+      {end && (
+        <div className="tw:text-sm" style={{ gridColumn: '2 / -1' }}>
+          {end}
+        </div>
       )}
     </li>
   )

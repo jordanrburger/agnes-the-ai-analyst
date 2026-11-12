@@ -146,3 +146,5 @@
   and Back returns to the Page you were editing, where the viewer notes your unpublished changes.
   Contents opens by default whenever an artifact has Pages or sits in a Space, and stays as you left it
   between reading and editing. Comments show in the editor on every Page, each one labelled with its Page.
+  The Share dialog can now set when access ends for an artifact: per person, per group, for Everyone
+  signed in and for the public link, the same end dates the artifact's old sharing editor offered.
