@@ -180,8 +180,8 @@ export function AccessSection({
         <CommentRules client={client} artifact={artifact} />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">
-          <p className="tw:m-0 tw:font-semibold">How others can contribute</p>
-          {RULES.map((rule) => (
+          <p className="tw:m-0 tw:font-semibold">Collaboration settings</p>
+          {RULES.filter((rule) => rule.key in rules).map((rule) => (
             <p key={rule.key} className="tw:m-0">
               {rules[rule.key] ? rule.on : rule.off}
             </p>

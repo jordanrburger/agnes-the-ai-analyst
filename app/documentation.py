@@ -440,6 +440,12 @@ def _gate_mcp_edge_identity() -> bool:
     return bool(switch_value("mcp_edge_identity"))
 
 
+def _gate_artifact_live_cursors() -> bool:
+    from app.artifacts.presence import switch_on
+
+    return switch_on()
+
+
 def _gate_teams_bot() -> bool:
     from services.teams_bot.config import teams_enabled
 
@@ -454,6 +460,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "disk_guard": _gate_disk_guard,
     "artifacts": _gate_artifacts,
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
+    "artifact_live_cursors": _gate_artifact_live_cursors,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,

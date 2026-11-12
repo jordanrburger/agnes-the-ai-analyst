@@ -4449,6 +4449,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_mcp_live_data",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-11",
+        config_keys=("features", "artifact_mcp_live_data"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An artifact's queries.json may declare `fetches`: calls to MCP tools on the admin list "
+            "`artifacts.mcp_fetch_tools` (read-only passthrough tools of sources with per-person sign-in), made as "
+            'each reader with their own sign-in, whose rows a SQL query marked `"over": "fetches"` reads. '
+            "Viewer data mode only: publishing fetches while the data mode is shared, or switching to shared while "
+            "the head declares fetches, answers `409 fetch_needs_viewer_mode`. Off: publishing a bundle with "
+            "fetches answers `422 fetches_disabled`, and a query over fetches is not run."
+        ),
+    ),
+    Switch(
         name="artifact_comment_emails",
         purpose="rollout",
         issue=2982,
@@ -4488,6 +4509,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Cmd/Ctrl+Enter sends and Esc closes an empty comment box; the passage lock is on a computer, not on a phone; the reader menu shows the Open comments count. "
             "Off: selecting text replaces the passage as before and Cmd/Ctrl+C copies nothing from the document. "
             "Live, read per page load."
+        ),
+    ),
+    Switch(
+        name="artifact_live_cursors",
+        purpose="rollout",
+        issue=7230,
+        introduced="2026-11-11",
+        config_keys=("features", "artifact_live_cursors"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Live cursors on artifact documents: signed-in readers of the same document version see each other's "
+            "pointer and name, and the reader menu shows who is reading now. Each reader chooses once whether "
+            "they are shown; an artifact's Editors can turn it off per artifact. Off: no cursor script, the "
+            "presence endpoints answer 404 and open sockets close within 30 seconds. Live, read per page load "
+            "and per re-check."
         ),
     ),
     Switch(

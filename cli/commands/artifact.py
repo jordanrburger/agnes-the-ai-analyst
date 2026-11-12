@@ -2000,6 +2000,12 @@ def settings(
     readership: bool | None = typer.Option(
         None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
     ),
+    live_cursors: bool | None = typer.Option(
+        None,
+        "--live-cursors/--no-live-cursors",
+        help="Signed-in readers see each other's cursor and name. Needs the instance switch "
+        "artifact_live_cursors (409 live_cursors_disabled otherwise).",
+    ),
     presentation: str | None = typer.Option(
         None,
         "--presentation",
@@ -2080,6 +2086,7 @@ def settings(
             ("form_responses", form_responses),
             ("reader_menu", reader_menu),
             ("readership_enabled", readership),
+            ("live_cursors", live_cursors),
             ("presentation", presentation),
         )
         if v is not None
@@ -2156,6 +2163,7 @@ def settings(
         "reader_menu",
         "reader_menu_hidden",
         "readership_enabled",
+        "live_cursors",
         "presentation",
         "has_password",
         "expires_at",
@@ -3073,6 +3081,7 @@ from cli.commands.artifact_access import access_requests_app as _access_requests
 from cli.commands.artifact_decision import decision_app as _decision_app
 from cli.commands.artifact_follow import events as _events_command
 from cli.commands.artifact_follow import follow_app as _follow_app
+from cli.commands.artifact_transfer import transfer_app as _transfer_app
 from cli.commands.artifact_watch import channel_app as _watch_channel_app
 from cli.commands.artifact_watch import watch_app as _watch_app
 from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url
@@ -3083,6 +3092,7 @@ artifact_app.add_typer(_follow_app, name="follow", rich_help_panel=_SECTION_FOLL
 artifact_app.command("events", rich_help_panel=_SECTION_FOLLOW)(_events_command)
 artifact_app.add_typer(_decision_app, name="decision", rich_help_panel=_SECTION_REVIEW)
 artifact_app.add_typer(_access_requests_app, name="access-requests", rich_help_panel=_SECTION_SHARING)
+artifact_app.add_typer(_transfer_app, name="transfer", rich_help_panel=_SECTION_SHARING)
 webhook_app.command("test-url")(_webhook_test_url)
 
 

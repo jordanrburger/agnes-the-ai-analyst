@@ -1349,6 +1349,10 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
     "POST /api/artifacts/access-requests": "artifact.access_request.create",
     "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
+    "POST /api/artifacts/{artifact_id}/ownership-transfer": "artifact.ownership.offer",
+    "POST /api/artifact-ownership-transfers/{transfer_id}/accept": "artifact.ownership.offer_accept",
+    "POST /api/artifact-ownership-transfers/{transfer_id}/decline": "artifact.ownership.offer_decline",
+    "POST /api/artifact-ownership-transfers/{transfer_id}/cancel": "artifact.ownership.offer_cancel",
     "POST /api/artifacts/{artifact_id}/actions/{action_id}/prepare": "artifact.action.prepare",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": "artifact.action.confirm",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/approval": "artifact.action.approval",
@@ -1444,6 +1448,9 @@ POSTURE: dict[str, str] = {
     # it enables are audited as `artifact.read` on the data routes.
     "POST /_pub/p/{share_id}/data/token": "exempt:noise",
     "POST /_pub/p/{share_id}/engagement": "exempt:noise",
+    "POST /_pub/p/{share_id}/presence/ticket": "exempt:noise",
+    "POST /_pub/p/{share_id}/presence/visibility": "user.artifact_live_cursors.update",
+    "POST /_pub/p/{share_id}/presence/choice": "user.artifact_live_cursors.update",
     # Signing out of the reader host ends a session the handoff started, so
     # it carries the matching auth action (written by the handler, only when
     # there was a session to end).
@@ -1837,6 +1844,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
+    "GET /_pub/p/{share_id}/presence/choice": "exempt:self",
     "GET /api/me/preferences/artifact-comment-emails": "exempt:self",
     "GET /api/me/preferences/approval-level": "exempt:self",
     "GET /api/me/preferences/approval-level/agents/{agent_id}": "exempt:self",
@@ -2637,6 +2645,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
     "GET /api/artifacts/access-requests": "artifact.access_request.list",
     "GET /api/artifacts/access-requests/mine": "artifact.access_request.view",
+    "GET /api/artifacts/{artifact_id}/ownership-transfer": "artifact.ownership.offer_view",
+    "GET /api/artifact-ownership-transfers/{transfer_id}": "artifact.ownership.offer_view",
+    "GET /api/me/artifact-ownership-transfers": "exempt:self",
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",
@@ -2985,6 +2996,7 @@ WS_POSTURE: dict[str, str] = {
     # emission (`notifications.ws_connect` / `notifications.ws_rejected`) directly
     # in the handler, so this is a declared action, not an exemption.
     "WS /api/notifications/ws": "notifications.ws_connect",
+    "WS /_pub/p/{share_id}/presence/ws": "exempt:noise",
     # -- app.api.data_apps_proxy --------------------------------------------------
     # Proxied data-app traffic bridge. Task 3's throttled `data_app.access` at the
     # SUBDOMAIN ingress (`app/data_apps_subdomain.py`) is the intended
@@ -3697,6 +3709,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_suggest_summary": "artifact.version.summary.suggest",
     "artifact_access_requests": "artifact.access_request.list",
     "artifact_access_request_decide": "artifact.access_request.decide",
+    "artifact_transfer_offer": "artifact.ownership.offer",
+    "artifact_transfer_cancel": "artifact.ownership.offer_cancel",
+    "artifact_transfer_accept": "artifact.ownership.offer_accept",
+    "artifact_transfer_decline": "artifact.ownership.offer_decline",
+    "artifact_transfers": "exempt:self",
     "artifact_actions": "artifact.read",
     "workflow_dsl": "exempt:static",
     "workflow_validate": "exempt:ui_support",

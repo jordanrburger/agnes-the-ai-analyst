@@ -1271,6 +1271,47 @@ class TestArtifactAccessRequestsSmoke:
         assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
 
 
+class TestArtifactOwnershipTransferSmoke:
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_duckdb_answers_typed_501_and_pg_round_trips(self, seeded_app_both):
+        c, owner = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        calls = (
+            ("post", "/api/artifacts/x/ownership-transfer", {"json": {"to_email": "a@test.com"}}),
+            ("get", "/api/artifacts/x/ownership-transfer", {}),
+            ("get", "/api/artifact-ownership-transfers/x", {}),
+            ("post", "/api/artifact-ownership-transfers/x/accept", {}),
+            ("post", "/api/artifact-ownership-transfers/x/decline", {}),
+            ("post", "/api/artifact-ownership-transfers/x/cancel", {}),
+            ("get", "/api/me/artifact-ownership-transfers", {}),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            for method, path, kwargs in calls:
+                r = getattr(c, method)(path, headers=owner, **kwargs)
+                assert r.status_code == 501, (path, r.text)
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert c.get("/api/me/artifact-ownership-transfers", headers=owner).json() == {
+            "data": [],
+            "has_more": False,
+            "next_cursor": None,
+        }
+        assert c.get("/api/artifacts/x/ownership-transfer", headers=owner).json() is None
+        assert (
+            c.post("/api/artifacts/x/ownership-transfer", json={"to_email": "a@test.com"}, headers=owner).status_code
+            == 404
+        )
+        for path in ("", "/accept", "/decline", "/cancel"):
+            method = c.get if path == "" else c.post
+            assert method(f"/api/artifact-ownership-transfers/x{path}", headers=owner).status_code == 404, path
+
+
 class TestArtifactPageContextSmoke:
     @pytest.fixture(autouse=True)
     def _artifacts_on(self, monkeypatch):

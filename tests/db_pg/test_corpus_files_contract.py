@@ -1367,3 +1367,63 @@ def test_count_under_folder_matches_whole_segments_case_insensitively_and_caps(r
     assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=1, scope=collection_scope(None)) == 1
     assert repo.count_under_folder(CORPUS_ID, "Projects/Auror_", cap=100, scope=collection_scope(None)) == 0
     assert repo.count_under_folder("col_other", "Projects/Aurora", cap=100, scope=collection_scope(None)) == 0
+
+
+def _seed_tree(repo):
+    paths = {
+        "root.md": None,
+        "loose.md": "loose.md",
+        "a1.md": "engagements/alpine/a1.md",
+        "a2.md": "/engagements/alpine/a2.md",
+        "deep.md": "engagements/alpine/notes/deep.md",
+        "b1.md": "engagements/Bluefin/b1.md",
+        "pct.md": "engagements/100%_done/pct.md",
+    }
+    for name, path in paths.items():
+        repo.add(
+            corpus_id=CORPUS_ID,
+            filename=name,
+            sha256=f"sha-{name}",
+            file_type="md",
+            size_bytes=1,
+            storage_path=None,
+            path=path,
+        )
+
+
+def test_folder_filter_keeps_only_direct_children(repo):
+    _seed_tree(repo)
+
+    def names(folder: str) -> list[str]:
+        return sorted(r["filename"] for r in repo.list_for_corpus(CORPUS_ID, folder=folder))
+
+    assert names("") == ["loose.md", "root.md"]
+    assert names("engagements/alpine") == ["a1.md", "a2.md"]
+    assert names("/engagements/alpine/") == ["a1.md", "a2.md"]
+    assert names("engagements/alpine/notes") == ["deep.md"]
+    assert names("engagements") == []
+    assert names("engagements/100%_done") == ["pct.md"]
+    assert repo.count_for_corpus(CORPUS_ID, folder="engagements/alpine") == 2
+    assert repo.count_for_corpus(CORPUS_ID) == 7
+
+
+def test_subfolders_counts_nested_files_and_sorts_by_name(repo):
+    _seed_tree(repo)
+    assert [(f["name"], f["path"], f["files"]) for f in repo.subfolders(CORPUS_ID)] == [
+        ("engagements", "engagements", 5)
+    ]
+    inside = repo.subfolders(CORPUS_ID, "engagements")
+    assert [(f["name"], f["path"], f["files"]) for f in inside] == [
+        ("100%_done", "engagements/100%_done", 1),
+        ("alpine", "engagements/alpine", 3),
+        ("Bluefin", "engagements/Bluefin", 1),
+    ]
+    assert all(f["updated_at"] is not None for f in inside)
+    assert repo.subfolders(CORPUS_ID, "engagements/alpine")[0]["path"] == "engagements/alpine/notes"
+    assert repo.subfolders(CORPUS_ID, "engagements/alpine/notes") == []
+
+
+def test_subfolders_honor_the_scope(repo):
+    _seed_tree(repo)
+    assert repo.subfolders(CORPUS_ID, scope=collection_scope(["col_other"])) == []
+    assert len(repo.subfolders(CORPUS_ID, scope=collection_scope([CORPUS_ID]))) == 1
