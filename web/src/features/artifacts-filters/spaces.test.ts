@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { applyFacets, facetDisplay, facetOptions } from '../../patterns/facets'
+import { addArtifactsLabel, undoOps } from '../artifact-detail/AddArtifactsDialog'
+import { artifactCount } from '../artifact-detail/InSpaces'
 import {
+  ancestorsOf,
   canEditSomeSpace,
   changeLabel,
   doneMessage,
@@ -15,7 +18,7 @@ import { PAGE, SPACE, APP, kindOf } from './appRows'
 import { spaceLabel } from './ArtifactsFiltersPage'
 import { spaceFacts } from './columns'
 import { rowFacets } from './rowFacets'
-import { listQuery, spaceFacetQuery, validateSearch } from './state'
+import { listQuery, REPORT, spaceFacetQuery, validateSearch } from './state'
 import type { ArtifactRowData } from './types'
 
 const row = (over: Partial<ArtifactRowData> = {}) =>
@@ -74,6 +77,8 @@ describe('spaces in the Artifacts list', () => {
   it('asks the server for spaces only when Kind is just Space', () => {
     expect(listQuery({ kind: 'Space' }).is_space).toBe(true)
     expect(listQuery({ kind: 'Space,Artifact' }).is_space).toBeUndefined()
+    expect(listQuery({ kind: `${REPORT}` }).report).toBe(true)
+    expect(listQuery({ kind: `Space,${REPORT}` }).report).toBeUndefined()
     expect(listQuery({}).is_space).toBeUndefined()
   })
 
@@ -231,5 +236,51 @@ describe('spaces in the Artifacts list', () => {
     const spaces = await loadSpaces(api as never)
     expect(spaces).toHaveLength(201)
     expect(offsets).toEqual([0, 200])
+  })
+
+  it('counts the artifacts a viewer can’t open next to the total', () => {
+    expect(artifactCount(0)).toBe('No artifacts yet')
+    expect(artifactCount(4, 1)).toBe('4 artifacts · 1 you can’t open')
+    expect(artifactCount(2, 2)).toBe('2 artifacts you can’t open')
+    expect(spaceFacts(row({ is_space: true, space_member_count: 4, space_locked_count: 1 }))).toBe(
+      '4 artifacts · 1 you can’t open',
+    )
+  })
+
+  it('greys out a space that is already inside the artifact being added', () => {
+    const spaces = [
+      { id: 'handbook', title: 'Handbook', capabilities: { edit: true } },
+      {
+        id: 'policies',
+        title: 'Policies',
+        spaces: [{ id: 'handbook' }],
+        capabilities: { edit: true },
+      },
+      { id: 'travel', title: 'Travel', spaces: [{ id: 'policies' }], capabilities: { edit: true } },
+    ]
+    expect([...ancestorsOf('travel', spaces)].sort()).toEqual(['handbook', 'policies'])
+    const handbook = row({ id: 'handbook', is_space: true })
+    const options = spaceOptions(spaces, [handbook])
+    const travel = options.find((option) => option.space.id === 'travel')
+    expect(travel?.editable).toBe(false)
+    expect(rowChange(travel!, 'off', [handbook])?.text).toBe('Already inside this one')
+    expect(membershipOps(options, { travel: 'on' }, [handbook])).toEqual([])
+  })
+
+  it('names the change on the space page’s Add artifacts button and undoes in reverse', () => {
+    expect(addArtifactsLabel([], true)).toBe('No changes')
+    expect(addArtifactsLabel([{ id: 'a', title: 'A', op: 'add' }], false)).toBe('Add 1 artifact')
+    expect(
+      addArtifactsLabel(
+        [
+          { id: 'a', title: 'A', op: 'add' },
+          { id: 'b', title: 'B', op: 'remove' },
+        ],
+        true,
+      ),
+    ).toBe('Add 1 artifact · remove 1')
+    expect(
+      undoOps([{ id: 'b', title: 'B', op: 'remove', position: 3, group_label: 'Methods' }]),
+    ).toEqual([{ id: 'b', title: 'B', op: 'add', position: 3, group_label: 'Methods' }])
   })
 })

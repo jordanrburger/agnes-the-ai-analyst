@@ -8,6 +8,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
 import { artifactDetailApi } from '../artifact-detail/api'
+import { artifactCount } from '../artifact-detail/InSpaces'
 import { KEYS } from './api'
 import { createSpaceArtifact, setUpSpace } from './NewSpaceDialog'
 import type { ArtifactRowData } from './types'
@@ -16,6 +17,8 @@ export interface SpaceRow {
   id: string
   title?: string | null
   space_member_count?: number | null
+  space_locked_count?: number | null
+  spaces?: readonly { id: string }[] | null
   capabilities?: { edit?: boolean } | null
 }
 
@@ -27,50 +30,58 @@ export interface SpaceOption {
   initial: SpaceState
   editable: boolean
   pending?: boolean
+  inside?: readonly string[]
 }
 
 export interface MembershipOp {
   space: string
   member: string
   op: 'add' | 'remove'
+  position?: number | null
+  group_label?: string | null
 }
 
-const SPACES_PAGE = 200
-const SPACES_MAX = 2000
 const SPACES_KEY = ['artifact-spaces'] as const
 const SEARCH_ID = 'add-to-space-search'
 const BODY_ID = 'add-to-space-body'
 const NEW_PREFIX = 'new-space:'
 
-export async function loadSpaces(api: ApiClient): Promise<SpaceRow[]> {
-  const spaces: SpaceRow[] = []
-  while (spaces.length < SPACES_MAX) {
-    const { data, error, response } = await api.GET('/api/artifacts', {
-      params: {
-        query: {
-          is_space: true,
-          include_trashed: false,
-          limit: SPACES_PAGE,
-          offset: spaces.length,
-        },
-      },
-    } as never)
-    if (error || !response.ok) throw new Error('Spaces couldn’t be loaded.')
-    const page = data as unknown as { data?: SpaceRow[]; total?: number }
-    const rows = (page.data ?? []).filter(Boolean)
-    spaces.push(...rows)
-    if (rows.length < SPACES_PAGE || spaces.length >= (page.total ?? 0)) break
-  }
-  return spaces
+export function loadSpaces(api: ApiClient): Promise<SpaceRow[]> {
+  return artifactDetailApi(api).allSpaces()
 }
 
 export function useSpaces(api: ApiClient, enabled: boolean) {
+  return useAllSpaces(() => loadSpaces(api), enabled)
+}
+
+export function useAllSpaces(load: () => Promise<SpaceRow[]>, enabled: boolean) {
   return useQuery({
     queryKey: SPACES_KEY,
-    queryFn: () => loadSpaces(api),
+    queryFn: load,
     enabled,
     staleTime: 60_000,
   })
+}
+
+export function parentMap(spaces: readonly SpaceRow[]) {
+  return new Map(spaces.map((space) => [space.id, space.spaces ?? []]))
+}
+
+export function ancestorsOf(
+  spaceId: string,
+  spaces: readonly SpaceRow[],
+  parents = parentMap(spaces),
+): Set<string> {
+  const seen = new Set<string>()
+  const queue = [spaceId]
+  while (queue.length) {
+    for (const parent of parents.get(queue.pop() ?? '') ?? []) {
+      if (seen.has(parent.id)) continue
+      seen.add(parent.id)
+      queue.push(parent.id)
+    }
+  }
+  return seen
 }
 
 export function canEditSomeSpace(spaces: SpaceRow[] | undefined): boolean {
@@ -97,10 +108,22 @@ function inSpace(row: ArtifactRowData, spaceId: string) {
   return (row.spaces ?? []).some((parent) => parent.id === spaceId)
 }
 
+function eligible(option: SpaceOption, artifacts: ArtifactRowData[]) {
+  return artifacts.filter(
+    (row) => row.id !== option.space.id && !(option.inside ?? []).includes(row.id),
+  )
+}
+
 export function spaceOptions(spaces: SpaceRow[], artifacts: ArtifactRowData[]): SpaceOption[] {
+  const parents = parentMap(spaces)
   const options = spaces.flatMap((space): SpaceOption[] => {
-    const members = artifacts.filter((row) => row.id !== space.id)
-    if (members.length === 0) return []
+    const candidates = artifacts.filter((row) => row.id !== space.id)
+    if (candidates.length === 0) return []
+    const above = ancestorsOf(space.id, spaces, parents)
+    const inside = candidates
+      .filter((row) => above.has(row.id) && !inSpace(row, space.id))
+      .map((row) => row.id)
+    const members = candidates.filter((row) => !inside.includes(row.id))
     const held = members.filter((row) => inSpace(row, space.id)).length
     const editable = space.capabilities?.edit === true
     if (!editable && held === 0) return []
@@ -108,8 +131,10 @@ export function spaceOptions(spaces: SpaceRow[], artifacts: ArtifactRowData[]): 
       {
         space,
         name: space.title || 'Untitled space',
-        initial: held === 0 ? 'off' : held === members.length ? 'on' : 'some',
-        editable,
+        initial:
+          members.length === 0 || held === 0 ? 'off' : held === members.length ? 'on' : 'some',
+        editable: editable && members.length > 0,
+        ...(inside.length ? { inside } : {}),
       },
     ]
   })
@@ -131,8 +156,7 @@ export function membershipOps(
   return options.flatMap((option) => {
     const want = desired[option.space.id] ?? option.initial
     if (want === option.initial || want === 'some') return []
-    const members = artifacts.filter((row) => row.id !== option.space.id)
-    return members
+    return eligible(option, artifacts)
       .filter((row) =>
         want === 'on' ? !inSpace(row, option.space.id) : inSpace(row, option.space.id),
       )
@@ -149,10 +173,11 @@ export function rowChange(
   state: SpaceState,
   artifacts: ArtifactRowData[],
 ): { text: string; removing: boolean } | null {
-  const members = artifacts.filter((row) => row.id !== option.space.id)
+  const members = eligible(option, artifacts)
   const total = members.length
   const held = members.filter((row) => inSpace(row, option.space.id)).length
   if (option.pending) return { text: 'New · will be made when you save', removing: false }
+  if (total === 0) return { text: 'Already inside this one', removing: false }
   if (state === option.initial) {
     return option.initial === 'some' ? { text: `In ${held} of ${total}`, removing: false } : null
   }
@@ -203,12 +228,31 @@ export function doneMessage(
   return `Updated ${pluralize(added.length + removed.length, 'space')}`
 }
 
+async function withPlaces(api: ApiClient, ops: MembershipOp[]): Promise<MembershipOp[]> {
+  const details = artifactDetailApi(api)
+  const spaces = [...new Set(ops.filter((each) => each.op === 'remove').map((each) => each.space))]
+  const places = new Map<string, { position?: number | null; group_label?: string | null }>()
+  await Promise.all(
+    spaces.map(async (space) => {
+      for (const row of (await details.spaceMembers(space)).data)
+        places.set(`${space}/${row.id}`, { position: row.position, group_label: row.group_label })
+    }),
+  )
+  return ops.map((each) =>
+    each.op === 'remove' ? { ...each, ...places.get(`${each.space}/${each.member}`) } : each,
+  )
+}
+
 async function applyOps(api: ApiClient, ops: MembershipOp[]) {
   const details = artifactDetailApi(api)
   const done: MembershipOp[] = []
   for (const each of ops) {
     try {
-      if (each.op === 'add') await details.addSpaceMember(each.space, each.member)
+      if (each.op === 'add')
+        await details.addSpaceMember(each.space, each.member, {
+          position: each.position ?? null,
+          group_label: each.group_label ?? null,
+        })
       else await details.removeSpaceMember(each.space, each.member)
       done.push(each)
     } catch (failure) {
@@ -298,14 +342,28 @@ export function AddToSpaceDialog({
         names.set(id, option.name)
       } catch {
         setBusy(false)
-        setError(`Couldn’t make the space “${option.name}”. Try again.`)
+        setError(
+          created.current.has(option.space.id)
+            ? `“${option.name}” was made, but its setup didn’t finish. Try again to finish; if you cancel, it stays in Artifacts and you can finish it from its Spaces section.`
+            : `Couldn’t make the space “${option.name}”. Try again.`,
+        )
         return
       }
     }
-    const result = await applyOps(
-      api,
-      ops.map((each) => ({ ...each, space: real.get(each.space) ?? each.space })),
-    )
+    let placed: MembershipOp[]
+    try {
+      placed = await withPlaces(
+        api,
+        ops.map((each) => ({ ...each, space: real.get(each.space) ?? each.space })),
+      )
+    } catch {
+      setBusy(false)
+      setError(
+        'Couldn’t check where the artifacts sit in their spaces, so nothing changed. Try again.',
+      )
+      return
+    }
+    const result = await applyOps(api, placed)
     const saved = [...applied, ...result.done]
     if (result.failed) {
       if (real.size > 0) {
@@ -360,14 +418,13 @@ export function AddToSpaceDialog({
     const state = desired[option.space.id] ?? option.initial
     const count = option.space.space_member_count
     const change = rowChange(option, state, artifacts)
+    const looped = change?.text === 'Already inside this one'
     const meta = [
       change && !change.removing ? change.text : null,
-      option.pending || count == null
+      option.pending || count == null || looped
         ? null
-        : count === 0
-          ? 'No artifacts yet'
-          : pluralize(count, 'artifact'),
-      option.editable ? null : 'Only its editors can change this',
+        : artifactCount(count, option.space.space_locked_count ?? 0),
+      option.editable || looped ? null : 'Only its editors can change this',
     ]
       .filter(Boolean)
       .join(' · ')

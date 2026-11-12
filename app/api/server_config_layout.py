@@ -6982,6 +6982,14 @@ FIELDS: dict[str, _Field] = {
         "help": "The server id in Authentication-Results that vouches for a reply's sender domain. A reply is "
         "accepted only with a DMARC pass from this server.",
     },
+    "workflows.instance_freshness_minutes": {
+        "label": "Escalate a failing instance workflow after",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
+    },
     "workflows.approver_budget_usd": {
         "label": "Most one approver check may cost",
         "area": "ai",

@@ -6369,6 +6369,8 @@ export interface paths {
          *         no sync_state row exists yet.
          *       - `last_sync_error`: the persisted error/skip-reason string when
          *         `last_sync_status` is 'error' or 'skipped'; None otherwise.
+         *       - `last_sync_wait_until`: ISO time a table held back by the disk
+         *         guard is next retried; None for every other row.
          *       - `last_sync`: full ISO timestamp of the last successful sync, or
          *         None if never synced. (`last_sync_display` below is the
          *         pre-existing truncated "YYYY-MM-DD HH:MM" form, kept for backward
@@ -14609,8 +14611,10 @@ export interface paths {
          *     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
          *     With Spaces on, ``space`` keeps the members of one space (each still under
          *     its own access) and ``is_space`` keeps or drops spaces; each row adds
-         *     ``is_space``, ``space_member_count``, ``space_preview`` (the titles of a
-         *     space's first three members the caller can read, in the space's order) and
+         *     ``is_space``, ``space_member_count`` (every member that isn't trashed,
+         *     including the ones the caller can't open), ``space_locked_count`` (how many
+         *     of those the caller can't open), ``space_preview`` (the titles of a space's
+         *     first three members the caller can read, in the space's order) and
          *     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
          */
         get: operations["list_artifacts_api_artifacts_get"];
@@ -45595,6 +45599,8 @@ export interface components {
              * @description Set by some publish paths; absent otherwise.
              */
             source_type?: string | null;
+            /** Space Locked Count */
+            space_locked_count?: number | null;
             /** Space Member Count */
             space_member_count?: number | null;
             /** Space Preview */
@@ -81659,6 +81665,12 @@ export interface components {
             /** Data */
             data: components["schemas"]["SpaceItem"][];
             /**
+             * Locked Count
+             * @description How many more are there that the viewer can't open. They are left out of data; trashed ones are not counted.
+             * @default 0
+             */
+            locked_count: number;
+            /**
              * Partial
              * @default false
              */
@@ -81783,6 +81795,11 @@ export interface components {
         };
         /** SpaceMemberInput */
         SpaceMemberInput: {
+            /**
+             * Group Label
+             * @description Group label in a curated space index. Omitted or empty keeps the current label; Undo of a removal sends the old one back.
+             */
+            group_label?: string | null;
             /** Position */
             position?: number | null;
         };
@@ -83296,6 +83313,8 @@ export interface components {
             last_sync_error?: string | null;
             /** Last Sync Status */
             last_sync_status: string;
+            /** Last Sync Wait Until */
+            last_sync_wait_until?: string | null;
             /** Max History Days */
             max_history_days?: number | null;
             /** Name */

@@ -25,6 +25,11 @@ class SpaceSettings(BaseModel):
 
 class SpaceMemberInput(BaseModel):
     position: int | None = Field(default=None, ge=0)
+    group_label: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Group label in a curated space index. Omitted or empty keeps the current label; Undo of a removal sends the old one back.",
+    )
 
 
 class SpaceItem(BaseModel):
@@ -44,6 +49,10 @@ class SpaceItem(BaseModel):
 class SpaceItems(BaseModel):
     data: list[SpaceItem]
     partial: bool = False
+    locked_count: int = Field(
+        default=0,
+        description="How many more are there that the viewer can't open. They are left out of data; trashed ones are not counted.",
+    )
 
 
 @router.put("/{artifact_id}/space", status_code=204)
@@ -62,10 +71,10 @@ def set_space(artifact_id: str, body: SpaceSettings, user: Any = Depends(_requir
 @router.get("/{artifact_id}/space-members", response_model=SpaceItems)
 def list_space_members(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
     try:
-        rows, partial = spaces.service().list_members(user=user[0], artifact_id=artifact_id)
+        rows, partial, locked = spaces.service().list_members(user=user[0], artifact_id=artifact_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"data": rows, "partial": partial}
+    return {"data": rows, "partial": partial, "locked_count": locked}
 
 
 @router.put("/{artifact_id}/space-members/{member_id}", status_code=204)
@@ -77,7 +86,11 @@ def put_space_member(
 ) -> Response:
     try:
         spaces.service().put_member(
-            user=user[0], artifact_id=artifact_id, member_artifact_id=member_id, position=body.position
+            user=user[0],
+            artifact_id=artifact_id,
+            member_artifact_id=member_id,
+            position=body.position,
+            group_label=body.group_label,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -96,10 +109,10 @@ def remove_space_member(artifact_id: str, member_id: str, user: Any = Depends(_r
 @router.get("/{artifact_id}/spaces", response_model=SpaceItems)
 def list_artifact_spaces(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
     try:
-        rows, partial = spaces.service().list_spaces(user=user[0], artifact_id=artifact_id)
+        rows, partial, locked = spaces.service().list_spaces(user=user[0], artifact_id=artifact_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"data": rows, "partial": partial}
+    return {"data": rows, "partial": partial, "locked_count": locked}
 
 
 class SpaceCurationMember(BaseModel):
