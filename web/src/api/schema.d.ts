@@ -50062,6 +50062,31 @@ export interface components {
             /** Models */
             models: string[];
         };
+        /** ChatModelOption */
+        ChatModelOption: {
+            /** Claude */
+            claude: boolean;
+            /** Id */
+            id: string;
+            /** Provider */
+            provider: string;
+            /** Provider Label */
+            provider_label: string;
+            /** Unavailable */
+            unavailable?: string | null;
+        };
+        /** ChatModels */
+        ChatModels: {
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "kai-agent" | "claude-code" | "copilot";
+            /** Options */
+            options: components["schemas"]["ChatModelOption"][];
+            /** Sets Models */
+            sets_models: boolean;
+        };
         /** ChatOut */
         ChatOut: {
             /**
@@ -78356,6 +78381,7 @@ export interface components {
         };
         /** ServerConfigOverviewResponse */
         ServerConfigOverviewResponse: {
+            ai_chat?: components["schemas"]["ChatModels"] | null;
             /** Ai Providers */
             ai_providers?: components["schemas"]["AiProviderRow"][] | null;
             /** Areas */

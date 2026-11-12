@@ -4066,14 +4066,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
     from app.chat.copilot_choice import listed_models
     from app.chat.copilot_policy import (
-        ANTHROPIC_WIRE,
-        OPENAI_RESPONSES_WIRE,
         SUPPORTED_MODELS,
         select_model_policy,
         select_routing_policy,
     )
     from app.chat.copilot_providers import SWITCH as PROVIDERS_SWITCH
-    from app.chat.copilot_providers import provider_models
+    from app.chat.copilot_providers import chat_model_block, provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
     from connectors.llm.runtime import SWITCH as RUNTIME_SWITCH
@@ -4167,9 +4165,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
             ("chat.copilot.choice.models", served[model].wire) for model in listed_models(settings) if model in served
         ]
         for field, wire in checked:
-            if wire == ANTHROPIC_WIRE:
-                continue
-            if not providers_on(prospective):
+            blocked = chat_model_block(
+                wire,
+                providers_on=providers_on(prospective),
+                runtime_on=switches_on(prospective, RUNTIME_SWITCH),
+            )
+            if blocked == "providers_off":
                 refuse(
                     "copilot_model_providers_required",
                     field,
@@ -4177,7 +4178,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                     + PROVIDERS_SWITCH
                     + " and llm_model_routing are on; turn them on in the same save or set a Claude model.",
                 )
-            if wire == OPENAI_RESPONSES_WIRE and not switches_on(prospective, RUNTIME_SWITCH):
+            if blocked == "runtime_off":
                 refuse(
                     "copilot_model_providers_required",
                     field,

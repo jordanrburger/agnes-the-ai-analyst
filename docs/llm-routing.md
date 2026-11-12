@@ -797,7 +797,12 @@ ai:
   and the export is unchanged. `structured_output` and `verify_ssl` keep the
   values already saved. What uses each provider is computed on the server and
   returned as `ai_providers` by `GET /api/admin/server-config/overview`
-  (`app/api/server_config_ai_providers.py`).
+  (`app/api/server_config_ai_providers.py`). Under the list the same switch
+  shows `ai.model` as the model for Agnes's own work and, on the Copilot chat
+  engine, chat's model settings as pickers; `chat_models` in the same module
+  lists the models chat can run, with the reason each other one cannot, and
+  the overview returns it as `ai_chat`. See
+  [`cloud-chat.md`](cloud-chat.md#where-an-admin-sets-these).
 
 ### Call sites with special rules
 

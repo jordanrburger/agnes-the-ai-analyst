@@ -32283,6 +32283,76 @@
         "title": "ChatModelChoices",
         "type": "object"
       },
+      "ChatModelOption": {
+        "properties": {
+          "claude": {
+            "title": "Claude",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "provider_label": {
+            "title": "Provider Label",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "id",
+          "claude",
+          "provider",
+          "provider_label"
+        ],
+        "title": "ChatModelOption",
+        "type": "object"
+      },
+      "ChatModels": {
+        "properties": {
+          "engine": {
+            "enum": [
+              "kai-agent",
+              "claude-code",
+              "copilot"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "sets_models": {
+            "title": "Sets Models",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "engine",
+          "sets_models",
+          "options"
+        ],
+        "title": "ChatModels",
+        "type": "object"
+      },
       "ChatOut": {
         "properties": {
           "generation": {
@@ -113791,6 +113861,16 @@
       },
       "ServerConfigOverviewResponse": {
         "properties": {
+          "ai_chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatModels"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ai_providers": {
             "anyOf": [
               {

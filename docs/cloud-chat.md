@@ -2634,6 +2634,25 @@ chat:
   that state still starts chat, and every turn with no pinned model then fails
   to start until the setting or the switch is corrected.
 
+### Where an admin sets these
+
+Without the `ai_settings_redesign` rollout switch, the settings above are
+free-text fields in the **Chat** group of **Server & operations** in
+`/admin/server-config`. With it on, they are pickers in the AI area, under the
+list of AI providers: `chat.copilot.conversation.model` is **Model for chat**
+among the essentials, with *Automatic* as its first option (any Claude model,
+so automatic model tiers choose), and the rest sit in the **Chat models**
+group (**Model for agent runs**, the three tiers, the efforts,
+`chat.copilot.choice.models`, `copilot_model_providers`,
+`copilot_model_choice`). The options come from `chat_models` in
+`app/api/server_config_ai_providers.py`, returned as `ai_chat` by
+`GET /api/admin/server-config/overview`: the Claude models the engine serves
+and each named provider's model, with a reason in place of the ones a save
+would refuse now (`chat_model_block` in `app/chat/copilot_providers.py`, the
+check `_validate_copilot_activation` makes). On the `kai-agent` and
+`claude-code` engines the AI area shows one read-only line instead, since
+those engines take no model setting from Agnes.
+
 ## A person's model choice (Copilot engine)
 
 Behind the `copilot_model_choice` rollout switch a person holds one of their

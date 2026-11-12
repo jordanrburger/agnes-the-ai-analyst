@@ -824,9 +824,7 @@ def _signals(**overrides):
 
     base = {
         "routing": False,
-        "copilot_models": False,
         "chat_on": False,
-        "chat_copilot": False,
         "main_key": False,
         "chat_key": False,
         "chat_keyless": False,
@@ -891,21 +889,21 @@ _COPILOT_CHAT = {
         ),
         pytest.param(
             {"ai": {"providers": {"router": _ROUTER}}, "chat": {"llm": {"provider": "vertex"}, **_COPILOT_CHAT}},
-            {"routing": True, "copilot_models": True, "chat_on": True, "chat_copilot": True, "chat_keyless": True},
+            {"routing": True, "copilot_switch": True, "chat_on": True, "engine": "copilot", "chat_keyless": True},
             [
                 ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
-                ("named:router", "openai_compat", "unknown", ["Chat conversations"]),
-                ("chat", "vertex", "not_needed", ["Chat's Claude calls", "Chat background work"]),
+                ("named:router", "openai_compat", "unknown", ["Model for chat"]),
+                ("chat", "vertex", "not_needed", ["Chat's Claude calls", "Model for agent runs"]),
             ],
             id="chat-row-and-copilot-models",
         ),
         pytest.param(
             {"ai": {"providers": {"router": _ROUTER}}, "chat": _COPILOT_CHAT},
-            {"routing": True, "chat_on": True, "chat_copilot": True, "chat_key": True, "named_keys": {"router": True}},
+            {"routing": True, "chat_on": True, "engine": "copilot", "chat_key": True, "named_keys": {"router": True}},
             [
                 ("main", "anthropic", "missing", ["Agnes's own AI calls"]),
-                ("named:router", "openai_compat", "stored", ["Chat conversations"]),
-                ("chat", "anthropic", "stored", ["Chat's Claude calls", "Chat background work"]),
+                ("named:router", "openai_compat", "stored", ["Model for chat"]),
+                ("chat", "anthropic", "stored", ["Chat's Claude calls", "Model for agent runs"]),
             ],
             id="a-chat-setting-counts-for-its-provider-while-copilot-on-named-providers-is-off",
         ),
@@ -916,3 +914,70 @@ def test_ai_provider_rows_say_what_uses_each_provider(config, signals, expected)
 
     rows = ai_provider_rows(config, _signals(**signals))
     assert [(r.id, r.kind, r.key, [u.label for u in r.uses]) for r in rows] == expected
+
+
+_CLAUDE = [("claude-haiku-5-5", None), ("claude-sonnet-5-5", None), ("claude-opus-5-5", None)]
+_ON = {"routing": True, "copilot_switch": True, "runtime": True, "chat_on": True, "engine": "copilot"}
+_MIXED = {
+    "router": _ROUTER,
+    "oai": {"provider": "openai", "models": ["gpt-5-mini"]},
+    "gem": {"provider": "google", "models": ["gemini-flash"]},
+    "twin": {"provider": "openai_compat", "base_url": "https://two.example.com/v1", "models": ["open-large"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("engine", "providers", "switches", "expected"),
+    [
+        pytest.param("kai-agent", {"router": _ROUTER}, {}, None, id="kai-agent-sets-no-models"),
+        pytest.param("claude-code", {"router": _ROUTER}, {}, None, id="claude-code-sets-no-models"),
+        pytest.param("copilot", {}, {}, _CLAUDE, id="copilot-claude-only"),
+        pytest.param("copilot", {"router": _ROUTER}, {}, [*_CLAUDE, ("open-large", None)], id="all-switches-on"),
+        pytest.param(
+            "copilot",
+            {"router": _ROUTER},
+            {"copilot_switch": False, "routing": False},
+            [*_CLAUDE, ("open-large", "copilot_and_routing")],
+            id="named-model-needs-both-switches",
+        ),
+        pytest.param(
+            "copilot",
+            {"router": _ROUTER},
+            {"routing": False},
+            [*_CLAUDE, ("open-large", "routing")],
+            id="named-model-needs-routing",
+        ),
+        pytest.param(
+            "copilot",
+            {"oai": _MIXED["oai"], "router": _ROUTER},
+            {"runtime": False},
+            [*_CLAUDE, ("gpt-5-mini", "runtime"), ("open-large", None)],
+            id="openai-model-needs-the-runtime",
+        ),
+        pytest.param(
+            "copilot",
+            _MIXED,
+            {},
+            [*_CLAUDE, ("gemini-flash", "kind"), ("gpt-5-mini", None), ("open-large", "twice")],
+            id="unservable-models-say-why",
+        ),
+    ],
+)
+def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expected):
+    from app.api.server_config_ai_providers import chat_models
+
+    config = {"ai": {"providers": providers}, "chat": {"provider": "docker", "harness": engine}}
+    chat = chat_models(config, _signals(**{**_ON, "engine": engine, **switches}))
+    reasons = {
+        "copilot_and_routing": "Turn on \u201cChat on models from other providers\u201d and \u201cRoute AI calls by task\u201d "
+        "under Advanced settings first.",
+        "routing": "Turn on \u201cRoute AI calls by task\u201d under Advanced settings first.",
+        "runtime": "Turn on \u201cRun AI calls on any provider\u201d under Advanced settings first.",
+        "kind": "Chat can't run models from a Google Gemini provider. "
+        "List them under a Google Cloud (Vertex AI) provider instead.",
+        "twice": "Two providers list this model, so chat uses neither. Keep it on one of them.",
+    }
+    assert chat.sets_models is (expected is not None)
+    assert [(o.id, o.unavailable) for o in chat.options] == [
+        (model, reasons[reason] if reason else None) for model, reason in expected or []
+    ]
