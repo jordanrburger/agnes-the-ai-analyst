@@ -218,7 +218,8 @@ def test_total_path_fetches_later_pages_in_parallel_and_keeps_page_order():
         pages.append(page)
         active["now"] += 1
         active["peak"] = max(active["peak"], active["now"])
-        await asyncio.sleep(0.05 * (5 - page))
+        for _ in range(5 - page):
+            await asyncio.sleep(0)
         active["now"] -= 1
         size = 2 if page < 4 else 1
         return _ok({"total": 7, "items": [{"id": page * 10 + n} for n in range(size)]})
@@ -235,7 +236,8 @@ def test_the_first_short_page_in_order_ends_the_fetch_and_later_pages_are_ignore
         if page == 1:
             return _ok({"total": 10, "items": [{"id": 1}, {"id": 2}]})
         if page == 2:
-            await asyncio.sleep(0.2)
+            for _ in range(20):
+                await asyncio.sleep(0)
             return _ok({"total": 10, "items": [{"id": 3}]})
         return PassthroughOutcome("upstream_error", "upstream_failed", "boom")
 
@@ -292,7 +294,8 @@ def test_the_page_concurrency_limit_spans_every_fetch_of_the_run():
     async def upstream(tool_id, arguments, ctx, before_dispatch=None):
         active["now"] += 1
         active["peak"] = max(active["peak"], active["now"])
-        await asyncio.sleep(0.02)
+        for _ in range(5):
+            await asyncio.sleep(0)
         active["now"] -= 1
         page = arguments["page"]
         return _ok({"total": 6, "items": [{"id": page}] if page <= 6 else []})
