@@ -103,12 +103,17 @@ def _chat_linked(user_id: str) -> bool | None:
     return telegram or slack
 
 
-def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: str | None = None) -> str:
-    """``text`` to the user's linked Telegram, else their linked Slack.
+def _send_google_chat(user_id: str, text: str) -> str:
+    from src.google_chat.sender import send_dm
 
-    Returns ``sent``, ``not_linked`` (neither surface linked — not a
-    failure) or ``failed`` (logged). Never raises. Plain text, as
-    ``watch_delivery`` sends its own messages."""
+    try:
+        return send_dm(user_id, text).status
+    except Exception:
+        logger.warning("artifact-notify: Google Chat delivery failed for %s", user_id, exc_info=True)
+        return "failed"
+
+
+def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: str | None = None) -> str:
     from app.artifacts.watch_delivery import send_slack, send_telegram
 
     for sender in (send_telegram, send_slack):
@@ -122,9 +127,14 @@ def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: 
                 return "sent"
         except Exception:
             logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)
+    google_chat = _send_google_chat(user_id, text)
+    if google_chat == "sent":
+        return "sent"
     # ``not_linked`` only for a CONFIRMED absence of links: when the lookup
     # itself fails we cannot tell, and a message that did not arrive is a
     # failure until proven otherwise.
+    if google_chat != "not_linked":
+        return "failed"
     return "not_linked" if _chat_linked(user_id) is False else "failed"
 
 

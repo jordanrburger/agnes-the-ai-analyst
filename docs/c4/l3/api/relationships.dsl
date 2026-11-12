@@ -448,6 +448,7 @@ apiInstanceAdmin -> wkOrchestrator "Rebuilds the master views in the request aft
 
 apiVaultSecrets -> apiConfig "Fernet-encrypted system_secrets" "in-process"
 apiVaultSecrets -> appState "Vault rows and audit" "SQL"
+apiVaultSecrets -> googleChat "Test message to the calling admin: directory lookup, direct message lookup and send" "HTTPS"
 apiVaultSecrets -> coordination "Publishes slack-secrets-changed" "in-process or Redis"
 
 apiOnboarding -> apiWorkspaceTemplates "Initial workspace template and CLAUDE.md rendering" "in-process"

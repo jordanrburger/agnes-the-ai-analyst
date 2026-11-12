@@ -4,8 +4,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0534_computers"
-down_revision: str | None = "0533_workflow_job_grants"
+revision: str = "0535_computers"
+down_revision: str | None = "0534_google_chat"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

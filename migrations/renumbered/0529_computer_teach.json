@@ -7,7 +7,8 @@
     "0530_owned_groups",
     "0531_workflow_run_error_code",
     "0532_drop_required_identity",
-    "0533_workflow_job_grants"
+    "0533_workflow_job_grants",
+    "0534_google_chat"
   ],
-  "stamp": "0537_computer_teach"
+  "stamp": "0538_computer_teach"
 }
