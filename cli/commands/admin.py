@@ -529,7 +529,10 @@ def register_table(
     source_table: str = typer.Option("", help="Source table name in the bucket/dataset/schema"),
     query_mode: str | None = typer.Option(
         None,
-        help="Query mode: local | remote | materialized (default: local for keboola/jira/local, materialized for databricks/snowflake, remote for bigquery)",
+        help=(
+            "Query mode: local | remote | materialized (default: materialized for a keboola full_refresh "
+            "without --where-filters-json and for databricks/snowflake, remote for bigquery, local otherwise)"
+        ),
     ),
     query: str = typer.Option(
         "",
@@ -632,6 +635,9 @@ def register_table(
     Modes:
     - **local** (Keboola): batch pull, parquet on disk. Requires
       `--bucket` + `--source-table`.
+    - **materialized** (Keboola, the default for a full refresh without
+      row filters): Storage API export to parquet. Requires `--bucket` +
+      `--source-table`.
     - **remote** (BigQuery): view only, queries go to BQ. Requires
       `--bucket` + `--source-table`.
     - **materialized** (BigQuery): server-side scheduled SQL → parquet.
@@ -652,6 +658,8 @@ def register_table(
         if source_type == "bigquery":
             query_mode = "remote"
         elif source_type in ("databricks", "snowflake"):
+            query_mode = "materialized"
+        elif source_type == "keboola" and sync_strategy == "full_refresh" and not where_filters_json:
             query_mode = "materialized"
         else:
             query_mode = "local"
@@ -780,6 +788,8 @@ def register_table(
             data = resp.json()
             t = data.get("table") or {}
             typer.echo("[DRY RUN] precheck OK")
+            for warning in data.get("warnings") or []:
+                typer.echo(f"  Warning: {warning}")
             typer.echo(f"  name:         {t.get('name')}")
             typer.echo(f"  source_type:  {t.get('source_type')}")
             typer.echo(f"  bucket:       {t.get('bucket')}")
@@ -818,6 +828,8 @@ def register_table(
             body = resp.json()
         except Exception:
             body = {}
+        for warning in body.get("warnings") or []:
+            typer.echo(f"  Warning: {warning}")
         if body.get("status") == "registered_unverified":
             typer.echo(
                 f"  Note: no {source_type} connection is configured on this instance — "

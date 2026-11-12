@@ -11624,6 +11624,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Validated against private-IP allowlist on save (SSRF guard)."
                     ),
                 },
+                "local_rows_warning_threshold": {
+                    "kind": "int",
+                    "default": 5000000,
+                    "hint": (
+                        "Registering a Keboola table in query_mode='local' whose row count is above this "
+                        "number returns a warning suggesting query_mode='materialized'. 0 turns the "
+                        "warning off. Read on every registration."
+                    ),
+                },
             },
         },
         "databricks": {
@@ -14224,7 +14233,13 @@ class RegisterTableRequest(BaseModel):
     # through the DuckDB BQ extension via BqAccess and writes the result
     # to /data/extracts/bigquery/data/<id>.parquet.
     source_query: str | None = None
-    query_mode: str = "local"
+    query_mode: str = Field(
+        default="local",
+        description=(
+            "'local', 'materialized' or 'remote'. When omitted: 'materialized' for a Keboola "
+            "full_refresh row without where_filters, otherwise 'local'."
+        ),
+    )
     defer_rebuild: bool = Field(
         default=False,
         description=(
@@ -14310,6 +14325,19 @@ class RegisterTableRequest(BaseModel):
             "app-state backend a value other than 'inherit' answers 501."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_keboola_query_mode(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or data.get("query_mode") not in (None, ""):
+            return data
+        if (
+            data.get("source_type") == "keboola"
+            and (data.get("sync_strategy") or "full_refresh") == "full_refresh"
+            and not data.get("where_filters")
+        ):
+            return {**data, "query_mode": "materialized"}
+        return data
 
     @model_validator(mode="after")
     def _check_server_only_query_mode(self):
@@ -14631,7 +14659,7 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
     except _KeboolaCredentialError:
         return []
     try:
-        storage_api.KeboolaStorageClient(url=url, token=token).get_table_info(table_id)
+        table_info = storage_api.KeboolaStorageClient(url=url, token=token).get_table_info(table_id)
     except storage_api.StorageApiError as exc:
         if exc.status == 404:
             raise HTTPException(
@@ -14642,7 +14670,25 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
     except Exception as exc:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
         return [f"Keboola table '{table_id}' could not be verified ({type(exc).__name__}); registered anyway."]
+    if request.query_mode == "local":
+        return _keboola_large_local_table_warnings(table_id, table_info)
     return []
+
+
+def _keboola_large_local_table_warnings(table_id: str, table_info: Any) -> list[str]:
+    from app.instance_config import get_value
+
+    threshold = get_value("data_source", "keboola", "local_rows_warning_threshold", default=5_000_000)
+    rows = table_info.get("rowsCount") if isinstance(table_info, dict) else None
+    if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold <= 0:
+        return []
+    if not isinstance(rows, int) or isinstance(rows, bool) or rows <= threshold:
+        return []
+    return [
+        f"Keboola table '{table_id}' has {rows:,} rows, more than {threshold:,}. In query_mode='local' every "
+        "sync re-reads the whole table and may not finish within the sync time limit; "
+        "query_mode='materialized' syncs it through the Storage API export instead."
+    ]
 
 
 def _rebuild_keboola_remote_extract() -> str | None:

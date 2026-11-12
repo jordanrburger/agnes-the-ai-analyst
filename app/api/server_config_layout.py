@@ -3250,6 +3250,16 @@ FIELDS: dict[str, _Field] = {
         "row in Tables naming those columns. Off by default.",
         "control": "toggle",
     },
+    "features.keboola_export_full_refresh": {
+        "label": "Read Keboola Direct extract tables through the Storage API export",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
+        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
+        "tables finish in minutes. The extension is used only when the export fails. Off by default.",
+        "control": "toggle",
+    },
     "features.native_table_definition_push": {
         "label": "Use the native Keboola table definition",
         "area": "integrations",
@@ -3902,6 +3912,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Your Keboola stack address, for example "
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
+    },
+    "data_source.keboola.local_rows_warning_threshold": {
+        "label": "Warn when a large Keboola table is registered as Direct extract",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Registering a Keboola table as Direct extract (local) with more rows than this warns and "
+        "suggests Whole table (Storage API export). 0 turns the warning off. Default 5,000,000.",
     },
     "data_source.databricks.host": {
         "label": "Databricks workspace URL",
