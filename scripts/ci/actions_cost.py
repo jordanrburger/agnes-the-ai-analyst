@@ -477,6 +477,8 @@ def selector_recall(data: dict[str, Any], pr_selector: str) -> dict[str, Any] | 
     section = data.get("coverage_selector")
     if not section or not coverage_complete(section) or "pr_lane" not in section:
         return None
+    if section["defect_runs_evaluated"] != section["defect_runs"]:
+        return None
     return section["pr_lane"]["overall"]
 
 
@@ -486,7 +488,7 @@ def latest_recall(pr_selector: str, counter: list[int] | None = None) -> dict[st
         runs = gh_json(
             [
                 f"repos/{{owner}}/{{repo}}/actions/workflows/{config['workflow']}/runs"
-                "?status=success&per_page=1&exclude_pull_requests=true"
+                "?status=success&branch=main&per_page=1&exclude_pull_requests=true"
             ],
             counter,
         )["workflow_runs"]
