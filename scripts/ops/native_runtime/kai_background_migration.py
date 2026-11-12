@@ -19,6 +19,7 @@ from pathlib import Path
 
 SANDBOX_LABEL = "agnes.kai-sandbox"
 SANDBOX_ID_LABEL = "agnes.kai-sandbox.id"
+SANDBOX_SCOPE_LABEL = "agnes.kai-sandbox.scope"
 SPARE_PREFIX = "agnes-kaisbx-spare-"
 KAI_WORKSPACE = "/home/kai/workspace"
 APP_WORK_DIR = "work"
@@ -148,6 +149,19 @@ def digest(value):
 
 
 def kai_state():
+    scopes = run(
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--filter",
+            "label=" + SANDBOX_LABEL + "=1",
+            "--format",
+            '{{.Label "' + SANDBOX_SCOPE_LABEL + '"}}',
+        ]
+    ).split()
+    if len(set(scopes)) > 1:
+        raise Refused("Kai sandboxes of more than one Kai sandbox gateway share this Docker daemon")
     names = run(["docker", "ps", "-a", "--filter", "label=" + SANDBOX_LABEL + "=1", "--format", "{{.Names}}"]).split()
     names = sorted(name for name in names if not name.startswith(SPARE_PREFIX))
     if not names:

@@ -160,8 +160,10 @@ conversation by conversation as above:
 - the Kai engine's database is a local Postgres container whose `chat` table
   maps `sandbox_id` to the engine chat;
 - Kai sandboxes are local Docker containers created by apps-runner's Kai
-  sandbox gateway (labelled `agnes.kai-sandbox`). Sandboxes hosted by a
-  remote provider cannot be exported this way.
+  sandbox gateway (labelled `agnes.kai-sandbox`), and that gateway is the
+  only one on the Docker daemon; the tool refuses sandboxes of several
+  gateways. Sandboxes hosted by a remote provider cannot be exported this
+  way.
 
 Every command takes `--root`, an absolute directory on the shared data volume
 at the same path on the host and in the container. `export` creates it owned
