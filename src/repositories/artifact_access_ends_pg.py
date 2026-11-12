@@ -226,10 +226,12 @@ class ArtifactAccessEndsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT artifact_id, target_kind, target_id, ends_at, schedule_id FROM artifact_access_ends "
-                    "WHERE reminded_at IS NULL AND ends_at > clock_timestamp() "
-                    "AND ends_at <= clock_timestamp() + make_interval(hours => :h) "
-                    "ORDER BY (last_error IS NOT NULL), ends_at, artifact_id, target_kind, target_id LIMIT :n"
+                    "SELECT e.artifact_id, e.target_kind, e.target_id, e.ends_at, e.schedule_id "
+                    "FROM artifact_access_ends e JOIN artifacts a ON a.id = e.artifact_id "
+                    "WHERE e.reminded_at IS NULL AND a.status <> 'trashed' AND e.ends_at > clock_timestamp() "
+                    "AND e.ends_at <= clock_timestamp() + make_interval(hours => :h) "
+                    "ORDER BY (e.last_error IS NOT NULL), e.ends_at, e.artifact_id, e.target_kind, e.target_id "
+                    "LIMIT :n"
                 ),
                 {"h": hours, "n": limit},
             ).mappings()

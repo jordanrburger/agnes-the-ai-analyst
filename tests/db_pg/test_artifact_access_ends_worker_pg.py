@@ -146,14 +146,18 @@ def test_the_reminder_goes_once_inside_the_window_with_title_target_and_date(wor
     assert EVERYONE_TEXT in body and re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC", body)
 
 
-def test_a_trashed_artifact_gets_no_reminder(world, sent):
+def test_a_trashed_artifact_gets_no_reminder_until_it_is_restored(world, sent):
     _artifact(world, "a1")
     with world.begin() as conn:
         conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = 'a1'"))
     _end("a1", "everyone", minutes=60)
-    counts = _tick()
-    assert counts["reminded"] == 0 and counts["skipped"] == 1
+    assert _tick()["reminded"] == 0
     assert sent["email"] == [] and sent["telegram"] == [] and sent["inbox"] == []
+    assert _row(world, "a1", "everyone")["reminded_at"] is None
+    with world.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET status = 'draft' WHERE id = 'a1'"))
+    assert _tick()["reminded"] == 1
+    assert len(sent["email"]) == 1
 
 
 def test_no_reminder_for_a_passed_end_or_one_outside_the_window_or_when_off(world, sent, monkeypatch):
