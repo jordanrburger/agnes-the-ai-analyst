@@ -30001,6 +30001,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sync/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Sync */
+        post: operations["cancel_sync_api_sync_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync/groups": {
         parameters: {
             query?: never;
@@ -47974,6 +47991,33 @@ export interface components {
         CancelResponse: {
             /** Cancelled */
             cancelled: boolean;
+        };
+        /** CancelSyncRequest */
+        CancelSyncRequest: {
+            /** Job Id */
+            job_id?: string | null;
+        };
+        /** CancelSyncResponse */
+        CancelSyncResponse: {
+            /** Cancelled */
+            cancelled: components["schemas"]["CancelledSyncJob"][];
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "cancelled";
+        };
+        /** CancelledSyncJob */
+        CancelledSyncJob: {
+            /** Job Id */
+            job_id: string;
+            /**
+             * Was
+             * @enum {string}
+             */
+            was: "queued" | "running";
         };
         /** CantAnswerReportBody */
         CantAnswerReportBody: {
@@ -82672,6 +82716,11 @@ export interface components {
          * @description Whether a sync is currently in flight on this app process.
          */
         SyncStatusResponse: {
+            /**
+             * Cancel Enabled
+             * @default false
+             */
+            cancel_enabled: boolean;
             /** Locked */
             locked: boolean;
         };
@@ -151920,6 +151969,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    cancel_sync_api_sync_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CancelSyncRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelSyncResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

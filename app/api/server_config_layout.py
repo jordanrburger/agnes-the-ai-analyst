@@ -4408,6 +4408,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.data_sync_cancel": {
+        "label": "Cancel a running data sync",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
+        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
+        "control": "toggle",
+    },
     "features.google_group_source": {
         "label": "Manage Google group sync here",
         "area": "access",

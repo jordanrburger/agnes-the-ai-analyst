@@ -10640,6 +10640,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
             ),
         },
+        "data_sync_cancel": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_sync_cancel", False),
+            "hint": (
+                "Admins can cancel a queued or running data sync from Admin, Sync or with "
+                "`agnes admin sync-cancel`. The next scheduled sync starts as usual; the Admin guide says what data a "
+                "cancelled run keeps. "
+                "OFF by default. Takes effect immediately."
+            ),
+        },
         "google_group_source": {
             "kind": "bool",
             "default": _flag_default("features", "google_group_source", False),

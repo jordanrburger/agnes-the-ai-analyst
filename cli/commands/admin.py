@@ -1033,6 +1033,42 @@ def sync(
         typer.echo(f"Sync triggered (source={scope}, tables={which}).{suffix}")
 
 
+@admin_app.command("sync-cancel", rich_help_panel=_SECTION_DATA)
+def sync_cancel(
+    job_id: str = typer.Argument(
+        None,
+        help="The data-refresh job to cancel (default: every queued or running data sync).",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
+):
+    """Cancel a queued or running data sync.
+
+    Posts to `/api/sync/cancel`. A running Keboola extractor is stopped at the
+    worker's next heartbeat; see the Admin guide for what data and temporary
+    files a cancelled run leaves. The scheduler
+    starts a new sync on every tick (every 15 minutes by default), so set a
+    table's schedule to manual to keep it from syncing again.
+    """
+    resp = api_post("/api/sync/cancel", json={"job_id": job_id} if job_id is not None else None)
+    if resp.status_code == 409:
+        detail = error_detail_object(resp)
+        if isinstance(detail, dict) and detail.get("error") == "sync_not_active":
+            typer.echo(f"Sync job {job_id} has already finished ({detail.get('status')}).", err=True)
+        else:
+            typer.echo("No data sync is queued or running.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    for job in data.get("cancelled") or []:
+        typer.echo(f"Cancelled {job.get('was')} sync job {job.get('job_id')}.")
+    typer.echo(data.get("message", ""))
+
+
 @admin_app.command("list-tables", rich_help_panel=_SECTION_DATA)
 def list_tables(as_json: bool = typer.Option(False, "--json")):
     """List registered tables."""
