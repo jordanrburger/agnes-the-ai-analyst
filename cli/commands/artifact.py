@@ -1844,9 +1844,10 @@ def share(
     Give a group or specific people a role — Reader, Commenter or Editor — or revoke it;
     no flags shows the current sharing. --ends sets the day their access stops (it stops
     on every path, the owner is unaffected) and --no-end removes it; both apply only to the
-    people or groups named in the same command, and --group everyone sets the end of the
-    Everyone audience. A later end, or none, widens access and needs the same approval as
-    adding that share.
+    people or groups named in the same command, and --group everyone without --level sets
+    the end of the Everyone access the artifact has (its Everyone audience or an Everyone
+    share) without adding a share. A later end, or none, widens access and needs the same
+    approval as adding that share.
     """
 
     group_op = group is not None or remove is not None
@@ -1875,7 +1876,11 @@ def share(
         people = state.get("users") or []
         audience = state.get("audience")
         typer.echo(f"visibility={state.get('visibility')}")
-        if audience == "everyone":
+        everyone_end = group_ends.get("everyone") or {}
+        if everyone_end.get("ended"):
+            ended_on = access_end.stamp_label(everyone_end.get("ends_at"), True).removeprefix("ended on ")
+            typer.echo(f"The Everyone access ended on {ended_on}.")
+        elif audience == "everyone":
             typer.echo("Every signed-in user can open this artifact.")
         elif audience == "public_link":
             typer.echo("Anyone with the link can open this artifact (see its password and external-access settings).")
@@ -1888,7 +1893,7 @@ def share(
             typer.echo(
                 f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}{_end_suffix(end.get('ends_at'), end.get('ended'))}"
             )
-        if "everyone" in group_ends and "everyone" not in group_ids:
+        if "everyone" in group_ends and "everyone" not in group_ids and not everyone_end.get("ended"):
             end = group_ends["everyone"]
             typer.echo(f"  everyone  Everyone audience{_end_suffix(end.get('ends_at'), end.get('ended'))}")
         for person in people:
@@ -1919,6 +1924,10 @@ def share(
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     state = resp.json()
+
+    if group == "everyone" and stored is None and "everyone" not in (state.get("group_ids") or []):
+        _end_everyone_audience(artifact_id, end_iso, bool(user_op), as_json)
+        return
 
     body: dict[str, Any] = {}
     if group_op:
@@ -1982,6 +1991,31 @@ def share(
     for person in result.get("users") or []:
         if person.get("ends_at"):
             typer.echo(f"  {person.get('email')}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
+
+
+def _end_everyone_audience(artifact_id: str, end_iso: str | None, with_people: bool, as_json: bool) -> None:
+    resp = api_get(f"{_BASE}/{artifact_id}")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if row.get("visibility") != "instance" or row.get("instance_audience") != "everyone":
+        typer.echo(
+            "This artifact has no Everyone access to end: neither the Everyone audience nor an Everyone share is on it.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    if with_people:
+        typer.echo("Set the Everyone end on its own; run the command again for --user or --remove-user.", err=True)
+        raise typer.Exit(2)
+    resp = api_patch(f"{_BASE}/{artifact_id}", json={"everyone_ends_at": end_iso})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    label = access_end.stamp_label(row.get("everyone_ends_at"), row.get("everyone_ended"))
+    typer.echo(f"Everyone audience {label}" if label else "Everyone audience has no end date.")
 
 
 def _echo_access_ends(row: dict) -> None:

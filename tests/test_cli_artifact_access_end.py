@@ -119,3 +119,75 @@ def test_visibility_no_end_sends_explicit_null(api):
     assert result.exit_code == 0, result.output
     assert api[0][1] == {"visibility": "public", "ends_at": None}
     assert json.loads(result.output)["public_link_ends_at"]
+
+
+def _everyone_api(monkeypatch, state: dict, row: dict):
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_get(path, **kw):
+        if path.startswith("/api/sharing/artifact/"):
+            return _resp(200, state)
+        if path.startswith("/api/artifacts/"):
+            return _resp(200, row)
+        return _resp(404)
+
+    def fake_put(path, json=None, **kw):
+        calls.append(("put", path, json))
+        return _resp(200, state)
+
+    def fake_patch(path, json=None, **kw):
+        calls.append(("patch", path, json))
+        return _resp(200, row)
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
+    monkeypatch.setattr("cli.commands.artifact.api_put", fake_put)
+    monkeypatch.setattr("cli.commands.artifact.api_patch", fake_patch)
+    return calls
+
+
+EVERYONE_COLUMN = {"visibility": "instance", "instance_audience": "everyone"}
+NO_EVERYONE_COLUMN = {"visibility": "instance", "instance_audience": "shared"}
+BARE_STATE = {"visibility": "instance", "audience": None, "group_ids": [], "levels": {}, "users": [], "group_ends": {}}
+
+
+def test_share_everyone_end_on_the_audience_column_patches_and_creates_no_grant(monkeypatch):
+    calls = _everyone_api(monkeypatch, {**BARE_STATE, "audience": "everyone"}, EVERYONE_COLUMN)
+    result = CliRunner().invoke(
+        app, ["artifact", "share", "art1", "--group", "everyone", "--ends", "2026-12-30T23:00:00+00:00"]
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [("patch", "/api/artifacts/art1", {"everyone_ends_at": "2026-12-30T23:00:00+00:00"})]
+
+
+def test_share_everyone_no_end_on_the_grant_keeps_the_grant_as_is(monkeypatch):
+    calls = _everyone_api(monkeypatch, {**BARE_STATE, "group_ids": ["everyone"]}, NO_EVERYONE_COLUMN)
+    result = CliRunner().invoke(app, ["artifact", "share", "art1", "--group", "everyone", "--no-end"])
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        (
+            "put",
+            "/api/sharing/artifact/art1",
+            {"group_ids": ["everyone"], "levels": {}, "group_ends_at": {"everyone": None}},
+        )
+    ]
+
+
+def test_share_everyone_end_without_everyone_access_is_refused(monkeypatch):
+    calls = _everyone_api(monkeypatch, BARE_STATE, NO_EVERYONE_COLUMN)
+    result = CliRunner().invoke(app, ["artifact", "share", "art1", "--group", "everyone", "--no-end"])
+    assert result.exit_code == 2
+    assert "no Everyone access" in result.output
+    assert calls == []
+
+
+def test_share_show_says_when_the_everyone_access_ended(monkeypatch):
+    state = {
+        **BARE_STATE,
+        "audience": "everyone",
+        "group_ends": {"everyone": {"ends_at": "2026-01-02T00:00:00+00:00", "ended": True}},
+    }
+    _everyone_api(monkeypatch, state, EVERYONE_COLUMN)
+    result = CliRunner().invoke(app, ["artifact", "share", "art1"])
+    assert result.exit_code == 0, result.output
+    assert "Every signed-in user can open this artifact." not in result.output
+    assert "The Everyone access ended on 2026-01-0" in result.output
