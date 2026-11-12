@@ -68,13 +68,18 @@ def sensitivity_report(
 ) -> SensitivityReport:
     config = get_session_sensitivity_config()
     data = session_classification_repo().report(window_since(days), HELD_LIMIT)
+    reaches = actor_reaches_restricted(user)
     held = [
-        {**row, **{key: _iso(row[key]) for key in ("classified_at", "override_at", "purged_at")}}
+        {
+            **row,
+            **{key: _iso(row[key]) for key in ("classified_at", "override_at", "purged_at")},
+            "reasons": row.get("reasons") if reaches else {},
+        }
         for row in data["held"]
     ]
     return SensitivityReport(
         enabled=config is not None,
-        can_override=actor_reaches_restricted(user),
+        can_override=reaches,
         days=days,
         thresholds_version=config.version if config else None,
         counts={decision: int(data["counts"].get(decision, 0)) for decision in DECISIONS},
