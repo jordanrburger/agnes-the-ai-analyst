@@ -531,7 +531,7 @@ def _embed_link_rule(state: Any) -> None:
             if not following.content.startswith(EMBED_SUFFIX):
                 continue
             following.content = following.content[len(EMBED_SUFFIX) :]
-            if not str(link.attrGet("href") or "").lower().startswith("agnes-page:"):
+            if str(link.attrGet("href") or "").lower().startswith(("http://", "https://")):
                 link.attrSet("data-agnes-embed", "")
 
 

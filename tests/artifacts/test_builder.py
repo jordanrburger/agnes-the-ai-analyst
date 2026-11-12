@@ -143,12 +143,14 @@ class TestBuildFromMarkdown:
         from src.artifacts.builder import _render_fragment
 
         media = "agnes-asset:" + "a" * 64
+        other = "agnes-asset:" + "b" * 64
         html, _ = _render_fragment(
-            f"[P](agnes-page:home){{embed}} [M]({media}){{embed}}\n",
+            f"[P](agnes-page:home){{embed}} [M]({media}){{embed}} [F]({other}){{embed}} [X](mailto:a@b.test){{embed}}\n",
             page_links="n0nce",
-            media=lambda hashes: {found: "video" for found in hashes},
+            media=lambda hashes: {found: "video" for found in hashes if found == "a" * 64},
         )
         assert "agnes-media-player" in html
+        assert f'href="{other}"' in html
         assert "data-agnes-embed" not in html
         assert "{embed}" not in html
 
