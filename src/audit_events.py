@@ -4496,6 +4496,12 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
     ),
+    "workflow.run.finish": AuditEvent(
+        "workflow.run.finish",
+        "mutation",
+        "A workflow run ended: the run, its workflow version, who it ran as, who activated it, the result and the "
+        "references of what it sent (for example the job run it started). Kept after the run's detail is pruned.",
+    ),
     "workflow.run.cancel": AuditEvent(
         "workflow.run.cancel",
         "mutation",
