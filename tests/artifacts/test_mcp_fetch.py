@@ -299,10 +299,14 @@ def test_parallel_pages_cannot_together_pass_the_fetch_byte_cap():
 
 def test_the_page_concurrency_limit_spans_every_fetch_of_the_run():
     active = {"now": 0, "peak": 0}
+    pair = asyncio.Event()
 
     async def upstream(tool_id, arguments, ctx, before_dispatch=None):
         active["now"] += 1
         active["peak"] = max(active["peak"], active["now"])
+        if active["now"] == 2:
+            pair.set()
+        await asyncio.wait_for(pair.wait(), timeout=10)
         for _ in range(5):
             await asyncio.sleep(0)
         active["now"] -= 1
