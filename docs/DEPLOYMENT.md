@@ -2,6 +2,18 @@
 
 # Deployment Guide
 
+**Runtime shape.** Every deployment path below runs Agnes as **one app process**
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
+coordination backend and no Redis**. The shipped configurations add Redis
+in two opt-in shapes only: the extraction worker lane, which adds
+`extraction-worker` containers that run jobs while the web stays one
+process, and the `mtier` role-split profile, the only shipped shape with
+more than one web process behind the proxy. The
+table and the design rule that follows from it are in
+[`architecture.md` → *Runtime shape*](architecture.md#runtime-shape);
+[*Multi-process*](#multi-process) below covers the two opt-in shapes.
+
 Agnes supports two deployment paths. Pick the one that matches your use case.
 
 ## 1. Terraform — managed, multi-customer (recommended)
@@ -1232,6 +1244,13 @@ everywhere.
 
 ## Multi-process
 
+Opt-in only. The default is one `all`-role process with the `memory`
+coordination backend, and nothing in this section applies to it. Two
+shapes use it: the extraction worker lane (`extraction_worker_enabled`,
+where the web stays one process) and the `mtier` role-split profile
+(`docker-compose.mtier.yml`, two `api` processes and a `gateway` behind
+`deploy/caddy/Caddyfile.mtier`).
+
 `AGNES_ROLE` (env or `instance.yaml::deployment.role`) selects which planes a
 process serves: `api`, `gateway`, `worker`, or `all` (default — today's
 single-process behavior, no new requirements).
@@ -1371,15 +1390,16 @@ leaf a deployment pins via an env var; no `extraction` leaf is one today.
 (env) selects the `CoordinationBackend` implementation everything above
 (and several other cross-process concerns) rides on: `memory` (default)
 or `redis`, pointed at `redis.url` / `AGNES_REDIS_URL`. `memory` is
-process-local — fine for `all`-role, single-process deployments, and it's
-what every non-multi-process topology uses today. `redis` is required as
-soon as any process is split by role or `UVICORN_WORKERS > 1` — it is
-itself one of the three conditions `is_multi_process()` checks (alongside
-`DATABASE_URL`/`database.backend` and `UVICORN_WORKERS > 1`), so
-configuring it alone is enough to opt a topology into the multi-process
-startup guards even before an actual role split.
+process-local and is what a default one-process instance runs. `redis` is
+required as soon as any process is split by role or `UVICORN_WORKERS > 1`:
+the shipped extraction worker lane and `mtier` role-split profile, and any
+hand-built split or multi-worker topology.
+It is itself one of the three conditions `is_multi_process()` checks
+(alongside a role split and `UVICORN_WORKERS > 1`), so configuring it alone
+is enough to opt a topology into the multi-process startup guards even
+before an actual role split.
 
-In `redis` mode the backend carries:
+In `redis` mode (extraction worker lane or `mtier` profile only) the backend carries:
 
 - WS auth tickets (chat stream/join and the admin tail route) — single-use,
   60 s TTL, visible to whichever replica the client's next request lands on;

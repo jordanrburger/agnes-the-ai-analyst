@@ -110,7 +110,7 @@ Migration checklist:
   are always applied, and `chat.docker_max_total_sandboxes` (default 10)
   caps the host-wide total.
 
-**Multi-worker / multi-replica.** ChatManager state must be shared across
+**Multi-worker / multi-replica** (opt-in multi-process shapes only; a default instance runs chat in its one app process with the in-memory backend). ChatManager state must be shared across
 processes for chat to run on `UVICORN_WORKERS > 1` or a role-split
 topology — that requires `coordination.backend: redis` (see
 `docs/DEPLOYMENT.md` → *Multi-replica chat HA*). With the default
