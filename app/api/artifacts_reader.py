@@ -3474,7 +3474,6 @@ def _read_page_for_diff(ctx: ReaderContext, row: dict) -> str | None:
 
 
 def _page_embed_diff_tail(ctx: ReaderContext, page_id: str, row: dict, vs: str) -> bytes | None:
-    """The changed-blocks island for a Page framed beside another live version of the same Page."""
     try:
         other = int(vs)
     except (TypeError, ValueError):
