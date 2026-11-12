@@ -425,9 +425,12 @@ def _run_data_refresh(payload: dict) -> dict | None:
     before this change.
     """
     from app.api.sync import _run_sync
+    from app.switches import switch_value
+    from app.worker.claim_cancel import current_claim_lost_event
 
     result: dict = {}
-    ok = _run_sync(payload.get("tables"), payload.get("source"), result_sink=result)
+    cancel_event = current_claim_lost_event() if switch_value("data_sync_cancel") else None
+    ok = _run_sync(payload.get("tables"), payload.get("source"), result_sink=result, cancel_event=cancel_event)
     if ok is False:
         # A failed job keeps no `result`, so carry the run's tally in the
         # error text — it is what /admin/sync shows in the failure banner.

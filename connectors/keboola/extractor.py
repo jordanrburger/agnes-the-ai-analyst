@@ -1327,6 +1327,24 @@ def _extract_write_lock(output_path: Path):
             f.close()
 
 
+def _unpublished_build_path(output_path: Path) -> Path:
+    return output_path / "extract.duckdb.tmp"
+
+
+def _remove_unpublished_build(output_path: Path) -> None:
+    tmp_db_path = _unpublished_build_path(output_path)
+    tmp_db_path.unlink(missing_ok=True)
+    Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
+
+
+def discard_unpublished_build(output_dir: str) -> None:
+    output_path = Path(output_dir)
+    if not output_path.is_dir():
+        return
+    with _extract_write_lock(output_path):
+        _remove_unpublished_build(output_path)
+
+
 def run(
     output_dir: str,
     table_configs: list[dict[str, Any]],
@@ -1392,9 +1410,8 @@ def _run_locked(
     # Write to temp file then rename — avoids lock conflict with orchestrator
     # which may hold a read lock on the existing extract.duckdb
     db_path = output_path / "extract.duckdb"
-    tmp_db_path = output_path / "extract.duckdb.tmp"
-    tmp_db_path.unlink(missing_ok=True)
-    Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
+    tmp_db_path = _unpublished_build_path(output_path)
+    _remove_unpublished_build(output_path)
     if merge and db_path.exists():
         # Seed the temp build with the extract as it stands (a previous
         # credential group's output in the same sync pass) so the swap
@@ -1797,8 +1814,7 @@ def _run_locked(
             "Keboola extraction produced no table (%d failed) — keeping the previous extract.duckdb untouched",
             stats["tables_failed"],
         )
-        tmp_db_path.unlink(missing_ok=True)
-        Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
+        _remove_unpublished_build(output_path)
         return stats
 
     # Atomic replace: swap temp DB into place, cleaning up any WAL files

@@ -1000,12 +1000,84 @@ def _record_extractor_crash(*, table_configs: list, returncode: int, stderr: str
         logger.warning("could not record extractor crash in sync_state: %s", exc)
 
 
+class SyncCancelled(Exception):
+    pass
+
+
+_CANCEL_POLL_SEC = 1.0
+_TERMINATE_GRACE_SEC = 10
+_KILL_GRACE_SEC = 5
+
+
+def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise SyncCancelled("data sync cancelled by an admin")
+
+
+def _communicate_unless_cancelled(
+    proc: subprocess.Popen,
+    stdin_text: str,
+    timeout_sec: float,
+    cancel_event: threading.Event | None,
+) -> tuple[str, str]:
+    if cancel_event is None:
+        return proc.communicate(input=stdin_text, timeout=timeout_sec)
+    deadline = time.monotonic() + timeout_sec
+    pending_input: str | None = stdin_text
+    while True:
+        _raise_if_cancelled(cancel_event)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(proc.args, timeout_sec)
+        try:
+            return proc.communicate(input=pending_input, timeout=min(remaining, _CANCEL_POLL_SEC))
+        except subprocess.TimeoutExpired:
+            pending_input = None
+
+
+def _terminate_process_group(proc: subprocess.Popen) -> None:
+    import signal
+
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        proc.communicate(timeout=_TERMINATE_GRACE_SEC)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=_KILL_GRACE_SEC)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _discard_cancelled_extraction(env: dict) -> None:
+    from connectors.keboola.extractor import discard_unpublished_build
+    from connectors.keboola.storage_api import sweep_orphaned_scratch
+
+    repo_root = Path(__file__).parent.parent.parent
+    extract_dir = repo_root / Path(env.get("DATA_DIR", "./data")) / "extracts" / "keboola"
+    try:
+        discard_unpublished_build(str(extract_dir))
+    except Exception:
+        logger.exception("could not remove the unpublished extract build of a cancelled sync in %s", extract_dir)
+    try:
+        sweep_orphaned_scratch()
+    except Exception:
+        logger.exception("could not sweep the scratch directories of a cancelled sync")
+
+
 def _invoke_keboola_extractor_subprocess(
     table_configs: list[dict],
     env: dict,
     collected_errors: list[dict],
     synced_table_names: set,
     merge: bool = False,
+    cancel_event: threading.Event | None = None,
 ) -> None:
     """Run the Keboola extractor subprocess once for ``table_configs``
     against ``env`` (must carry ``KEBOOLA_STACK_URL`` + ``KEBOOLA_STORAGE_
@@ -1139,6 +1211,7 @@ _leave(compute_exit_code(result, len(configs)))
     if merge:
         cmd.append("--merge")
 
+    _raise_if_cancelled(cancel_event)
     print(f"[SYNC] Starting extractor subprocess for {len(table_configs)} tables", file=_sys.stderr, flush=True)
 
     # Run in a new process group (start_new_session=True) so a
@@ -1161,30 +1234,15 @@ _leave(compute_exit_code(result, len(configs)))
         start_new_session=True,
     )
     try:
-        stdout, stderr = proc.communicate(input=_json.dumps(serializable), timeout=extractor_timeout)
+        stdout, stderr = _communicate_unless_cancelled(proc, _json.dumps(serializable), extractor_timeout, cancel_event)
         result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+    except SyncCancelled:
+        _terminate_process_group(proc)
+        _discard_cancelled_extraction(env)
+        print("[SYNC] Extractor cancelled by an admin — process group killed", file=_sys.stderr, flush=True)
+        raise
     except subprocess.TimeoutExpired:
-        # SIGTERM the whole process group first to give workers a
-        # chance to shut down cleanly (release Keboola export jobs,
-        # close DuckDB conns), then SIGKILL the stragglers after a
-        # short grace window.
-        import signal
-
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        try:
-            proc.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            try:
-                proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
+        _terminate_process_group(proc)
         # Catch the timeout LOCALLY so the materialized BQ pass and
         # orchestrator rebuild below still fire — pre-fix the timeout
         # propagated to the outer except handler and skipped the rest
@@ -1760,6 +1818,7 @@ def _run_sync(
     tables: list[str] | None = None,
     source_type_filter: str | None = None,
     result_sink: dict | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> bool | None:
     """Run extractor as subprocess + orchestrator rebuild.
 
@@ -2146,6 +2205,7 @@ def _run_sync(
                         collected_errors,
                         synced_table_names,
                         merge=not (_first_group and _covers_keboola_surface),
+                        cancel_event=cancel_event,
                     )
                     _first_group = False
                     continue
@@ -2170,6 +2230,7 @@ def _run_sync(
                     collected_errors,
                     synced_table_names,
                     merge=not (_first_group and _covers_keboola_surface),
+                    cancel_event=cancel_event,
                 )
                 _first_group = False
 
@@ -2189,6 +2250,7 @@ def _run_sync(
         # a deployment whose only local rows come from a mounted custom
         # connector has no Keboola rows at all, so hanging this off
         # `run_extractor_subprocess` would stop its connectors running.
+        _raise_if_cancelled(cancel_event)
         if run_custom_connectors:
             connectors_dir = Path(
                 os.environ.get("CONNECTORS_DIR", str(Path(__file__).parent.parent.parent / "connectors" / "custom"))
@@ -2245,6 +2307,7 @@ def _run_sync(
         # branch inside _run_materialized_pass uses a per-row try/except so
         # the sentinel BqAccess (not_configured) raises a typed error that
         # gets recorded against that row only — no cascade.
+        _raise_if_cancelled(cancel_event)
         try:
             from connectors.bigquery.access import get_bq_access
             from src.db import get_system_db as _get_system_db
@@ -2302,6 +2365,7 @@ def _run_sync(
             # (and the fatal-path alert) include it.
             collected_errors.append({"table": "(materialized pass)", "error": str(e)})
 
+        _raise_if_cancelled(cancel_event)
         # Rebuild master views (reads extract.duckdb files, no write conflict)
         from src.orchestrator import SyncOrchestrator
 
@@ -2443,6 +2507,9 @@ def _run_sync(
             )
         return not transient_errors
 
+    except SyncCancelled:
+        print("[SYNC] cancelled by an admin — remaining steps skipped", file=_sys.stderr, flush=True)
+        raise
     except subprocess.TimeoutExpired as e:
         # Outer-handler fallback for any subprocess.run call site (e.g.
         # custom-connectors below) that didn't already catch its own
@@ -3479,6 +3546,7 @@ class SyncStatusResponse(BaseModel):
     """Whether a sync is currently in flight on this app process."""
 
     locked: bool
+    cancel_enabled: bool = False
 
 
 @router.get("/status", response_model=SyncStatusResponse)
@@ -3504,7 +3572,9 @@ def sync_status():
     if not locked and _recent_trigger_at:
         # Monotonic deadline; clock skew / DST jumps don't matter.
         locked = (time.monotonic() - _recent_trigger_at) < _TRIGGER_HOLD_SEC
-    return {"locked": locked}
+    from app.switches import switch_value
+
+    return {"locked": locked, "cancel_enabled": bool(switch_value("data_sync_cancel"))}
 
 
 # ---- Trigger ----
@@ -3708,6 +3778,80 @@ def trigger_sync(
         "source": source or "all",
         "job_id": job["id"],
         "message": "Data sync enqueued. Check GET /api/jobs/{job_id} or /api/health for progress.",
+    }
+
+
+_DATA_REFRESH_KIND = "data-refresh"
+_LIVE_JOB_STATUSES = ("running", "queued")
+_CANCEL_RERUN_NOTE = (
+    "The scheduler starts a data sync every 15 minutes, so the tables of this run will most likely sync "
+    "again on the next tick. To keep a table from syncing, set its schedule to manual or switch it to "
+    "materialized on the Tables page."
+)
+
+
+class CancelSyncRequest(BaseModel):
+    job_id: str | None = None
+
+
+class CancelledSyncJob(BaseModel):
+    job_id: str
+    was: Literal["queued", "running"]
+
+
+class CancelSyncResponse(BaseModel):
+    status: Literal["cancelled"]
+    cancelled: list[CancelledSyncJob]
+    message: str
+
+
+def _live_sync_jobs(job_id: str | None) -> list[dict]:
+    repo = jobs_repo()
+    if job_id is not None:
+        job = repo.get(job_id)
+        if job is None or job.get("kind") != _DATA_REFRESH_KIND:
+            raise HTTPException(status_code=404, detail={"error": "sync_job_not_found", "job_id": job_id})
+        if job.get("status") not in _LIVE_JOB_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "sync_not_active", "job_id": job_id, "status": job.get("status")},
+            )
+        return [job]
+    live = [job for status in _LIVE_JOB_STATUSES for job in repo.list(status=status, kind=_DATA_REFRESH_KIND)]
+    if not live:
+        raise HTTPException(status_code=409, detail={"error": "no_active_sync"})
+    return live
+
+
+@router.post("/cancel", response_model=CancelSyncResponse)
+def cancel_sync(
+    body: CancelSyncRequest | None = Body(None),
+    user: dict = Depends(require_admin),
+):
+    from app.switches import switch_value
+
+    if not switch_value("data_sync_cancel"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    requested_job_id = body.job_id if body is not None else None
+    cancelled: list[dict] = []
+    for job in _live_sync_jobs(requested_job_id):
+        if jobs_repo().cancel(str(job["id"]), error="cancelled_by_admin"):
+            cancelled.append({"job_id": str(job["id"]), "was": job["status"]})
+    if not cancelled:
+        raise HTTPException(status_code=409, detail={"error": "no_active_sync", "job_id": requested_job_id})
+    log_safe(
+        user_id=user.get("id"),
+        action="sync.cancel",
+        resource=f"job:{cancelled[0]['job_id']}" if len(cancelled) == 1 else f"{len(cancelled)} sync jobs",
+        params={"job_ids": [c["job_id"] for c in cancelled], "was": [c["was"] for c in cancelled]},
+        client_kind=client_kind_from_user(user),
+    )
+    running = any(c["was"] == "running" for c in cancelled)
+    stopping = "The extractor is being stopped; it ends within about two minutes. " if running else ""
+    return {
+        "status": "cancelled",
+        "cancelled": cancelled,
+        "message": f"Data sync cancelled. {stopping}{_CANCEL_RERUN_NOTE}",
     }
 
 

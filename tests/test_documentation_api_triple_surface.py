@@ -2576,6 +2576,11 @@ _EXEMPT: dict[str, str] = {
         "already lists, served without the service accounts v2 gate so the web "
         "warning works while only Service apps is on"
     ),
+    "/api/sync/cancel": (
+        "admin operations action on the instance's own data sync (#6955), on REST and "
+        "`agnes admin sync-cancel` like its sibling /api/sync/trigger, which has no MCP "
+        "tool either: stopping a sync is not an agent task"
+    ),
     "/api/sync/groups": (
         "machine endpoint of the Power BI row rules sync (TEAG-1344 W28): only a "
         "service account token carrying the Agnes-minted write:sync-groups scope "

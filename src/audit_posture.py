@@ -1112,6 +1112,7 @@ POSTURE: dict[str, str] = {
     "POST /api/sync/pull-confirm": "sync.pull_confirmed",
     "POST /api/sync/settings": "sync.settings_update",
     "POST /api/sync/table-subscriptions": "sync.subscriptions_update",
+    "POST /api/sync/cancel": "sync.cancel",
     "POST /api/sync/trigger": "sync.trigger",
     # -- app.api.telegram ------------------------------------------------------
     "POST /api/telegram/unlink": "telegram.unlink",
