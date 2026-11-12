@@ -190,9 +190,13 @@ and archives it so the next message starts a new one. `TeamsSinkBridge`
 suggested questions as an Adaptive Card (schema 1.5, built by
 `services/teams_bot/cards.py`): a native `Table` (at most 30 rows and 8 columns,
 numeric columns right-aligned, signed change columns coloured, a note for what
-was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
-quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
-the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
+was cut), each chart as a native Adaptive Card chart drawn by the Teams client
+(bar as `Chart.VerticalBar`, or `Chart.VerticalBar.Grouped` for several series,
+line as `Chart.Line`, pie as `Chart.Pie`, with explicit `categorical*` colours and
+the chart's text rendering as the element `fallback`), an area chart, which Teams
+cannot draw, as an inline PNG (`app/chat/chart_image.py` at zoom 1, quantised to
+32 colours, sent as a `data:` URL of at most 18,000 bytes, else the text
+rendering), code in a `CodeBlock` with a monospace fallback for
 mobile, the suggested questions as `messageBack` buttons that send the question
 back as an ordinary message, and an "Open in web chat" button. A button's data carries
 `agnes_prompt` with the session ID, so a click counts as addressed to the bot (in a
@@ -2633,6 +2637,25 @@ chat:
   (`ai_provider_model_still_default`). An instance file edited by hand into
   that state still starts chat, and every turn with no pinned model then fails
   to start until the setting or the switch is corrected.
+
+### Where an admin sets these
+
+Without the `ai_settings_redesign` rollout switch, the settings above are
+free-text fields in the **Chat** group of **Server & operations** in
+`/admin/server-config`. With it on, they are pickers in the AI area, under the
+list of AI providers: `chat.copilot.conversation.model` is **Model for chat**
+among the essentials, with *Automatic* as its first option (any Claude model,
+so automatic model tiers choose), and the rest sit in the **Chat models**
+group (**Model for agent runs**, the three tiers, the efforts,
+`chat.copilot.choice.models`, `copilot_model_providers`,
+`copilot_model_choice`). The options come from `chat_models` in
+`app/api/server_config_ai_providers.py`, returned as `ai_chat` by
+`GET /api/admin/server-config/overview`: the Claude models the engine serves
+and each named provider's model, with a reason in place of the ones a save
+would refuse now (`chat_model_block` in `app/chat/copilot_providers.py`, the
+check `_validate_copilot_activation` makes). On the `kai-agent` and
+`claude-code` engines the AI area shows one read-only line instead, since
+those engines take no model setting from Agnes.
 
 ## A person's model choice (Copilot engine)
 

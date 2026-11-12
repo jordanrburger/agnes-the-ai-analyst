@@ -1343,12 +1343,103 @@
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The role an approval grants: \"reader\", \"commenter\" or \"editor\" (or \"read\", \"contribute\", \"manage\"). Omitted: Reader. A role other than Reader needs the rollout switch `artifact_quick_share`.",
+            "title": "Level"
           }
         },
         "required": [
           "decision"
         ],
         "title": "AccessRequestDecision",
+        "type": "object"
+      },
+      "AccessRequestDetail": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "granted_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted Level"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "requester": {
+            "$ref": "#/components/schemas/AccessRequester"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "declined",
+              "resolved",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "requester",
+          "message",
+          "status",
+          "created_at"
+        ],
+        "title": "AccessRequestDetail",
         "type": "object"
       },
       "AccessRequestItem": {
@@ -10249,6 +10340,115 @@
         "title": "AiKeyStatus",
         "type": "object"
       },
+      "AiProviderRow": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "stored",
+              "missing",
+              "not_needed",
+              "unknown"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "kind_label": {
+            "title": "Kind Label",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "enum": [
+              "main",
+              "named",
+              "chat"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "uses": {
+            "items": {
+              "$ref": "#/components/schemas/AiProviderUse"
+            },
+            "title": "Uses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "kind",
+          "kind_label",
+          "models",
+          "key",
+          "uses"
+        ],
+        "title": "AiProviderRow",
+        "type": "object"
+      },
+      "AiProviderUse": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "own_calls",
+              "tier",
+              "route",
+              "cascade",
+              "fallback",
+              "chat",
+              "chat_model"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "setting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setting"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "AiProviderUse",
+        "type": "object"
+      },
       "AliasProvenanceRebuildRequest": {
         "additionalProperties": false,
         "properties": {
@@ -18154,6 +18354,18 @@
             ],
             "title": "Head Mode"
           },
+          "head_source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the head version was written: 'markdown' for a document, 'html' for a page; null without one.",
+            "title": "Head Source Type"
+          },
           "head_summary": {
             "anyOf": [
               {
@@ -18653,6 +18865,17 @@
             ],
             "description": "Set by some publish paths; absent otherwise.",
             "title": "Source Type"
+          },
+          "space_locked_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space Locked Count"
           },
           "space_member_count": {
             "anyOf": [
@@ -19960,6 +20183,12 @@
           },
           "public_links": {
             "title": "Public Links",
+            "type": "boolean"
+          },
+          "quick_share_enabled": {
+            "default": false,
+            "description": "Share opens the share dialog and access requests are answered with a role (rollout switch `artifact_quick_share`).",
+            "title": "Quick Share Enabled",
             "type": "boolean"
           },
           "reach": {
@@ -32384,6 +32613,93 @@
           "cache_seconds"
         ],
         "title": "ChatModelChoices",
+        "type": "object"
+      },
+      "ChatModelOption": {
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "providers_off",
+                  "runtime_off",
+                  "listed_twice",
+                  "provider_kind"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked"
+          },
+          "claude": {
+            "title": "Claude",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "provider_label": {
+            "title": "Provider Label",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "id",
+          "claude",
+          "provider",
+          "provider_label"
+        ],
+        "title": "ChatModelOption",
+        "type": "object"
+      },
+      "ChatModels": {
+        "properties": {
+          "engine": {
+            "enum": [
+              "kai-agent",
+              "claude-code",
+              "copilot"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "sets_models": {
+            "title": "Sets Models",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "engine",
+          "sets_models",
+          "options"
+        ],
+        "title": "ChatModels",
         "type": "object"
       },
       "ChatOut": {
@@ -50321,6 +50637,12 @@
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
           },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "yaml": {
             "anyOf": [
               {
@@ -62628,6 +62950,119 @@
           "hint"
         ],
         "title": "GoogleAdminGroupReport",
+        "type": "object"
+      },
+      "GoogleChatKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "GoogleChatKeyBody",
+        "type": "object"
+      },
+      "GoogleChatNotifications": {
+        "description": "Whether Agnes may send the caller direct messages in Google Chat. `true` until they turn it off.",
+        "properties": {
+          "google_chat_notifications": {
+            "title": "Google Chat Notifications",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "google_chat_notifications"
+        ],
+        "title": "GoogleChatNotifications",
+        "type": "object"
+      },
+      "GoogleChatStatus": {
+        "description": "Whether Google Chat notifications can send. Never the key itself.",
+        "properties": {
+          "client_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Email"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_key": {
+            "title": "Has Key",
+            "type": "boolean"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "has_key",
+          "usable"
+        ],
+        "title": "GoogleChatStatus",
+        "type": "object"
+      },
+      "GoogleChatTestBody": {
+        "properties": {
+          "rebind": {
+            "default": false,
+            "title": "Rebind",
+            "type": "boolean"
+          }
+        },
+        "title": "GoogleChatTestBody",
+        "type": "object"
+      },
+      "GoogleChatTestResult": {
+        "description": "The outcome of a test message to the calling admin: `status` is `sent`, `not_linked` or `failed`.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "sent",
+              "not_linked",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "detail"
+        ],
+        "title": "GoogleChatTestResult",
         "type": "object"
       },
       "GoogleConfigBody": {
@@ -98080,6 +98515,23 @@
               }
             ]
           },
+          "google_chat": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ready",
+                  "not_configured",
+                  "opted_out",
+                  "not_reachable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Chat"
+          },
           "google_group_prefix": {
             "anyOf": [
               {
@@ -100766,6 +101218,219 @@
           "items"
         ],
         "title": "ReceivedItemsResponse",
+        "type": "object"
+      },
+      "RecentArtifact": {
+        "properties": {
+          "accessible": {
+            "title": "Accessible",
+            "type": "boolean"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "last_opened_at": {
+            "format": "date-time",
+            "title": "Last Opened At",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "title_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Seen"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "web_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Url"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "last_opened_at",
+          "accessible"
+        ],
+        "title": "RecentArtifact",
+        "type": "object"
+      },
+      "RecentArtifactRemove": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "maxLength": 200,
+            "title": "Artifact Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id"
+        ],
+        "title": "RecentArtifactRemove",
+        "type": "object"
+      },
+      "RecentArtifactsResponse": {
+        "properties": {
+          "effective_retention_days": {
+            "title": "Effective Retention Days",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecentArtifact"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "source": {
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "effective_retention_days"
+        ],
+        "title": "RecentArtifactsResponse",
+        "type": "object"
+      },
+      "RecentArtifactsSettings": {
+        "properties": {
+          "effective_retention_days": {
+            "description": "Days your history is kept now: your choice, capped by the server.",
+            "title": "Effective Retention Days",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when your choice is capped by a lower server limit.",
+            "title": "Note"
+          },
+          "server_retention_days": {
+            "description": "The server's limit; your choice can only be shorter.",
+            "title": "Server Retention Days",
+            "type": "integer"
+          },
+          "user_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own choice, or null to follow the server.",
+            "title": "User Retention Days"
+          }
+        },
+        "required": [
+          "effective_retention_days",
+          "user_retention_days",
+          "server_retention_days"
+        ],
+        "title": "RecentArtifactsSettings",
+        "type": "object"
+      },
+      "RecentArtifactsSettingsUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "retention_days": {
+            "description": "A whole number of days from 1 to the server's limit, or null to follow the server.",
+            "title": "Retention Days"
+          }
+        },
+        "required": [
+          "retention_days"
+        ],
+        "title": "RecentArtifactsSettingsUpdate",
         "type": "object"
       },
       "RecipeDetail": {
@@ -114008,6 +114673,30 @@
       },
       "ServerConfigOverviewResponse": {
         "properties": {
+          "ai_chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatModels"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ai_providers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AiProviderRow"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Providers"
+          },
           "areas": {
             "additionalProperties": {
               "$ref": "#/components/schemas/AreaStatus"
@@ -123509,6 +124198,12 @@
             "title": "Data",
             "type": "array"
           },
+          "locked_count": {
+            "default": 0,
+            "description": "How many more are there that the viewer can't open. They are left out of data; trashed ones are not counted.",
+            "title": "Locked Count",
+            "type": "integer"
+          },
           "partial": {
             "default": false,
             "title": "Partial",
@@ -123902,6 +124597,19 @@
       },
       "SpaceMemberInput": {
         "properties": {
+          "group_label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group label in a curated space index. Omitted or empty keeps the current label; Undo of a removal sends the old one back.",
+            "title": "Group Label"
+          },
           "position": {
             "anyOf": [
               {
@@ -127907,17 +128615,6 @@
             ],
             "title": "Access Policy Note"
           },
-          "access_policy_required_identity": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Access Policy Required Identity"
-          },
           "access_policy_sql": {
             "anyOf": [
               {
@@ -128249,6 +128946,17 @@
           "last_sync_status": {
             "title": "Last Sync Status",
             "type": "string"
+          },
+          "last_sync_wait_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Wait Until"
           },
           "max_history_days": {
             "anyOf": [
@@ -136631,18 +137339,6 @@
             ],
             "title": "Access Policy Note"
           },
-          "access_policy_required_identity": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Linked identity the table's access rule requires of every non-admin reader, as 'entra_oidc:<Entra tenant GUID>'. A reader whose Agnes account is not linked to that tenant gets 403 policy_requires_linked_identity. Needs a rule on the table and the synced_row_rules switch to set; null clears it. Postgres app-state only.",
-            "title": "Access Policy Required Identity"
-          },
           "access_policy_sql": {
             "anyOf": [
               {
@@ -137809,7 +138505,7 @@
                 "type": "null"
               }
             ],
-            "description": "With by=identity: the linked identity, e.g. entra_oidc:<tenant>.",
+            "description": "With by=identity: the linked identity, <provider type>:<the SSO provider's tenant or issuer>.",
             "title": "Identity"
           },
           "values": {
@@ -138663,6 +139359,12 @@
             ],
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
+          },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
           },
           "note": {
             "anyOf": [
@@ -142759,6 +143461,12 @@
             "description": "The workflow as a JSON object. Send this or yaml.",
             "title": "Definition"
           },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "title": {
             "anyOf": [
               {
@@ -143023,6 +143731,74 @@
           "paused_reason"
         ],
         "title": "WorkflowHandoverOut",
+        "type": "object"
+      },
+      "WorkflowJobGrantBody": {
+        "properties": {
+          "app": {
+            "description": "The service app's slug.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "App",
+            "type": "string"
+          },
+          "job": {
+            "description": "The job's name in the app's jobs.json.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Job",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "job"
+        ],
+        "title": "WorkflowJobGrantBody",
+        "type": "object"
+      },
+      "WorkflowJobGrantOut": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "granted_by": {
+            "title": "Granted By",
+            "type": "string"
+          },
+          "job_name": {
+            "title": "Job Name",
+            "type": "string"
+          },
+          "service_account_id": {
+            "title": "Service Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "app_id",
+          "app_slug",
+          "job_name",
+          "service_account_id",
+          "granted_by",
+          "granted_at"
+        ],
+        "title": "WorkflowJobGrantOut",
         "type": "object"
       },
       "WorkflowListItem": {
@@ -143437,6 +144213,25 @@
             "default": false,
             "title": "Deputy View",
             "type": "boolean"
+          },
+          "instance": {
+            "default": false,
+            "description": "An instance workflow: owned by Agnes, operated by admins.",
+            "title": "Instance",
+            "type": "boolean"
+          },
+          "job_grant": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The one service app job an instance workflow may start; null when none.",
+            "title": "Job Grant"
           },
           "needs_reactivation": {
             "default": false,
@@ -144474,6 +145269,17 @@
                 "type": "null"
               }
             ]
+          },
+          "notices": {
+            "description": "Things the author should know about this publish, such as an embedded Google file readers only see as a link (embeds_google_hidden).",
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Notices",
+            "type": "array"
           },
           "page_id": {
             "anyOf": [
@@ -155290,6 +156096,306 @@
         "summary": "Doctor Support",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/google-chat": {
+      "get": {
+        "description": "Whether a service account key is stored and usable, and the service account's email. Never the key.",
+        "operationId": "google_chat_status_api_admin_google_chat_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Google Chat Status",
+        "tags": [
+          "admin-google-chat"
+        ]
+      }
+    },
+    "/api/admin/google-chat/bindings/{user_id}": {
+      "delete": {
+        "description": "Forget one person's Google Chat binding, so the next message looks them up in the Workspace directory again. Use it after their Workspace user changed.",
+        "operationId": "forget_google_chat_binding_api_admin_google_chat_bindings__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forget Google Chat Binding",
+        "tags": [
+          "admin-google-chat"
+        ]
+      }
+    },
+    "/api/admin/google-chat/service-account-key": {
+      "delete": {
+        "description": "Clear the Google Chat service account key. Google Chat messages stop until a new key is stored.",
+        "operationId": "delete_google_chat_key_api_admin_google_chat_service_account_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Google Chat Key",
+        "tags": [
+          "admin-google-chat"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the Google Chat app's service account key (the JSON key file). Write-only; the next message uses it.",
+        "operationId": "set_google_chat_key_api_admin_google_chat_service_account_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleChatKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Chat Key",
+        "tags": [
+          "admin-google-chat"
+        ]
+      }
+    },
+    "/api/admin/google-chat/test": {
+      "post": {
+        "description": "Send a test direct message to the calling admin in Google Chat and say what happened. `rebind` forgets your stored Google Chat binding first.",
+        "operationId": "send_google_chat_test_api_admin_google_chat_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GoogleChatTestBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Google Chat Test",
+        "tags": [
+          "admin-google-chat"
         ]
       }
     },
@@ -168094,7 +169200,7 @@
     },
     "/api/admin/registry": {
       "get": {
-        "description": "Get full table registry.\n\nEach table row is enriched with its `sync_state` counterpart (#754) so\nthe admin dashboard (`admin_sync.html`) and `agnes admin list-tables`\ncan explain a \"N total, 0 synced\" run without trawling scheduler logs:\n\n  - `last_sync_status`: 'ok' | 'error' | 'skipped' | 'pending' (never\n    synced). Mirrors `sync_state.status`, defaulted to 'pending' when\n    no sync_state row exists yet.\n  - `last_sync_error`: the persisted error/skip-reason string when\n    `last_sync_status` is 'error' or 'skipped'; None otherwise.\n  - `last_sync`: full ISO timestamp of the last successful sync, or\n    None if never synced. (`last_sync_display` below is the\n    pre-existing truncated \"YYYY-MM-DD HH:MM\" form, kept for backward\n    compatibility with any existing consumer.)\n  - `rows` / `file_size_bytes`: the last successful sync's row count /\n    parquet size, so the dashboard's \"Rows\" / \"Size\" columns aren't\n    silently blank for tables that DID sync.\n  - `packaged`: is this table in ANY data package. A table in no package\n    reaches nobody \u2014 the product's central distribution rule \u2014 so it is\n    the one condition worth filtering a registry by, and the package\n    builder's picker offers it as a toggle. One batched membership read,\n    like the sync_state join above; False for every row if that read\n    fails, since a filter that silently claims everything is unpackaged\n    is worse than one that offers nothing. The top-level\n    `packaged_read_ok` says whether that read succeeded, so a consumer\n    can tell \"genuinely unpackaged\" from \"the stamp is a fallback\".\n  - `policy_mapping_status` (#2147): present only on a row with a\n    policy attached (`access_policy_sql`). A list of\n    `{\"mapping_table\": <id>, \"state\": \"ok\"|\"empty\"|\"never_synced\"|\n    \"remote_unknown\", \"last_sync\": ...}`, one entry per\n    `policy_mapping=true` table the policy body joins (excluding the\n    row's own mandatory self-reference) \u2014 the same read-only,\n    `sync_state`-derived state `src.access_policy.policy_mapping_\n    statuses` computes for the live-read fail-closed check\n    (`raise_if_policy_mapping_empty`), never a live `COUNT(*)`, so this\n    never disagrees with (or is more expensive than) what a real query\n    through the policy would do. Absent entirely on an unpolicied row.",
+        "description": "Get full table registry.\n\nEach table row is enriched with its `sync_state` counterpart (#754) so\nthe admin dashboard (`admin_sync.html`) and `agnes admin list-tables`\ncan explain a \"N total, 0 synced\" run without trawling scheduler logs:\n\n  - `last_sync_status`: 'ok' | 'error' | 'skipped' | 'pending' (never\n    synced). Mirrors `sync_state.status`, defaulted to 'pending' when\n    no sync_state row exists yet.\n  - `last_sync_error`: the persisted error/skip-reason string when\n    `last_sync_status` is 'error' or 'skipped'; None otherwise.\n  - `last_sync_wait_until`: ISO time a table held back by the disk\n    guard is next retried; None for every other row.\n  - `last_sync`: full ISO timestamp of the last successful sync, or\n    None if never synced. (`last_sync_display` below is the\n    pre-existing truncated \"YYYY-MM-DD HH:MM\" form, kept for backward\n    compatibility with any existing consumer.)\n  - `rows` / `file_size_bytes`: the last successful sync's row count /\n    parquet size, so the dashboard's \"Rows\" / \"Size\" columns aren't\n    silently blank for tables that DID sync.\n  - `packaged`: is this table in ANY data package. A table in no package\n    reaches nobody \u2014 the product's central distribution rule \u2014 so it is\n    the one condition worth filtering a registry by, and the package\n    builder's picker offers it as a toggle. One batched membership read,\n    like the sync_state join above; False for every row if that read\n    fails, since a filter that silently claims everything is unpackaged\n    is worse than one that offers nothing. The top-level\n    `packaged_read_ok` says whether that read succeeded, so a consumer\n    can tell \"genuinely unpackaged\" from \"the stamp is a fallback\".\n  - `policy_mapping_status` (#2147): present only on a row with a\n    policy attached (`access_policy_sql`). A list of\n    `{\"mapping_table\": <id>, \"state\": \"ok\"|\"empty\"|\"never_synced\"|\n    \"remote_unknown\", \"last_sync\": ...}`, one entry per\n    `policy_mapping=true` table the policy body joins (excluding the\n    row's own mandatory self-reference) \u2014 the same read-only,\n    `sync_state`-derived state `src.access_policy.policy_mapping_\n    statuses` computes for the live-read fail-closed check\n    (`raise_if_policy_mapping_empty`), never a live `COUNT(*)`, so this\n    never disagrees with (or is more expensive than) what a real query\n    through the policy would do. Absent entirely on an unpolicied row.",
         "operationId": "list_registry_api_admin_registry_get",
         "parameters": [
           {
@@ -169458,7 +170564,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``\n(OTLP request bodies the worker failed to process, fixed at 7 days) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except ``client_sessions``, which follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` and\n``otlp_inbox``, which are fixed at 7 days and always run, and\n``session_analysis_orphans``, which always runs and deletes the facets,\nmemory signals and proposal evidence of a store session whose source is\ngone, once that analysis is 7 days old. A configured\nwindow defaults to 0 (keep forever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,\n``web_journeys``, ``artifact_visits``, ``artifact_recent_opens`` (each person's Recently\nopened history, never kept forever: its window is 1 to 3650 days, 90 by default),\n``session_transcripts`` (the transcript files of\nthe session store, each removed together with the rows derived from it),\n``client_sessions`` (sessions received over OTLP or uploaded, with their\nevents), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``\n(OTLP request bodies the worker failed to process, fixed at 7 days) and\n``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``, except ``client_sessions``, which follows\n``retention.session_transcripts_days``, and ``telemetry_batches`` and\n``otlp_inbox``, which are fixed at 7 days and always run, and\n``session_analysis_orphans``, which always runs and deletes the facets,\nmemory signals and proposal evidence of a store session whose source is\ngone, once that analysis is 7 days old. A configured\nwindow defaults to 0 (keep forever) \u2014 nothing is pruned until an admin explicitly sets one \u2014 except\n``web_journeys``, which defaults to 90 days: its rows hold only timings,\nnever content or a user id, so a bounded default is the safer one.\n``client_sessions`` and ``telemetry_batches`` are Postgres-only and report\nnothing pruned on a DuckDB-backed instance. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -189498,7 +190604,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count``, ``space_preview`` (the titles of a\nspace's first three members the caller can read, in the space's order) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -190152,9 +191258,74 @@
         ]
       }
     },
+    "/api/artifacts/access-requests/{request_id}": {
+      "get": {
+        "description": "One access request, for its artifact's owner or an Admin: the page an\nowner's request email links to. Any status, so a request answered\nelsewhere says so. `404 not_found` for anyone else and while the rollout\nswitch `artifact_quick_share` is off.",
+        "operationId": "get_access_request_api_artifacts_access_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequestDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Access Request",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/access-requests/{request_id}/decision": {
       "post": {
-        "description": "Approve or decline the request (owner or Admin).\n\n`approve` grants the requester Reader access: it adds one grant and keeps\nevery other. `decline` tells the requester once, neutrally, with no\nreviewer identity. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids\nthe grant.",
+        "description": "Approve or decline the request (owner or Admin).\n\n`approve` grants the requester the role in `level` (Reader when omitted):\nit adds one grant and keeps every other. `422 invalid_level` for an\nunknown role, `422 level_not_available` for a role other than Reader\nwhile `artifact_quick_share` is off. `decline` tells the requester once, neutrally, with no\nreviewer identity. `404 not_found` for anyone who may not decide, `409\nrequest_closed` when the request was already answered or is no longer\nopen, `409 audience_exceeded` when the artifact's audience rule forbids\nthe grant.",
         "operationId": "decide_access_request_api_artifacts_access_requests__request_id__decision_post",
         "parameters": [
           {
@@ -195855,6 +197026,64 @@
           }
         },
         "summary": "Get Links",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/opened": {
+      "post": {
+        "description": "Record that you opened this artifact's page in the browser, for your own Recently opened history.\n\nAnswers 204 in every case; it records nothing for a token, an agent,\nview-as, or while the feature is off.",
+        "operationId": "artifact_opened_api_artifacts__artifact_id__opened_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifact Opened",
         "tags": [
           "artifacts"
         ]
@@ -227875,6 +229104,126 @@
         ]
       }
     },
+    "/api/me/preferences/google-chat-notifications": {
+      "get": {
+        "description": "Whether Agnes may send the caller direct messages in Google Chat. On until they turn it off.",
+        "operationId": "get_google_chat_notifications_api_me_preferences_google_chat_notifications_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatNotifications"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Google Chat Notifications",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Turn Google Chat direct messages from Agnes on or off for the caller. Agnes notifications, email, Slack and Telegram are unchanged.",
+        "operationId": "set_google_chat_notifications_api_me_preferences_google_chat_notifications_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleChatNotifications"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleChatNotifications"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Google Chat Notifications",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
     "/api/me/preferences/language": {
       "get": {
         "description": "The caller's preferred language. It sets the language of the phone-number verification call and of voice calls with agents.",
@@ -228107,6 +229456,317 @@
         "summary": "Get Profile",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/recent-artifacts": {
+      "delete": {
+        "description": "Clear your whole Recently opened history at once.\n\nWorks whether or not the feature is turned on. An open that was already\non its way when you cleared is not added back.",
+        "operationId": "clear_recent_artifacts_api_me_recent_artifacts_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Recent Artifacts",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser: the reader page or the\nartifact page. CLI and agent reads never count, and opens within about a\nminute of each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status`` and ``updated_at``; one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. Answers\n``404 recent_artifacts_disabled`` while the feature is off.",
+        "operationId": "list_recent_artifacts_api_me_recent_artifacts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 400,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentArtifactsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Recent Artifacts",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/recent-artifacts/remove": {
+      "post": {
+        "description": "Remove one artifact from your Recently opened history.\n\nOpening it again adds it back. An id that is not in your history changes\nnothing. Works whether or not the feature is turned on.",
+        "operationId": "remove_recent_artifact_api_me_recent_artifacts_remove_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecentArtifactRemove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Recent Artifact",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/recent-artifacts/settings": {
+      "get": {
+        "description": "How long your Recently opened history is kept: your choice, the server's limit and the effective days.",
+        "operationId": "get_recent_artifacts_settings_api_me_recent_artifacts_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentArtifactsSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Recent Artifacts Settings",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Choose how long your Recently opened history is kept.\n\n``retention_days`` is a whole number from 1 to the server's limit, or\n``null`` to follow the server. A shorter time deletes older entries at\nonce; they do not come back if you choose a longer time later. Works\nwhether or not the feature is turned on.",
+        "operationId": "update_recent_artifacts_settings_api_me_recent_artifacts_settings_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecentArtifactsSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentArtifactsSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Recent Artifacts Settings",
+        "tags": [
+          "artifacts"
         ]
       }
     },
@@ -268131,6 +269791,18 @@
         "operationId": "get_dsl_api_workflows_dsl_get",
         "parameters": [
           {
+            "description": "Read it for an instance workflow (admins only).",
+            "in": "query",
+            "name": "instance",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Read it for an instance workflow (admins only).",
+              "title": "Instance",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -269510,6 +271182,137 @@
           }
         },
         "summary": "Handover",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/job-grant": {
+      "delete": {
+        "description": "Revoke the instance workflow's job grant (admins). New runs can no longer start the job.",
+        "operationId": "revoke_job_api_workflows__artifact_id__job_grant_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Job",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "put": {
+        "description": "Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant.",
+        "operationId": "grant_job_api_workflows__artifact_id__job_grant_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowJobGrantBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowJobGrantOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Grant Job",
         "tags": [
           "workflows"
         ]

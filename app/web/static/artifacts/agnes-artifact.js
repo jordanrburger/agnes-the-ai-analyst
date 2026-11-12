@@ -52,7 +52,10 @@
   if (!share || (!hasData && !formResponses)) { return; }
 
   var base = "/p/" + encodeURIComponent(share) + "/data";
+  var progressUrl = "/p/" + encodeURIComponent(share) + "/fetch-progress";
   var listeners = [];
+  var progressListeners = [];
+  var PROGRESS_POLL_MS = 1000;
   var manifest = null;           /* the last /data answer */
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
@@ -190,7 +193,7 @@
     return { "Authorization": "Bearer " + token, "Accept": "application/json" };
   }
 
-  function send(path, method, payload) {
+  function send(url, method, payload) {
     var init = {
       method: method,
       headers: headers(),
@@ -201,7 +204,7 @@
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(payload);
     }
-    return fetch(base + path, init).then(function (response) {
+    return fetch(url, init).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
           var error = new Error((body && body.error) || ("http_" + response.status));
@@ -224,14 +227,15 @@
     if (disconnected) { return Promise.reject(disconnectedError()); }
     var method = (options && options.method) || "GET";
     var payload = options && options.body;
+    var url = (options && options.url) || (base + path);
     var ready = (token && renewAt && Date.now() >= renewAt && !disconnected)
       ? renew().catch(function () { /* the call below reports it */ })
       : Promise.resolve();
     return ready.then(function () {
       if (disconnected) { throw disconnectedError(); }
-      return send(path, method, payload).catch(function (error) {
+      return send(url, method, payload).catch(function (error) {
         if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { throw error; }
-        return renew().then(function () { return send(path, method, payload); }, function () { throw error; });
+        return renew().then(function () { return send(url, method, payload); }, function () { throw error; });
       });
     });
   }
@@ -484,6 +488,58 @@
     window.setTimeout(poll, delay);
   }
 
+  function fetchesExpected() {
+    if (!token) { return false; }
+    if (!manifest) { return true; }
+    if (manifest.mode && manifest.mode !== "viewer") { return false; }
+    var queries = manifest.queries || [];
+    for (var i = 0; i < queries.length; i++) {
+      if (queries[i] && queries[i].over === "fetches") { return true; }
+    }
+    return false;
+  }
+
+  function emitProgress(progress) {
+    for (var i = 0; i < progressListeners.length; i++) {
+      try { progressListeners[i](progress); } catch (ignored) { continue; }
+    }
+    if (typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("agnes:data-progress", { detail: progress }));
+    }
+  }
+
+  function watchProgress(pending) {
+    if (!fetchesExpected()) { return; }
+    var settled = false;
+    var shown = false;
+    var waiting = null;
+    function schedule() {
+      if (!settled && !disconnected) { waiting = window.setTimeout(poll, PROGRESS_POLL_MS); }
+    }
+    function poll() {
+      waiting = null;
+      if (settled || disconnected) { return; }
+      if (document.hidden) { schedule(); return; }
+      call("", { method: "GET", url: progressUrl }).then(function (body) {
+        if (settled) { return; }
+        if (body && body.state === "running") {
+          shown = true;
+          emitProgress(body);
+        }
+        schedule();
+      }, function (error) {
+        if (!settled && !refusedError(error)) { schedule(); }
+      });
+    }
+    function stop() {
+      settled = true;
+      if (waiting) { window.clearTimeout(waiting); waiting = null; }
+      if (shown) { emitProgress({ state: "idle" }); }
+    }
+    pending.then(stop, stop);
+    schedule();
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -586,6 +642,7 @@
       });
       var settle = function () { refreshing = null; };
       refreshing.then(settle, settle);
+      watchProgress(refreshing);
       return refreshing;
     },
 
@@ -657,6 +714,10 @@
       if (manifest) { try { fn(Agnes.freshness()); } catch (err) { /* see announce() */ } }
     },
 
+    onProgress: function (fn) {
+      if (typeof fn === "function") { progressListeners.push(fn); }
+    },
+
     /* Poll for a FRESHER snapshot — `/data`, never `/refresh`: a document
        that re-queried the warehouse on a timer is exactly what the author's
        cadence exists to prevent. `0` (or no argument) stops. */
@@ -712,8 +773,10 @@
         }
         var url = respondUrl(input);
         if (url.length > MAX_RESPOND_URL) { throw helperError("too_large", "the answer is too long to send"); }
+        var activation = typeof navigator !== "undefined" && navigator.userActivation;
+        var gesture = !!(activation && activation.isActive);
         var opened = window.open(url, "_blank");
-        if (!opened) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
+        if (!opened && !gesture) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
         resolve({ opened: true });
       });
     },

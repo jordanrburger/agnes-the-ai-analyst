@@ -83,6 +83,12 @@ def _gate_data_apps() -> bool:
     return data_apps_nav_enabled()
 
 
+def _gate_claude_enterprise_analytics() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("claude_enterprise_analytics"))
+
+
 def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
@@ -323,6 +329,12 @@ def _gate_agent_workflows() -> bool:
     return exposure.visible() and _gate_artifacts()
 
 
+def _gate_agent_workflows_engine() -> bool:
+    from src.workflows import exposure
+
+    return exposure.instance_ops_on() and _gate_artifacts()
+
+
 def _gate_workflow_data_reads() -> bool:
     from app.switches import switch_value
 
@@ -440,6 +452,18 @@ def _gate_artifact_live_cursors() -> bool:
     return switch_on()
 
 
+def _gate_artifact_recently_opened() -> bool:
+    from src.artifacts.recent_opens import enabled
+
+    return _gate_artifacts() and enabled()
+
+
+def _gate_google_chat_notifications() -> bool:
+    from src.google_chat.secrets import enabled
+
+    return enabled()
+
+
 def _gate_teams_bot() -> bool:
     from services.teams_bot.config import teams_enabled
 
@@ -448,6 +472,7 @@ def _gate_teams_bot() -> bool:
 
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "teams_bot": _gate_teams_bot,
+    "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
     "data_app_autoscaling": _gate_data_app_autoscaling,
@@ -455,8 +480,10 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "artifact_live_cursors": _gate_artifact_live_cursors,
+    "artifact_recently_opened": _gate_artifact_recently_opened,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
+    "claude_enterprise_analytics": _gate_claude_enterprise_analytics,
     "issue_reports": _gate_issue_reports,
     "issue_triage": _gate_issue_triage,
     "issue_participants": _gate_issue_participants,
@@ -466,6 +493,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agnes_features": _gate_agnes_features,
     "desktop_app_download": _gate_desktop_app_download,
     "agent_workflows": _gate_agent_workflows,
+    "agent_workflows_engine": _gate_agent_workflows_engine,
     "workflow_data_reads": _gate_workflow_data_reads,
     "workflow_web_reads": _gate_workflow_web_reads,
     "metric_governance": _gate_metric_governance,

@@ -62,7 +62,9 @@ import {
 } from './model'
 import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
 import { ReachCard } from './ReachCard'
+import { useRecordOpen } from './recentlyOpened'
 import { SharingEditor } from './SharingEditor'
+import { ArtifactShareDialog } from './ArtifactShareDialog'
 import { SharingSummary } from './SharingSummary'
 import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
@@ -221,6 +223,10 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
+  const navigationKey = useRouterState({
+    select: (state) => state.location.state.__TSR_key ?? state.location.href,
+  })
+  useRecordOpen(artifactId, navigationKey, page.isSuccess, client.opened)
   const panelMode = page.data?.context.data_panel
     ? dataModeOf(page.data.context.data_panel)
     : 'none'
@@ -320,6 +326,7 @@ export function useArtifactDetailPage(
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
+  const [shareOpen, setShareOpen] = useState(false)
   const [problem, setProblem] = useState<string | undefined>()
   const [commentRulesDirty, setCommentRulesDirty] = useState(false)
   const [dataDirty, setDataDirty] = useState(false)
@@ -363,6 +370,24 @@ export function useArtifactDetailPage(
     window.addEventListener('hashchange', reveal)
     return () => window.removeEventListener('hashchange', reveal)
   }, [redesigned, artifactId, navigate, locationHash, manager])
+  const quickShare = Boolean(page.data?.context.quick_share_enabled)
+  useEffect(() => {
+    if (locationHash !== 'share' || !page.data) return
+    if (quickShare && owner && page.data.artifact.status !== 'trashed') {
+      setShareOpen(true)
+      void navigate({
+        href: `${window.location.pathname}${window.location.search}`,
+        replace: true,
+        resetScroll: false,
+      })
+    } else
+      void navigate({
+        href: `${window.location.pathname}${window.location.search}#pd-access`,
+        replace: true,
+        resetScroll: false,
+        hashScrollIntoView: true,
+      })
+  }, [locationHash, quickShare, owner, page.data, navigate])
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
 
   const showDecision = (id: string) => {
@@ -574,6 +599,7 @@ export function useArtifactDetailPage(
             spaceShareId={activePath.at(-1)}
             spacePath={activePath}
             isSpace={context.is_space}
+            canManage={abilities(artifact, context).manage}
             readerUrl={artifact.url}
             notes={items}
           />
@@ -622,14 +648,21 @@ export function useArtifactDetailPage(
             Reopen as draft to edit
           </Button>
         ) : undefined
+      const headerShare = !editAction && context.quick_share_enabled && can.owner && !can.trashed
       const menu: OverflowMenuItem[] = [
         ...links.map((link) => ({
           label: `Copy ${link.label} link`,
           onSelect: () => void copyArtifactLink(link.url),
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
-        ...(can.owner && !can.trashed
-          ? [{ label: 'Share…', onSelect: () => openSection('pd-access') }]
+        ...(can.owner && !can.trashed && !headerShare
+          ? [
+              {
+                label: 'Share…',
+                onSelect: () =>
+                  context.quick_share_enabled ? setShareOpen(true) : openSection('pd-access'),
+              },
+            ]
           : []),
         ...(context.settings_redesign_enabled && can.manage && !can.trashed
           ? [{ label: 'Settings…', onSelect: () => openSection('lifecycle') }]
@@ -741,7 +774,11 @@ export function useArtifactDetailPage(
         ) : undefined,
         secondaryAction:
           editAction ??
-          (artifact.url && !contextPending ? (
+          (headerShare ? (
+            <Button variant="secondary" onClick={() => setShareOpen(true)}>
+              Share
+            </Button>
+          ) : artifact.url && !contextPending ? (
             <Button
               variant="secondary"
               onClick={() => void copyArtifactLink(openUrl ?? artifact.url ?? '')}
@@ -1016,6 +1053,7 @@ export function useArtifactDetailPage(
                   <SpaceSection
                     client={client}
                     artifactId={artifactId}
+                    spaceTitle={artifact.title || 'this space'}
                     enabled={context.is_space}
                     spaceShareId={artifact.share_id}
                     ancestorPath={activePath}
@@ -1088,6 +1126,7 @@ export function useArtifactDetailPage(
                   publicLinks={context.public_links}
                   canShare={can.owner && !can.trashed}
                   canEditRules={can.manage && !can.trashed && !redesigned}
+                  onShare={context.quick_share_enabled ? () => setShareOpen(true) : undefined}
                 />
               }
               transfer={
@@ -1291,6 +1330,7 @@ export function useArtifactDetailPage(
                     client={client}
                     artifactId={artifactId}
                     requests={requests.data ?? []}
+                    quickShare={context.quick_share_enabled}
                   />
                 ),
               },
@@ -1534,6 +1574,18 @@ export function useArtifactDetailPage(
             error={problem}
             onCancel={() => setPrompt(null)}
             onConfirm={(value) => password.mutate(value)}
+          />
+        )}
+        {page.data.context.quick_share_enabled && (
+          <ArtifactShareDialog
+            open={shareOpen}
+            client={client}
+            artifact={page.data.artifact}
+            context={page.data.context}
+            brand={instanceName}
+            requests={requests.data ?? []}
+            onClose={() => setShareOpen(false)}
+            onMoreOptions={() => openSection('pd-access')}
           />
         )}
         {compare && versions.data && (

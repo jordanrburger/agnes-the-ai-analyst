@@ -264,7 +264,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
     "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
+    "extraction_facts_coverage_manifest": SweptFlag(("extraction", "facts", "coverage_manifest_enabled")),
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
+    "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
     "mcp_query_param_token": SweptFlag(
         ("mcp", "allow_query_param_token"),
         (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
@@ -285,9 +287,14 @@ SWEEP: dict[str, SweptFlag] = {
     "sharepoint_parent_scope_proposal": SweptFlag(("features", "sharepoint_parent_scope_proposal")),
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
     "quick_search": SweptFlag(("features", "quick_search")),
+    "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
     "teams_bot": SweptFlag(
         ("teams", "enabled"),
         (StatusProbe("admin", "/api/admin/teams-secrets", (404,), (200,), off_code="teams_bot_disabled"),),
+    ),
+    "google_chat_notifications": SweptFlag(
+        ("google_chat", "enabled"),
+        (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
     ),
     "agent_memory_capture": SweptFlag(("features", "agent_memory_capture"), inert_while_off=("corporate_memory_v2",)),
     "agent_panel": SweptFlag(
@@ -343,6 +350,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
     "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
+    "artifact_quick_share": SweptFlag(("features", "artifact_quick_share")),
     "artifact_knowledge_spaces": SweptFlag(
         ("features", "artifact_knowledge_spaces"),
         (
@@ -393,8 +401,10 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
     "keboola_export_full_refresh": SweptFlag(("features", "keboola_export_full_refresh")),
+    "ai_settings_redesign": SweptFlag(("features", "ai_settings_redesign")),
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
+    "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (
@@ -601,6 +611,14 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
     "artifact_live_cursors": SweptFlag(("features", "artifact_live_cursors")),
+    "artifact_recently_opened": SweptFlag(
+        ("features", "artifact_recently_opened"),
+        (
+            StatusProbe(
+                "analyst_a", "/api/me/recent-artifacts", (404,), (200, 501), off_code="recent_artifacts_disabled"
+            ),
+        ),
+    ),
     "chat_llm_gateway": SweptFlag(
         ("features", "chat_llm_gateway_enabled"),
         (StatusProbe("admin", "/api/admin/ai/chat-gateway/key", (404,), (200,), off_code="chat_llm_gateway_disabled"),),

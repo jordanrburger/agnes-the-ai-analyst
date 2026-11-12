@@ -165,6 +165,25 @@ def test_publish_retry_returns_the_same_version_and_never_publishes_twice(env):
     assert _version_count(body["artifact_id"]) == 1
 
 
+def test_publish_reports_a_hidden_google_embed_from_this_write_only(env, monkeypatch):
+    from app import switches
+
+    patched = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "artifact_embeds" else patched(name))
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"form_responses": True}, headers=owner).status_code == 200
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    sheet = "https://docs.google.com/spreadsheets/d/" + "1" * 44 + "/edit"
+    saved = _save(env, wc, markdown=f"# Memo\n\n[Budget]({sheet}){{embed}}\n").json()
+    first = _publish(env, saved)
+    assert first.status_code == 200, first.text
+    assert [notice["code"] for notice in first.json()["notices"]] == ["embeds_google_hidden"]
+    retried = _publish(env, saved)
+    assert retried.status_code == 200 and retried.json()["version"] == first.json()["version"]
+    assert retried.json()["notices"] == []
+
+
 def test_publish_of_an_older_revision_that_never_published_is_stale(env):
     wc = _new(env)
     _save(env, wc, markdown="# Plan\n\nnewer")

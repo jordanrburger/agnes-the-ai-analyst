@@ -224,7 +224,25 @@ them, while the browser pages still show an admin everything.
   document. **Rows per table part** (50 by default) and **Characters per table
   part** (10000 by default) set how big a table part is. A document read in parts
   costs more, mostly because its later rows now produce facts, and it counts as
-  read only when every table part was.
+  read only when every table part was. A table part whose rows yield no facts
+  is read once more, and if it is still empty the run's report counts it under
+  empty table parts.
+- **Relationships from table rows** in Instance settings (off by default) reads
+  a table row as a statement. When a row names both ends of a relationship in
+  your ontology, such as a deal and its client, extraction records that
+  relationship and quotes the row as its evidence, for every row of the table.
+  Off, two names in one row are treated as mentioned together, and no
+  relationship is recorded. A column header that names some other relation,
+  such as a competitor, records none. Documents already read get the rule only
+  when you read them again.
+- **Coverage manifest** in Instance settings (off by default) records, for each
+  document extraction reads, what it said that no kept fact holds: table rows
+  no fact ties, and amounts, ids and person names no fact holds. It stores
+  positions in the document and counts, never the document's text, and it
+  costs no model call, and it is kept under the document's own access rule.
+  This release shows admins counts only. The run's report counts documents flagged, rows untied and flags
+  by kind, and the extraction page shows documents flagged and rows untied
+  next to the facts count.
 
 ## Keeping it current
 

@@ -379,6 +379,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="person_initials_avatars",
+        purpose="rollout",
+        issue=7252,
+        introduced="2026-11-11",
+        config_keys=("features", "person_initials_avatars"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person without a profile photo shows their initials on a soft tint from the identity palette, hashed "
+            "from their email so they keep one colour on every page; a sign-in photo or Gravatar shows over it. "
+            "Off: the design system's generated face. Read on every page load."
+        ),
+    ),
+    Switch(
         name="quick_search",
         purpose="rollout",
         issue=6992,
@@ -2949,6 +2967,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="google_chat_notifications",
+        purpose="rollout",
+        issue=7341,
+        introduced="2026-11-12",
+        config_keys=("google_chat", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
+            "next to Slack and Telegram, for the notices those already carry and the personal artifact agent's "
+            "important messages. Needs the Chat app installed for the organization and the service account key "
+            "stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
+            "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
+        ),
+    ),
+    Switch(
         name="voice_calls",
         purpose="rollout",
         introduced="2026-10-08",
@@ -3135,6 +3173,47 @@ SWITCHES: tuple[Switch, ...] = (
             "row, and each table part is its own model call. The facts are merged under the one document, "
             "and the document counts as done only when every part succeeded. Off: one call per "
             "document, as before, so a long price list can lose most of its rows to the output limit."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_table_relationships",
+        purpose="rollout",
+        introduced="2026-11-12",
+        issue=7339,
+        config_keys=("extraction", "facts", "table_relationships_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction reads every table row as a statement: each cell naming an entity of an "
+            "ontology type yields that entity, and when a row names an entity of a "
+            "relationship type's source type and one of its target type, and the column headers fit "
+            "that relationship, the model emits the relationship for every such row, quoting the row "
+            "as its evidence. Driven by the ontology's relationship types, never by column names. "
+            "Off: the model treats two names in one row as co-occurrence and emits no relationship."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_coverage_manifest",
+        purpose="rollout",
+        introduced="2026-11-12",
+        issue=7350,
+        config_keys=("extraction", "facts", "coverage_manifest_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction records a coverage manifest for every document it extracts: which table rows "
+            "no kept fact ties, and which amounts, ids and person-name forms no kept fact holds. The "
+            "manifest stores character offsets and counts only, never document text, needs no model call, "
+            "and adds coverage_docs_flagged, coverage_rows_untied and coverage_flags_by_kind to the run "
+            "report. Off: no manifest and no coverage counters."
         ),
     ),
     Switch(
@@ -4189,7 +4268,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Disk guard: a table sync waits (shown as waiting for disk) instead of failing when the data disk is "
             "below the disk floor, and retries by itself. Its settings are the disk_guard section. Only the "
             "Keboola table sync and the materialized sync are held back so far; the free space is compared "
-            "with the floor, not with the size of the table."
+            "with the floor and with an estimate of the disk each table needs."
         ),
     ),
     Switch(
@@ -4336,13 +4415,15 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("features", "artifact_static_previews"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
+        default_on_since="2026-11-11",
         effect="live",
         category="product",
         editable=True,
         description=(
-            "The Artifacts grid shows each card as its stored cover image, or a generated placeholder when it has "
-            "none, and loads no live preview. "
+            "The Artifacts grid shows each card as its stored cover image, or without one a page sheet with its "
+            "title and summary (the generated cover image in the classic look), and loads no live preview. "
+            "On by default since 2026-11-11. "
             "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
         ),
     ),
@@ -4434,6 +4515,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_recently_opened",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-12",
+        config_keys=("features", "artifact_recently_opened"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
+            "browser (the reader page or the artifact page), visible only to that person through "
+            "`GET /api/me/recent-artifacts`, `agnes artifact recent` and the `artifact_recent` assistant tool. "
+            "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
+            "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
+            "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
+        ),
+    ),
+    Switch(
         name="artifact_live_cursors",
         purpose="rollout",
         issue=7230,
@@ -4466,11 +4568,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Embeds in HTML artifact pages: a link marked `data-agnes-embed` to YouTube, Vimeo, Loom or Figma "
+            "Embeds in artifact pages: a link marked `data-agnes-embed` in HTML, or `{embed}` right after a "
+            "Markdown link, to YouTube, Vimeo, Loom or Figma "
             "shows as a card that plays in a window outside the page's sandbox (`GET /_embed/play` on the reader "
             "host, or a dialog in the Agnes app), and a marked Google Sheets or Docs link shows inline on pages "
             "without live data or form responses. Publishing a page with an embed the reader would only see as a "
-            "link adds a `notices` entry to the publish response. Off: no helper script is added, the page "
+            "link adds a `notices` entry to the publish response, and the web editor's link dialog offers Show "
+            "as embed. Off: no helper script is added, the page "
             "policy is unchanged (no frames), `/_embed/play` answers 404, the Agnes app ignores play requests and "
             "no notices are returned; every marked link stays an ordinary link. Live, read per request; pages "
             "already open keep what they loaded."
@@ -4493,6 +4597,28 @@ SWITCHES: tuple[Switch, ...] = (
             "owns the artifact, who the request goes to (the owner, or the instance administrators when the owner "
             "cannot take requests) and when the artifact was last updated. Never the owner's email. "
             "Off: the page shows only the form. Live, read per request."
+        ),
+    ),
+    Switch(
+        name="artifact_quick_share",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-12",
+        config_keys=("features", "artifact_quick_share"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google-Docs-style sharing for artifacts. The artifact page's Share opens one dialog: pending access "
+            "requests, add people and groups, everyone with access and their role, who can open the link, and Copy "
+            "link. Answering an access request picks the role (Reader, Commenter or Editor), and the owner's request "
+            "email links to a page that shares in one click as the role chosen in the email or declines. Off: Share "
+            "jumps to the sharing section, approval grants Reader only (`422 level_not_available` for another role), "
+            "the email links to the artifact page and `GET /api/artifacts/access-requests/{id}` answers 404. "
+            "Live, read per request."
         ),
     ),
     Switch(
@@ -5679,12 +5805,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A table's access rule can require a linked identity (entra_oidc:<tenant GUID>): an admin sets it "
-            "with the rule, and a non-admin whose Agnes account is not linked to that Entra tenant gets 403 "
-            "with the fix to sign in with SSO. Off: a new required identity cannot be set. A required identity "
-            "already stored is always enforced, also with the switch off. A rule may also compare CURRENT_TIMESTAMP "
-            "with a zoned instant (CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule nobody renewed "
-            "returns 0 rows after its bound; off, saving such a rule is refused. Read on every request."
+            "A table's access rule may compare CURRENT_TIMESTAMP with a zoned instant "
+            "(CURRENT_TIMESTAMP < TIMESTAMPTZ '...+00:00'), so a rule nobody renewed returns 0 rows after its "
+            "bound. Off, saving such a rule is refused; a rule already stored keeps working. Read on every request."
         ),
     ),
     Switch(
@@ -5855,6 +5978,56 @@ SWITCHES: tuple[Switch, ...] = (
             "email its identity provider asserts at sign-in when no other account holds it and neither "
             "address is privileged. Off: both endpoints answer 404 feature_disabled and SSO sign-in keeps "
             "the account's email (drift is only logged). Postgres only. Live, read on every request."
+        ),
+    ),
+    Switch(
+        name="ai_settings_redesign",
+        purpose="rollout",
+        issue=7316,
+        introduced="2026-11-12",
+        config_keys=("features", "ai_settings_redesign"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "AI providers in one list: the AI area of `/admin/server-config` shows every AI provider of the instance "
+            "as one list (the main provider from `ai.provider`, each named provider in `ai.providers`, and chat's "
+            "provider from `chat.llm.provider` while chat is on), each with its kind, models, whether its key is "
+            "stored and what uses it, and adds and edits providers through forms instead of the raw `ai.provider`, "
+            "`ai.base_url`, `ai.vertex.project_id`, `ai.vertex.region` and `ai.providers` fields. "
+            "Under the list, the model `ai.model` reads as the model for Agnes's own work, and on the Copilot chat "
+            "engine the chat models move there from the Server area as pickers (`chat.copilot.conversation`, `work` "
+            "and `routing.*` models and efforts, `chat.copilot.choice.models`, the `copilot_model_providers` and "
+            "`copilot_model_choice` switches), offering only the models chat can run and showing the others "
+            "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
+            "The area's summary names what Agnes's own work and chat run on. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers` and `ai_chat`. The forms save through the "
+            "same `POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do "
+            "not change. Off: the AI and Server areas as before and both fields are null. Read on every request."
+        ),
+    ),
+    Switch(
+        name="claude_enterprise_analytics",
+        purpose="rollout",
+        issue=7288,
+        introduced="2026-11-12",
+        config_keys=("features", "claude_enterprise_analytics"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
+            "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
+            "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
+            "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
+            "created and its tables cannot be registered, the connection key test says the feature is off, and "
+            "Add source does not offer it. Read on every request."
         ),
     ),
 )

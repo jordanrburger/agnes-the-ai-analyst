@@ -397,13 +397,26 @@ GOOGLE_HIDDEN_NOTICE = {
 }
 
 
-def publish_notices(html: str | None, artifact: dict | None) -> list[dict[str, str]]:
+GOOGLE_EMBED_FLAG = "google_embed"
+
+
+def built_embed_flags(html: str | None) -> dict[str, bool]:
     from app.switches import switch_value
 
-    if not html or not switch_value("artifact_embeds"):
+    if not html or not switch_value("artifact_embeds") or not has_google_embed(html):
+        return {}
+    return {GOOGLE_EMBED_FLAG: True}
+
+
+def carried_embed_flags(*written: dict | None) -> dict[str, bool]:
+    return {GOOGLE_EMBED_FLAG: True} if any((row or {}).get(GOOGLE_EMBED_FLAG) for row in written) else {}
+
+
+def publish_notices(written: dict | None, artifact: dict | None) -> list[dict[str, str]]:
+    from app.switches import switch_value
+
+    if not carried_embed_flags(written) or not switch_value("artifact_embeds"):
         return []
     row = artifact or {}
     gated = (row.get("data_mode") or "none") != "none" or bool(row.get("form_responses"))
-    if gated and has_google_embed(html):
-        return [dict(GOOGLE_HIDDEN_NOTICE)]
-    return []
+    return [dict(GOOGLE_HIDDEN_NOTICE)] if gated else []

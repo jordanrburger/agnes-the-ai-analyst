@@ -916,10 +916,32 @@ def _access_request(ctx: _Ctx, request_id: Any) -> tuple[dict | None, dict | Non
         return None, None, None
 
 
+_REQUEST_ROLES = {
+    "reader": ("Reader", "They can open and read it; nobody else's access changes."),
+    "commenter": ("Commenter", "They can read and comment on it; nobody else's access changes."),
+    "editor": (
+        "Editor",
+        "They can publish new versions and change its settings; nobody else's access changes.",
+    ),
+}
+
+
+def _quick_share_enabled() -> bool:
+    try:
+        from src.artifacts.access_requests import quick_share_enabled
+
+        return quick_share_enabled()
+    except Exception:
+        logger.debug("action approval preview: quick share switch lookup failed", exc_info=True)
+        return False
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
     from app.chat import approval_preview as ap
 
     decision = ctx.get("decision")
+    role_arg = ctx.get("role")
+    role, role_note = _REQUEST_ROLES.get(role_arg if isinstance(role_arg, str) else "", _REQUEST_ROLES["reader"])
     row, artifact, requester = _access_request(ctx, ctx.get("request_id"))
     if artifact:
         ctx.artifact, ctx.readable = artifact, True
@@ -930,7 +952,7 @@ def _access_request_decide(ctx: _Ctx) -> None:
         name, email = requester.get("name"), requester.get("email")
         who = f"{name} ({email})" if name and email else (name or email)
     if decision == "approve":
-        ctx.strong("give " + (str(who) if who else "the person who asked") + " Reader access")
+        ctx.strong("give " + (str(who) if who else "the person who asked") + f" {role} access")
         ctx.text(" to ")
     elif decision == "decline":
         ctx.strong("decline " + (f"the request from {who}" if who else "a request"))
@@ -941,8 +963,12 @@ def _access_request_decide(ctx: _Ctx) -> None:
     ctx.target()
     if row:
         ctx.fact("Their message", _str(row.get("message")))
+    if decision == "approve" and role != "Reader" and not _quick_share_enabled():
+        ctx.refuse(f"Only Reader can be given when answering a request here, so {role} will be refused.")
+    if decision != "approve" and isinstance(role_arg, str) and role_arg:
+        ctx.fact("Role", f"{role}, not given: only an approval gives a role")
     if decision == "approve":
-        ctx.note("They can open and read it; nobody else's access changes.")
+        ctx.note(role_note)
     elif decision == "decline":
         ctx.note("They are told the request was declined, without your name.")
 
@@ -1117,6 +1143,29 @@ def _follow_remove(ctx: _Ctx) -> None:
     ctx.strong("stop following")
     ctx.text(" ")
     ctx.target()
+
+
+def _recent_remove(ctx: _Ctx) -> None:
+    ctx.get("artifact_id")
+    ctx.strong("remove one artifact from your Recently opened history")
+
+
+def _recent_clear(ctx: _Ctx) -> None:
+    ctx.strong("clear your whole Recently opened history")
+    ctx.warn("This cannot be undone.")
+
+
+def _recent_settings(ctx: _Ctx) -> None:
+    days = ctx.get("retention_days")
+    reset = ctx.get("reset")
+    if reset is True:
+        ctx.strong("keep your Recently opened history for the instance's limit")
+    elif isinstance(days, int) and not isinstance(days, bool):
+        ctx.strong("change how long your Recently opened history is kept")
+        ctx.fact("Keep for", f"{days} days")
+        ctx.note("Entries older than that are deleted at once.")
+    else:
+        ctx.strong("read how long your Recently opened history is kept")
 
 
 def _rule_set(ctx: _Ctx) -> None:
@@ -1825,6 +1874,8 @@ def _space_member_add(ctx: _Ctx) -> None:
         "Position",
         str(position) if position is not None else "Append a new member; preserve an existing member's position",
     )
+    label = ctx.get("group_label")
+    ctx.fact("Group", str(label) if isinstance(label, str) and label.strip() else "Keep the current group")
     ctx.note("Membership does not grant access to the member artifact. Its sharing stays independent.")
 
 
@@ -1907,6 +1958,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_follow_add": ("Follow an artifact", _follow_add),
     "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
+    "artifact_recent_remove": ("Remove from Recently opened", _recent_remove),
+    "artifact_recent_clear": ("Clear Recently opened", _recent_clear),
+    "artifact_recent_settings": ("Change how long Recently opened is kept", _recent_settings),
     "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
     "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),

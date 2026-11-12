@@ -136,6 +136,7 @@ from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
+from src.models.extraction_coverage import ExtractionCoverage
 from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
     NodeCollectionMembership,
@@ -145,6 +146,7 @@ from src.models.graph_collection_stats import (
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
 from src.models.graph_merge import GraphMergeLog, GraphMergeRetainedClaim
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import OrgSource, UserOrgAttributes
 from src.models.source_access import (
@@ -519,6 +521,7 @@ __all__ = [
     "EdgeCollectionMembership",
     "ExportWatermark",
     "ExtractionCondition",
+    "ExtractionCoverage",
     "ExtractionRun",
     "Node",
     "NodeAlias",
@@ -714,6 +717,7 @@ __all__ = [
     "VoiceDtmfFailure",
     "VoiceOutboundCall",
     "TeamsIdentity",
+    "GoogleChatBinding",
     "TeamsBindingCode",
     "TeamsThread",
 ]

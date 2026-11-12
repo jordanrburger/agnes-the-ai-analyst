@@ -385,6 +385,19 @@ class SyncStatePgRepository:
                 },
             )
 
+    def merge_wait_state(self, table_ids: List[str], patch: Dict[str, Any]) -> None:
+        if not table_ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """UPDATE sync_state
+                       SET wait_state = COALESCE(wait_state, CAST('{}' AS JSONB)) || CAST(:patch AS JSONB)
+                       WHERE table_id = ANY(:ids) AND status = 'skipped' AND wait_until IS NOT NULL"""
+                ),
+                {"ids": list(table_ids), "patch": json.dumps(patch)},
+            )
+
     def clear_error(self, table_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

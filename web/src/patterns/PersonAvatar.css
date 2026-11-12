@@ -1,0 +1,47 @@
+.person-avatar {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  width: var(--pa-size);
+  height: var(--pa-size);
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--pa-main) 18%, var(--ds-surface));
+  color: color-mix(in oklab, var(--pa-ink) 75%, var(--ds-text-primary));
+  font-size: calc(var(--pa-size) * 0.4);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  user-select: none;
+}
+
+.person-avatar[data-size='xs'] {
+  font-size: calc(var(--pa-size) * 0.56);
+  letter-spacing: 0;
+}
+
+:root[data-theme='dark'] .person-avatar {
+  background: color-mix(in oklab, var(--pa-main) 30%, var(--ds-surface));
+  color: var(--pa-ink-dark);
+}
+
+.person-avatar__photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.person-avatar__photo[data-loaded] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .person-avatar__photo {
+    transition: none;
+  }
+}

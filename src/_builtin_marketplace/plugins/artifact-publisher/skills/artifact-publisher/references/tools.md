@@ -117,7 +117,7 @@ take `artifact_id`; those targeting a page also require `page_id`.
 | `artifact_page_move(page_id=PAGE, parent_page_id=PARENT or null, position=N?)` | `page move ID PAGE --parent PARENT\|home [--position N]` | `POST /pages/{page_id}/move`, body `{parent_page_id, position?}` |
 | `artifact_space_set(enabled=True)` | `space enable ID` / `space disable ID` | `PUT /space`, body `{enabled}` |
 | `artifact_space_members()` | `space members ID [--json]` | `GET /space-members` |
-| `artifact_space_member_add(member_id=MEMBER, position=N)` | `space add ID MEMBER [--position N]` | `PUT /space-members/{member_id}`, body `{position}` |
+| `artifact_space_member_add(member_id=MEMBER, position=N, group_label=G)` | `space add ID MEMBER [--position N] [--group-label G]` | `PUT /space-members/{member_id}`, body `{position, group_label}` |
 | `artifact_space_member_remove(member_id=MEMBER)` | `space remove ID MEMBER` | `DELETE /space-members/{member_id}` |
 | `artifact_spaces()` | `space parents ID [--json]` | `GET /spaces` |
 | `artifact_agent_content_grants()` | `agent-access list ID [--json]` | `GET /agent-content-grants` |
@@ -302,6 +302,10 @@ How to use them: the `artifact-live-data` skill.
 | `artifact_follow_add` | `agnes artifact follow add ID` | `POST /api/me/artifact-follows` |
 | `artifact_follow_remove` | `agnes artifact follow remove ID` | `DELETE /api/me/artifact-follows/{id}` |
 | `artifact_events` | `agnes artifact events [--after N] [--limit N]` | `GET /api/me/artifact-events` |
+| `artifact_recent` | `agnes artifact recent [--limit N] [--cursor C]` | `GET /api/me/recent-artifacts` |
+| `artifact_recent_remove` | `agnes artifact recent remove ID` | `POST /api/me/recent-artifacts/remove` |
+| `artifact_recent_clear` | `agnes artifact recent clear` | `DELETE /api/me/recent-artifacts` |
+| `artifact_recent_settings` | `agnes artifact recent retention [--days N \| --reset]` | `GET`/`PUT /api/me/recent-artifacts/settings` |
 | `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/personal-agent/settings` |
 | `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/personal-agent/settings` |
 | `personal_agent_status` | `agnes personal-agent runs` | `GET /api/me/personal-agent` |

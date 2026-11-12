@@ -182,6 +182,37 @@ Limits and what to expect:
 - Google Forms, Slides, Drive, published-to-web links and Looker are not
   supported and stay links.
 
+#### In a Markdown page and in the web editor
+
+In Markdown, write `{embed}` right after the link, with no space between:
+
+```markdown
+[How the budget works](https://www.youtube.com/watch?v=dQw4w9WgXcQ){embed}
+```
+
+A reference link works the same way (`[How the budget works][video]{embed}`).
+The link then behaves exactly like a marked link in an HTML page, with the
+same limits. On a link that is not an `http` or `https` address, such as a
+link to one of your pages or to a file stored with the artifact, `{embed}` is
+removed and has no effect. A bare web address never becomes an embed on its
+own.
+
+`{embed}` right after a link is always read as this marker and removed from
+the text, even where embeds are off. To keep the text `{embed}` after a link,
+for example in a page that explains this syntax, write `\{embed}`. A page that
+already had `{embed}` right after a link loses that text the next time it is
+published.
+
+In the web editor, select a link and open the link dialog. For an address
+{{ brand }} can embed it offers **Show as embed** or **Keep as link**; a new
+link starts as a link. A link shown as an embed carries a small "embed" label
+in the editor, while the page itself shows the card or the Google file only
+once it is published or previewed. Changing the address to one {{ brand }}
+cannot embed turns the embed back into a link. Where embeds are off, the
+choice is not offered and a link that is already marked keeps its marker.
+When you publish from the editor and a Google file will only show as a link,
+the publish dialog says so.
+
 ## Writing and editing in the browser
 
 Where your administrator has turned on the browser editor, you can write a
@@ -651,6 +682,26 @@ missing access is resolved; it cannot silently remove hidden members.
 
 ## Sharing
 
+### The Share dialog
+
+Where your administrator has turned on the Share dialog, **Share** at the top of
+an artifact you own opens one dialog, the way a shared document does elsewhere.
+**Share…** in an artifact's ⋯ menu on the [Artifacts](/artifacts) list opens the
+same dialog:
+
+- **People who ask for access** are listed first. Pick a role for each and
+  choose **Share**, or **Decline**.
+- **Add people and groups** finds people by name or email and groups by name.
+  Someone you add starts as Reader.
+- **People with access** lists you as the owner and everyone else with a role.
+  Change a role, or choose **Remove access**.
+- **General access** decides who can open the link: **Private** (only the
+  people and groups listed), **Everyone** signed in to {{ brand }}, or a
+  **Public link** that opens without signing in.
+- **Copy link** copies the saved link. **Save** keeps your changes; **Done**
+  closes the dialog when nothing changed. **More options** opens the full
+  sharing section for passwords and access end dates.
+
 Where focused artifact settings are enabled, **Share** takes you to the inline
 **Sharing** section. Choose who can open the document, add people or groups,
 and set their roles. **Save sharing** saves the requested changes; **Cancel**
@@ -732,7 +783,7 @@ People outside {{ brand }} can read a public link but cannot comment.
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
 add directly can be notified — by email, or in their linked Slack or
-Telegram — when your instance has those set up.
+Telegram, or in Google Chat — when your instance has those set up.
 
 ### Cover image and link previews
 
@@ -787,7 +838,8 @@ access, you can ask the owner for it. Sign in, then use the request page at
 [/artifacts-access](/artifacts-access) that the link sends you to, add a short
 message if you like (up to 1000 characters) and send it. The owner is told
 by their usual channels, and you see on the same page when the request is
-decided. Access is granted as **Reader**. A declined request cannot be sent
+decided. You ask only to read it; the owner chooses your role when sharing
+(**Reader** unless they pick another). A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
 
@@ -802,10 +854,18 @@ automatically. The owner's email is never shown.
 As the owner you see pending requests in the **Access requests** section of the
 artifact's page, which opens directly from the notification. Each row shows who
 asked, their message and when. **Approve as Reader** gives them Reader access;
-**Decline** closes the request. If you change the artifact's sharing so the
+**Decline** closes the request.
+
+Where the Share dialog is turned on, you choose the role instead: Reader,
+Commenter or Editor, then **Share**. You can also answer straight from the
+request email: **Share as Reader**, **Share as Commenter**, **Share as Editor**
+and **Decline** each open the request in {{ brand }} with that choice made, and
+one more click shares or declines. Nothing changes until you click, so a link
+that someone else opens, or a mail scanner follows, does nothing. If the
+request was already answered, the page says how. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
-From a terminal, use `agnes artifact access-requests`.
+From a terminal, use `agnes artifact access-requests` (`approve --role commenter` gives a role other than Reader).
 
 To hand an artifact you own to someone else, offer it to them; it changes hands only when they accept
 and you stay an Editor. See [Handing an artifact to someone else](/documentation/artifact-ownership-offers).
@@ -1250,7 +1310,8 @@ with. A report starts with live data off, so its numbers appear once its
 queries are published and a mode is chosen. Per-reader numbers are computed
 when a reader first opens the report: nothing runs when you publish. If the
 version's security check is still running, the page shows the data as held and
-loads the numbers by itself when the check passes. A report built only from
+loads the numbers by itself when the check passes. The check is queued ahead of the
+instance's background work, so it does not wait for that work to drain. A report built only from
 Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
 filters) passes the check at once; a report with scripts of its own waits for
 the check to read them. For shared data, the first
@@ -1373,6 +1434,11 @@ with your own sign-in, so you see only what that tool lets you see, and
 nobody else sees your numbers. This works only in a report that shows each
 reader their own data, and only with tools your admin has approved as
 read-only. Anyone opening the report through a public link sees no numbers.
+
+While the report is asking your tools, its status bar shows how far it has
+got, for example **Fetching numbers from Linear and GitHub: 1 of 2 sources
+done, 9 pages received**, then **Computing numbers…** while it works out
+the figures. The line goes away when the numbers arrive.
 
 The report's status bar tells you when something stands in the way, whether
 or not the report shows its document menu:
@@ -1575,14 +1641,13 @@ look through everything; the other filters look at the loaded artifacts, and a
 count with a + means more may match further down.
 
 **Display** first chooses the **Layout**: **Grid**, the default, where each
-artifact is a card that opens with a small preview of how it looks now, or
-**List** (a table). The layout you pick applies on every tab and is remembered
-in this browser. A preview loads once its card comes on screen and is let go
-when it scrolls away, so a long grid stays quick. When the
-`artifact_static_previews` switch is on, a card shows its cover image, or a
-placeholder when it has none, and loads no live preview. A preview is read
-only: live data and the reader menu load only when you open the artifact
-itself. Select a card or a row, anywhere outside its checkbox and buttons,
+artifact is a card that shows its cover image, or a sheet with its title and
+summary when it has none, or **List** (a table). The layout you pick applies on
+every tab and is remembered in this browser. An admin can turn off the
+`artifact_static_previews` switch to show a live, read-only preview of each
+artifact instead; a live preview loads once its card comes on screen and is let
+go when it scrolls away, and live data and the reader menu load only when you
+open the artifact itself. Select a card or a row, anywhere outside its checkbox and buttons,
 to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
 A trashed artifact cannot be opened, so its card or row opens its details
 page instead. Each card has a checkbox
@@ -1898,7 +1963,8 @@ copies any of the four. In the command line the Knowledge map is
 - Once you follow something, {{ brand }} gives you a **personal agent** (see
   [Agents](/documentation/agents)). It reads the changes on what you follow and
   sends you a message in {{ brand }} only when one matters to you; an
-  important one also reaches Slack or Telegram if you have linked them. A
+  important one also reaches Slack or Telegram if you have linked them, and
+  Google Chat where your instance has set it up. A
   mention or a share reaches you once: through your agent's message, or the
   usual notice when the agent has not written about it within about five
   minutes. It can

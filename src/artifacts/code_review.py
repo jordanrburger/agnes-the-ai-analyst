@@ -66,6 +66,7 @@ log = logging.getLogger(__name__)
 POLICY_VERSION = "2026-09-24.2"
 
 JOB_KIND = "artifacts-code-review"
+JOB_PRIORITY = 20
 STATES: tuple[str, ...] = ("pending", "approved", "flagged", "needs_admin", "error")
 
 #: What a held version answers on the data routes, and what the reader sees.
@@ -187,13 +188,31 @@ def request_review(
         jobs_repo().enqueue(
             JOB_KIND,
             {"artifact_id": artifact_id, "number": int(number), "run": run},
-            idempotency_key=f"{JOB_KIND}:{artifact_id}:{number}:{run}",
+            priority=JOB_PRIORITY,
+            idempotency_key=_job_key(artifact_id, number, run),
         )
     except Exception:
         if strict:
             raise
         log.exception("artifacts: could not enqueue a code review for %s/v%s", artifact_id, number)
     return True
+
+
+def _job_key(artifact_id: str, number: int, run: str) -> str:
+    return f"{JOB_KIND}:{artifact_id}:{number}:{run}"
+
+
+def _job_queued(artifact_id: str, number: int, run: str | None) -> bool:
+    if not run:
+        return False
+    try:
+        from src.repositories import jobs_repo
+
+        jobs = jobs_repo().list_by_idempotency_prefix(_job_key(artifact_id, number, run), statuses=["queued"])
+        return any(int(job.get("priority") or 0) >= JOB_PRIORITY for job in jobs)
+    except Exception:
+        log.exception("artifacts: could not look up the queued code review of %s/v%s", artifact_id, number)
+        return False
 
 
 def ensure_head_reviewed(artifact: dict, repo: Any = None, *, strict: bool = False) -> None:
@@ -441,6 +460,8 @@ def rerun(artifact: dict, *, number: int | None, is_admin: bool, repo: Any = Non
             "only a failed check can be re-run by the owner",
             hint="publish a new version, or ask an admin to review this one",
         )
+    if state == "pending" and _job_queued(str(artifact["id"]), int(version["number"]), version.get("code_review_run")):
+        return {"previous_state": state, **status(artifact, int(version["number"]), repo=repo)}
     if not is_admin:
         cfg = review_config()
         if state == "error":

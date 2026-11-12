@@ -4096,7 +4096,8 @@ async def trash_data_app(
             _revoke_service_token(current)
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
             _rmtree_config_dir(slug)
-            await run_in_threadpool(repo.set_state, current["id"], "stopped")
+            if not never_ran:
+                await run_in_threadpool(repo.set_state, current["id"], "stopped")
             for draft in drafts:
                 await _teardown_draft(repo, slug, draft, conn, user["id"], draft_holders[draft["slug"]])
         if not await run_in_threadpool(repo.trash, current["id"], user["id"]):

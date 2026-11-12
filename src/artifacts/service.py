@@ -100,6 +100,7 @@ from src.artifacts.errors import (
     WritingStyleInvalid,
     WritingStyleUnavailable,
 )
+from src.artifacts.embeds import built_embed_flags
 from src.artifacts.export_markdown import head_source
 from src.artifacts.follows import follow_acting_user, follow_participants
 from src.artifacts.ids import prefixed
@@ -1649,7 +1650,7 @@ class ArtifactsService:
             source_ref=("artifact", created["id"]),
             attrs={"data_mode": created.get("data_mode") or "none"},
         )
-        return self._decorated(created)
+        return {**self._decorated(created), **built_embed_flags(built[0].html)}
 
     def _create_uploaded(
         self,
@@ -1919,7 +1920,7 @@ class ArtifactsService:
             source_ref=("artifact_version", f"{artifact_id}:{published_number}"),
             attrs={"version_number": published_number, "data_mode": artifact.get("data_mode") or "none"},
         )
-        return written
+        return {**written, **built_embed_flags(built[0].html)}
 
     def require_summary_editor(self, *, actor: Any, artifact_id: str, number: int) -> dict:
         """The version, if ``actor`` may edit its summary — else raise.

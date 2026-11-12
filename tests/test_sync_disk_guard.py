@@ -8,6 +8,7 @@ import duckdb
 import pytest
 
 from app.api import sync as sync_api
+from connectors.keboola import size_probe
 from src import disk_guard
 from src.repositories import sync_state_repo, table_registry_repo
 from src.scheduler import filter_due_tables
@@ -98,7 +99,53 @@ def test_unreadable_disk_fails_open(monkeypatch, tmp_path):
     monkeypatch.setattr(disk_guard, "enabled", lambda: True)
     monkeypatch.setattr(shutil, "disk_usage", broken)
     assert disk_guard.snapshot(tmp_path) is None
-    assert disk_guard.begin_pass(tmp_path) is None
+    assert disk_guard.begin_budget(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("source_type", "path", "storage", "last", "output", "scratch", "concurrent"),
+    [
+        ("keboola", disk_guard.PATH_EXTENSION, 8 * GIB, 2 * GIB, 8 * GIB, 32 * GIB, False),
+        ("keboola", disk_guard.PATH_STORAGE_EXPORT, 0, 4 * GIB, 0, 0, False),
+        ("keboola", disk_guard.PATH_STORAGE_EXPORT, None, 4 * GIB, 4 * GIB, 1 * GIB, False),
+        ("keboola", disk_guard.PATH_LEGACY_DOWNLOAD, 1 * GIB, None, 1 * GIB, 4 * GIB, True),
+        ("keboola", disk_guard.PATH_MATERIALIZE, 99 * GIB, 2 * GIB, 2 * GIB, 5 * GIB, False),
+        ("bigquery", disk_guard.PATH_MATERIALIZE, None, 4 * GIB, 4 * GIB, 1 * GIB, False),
+        ("bigquery", disk_guard.PATH_MATERIALIZE, None, None, 0, 0, False),
+        ("keboola", disk_guard.PATH_EXTENSION, None, None, 0, 0, False),
+        ("keboola", disk_guard.PATH_EXTENSION, 0, 0, 0, 0, False),
+        ("keboola", None, 8 * GIB, 8 * GIB, 0, 0, False),
+    ],
+)
+def test_need_is_keyed_by_the_path_a_table_takes_and_unknown_is_zero(
+    source_type, path, storage, last, output, scratch, concurrent
+):
+    need = disk_guard.estimate_need_bytes(source_type, path, storage_size_bytes=storage, last_size_bytes=last)
+    assert (need.output_bytes, need.scratch_bytes) == (output, scratch)
+    assert need.concurrent is (concurrent and output > 0)
+
+
+def _budget(free_gib, floor_gib=10):
+    return disk_guard.DiskBudget(int(free_gib * GIB), floor_gib * GIB, (5,), 60)
+
+
+def test_a_table_goes_at_the_headroom_and_waits_one_byte_above_it():
+    fits = disk_guard.DiskNeed(output_bytes=10 * GIB)
+    assert _budget(20).admit(fits) is None
+    low = _budget(20).admit(disk_guard.DiskNeed(output_bytes=10 * GIB + 1))
+    assert low.reason.startswith("waiting_for_disk") and "10.0 GiB" in low.reason
+    assert _budget(20).admit(disk_guard.NO_NEED) is None
+    assert _budget(9).admit(fits).reason.startswith("waiting_for_disk")
+
+
+def test_tables_that_fit_alone_but_not_together_are_admitted_one_by_one():
+    budget = _budget(26)
+    assert budget.admit(disk_guard.DiskNeed(output_bytes=9 * GIB, scratch_bytes=2 * GIB)) is None
+    assert budget.admit(disk_guard.DiskNeed(output_bytes=4 * GIB, scratch_bytes=1 * GIB)) is None
+    low = budget.admit(disk_guard.DiskNeed(output_bytes=3 * GIB, scratch_bytes=1 * GIB))
+    assert low.reason == "waiting_for_disk: needs 4.0 GiB, 1.0 GiB free above the floor"
+    concurrent = disk_guard.DiskNeed(output_bytes=1 * GIB, scratch_bytes=1 * GIB, concurrent=True)
+    assert budget.admit(concurrent) is not None
 
 
 def _free_space(monkeypatch, free_gib):
@@ -139,6 +186,8 @@ def keboola_extract(monkeypatch, tmp_path):
         synced.update(c["name"] for c in configs)
 
     monkeypatch.setattr(sync_api, "_invoke_keboola_extractor_subprocess", extract)
+    monkeypatch.setattr(sync_api, "_resolve_keboola_credentials", lambda _conn_id: ("https://example.invalid", "token"))
+    monkeypatch.setattr(size_probe, "table_sizes", lambda _url, _token: {"in.c-crm.orders": 5 * GIB})
     return calls
 
 
@@ -171,6 +220,51 @@ def test_low_disk_holds_the_table_until_space_returns(monkeypatch, keboola_extra
     assert "waiting_for_disk" not in sink
 
 
+def test_a_table_larger_than_the_space_above_the_floor_waits_and_a_failed_probe_falls_back_to_the_floor(
+    monkeypatch, keboola_extract
+):
+    _free_space(monkeypatch, 25)
+    sink: dict = {}
+    assert sync_api._run_sync(result_sink=sink) is True
+    assert keboola_extract == []
+    held = sync_state_repo().get_table_state("orders")
+    assert held["status"] == "skipped"
+    assert held["error"].startswith("waiting_for_disk") and "25.0 GiB" in held["error"]
+    assert sink["waiting_for_disk"] == ["orders"]
+
+    monkeypatch.setattr(size_probe, "table_sizes", lambda _url, _token: {})
+    sink = {}
+    assert sync_api._run_sync(result_sink=sink) is True
+    assert keboola_extract == [["orders"]]
+    assert sync_state_repo().get_table_state("orders")["status"] == "ok"
+
+
+def test_size_probe_fails_soft_and_reads_data_size_bytes(monkeypatch):
+    class Broken:
+        def __init__(self, **_kw):
+            pass
+
+        def list_tables(self):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(size_probe, "KeboolaStorageClient", Broken)
+    assert size_probe.table_sizes("https://example.invalid", "token") == {}
+
+    class Listing(Broken):
+        def list_tables(self):
+            return [
+                {"id": "in.c-crm.orders", "dataSizeBytes": 12},
+                {"id": "in.c-crm.empty", "dataSizeBytes": 0},
+                {"id": "in.c-crm.unknown"},
+            ]
+
+    monkeypatch.setattr(size_probe, "KeboolaStorageClient", Listing)
+    assert size_probe.table_sizes("https://example.invalid", "token") == {"in.c-crm.orders": 12, "in.c-crm.empty": 0}
+    assert size_probe.full_table_id({"id": "in.c-crm.orders", "name": "orders"}) == "in.c-crm.orders"
+    assert size_probe.full_table_id({"bucket": "in.c-crm", "source_table": "orders", "name": "o"}) == "in.c-crm.orders"
+    assert size_probe.full_table_id({"bucket": "in.c-crm", "source_table": "in.c-crm.orders"}) == "in.c-crm.orders"
+
+
 def test_materialized_pass_waits_on_a_low_disk_and_an_explicit_trigger_still_checks_the_floor(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     table_registry_repo().register(
@@ -200,6 +294,65 @@ def test_materialized_pass_waits_on_a_low_disk_and_an_explicit_trigger_still_che
     roomy = sync_api._run_materialized_pass(MagicMock(), MagicMock())
     assert roomy["materialized"] == ["web_sessions"]
     assert sync_state_repo().get_table_state("web_sessions")["status"] == "ok"
+
+
+@pytest.mark.parametrize(
+    ("export", "row", "path"),
+    [
+        (True, {}, disk_guard.PATH_STORAGE_EXPORT),
+        (False, {}, disk_guard.PATH_EXTENSION),
+        (False, {"where_filters": [{"column": "a"}]}, disk_guard.PATH_LEGACY_DOWNLOAD),
+        (True, {"sync_strategy": "incremental"}, None),
+        (False, {"sync_strategy": "partitioned"}, None),
+    ],
+)
+def test_the_path_a_keboola_table_takes_follows_the_export_switch_filters_and_strategy(monkeypatch, export, row, path):
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name, *a, **kw: export if name == "keboola_export_full_refresh" else False
+    )
+    assert sync_api._keboola_local_path(row) == path
+
+
+def test_concurrent_scratch_adds_up_and_the_tighter_disk_decides(monkeypatch):
+    need = disk_guard.DiskNeed(output_bytes=GIB, scratch_bytes=5 * GIB, concurrent=True)
+    budget = _budget(20)
+    assert budget.admit(need) is None
+    assert budget.admit(need) is not None
+
+    monkeypatch.setattr(disk_guard, "enabled", lambda: True)
+    monkeypatch.setattr(disk_guard, "_watched_paths", lambda _data, _temp: ["data", "scratch"])
+    free = {"data": 50, "scratch": 12}
+    monkeypatch.setattr(disk_guard, "snapshot", lambda path: disk_guard.DiskSnapshot(100 * GIB, free[path] * GIB))
+    assert disk_guard.begin_budget("data", "scratch").headroom_bytes == 2 * GIB
+
+
+def test_materialized_pass_estimates_from_the_size_of_the_last_run(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    table_registry_repo().register(
+        id="web_sessions",
+        name="web_sessions",
+        source_type="bigquery",
+        query_mode="materialized",
+        source_query="SELECT 1",
+        description="",
+    )
+    sync_state_repo().update_sync(
+        table_id="web_sessions", rows=1, file_size_bytes=8 * GIB, hash="h", bump_last_sync=False
+    )
+    monkeypatch.setattr(
+        sync_api,
+        "_materialize_table",
+        lambda **_kw: {"rows": 1, "size_bytes": 10, "hash": "abc", "query_mode": "materialized"},
+    )
+
+    _free_space(monkeypatch, 15)
+    tight = sync_api._run_materialized_pass(MagicMock(), MagicMock())
+    assert tight["waiting_for_disk"] == ["web_sessions"]
+    assert tight["materialized"] == []
+
+    _free_space(monkeypatch, 30)
+    roomy = sync_api._run_materialized_pass(MagicMock(), MagicMock(), tables=["web_sessions"])
+    assert roomy["materialized"] == ["web_sessions"]
 
 
 def test_wait_timer_holds_a_table_back_only_while_the_switch_is_on(monkeypatch):
@@ -243,3 +396,108 @@ def test_a_waiting_table_past_its_deadline_is_due_whatever_its_schedule_says(mon
 
     rows["orders"]["status"] = "ok"
     assert filter_due_tables([table], State(), now=NOW) == []
+
+
+def _waiting(table_id, alerted_hours_ago=None):
+    wait_state = {"step": 0, "since": FIRST_WAIT}
+    if alerted_hours_ago is not None:
+        wait_state["alerted_at"] = (NOW - timedelta(hours=alerted_hours_ago)).isoformat()
+    return {
+        "table_id": table_id,
+        "status": "skipped",
+        "error": "waiting_for_disk: 1.4 GiB free, floor 2.0 GiB",
+        "wait_state": wait_state,
+    }
+
+
+@pytest.mark.parametrize(
+    ("rows", "process_last", "due"),
+    [
+        ([], None, False),
+        ([_waiting("a")], None, True),
+        ([_waiting("a", 1)], None, False),
+        ([_waiting("a", 25)], None, True),
+        ([_waiting("a", 1), _waiting("b")], None, False),
+        ([_waiting("a"), _waiting("b")], NOW - timedelta(hours=1), False),
+        ([_waiting("a"), _waiting("b")], NOW - timedelta(hours=24), True),
+    ],
+)
+def test_alert_is_sent_for_the_first_wait_and_then_once_per_reminder_interval(rows, process_last, due):
+    assert disk_guard.alert_due(rows, NOW, 24, process_last) is due
+
+
+def test_alert_text_counts_the_waiting_tables_and_gives_the_reason():
+    title, body = disk_guard.alert_text([_waiting(name) for name in "cab"], reminder=False)
+    assert "3" in title and "1.4 GiB" in title
+    assert body.index("a") < body.index("b") < body.index("c")
+    assert (
+        disk_guard.alert_text([_waiting("a")], reminder=True)[0]
+        != disk_guard.alert_text([_waiting("a")], reminder=False)[0]
+    )
+
+
+def test_one_alert_per_instance_a_reminder_after_the_interval_and_audit_on_wait_and_release(
+    monkeypatch, keboola_extract
+):
+    from app.services import disk_guard_alert, sync_notifier
+    from src.repositories import audit_repo
+
+    webhooks: list[str] = []
+    inbox: list[tuple[str, dict]] = []
+    reopens: list[bool] = []
+    resolved: list[str] = []
+    monkeypatch.setattr(disk_guard_alert, "_last_alert_at", None)
+    monkeypatch.setattr("app.notifications.resolve_notifications", lambda key, note: resolved.append(key))
+    monkeypatch.setattr(sync_notifier, "_alert_webhook_url", lambda: "https://hooks.example.com/x")
+    monkeypatch.setattr(
+        "services.telegram_bot.sender.post_webhook", lambda url, payload: webhooks.append(payload["text"])
+    )
+    monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": "admin-1"}, {"id": "admin-2"}])
+    monkeypatch.setattr(
+        sync_notifier,
+        "publish_notification",
+        lambda user, payload, **kw: (inbox.append((user, payload)), reopens.append(kw.get("reopen")))[0],
+    )
+
+    _free_space(monkeypatch, 50)
+    assert sync_api._run_sync() is True
+    assert webhooks == []
+
+    _free_space(monkeypatch, 1)
+    for _ in range(3):
+        assert sync_api._run_sync() is True
+    assert len(webhooks) == 1
+    assert "orders" in webhooks[0]
+    assert [user for user, _ in inbox] == ["admin-1", "admin-2"]
+    assert {payload["event_key"] for _, payload in inbox} == {"disk_guard:waiting"}
+    assert set(reopens) == {True}
+    assert resolved == []
+
+    monkeypatch.setattr(disk_guard_alert, "_last_alert_at", datetime.now(UTC) - timedelta(hours=25))
+    assert sync_api._run_sync() is True
+    assert len(webhooks) == 2 and webhooks[1] != webhooks[0]
+
+    _free_space(monkeypatch, 50)
+    assert sync_api._run_sync() is True
+    audit = audit_repo()
+    waiting = audit.query(action="job.waiting_for_disk")[0]
+    cleared = audit.query(action="job.disk_wait_cleared")[0]
+    assert [row["resource"] for row in waiting] == ["table:orders"]
+    assert [row["resource"] for row in cleared] == ["table:orders"]
+    assert len(webhooks) == 2
+    assert resolved == ["disk_guard:waiting"]
+
+    _free_space(monkeypatch, 1)
+    assert sync_api._run_sync() is True
+    assert len(webhooks) == 3 and webhooks[2] != webhooks[1]
+
+
+def test_nothing_is_sent_or_audited_while_the_switch_is_off(monkeypatch):
+    from app.services import disk_guard_alert, sync_notifier
+
+    sent: list[str] = []
+    monkeypatch.setattr(disk_guard, "enabled", lambda: False)
+    monkeypatch.setattr(sync_notifier, "notify_disk_waiting", lambda title, body: sent.append(title))
+    assert disk_guard_alert.waiting_before_pass() is None
+    disk_guard_alert.after_pass(None)
+    assert sent == []
