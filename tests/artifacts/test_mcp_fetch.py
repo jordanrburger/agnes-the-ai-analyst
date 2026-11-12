@@ -240,14 +240,16 @@ def test_total_path_fetches_later_pages_in_parallel_and_keeps_page_order():
 
 
 def test_the_first_short_page_in_order_ends_the_fetch_and_later_pages_are_ignored():
+    later_failed = asyncio.Event()
+
     async def upstream(tool_id, arguments, ctx, before_dispatch=None):
         page = arguments["page"]
         if page == 1:
             return _ok({"total": 10, "items": [{"id": 1}, {"id": 2}]})
         if page == 2:
-            for _ in range(20):
-                await asyncio.sleep(0)
+            await asyncio.wait_for(later_failed.wait(), timeout=10)
             return _ok({"total": 10, "items": [{"id": 3}]})
+        later_failed.set()
         return PassthroughOutcome("upstream_error", "upstream_failed", "boom")
 
     result = _run([_hinted_fetch(2)], upstream, limits=FetchLimits(page_concurrency=4)).fetches["issues"]
