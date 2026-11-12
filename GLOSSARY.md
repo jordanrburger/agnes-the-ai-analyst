@@ -60,7 +60,7 @@ The value of an Attribute on a Claim that says which time the Claim's other valu
 _Avoid_: As-of date, document date
 
 **Document Status**:
-Where a Document stands, such as draft, proposed, superseded or final, kept on every Claim from it. It comes from the status the source reports for the file, or else from the Document's own Node. It says nothing about who may read the Document.
+Where a Document stands, such as draft, proposed, superseded or final, kept on every Claim from it. It comes from the status the source reports for the file, else from the Document's own Node, else from the Document's own opening: a `Status:` line, its first heading or its file name. It says nothing about who may read the Document.
 _Avoid_: Doc status, approval state, Artifact status (an Artifact's Draft or Final)
 
 **Provisional Claim**:

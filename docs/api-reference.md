@@ -8283,7 +8283,9 @@ SENT-but-invalid value is itemized on the response's `source_urls_rejected:
 a `documents[]` entry's OPTIONAL `status` (the source's own Document Status,
 whitespace-collapsed and cut to 64 characters) stored on every claim from that
 document, which otherwise takes the status off the document's own
-`document:<doc_id>` node when exactly one is given in the batch,
+`document:<doc_id>` node when exactly one is given in the batch, and failing that
+off the document's first chunk (a `Status:`-style line in its first 15 lines, a
+provisional word in its first heading) or a provisional word in its file name,
 `wrong`-correction re-attachment across a subject's delete-then-recreate,
 and a post-ingest orphan sweep (zero-claim subjects deleted and counted).
 `review_items` mixes two self-describing shapes (a `kind` discriminator on

@@ -5642,6 +5642,15 @@ class GraphPgRepository:
                 chunk_cache[file_id] = [c["text"] for c in chunks_repo.list_for_file(file_id) if c.get("text")]
             return chunk_cache[file_id]
 
+        text_status_cache: Dict[str, Optional[str]] = {}
+
+        def _text_status(file_id: str, frow: dict) -> Optional[str]:
+            if file_id not in text_status_cache:
+                text_status_cache[file_id] = graph_document_status.status_from_text(
+                    "\n".join(_chunk_texts(file_id)[:1]), frow.get("filename")
+                )
+            return text_status_cache[file_id]
+
         joined_cache: Dict[str, str] = {}
 
         def _joined_text(file_id: str) -> str:
@@ -5855,7 +5864,7 @@ class GraphPgRepository:
                     # have been refused with a 422; this stores
                     # whatever survived that gate, verbatim.
                     audience=ev.get("audience"),
-                    document_status=doc_statuses.get(doc_id),
+                    document_status=doc_statuses.get(doc_id) or _text_status(file_id, frow),
                     conn=conn,
                 )
                 for alias_type, alias_natural_key in alias_targets or []:

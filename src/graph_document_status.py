@@ -52,6 +52,41 @@ def is_provisional(status: str | None, values: Iterable[str] | None = None) -> b
     return re.search(pattern, status, re.IGNORECASE) is not None
 
 
+OPENING_LINES = 15
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+_TOKEN = re.compile(r"[^0-9A-Za-z]+")
+
+
+def _labels(names: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(name.replace("_", " ") for name in (*names, "status")))
+
+
+def _provisional_word(text: str, values: tuple[str, ...]) -> str | None:
+    for word in values:
+        if re.search(r"\b" + re.escape(word) + r"\b", text, re.IGNORECASE):
+            return word
+    return None
+
+
+def status_from_text(text: str | None, filename: str | None) -> str | None:
+    names, values = attributes(), provisional_values()
+    lines = [line for line in (text or "").splitlines() if line.strip()][:OPENING_LINES]
+    label = "|".join(re.escape(item) for item in _labels(names))
+    status_line = re.compile(r"^[\s>*_\-|]*(?:" + label + r")[\s*_]*[:：][\s*_]*(.+)$", re.IGNORECASE)
+    for line in lines:
+        found = status_line.match(line)
+        if found:
+            return clean(found.group(1).strip(" *_|"))
+    heading = next((m.group(1) for m in map(_HEADING.match, lines) if m), None)
+    if heading:
+        word = _provisional_word(heading, values)
+        if word:
+            return word
+    stem = (filename or "").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    tokens = {token.lower() for token in _TOKEN.split(stem) if token}
+    return next((word for word in values if word in tokens), None)
+
+
 def _own_node_status(doc_id: str, nodes: Iterable[Mapping[str, Any]], names: tuple[str, ...]) -> str | None:
     own = DOCUMENT_NODE_PREFIX + doc_id
     found: set[str] = set()

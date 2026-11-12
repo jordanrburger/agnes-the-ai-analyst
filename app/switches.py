@@ -5641,7 +5641,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Mark facts from a draft document as provisional. Every claim keeps its document's status, taken from "
-            "the status the source reports or from the document's own node in the graph. Graph reads show which "
+            "the status the source reports, the document's own node in the graph, or the document's opening lines "
+            "and file name. Graph reads show which "
             "values are provisional and prefer a final value over a provisional one; exact answers leave provisional "
             "values out and say how many, unless the caller asks to include them. Which statuses count as "
             "provisional is `graph.provisional_document_statuses`. Off: reads ignore document status. Read on every "
