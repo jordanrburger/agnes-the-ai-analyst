@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0529_data_app_trash"
+    "0529_data_app_trash",
+    "0530_owned_groups"
   ],
-  "stamp": "0530_account_merges"
+  "stamp": "0531_account_merges"
 }
