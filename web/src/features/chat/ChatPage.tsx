@@ -21,6 +21,15 @@ import type { SendFeedback } from './AnswerFooter'
 import { adminReport, fixRequest, reportedQuestion, type SendBadAnswer } from './badAnswer'
 import { AgentPane } from './AgentPane'
 import { AgentPanelButton } from './AgentPanelButton'
+import {
+  ComputerPane,
+  ComputerPaneButton,
+  STARTING_COMPUTER_LABEL,
+  computerIsStarting,
+  usesTheBrowser,
+} from './ComputerPane'
+import { COMPUTERS_KEY, computersAvailable, useAgentComputer, useComputer } from '../computers/api'
+import { closeDock, useDockedComputer } from '../computers/dock'
 import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
@@ -324,6 +333,8 @@ export const ChatPage = ({
   const [tool, setTool] = useState<UploadAction | null>(null)
   const sidePane = useSidePane()
   const { open: openSidePane, close: closeSidePane } = sidePane
+  const browserOpener = useRef<(tool: string) => void>(() => {})
+  const computerPaneDismissed = useRef<string | null>(null)
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
@@ -458,6 +469,7 @@ export const ChatPage = ({
       appPreview.onFrame(frame)
       workflowBridge(frame)
       participants.onFrame(frame)
+      if (frame.type === 'tool_call') browserOpener.current(frame.tool)
       if (
         backgroundRuns &&
         frame.type === 'tool_result' &&
@@ -622,6 +634,37 @@ export const ChatPage = ({
     return () => document.removeEventListener('keydown', onKey)
   }, [backgroundRuns, sidePane, closeSidePane])
   const panelInParent = embeddedAgent !== null && window.parent !== window
+  const chatComputer = useAgentComputer(agentId ?? '')
+  const dockedComputer = useDockedComputer()
+  const paneComputerId =
+    computersAvailable() && chatId && !panelInParent
+      ? (dockedComputer ?? chatComputer?.id ?? null)
+      : null
+  const chatComputerState = useComputer(paneComputerId ? chatComputer?.id : undefined)
+  const startingComputer = session.state.turnInFlight && computerIsStarting(chatComputerState.data)
+  const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null
+  const openComputerPane = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: COMPUTERS_KEY, exact: true })
+    openSidePane('computer')
+  }, [queryClient, openSidePane])
+  const closeComputerPane = () => {
+    computerPaneDismissed.current = chatId
+    closeDock()
+    closeSidePane('computer')
+  }
+  const lastDocked = useRef(dockedComputer)
+  useEffect(() => {
+    const changed = dockedComputer !== lastDocked.current
+    lastDocked.current = dockedComputer
+    if (changed && dockedComputer && paneComputerId && !sidePane.isOpen('agent')) openComputerPane()
+  }, [dockedComputer, paneComputerId, sidePane, openComputerPane])
+  useEffect(() => {
+    browserOpener.current = (tool) => {
+      if (!usesTheBrowser(tool) || !paneComputerId || !session.state.turnInFlight) return
+      if (computerPaneDismissed.current === chatId || sidePane.active !== null) return
+      openComputerPane()
+    }
+  })
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
   const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
@@ -1375,6 +1418,7 @@ export const ChatPage = ({
       <ChatLayout
         sideKind={
           (sidePane.isOpen('agent') && paneAgent !== null) ||
+          computerPaneOpen ||
           (chatId !== null &&
             (sidePane.isOpen('artifact') ||
               (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
@@ -1428,6 +1472,9 @@ export const ChatPage = ({
             {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
             {sidePane.isOpen('agent') && paneAgent && (
               <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
+            )}
+            {computerPaneOpen && paneComputerId && (
+              <ComputerPane computerId={paneComputerId} onClose={closeComputerPane} />
             )}
             {backgroundRuns && sidePane.isOpen('run') && detailRunId && (
               <SidePanel
@@ -1521,13 +1568,19 @@ export const ChatPage = ({
                 ) : undefined
               }
               panelToggle={
-                (chatId && lookNext && !panelInParent) || panelToggleAgent ? (
+                (chatId && lookNext && !panelInParent) || panelToggleAgent || paneComputerId ? (
                   <>
                     {chatId && lookNext && !panelInParent && (
                       <FilesPanelButton
                         count={files.count + session.state.artifacts.length}
                         open={sidePane.isOpen('files')}
                         onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                      />
+                    )}
+                    {paneComputerId && (
+                      <ComputerPaneButton
+                        open={computerPaneOpen}
+                        onClick={computerPaneOpen ? closeComputerPane : openComputerPane}
                       />
                     )}
                     {panelToggleAgent && (
@@ -1730,6 +1783,7 @@ export const ChatPage = ({
           <Transcript
             chatKey={chatId}
             state={session.state}
+            waitingLabel={startingComputer ? STARTING_COMPUTER_LABEL : null}
             identity={{
               seed: agent.seed,
               isDefault: agent.isDefault,
