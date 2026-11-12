@@ -1086,9 +1086,12 @@ default) reads such a table in parts:
   empty when none of its kept facts quotes text from one of its own rows
   (facts from the opening text or the header don't count). An empty part is
   read once more, with a note that its rows are data, as an ordinary sync
-  call in either transport. If it is still empty, it counts as one failed
-  fact (`facts_quotes_dropped`) and the pass logs the document and the
-  part. The retry follows `extraction.facts.retry_mode`: `off` turns it off
+  call in either transport. If it is still empty, the run report counts it
+  in `table_parts_empty`, the document's state entry lists it under
+  `empty_parts`, and the pass logs the document and the part. It is not a
+  failed quote, because a table nothing in the ontology covers (a rota, a
+  lookup list) is empty for a good reason, and the document still counts
+  as done. The retry costs at most one extra call per part. The retry follows `extraction.facts.retry_mode`: `off` turns it off
   too. The retry's reply has its own response-cache entry, next to each
   part's.
 - The document is done only when every part's call succeeded. A part that

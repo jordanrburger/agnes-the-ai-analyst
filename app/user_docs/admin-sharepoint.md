@@ -225,8 +225,8 @@ them, while the browser pages still show an admin everything.
   part** (10000 by default) set how big a table part is. A document read in parts
   costs more, mostly because its later rows now produce facts, and it counts as
   read only when every table part was. A table part whose rows yield no facts
-  is read once more, and if it is still empty it counts as a failed fact in the
-  run's report.
+  is read once more, and if it is still empty the run's report counts it under
+  empty table parts.
 
 ## Keeping it current
 

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from types import SimpleNamespace
 
 import connectors.sharepoint.facts_extraction as fe
 import connectors.sharepoint.facts_table_parts as table_parts
@@ -3285,12 +3286,15 @@ def _row_facts_unless_part_two(*, retry_answers: bool):
 
 
 @pytest.mark.parametrize("retry_answers", [True, False])
-def test_a_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_failed(retry_answers):
+def test_a_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_empty(retry_answers):
     work = _price_list_parts()
     extractor = StubExtractor([_row_facts_unless_part_two(retry_answers=retry_answers)])
     cache = FakeCache()
 
     result = extract_one(extractor, work, retry_mode="on_gate_fail", cache=cache)
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    entry: dict[str, Any] = {}
+    table_parts.note_done(report, work, entry)
 
     assert len(extractor.seen) == 4
     assert sum(table_parts.EMPTY_PART_NOTE in message for message in extractor.seen) == 1
@@ -3298,18 +3302,18 @@ def test_a_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_fai
     assert result.retried is True
     products = {node["id"] for node in result.nodes if node["type"] == "product"}
     assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
-    assert result.dropped == (0 if retry_answers else 1)
+    assert result.dropped == 0
+    assert report.table_parts_empty == (0 if retry_answers else 1)
+    assert entry.get("empty_parts") == (None if retry_answers else [1])
 
 
 @pytest.mark.parametrize("retry_answers", [True, False])
-def test_a_batch_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_failed(retry_answers):
-    from types import SimpleNamespace
-
+def test_a_batch_table_part_whose_rows_yield_no_facts_is_retried_once_then_counted_empty(retry_answers):
     work = _price_list_parts()
     reply = _row_facts_unless_part_two(retry_answers=retry_answers)
     retries: list[str] = []
     accepted: list[tuple] = []
-    report = SimpleNamespace(facts_quotes_dropped=0)
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
     collector = table_parts.SplitBatchCollector(
         report=report,
         accept=lambda *args: accepted.append(args),
@@ -3332,9 +3336,11 @@ def test_a_batch_table_part_whose_rows_yield_no_facts_is_retried_once_then_count
 
     collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
 
-    _work_out, nodes, _edges, _dropped, retried, _repaired, _parse_errors = accepted[0]
+    work_out, nodes, _edges, dropped, retried, _repaired, _parse_errors = accepted[0]
+    table_parts.note_done(report, work_out, {})
     assert len(retries) == 1 and table_parts.EMPTY_PART_NOTE in retries[0]
     assert retried is True
     products = {node["id"] for node in nodes if node["type"] == "product"}
     assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
-    assert report.facts_quotes_dropped == (0 if retry_answers else 1)
+    assert dropped == 0
+    assert report.table_parts_empty == (0 if retry_answers else 1)

@@ -35,6 +35,7 @@ class TablePart(NamedTuple):
     cache_suffix: str
     limits: tuple[int, int]
     rows: tuple[str, ...] = ()
+    empty: bool = False
 
 
 def _positive_setting(key: str, default: int) -> int:
@@ -154,15 +155,22 @@ def empty_part_retry(work: _Work) -> _Work:
     )
 
 
-def _warn_still_empty(work: _Work) -> None:
+def _mark_empty(work: _Work) -> None:
     part = work.part
+    if part is None:
+        return
+    work.part = part._replace(empty=True)
     logger.warning(
         "facts extraction: document %s — table part %d of %d stated no fact from its %d rows, even after a retry",
         work.file_id,
-        (part.position + 1) if part else 0,
-        part.total if part else 0,
-        len(part.rows) if part else 0,
+        part.position + 1,
+        part.total,
+        len(part.rows),
     )
+
+
+def empty_positions(work: _Work) -> list[int]:
+    return [request.part.position for request in work.parts or () if request.part and request.part.empty]
 
 
 def _leading_text(lines: Sequence[str]) -> str:
@@ -242,16 +250,14 @@ def dedupe_facts(facts: Sequence[dict]) -> list[dict]:
     return list(kept.values())
 
 
-def _merged_result(
-    work: _Work, results: Sequence[_DocResult], *, still_empty: int = 0, retried: bool = False
-) -> _DocResult:
+def _merged_result(work: _Work, results: Sequence[_DocResult], *, retried: bool = False) -> _DocResult:
     from connectors.sharepoint.facts_extraction import _DocResult
 
     return _DocResult(
         work=work,
         nodes=dedupe_facts([node for result in results for node in result.nodes]),
         edges=dedupe_facts([edge for result in results for edge in result.edges]),
-        dropped=sum(result.dropped for result in results) + still_empty,
+        dropped=sum(result.dropped for result in results),
         retried=retried or any(result.retried for result in results),
         repaired=sum(result.repaired for result in results),
         parse_errors=sum(result.parse_errors for result in results),
@@ -266,10 +272,9 @@ def _part_result(extract_one: Callable[..., _DocResult], extractor: Any, part: _
     if kwargs.get("retry_mode") == "off" or not is_empty_part(part, result.nodes, result.edges):
         return result
     retry = extract_one(extractor, empty_part_retry(part), **kwargs)
-    still_empty = is_empty_part(part, retry.nodes, retry.edges)
-    if still_empty:
-        _warn_still_empty(part)
-    return _merged_result(part, [result, retry], still_empty=int(still_empty), retried=True)
+    if is_empty_part(part, retry.nodes, retry.edges):
+        _mark_empty(part)
+    return _merged_result(part, [result, retry], retried=True)
 
 
 def extract_in_parts(extract_one: Callable[..., _DocResult], extractor: Any, work: _Work, **kwargs: Any) -> _DocResult:
@@ -281,6 +286,10 @@ def note_done(report: _Report, work: _Work, entry: dict[str, Any]) -> None:
         report.docs_in_parts += 1
         report.document_parts += len(work.parts)
         entry["parts"] = len(work.parts)
+        empty = empty_positions(work)
+        if empty:
+            report.table_parts_empty += len(empty)
+            entry["empty_parts"] = empty
 
 
 def note_submitted(work: _Work, entry: dict[str, Any], retry_parts: list[tuple[_Work, Failures]] | None = None) -> None:
@@ -361,6 +370,8 @@ def submit_retry_batch(
             "failed_identities": [identity for _, failures in retry_parts for identity in failed_identities(failures)],
             "parse_errors": parse_errors,
         }
+        if empty_positions(work):
+            entry["empty_parts"] = empty_positions(work)
         note_submitted(work, entry, retry_parts)
         docs_state[work.file_id] = entry
     return batch_id
@@ -559,8 +570,7 @@ class SplitBatchCollector:
         reply = self.sync_retry(part.user_message + EMPTY_PART_NOTE, subject_id=work.file_id)
         more_nodes, more_edges, more_errors, more_failures, more_repaired = gate_initial_reply(part, reply)
         if is_empty_part(part, *_filter_kept(more_nodes, more_edges, more_failures)):
-            self.report.facts_quotes_dropped += 1
-            _warn_still_empty(part)
+            _mark_empty(part)
         return (
             part,
             dedupe_facts([*nodes, *more_nodes]),
@@ -574,6 +584,10 @@ class SplitBatchCollector:
     def _finalize_retry(self, work: _Work, parts: list[_Work], entry: dict[str, Any], replies: dict[int, str]) -> None:
         from connectors.sharepoint.facts_extraction import _merge_retry_reply
 
+        for position in entry.get("empty_parts") or ():
+            marked = parts[int(position)].part if 0 <= int(position) < len(parts) else None
+            if marked is not None:
+                parts[int(position)].part = marked._replace(empty=True)
         failed_counts = entry.get("retry_parts") or {}
         identities = entry.get("retry_part_identities") or {}
         nodes = list(entry.get("kept_nodes") or [])
