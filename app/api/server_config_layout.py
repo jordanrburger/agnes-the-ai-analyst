@@ -4545,7 +4545,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Storage",
         "tier": "advanced",
         "help": "A table sync waits and retries by itself instead of failing when the data disk is below "
-        "the disk floor. Only the settings exist so far: turning this on changes nothing yet. Off by default.",
+        "the disk floor. Only the Keboola table sync and the materialized sync are held back so far. Off by default.",
         "control": "toggle",
     },
     "disk_guard.floor_gib": {
