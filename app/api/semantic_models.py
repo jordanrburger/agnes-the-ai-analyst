@@ -1658,7 +1658,7 @@ def _accessible_valid_document_entries(
         for row in semantic_model_repo().list_all()
         if row.get("status") == "valid" and row.get("document_json") and _can_read_model(user, row, conn)
     ]
-    for row in effective_rows(readable):
+    for row in effective_rows(readable, with_links=True):
         models = row["document_json"].get("semantic_model")
         if not isinstance(models, list):
             continue
@@ -1705,7 +1705,7 @@ def _accessible_valid_rows(user: dict, conn: duckdb.DuckDBPyConnection) -> list[
         if not _can_read_model(user, row, conn):
             continue
         rows.append(row)
-    return effective_rows(rows)
+    return effective_rows(rows, with_links=True)
 
 
 # Object detection is best-effort text matching over declared names, not SQL

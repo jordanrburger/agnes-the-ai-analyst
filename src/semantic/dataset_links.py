@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from src.semantic.projection import (
@@ -106,6 +107,35 @@ def unmapped_datasets() -> list[dict]:
             if status["status"] == "unmapped":
                 findings.append({"model_id": row["id"], "model_slug": row.get("slug"), **status})
     return findings
+
+
+def with_resolved_tables(rows: list[dict]) -> list[dict]:
+    from src.semantic.effective import effective_hash
+
+    if not dataset_links_enabled():
+        return rows
+    links = load_dataset_links()
+    out: list[dict] = []
+    for row in rows:
+        document = row.get("document_json")
+        if not isinstance(document, dict) or not row.get("id"):
+            out.append(row)
+            continue
+        document = copy.deepcopy(document)
+        manual: list[str] = []
+        for model in document.get("semantic_model") or []:
+            for dataset in (model.get("datasets") or []) if isinstance(model, dict) else []:
+                if not isinstance(dataset, dict):
+                    continue
+                status = dataset_table_status(dataset, row.get("source") or "", model_id=row["id"], links=links)
+                dataset["resolved_table"] = {k: status[k] for k in ("status", "table_id", "via", "reason")}
+                if status["via"] == "manual":
+                    manual.append(f"link:{dataset.get('name')}:{status['table_id']}")
+        served = {**row, "document_json": document}
+        if manual:
+            served["content_hash"] = effective_hash(row.get("content_hash") or "", manual)
+        out.append(served)
+    return out
 
 
 def orphaned_links() -> list[dict]:

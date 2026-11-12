@@ -83,6 +83,8 @@ def _compact(
     obj: dict[str, Any], semantic_type: str, applied_ids: Collection[str], model: dict[str, Any]
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {"name": obj["name"], "summary": _summary(obj)}
+    if semantic_type == "dataset" and isinstance(obj.get("resolved_table"), dict):
+        entry["resolved_table"] = obj["resolved_table"]
     caveats = caveats_of(obj, applied_ids)
     if semantic_type == "metric" and is_unknown_dialect_metric(obj):
         entry["local_expression"] = unknown_dialect_view(obj)["local_expression"]

@@ -205,12 +205,18 @@ def _effective(row: dict, annotations: list[dict]) -> dict:
     return out
 
 
-def effective_rows(rows: Sequence[dict]) -> list[dict]:
+def effective_rows(rows: Sequence[dict], *, with_links: bool = False) -> list[dict]:
     rows = list(rows)
     if not rows or not annotations_enabled():
-        return [_effective(r, []) for r in rows]
-    by_model = active_annotations_by_model([str(r.get("id")) for r in rows if r.get("id")])
-    return [_effective(r, by_model.get(str(r.get("id")), [])) for r in rows]
+        served = [_effective(r, []) for r in rows]
+    else:
+        by_model = active_annotations_by_model([str(r.get("id")) for r in rows if r.get("id")])
+        served = [_effective(r, by_model.get(str(r.get("id")), [])) for r in rows]
+    if not with_links:
+        return served
+    from src.semantic.dataset_links import with_resolved_tables
+
+    return with_resolved_tables(served)
 
 
 def effective_row(row: dict) -> dict:

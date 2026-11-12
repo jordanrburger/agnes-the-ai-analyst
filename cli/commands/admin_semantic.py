@@ -1054,6 +1054,15 @@ def health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
                 typer.echo(f"  table {f.get('table_id')}: {f.get('column_count')} profiled column(s) orphaned")
         typer.echo("")
 
+    unmapped = body.get("unmapped_datasets") or []
+    if unmapped:
+        typer.echo(f"Datasets with no registered table ({len(unmapped)}):")
+        for f in unmapped:
+            reason = _LINK_REASONS.get(f.get("reason") or "", f.get("reason") or "unknown")
+            typer.echo(f"  {f.get('slug') or f['model_id']} / {f.get('dataset')}: {reason}")
+        typer.echo("  Link one: agnes admin semantic link set <model-id> <dataset> <table-id>")
+        typer.echo("")
+
     invalid = body.get("invalid_models") or []
     if invalid:
         typer.echo(f"Invalid documents ({len(invalid)}):")
@@ -1375,6 +1384,7 @@ _LINK_REASONS = {
     "not_db_schema_table": "its source is not DATABASE.SCHEMA.TABLE",
     "no_registered_table": "no registered table matches its source",
     "link_target_missing": "the table it was linked to is no longer registered",
+    "link_dataset_missing": "the model no longer has the dataset this link was set for",
 }
 
 

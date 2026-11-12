@@ -94,6 +94,14 @@ def _truncate(text: str, limit: int = 80) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
+def _table_cell(resolved: Any) -> str:
+    if not isinstance(resolved, dict):
+        return "—"
+    if resolved.get("status") == "linked":
+        return f"`{resolved.get('table_id')}`"
+    return "unknown, do not guess"
+
+
 def _brief_body(row: dict[str, Any], models: list[dict], datasets: list[dict], metrics: list[dict]) -> str:
     slug = row.get("slug") or ""
     name = row.get("name") or slug or humanize(slug)
@@ -112,10 +120,14 @@ def _brief_body(row: dict[str, Any], models: list[dict], datasets: list[dict], m
 
     lines += ["## Datasets", ""]
     if datasets:
-        lines.append("| Dataset | Source |")
-        lines.append("|---|---|")
+        with_tables = any(isinstance(d.get("resolved_table"), dict) for d in datasets)
+        lines.append("| Dataset | Source | Table |" if with_tables else "| Dataset | Source |")
+        lines.append("|---|---|---|" if with_tables else "|---|---|")
         for d in datasets:
-            lines.append(f"| `{d.get('name', '?')}` | `{d.get('source', '—')}` |")
+            cells = f"| `{d.get('name', '?')}` | `{d.get('source', '—')}` |"
+            if with_tables:
+                cells += f" {_table_cell(d.get('resolved_table'))} |"
+            lines.append(cells)
     else:
         lines.append("_No datasets declared._")
     lines.append("")
