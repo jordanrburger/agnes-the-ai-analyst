@@ -725,6 +725,15 @@ def _purge_app_jobs(row: dict) -> int:
         return 0
 
 
+def _stop_job_runs(row: dict) -> None:
+    from app.services import data_app_jobs
+
+    try:
+        data_app_jobs.stop_running_runs(row)
+    except Exception as exc:
+        logger.warning("_stop_job_runs: stopping runs failed for app %s: %s", row.get("slug"), exc)
+
+
 def _revoke_job_credentials(row: dict) -> None:
     from app.services.data_app_jobs import revoke_running_run_credentials
 
@@ -4083,6 +4092,7 @@ async def trash_data_app(
                     await run_in_threadpool(_runner().stop, slug, "recreate")
                 except (RunnerUnavailable, RunnerError) as exc:
                     raise _runner_http_error(exc)
+            await run_in_threadpool(_stop_job_runs, current)
             _revoke_service_token(current)
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
             _rmtree_config_dir(slug)

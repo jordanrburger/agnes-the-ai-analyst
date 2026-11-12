@@ -33,6 +33,7 @@ DEADLINE_GRACE_S = 120
 START_GRACE_MARGIN_S = 60
 LOST_SUMMARY = "The job's container was gone before the run finished."
 NEVER_STARTED_SUMMARY = "The job's container never started."
+TRASHED_SUMMARY = "The app was moved to trash while the job was running."
 
 
 class JobRunning(Exception):
@@ -60,7 +61,12 @@ def jobs_supported(row: dict) -> bool:
 
 
 def schedulable(row: dict) -> bool:
-    return jobs_supported(row) and bool(row.get("deployed_sha")) and row.get("state") in SCHEDULED_STATES
+    return (
+        jobs_supported(row)
+        and row.get("trashed_at") is None
+        and bool(row.get("deployed_sha"))
+        and row.get("state") in SCHEDULED_STATES
+    )
 
 
 def starts_allowed() -> bool:
@@ -511,6 +517,25 @@ def revoke_running_run_credentials(row: dict) -> bool:
     for run in runs:
         _delete_credentials(run.get("credential_ids"))
     return bool(runs)
+
+
+def stop_running_runs(row: dict) -> int:
+    try:
+        repo = data_app_jobs_repo()
+    except RequiresPostgresBackend:
+        return 0
+    from app.api import data_apps as api
+
+    runner = api._runner()
+    runs = repo.running_runs(row["id"])
+    for run in runs:
+        _remove(runner, run)
+        _finish(repo, run, grammar.LOST, None, "", TRASHED_SUMMARY)
+    try:
+        _report(row["slug"], row.get("name") or row["slug"], [])
+    except Exception:
+        logger.warning("could not close job problems of app %s", row.get("slug"), exc_info=True)
+    return len(runs)
 
 
 def purge_for_app(row: dict) -> int:
