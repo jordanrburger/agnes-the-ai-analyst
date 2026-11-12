@@ -149,6 +149,8 @@ Your Inbox keeps notifications for 90 days. You see only your own; nobody else, 
 
 You still get the same messages by email, Telegram or Slack where your instance sends them. The Inbox is the copy that stays in {{ brand }}, so nothing is lost when you are offline or have no chat linked.
 
+Where your instance has set up Google Chat notifications, the messages that go to Telegram or Slack reach you in Google Chat when neither of those does, as a direct message from the {{ brand }} app. There is nothing to link: {{ brand }} finds you by the email address of your account. The app does not read replies. To stop these messages, open your [notification settings](/settings/notifications), find **Google Chat** under **Channels** and choose **Disable**; **Enable** turns them back on, and your other notifications are unchanged. The same line says whether the messages can reach you: **On**, **Off**, or that {{ brand }} cannot reach you in Google Chat yet, which your admin fixes. From a script, `PUT /api/me/preferences/google-chat-notifications` with `{"google_chat_notifications": false}` does the same.
+
 To link Telegram, send `/start` to your instance's bot in a private chat (in a group it only asks you to message it privately) and enter the code it sends on your profile page within 10 minutes. After five wrong codes in a row, wait 10 minutes before trying again. A Telegram chat links to one account at a time: to move it to another account, unlink it on the profile page of the account it is linked to, then send `/start` again. If the bot no longer recognises you, send `/start` again and link once more.
 
 ## From the command line or your agent

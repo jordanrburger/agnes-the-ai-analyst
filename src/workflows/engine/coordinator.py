@@ -14,6 +14,7 @@ from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
 from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
+from src.workflows.run_record import record_finished_run
 from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
 from src.workflows.engine.executors import (
     ExecutorRegistry,
@@ -27,7 +28,10 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
+    FEATURE_DISABLED,
+    RUN_TIME_LIMIT,
     SWITCH_OFF_ERROR,
+    WORKFLOW_PAUSED,
     ActivationInactive,
     NestingTooDeep,
     RunCancelled,
@@ -321,7 +325,11 @@ class Coordinator:
         if row["version_digest"] != row["definition_digest"]:
             return S.failed("the saved definition no longer matches the activation's digest")
         if row["paused_at"] is not None:
-            return S.blocked(f"the workflow is paused ({row['paused_reason']})", self.after(S.BLOCKED_RECHECK_SECONDS))
+            return S.blocked(
+                f"the workflow is paused ({row['paused_reason']})",
+                self.after(S.BLOCKED_RECHECK_SECONDS),
+                WORKFLOW_PAUSED,
+            )
         if (
             row["activation_state"] != "active"
             or row["activation_epoch"] != row["current_epoch"]
@@ -401,6 +409,7 @@ class Coordinator:
                 OPEN_STATES,
                 "blocked",
                 error=SWITCH_OFF_ERROR,
+                error_code=FEATURE_DISABLED,
                 fence=self.fence,
             )
             return TickResult(False, self.after(S.SWITCH_OFF_RECHECK_SECONDS), "blocked")
@@ -428,7 +437,7 @@ class Coordinator:
             info.run = run
         exhausted = self.time_budget_problem(info)
         if exhausted:
-            return self.conclude(root_run_id, run, S.failed(exhausted))
+            return self.conclude(root_run_id, run, S.failed(exhausted, RUN_TIME_LIMIT))
         result = Walk(self, info).execute()
         return self.conclude(root_run_id, run, result)
 
@@ -472,6 +481,7 @@ class Coordinator:
             OPEN_STATES,
             target,
             error=result.reason if target in ("failed", "rejected", "blocked", "outcome_unknown") else None,
+            error_code=result.code if target in ("failed", "blocked") else None,
             clear_error=target in ("running", "waiting_for_approval"),
             fence=self.fence,
         )
@@ -484,6 +494,8 @@ class Coordinator:
             self.stop_open_work(root_run_id, result.kind)
             self.reconcile_agent_costs(root_run_id)
         applied = self.apply(root_run_id, root_run_id, result)
+        if applied and (result.kind in ("failed", "rejected") or result.finished):
+            record_finished_run(root_run_id)
         fresh = self.engine.get_run(root_run_id) or run
         if fresh["cancel_requested_at"] is not None and fresh["state"] not in TERMINAL_STATES:
             self.finalize_cancel(root_run_id)
@@ -496,7 +508,11 @@ class Coordinator:
             self.release_leftovers(root_run_id, confirmed=True)
             return TickResult(True, None, "succeeded" if applied or fresh["state"] == "succeeded" else fresh["state"])
         if result.kind == "unknown":
+            if applied:
+                self.count_failure(run["artifact_id"])
             return TickResult(True, None, "outcome_unknown")
+        if result.kind == "blocked" and applied and (run["state"], run.get("error_code")) != ("blocked", result.code):
+            self.count_failure(run["artifact_id"])
         wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
         return TickResult(False, wake, "blocked" if result.kind == "blocked" else "running")
 
@@ -635,7 +651,8 @@ class Coordinator:
     def finalize_cancel(self, root_run_id: str) -> None:
         self.resolve_orphans(root_run_id)
         self.cleanup(root_run_id)
-        self.engine.finalize_cancel(root_run_id, fence=self.fence)
+        if root_run_id in self.engine.finalize_cancel(root_run_id, fence=self.fence):
+            record_finished_run(root_run_id)
 
     def cancel_open_step(self, step: dict[str, Any]) -> bool:
         try:
@@ -787,7 +804,12 @@ class Coordinator:
             walk.finish(
                 sr,
                 "failed",
-                {"child_run_id": child["id"], "error": result.reason, "rejected": result.kind == "rejected"},
+                {
+                    "child_run_id": child["id"],
+                    "error": result.reason,
+                    "error_code": result.code,
+                    "rejected": result.kind == "rejected",
+                },
             )
             return result
         return result

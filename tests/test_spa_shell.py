@@ -885,7 +885,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
-        "static_previews": False,
+        "static_previews": True,
         "public_links": False,
         "default_visibility": "public",
         "host": "hub.example.com",

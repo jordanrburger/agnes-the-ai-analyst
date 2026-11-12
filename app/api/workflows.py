@@ -31,12 +31,42 @@ def require_workflows_surface(request: Request, user: Any = Depends(get_current_
 
         if not exposure.can_see(user, workflows_repo().get(artifact_id)):
             raise _feature_disabled()
+    if artifact_id is not None:
+        hide_instance_workflow_unless_admin(user, artifact_id)
+
+
+def hide_instance_workflow_unless_admin(user: Any, artifact_id: str) -> None:
+    from src.repositories import workflows_repo
+
+    workflow = workflows_repo().get(artifact_id)
+    if exposure.is_instance_workflow(workflow) and not exposure.is_instance_admin(user, stopping=True):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
 
 def require_workflows_authoring(user: Any = Depends(get_current_user)) -> None:
     if not exposure.visible():
         raise _feature_disabled()
     pub_access.ensure_artifacts_enabled()
+
+
+def _require_authoring(user: Any, *, instance: bool) -> None:
+    if not exposure.authoring_on_for(user, instance=instance):
+        if instance and exposure.visible():
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "not_eligible", "message": "only an admin creates an instance workflow"},
+            )
+        raise _feature_disabled()
+    pub_access.ensure_artifacts_enabled()
+
+
+def _require_instance_admin_for(user: Any, artifact_id: str) -> None:
+    from src.repositories import workflows_repo
+
+    if exposure.is_instance_workflow(workflows_repo().get(artifact_id)) and not exposure.is_instance_admin(user):
+        raise HTTPException(
+            status_code=403, detail={"error": "not_eligible", "message": "only an admin operates an instance workflow"}
+        )
 
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
@@ -73,6 +103,11 @@ class DefinitionBody(BaseModel):
     )
     yaml: str | None = Field(
         default=None, max_length=262144, description="The workflow as YAML text. Send this or definition."
+    )
+    instance: bool = Field(
+        default=False,
+        description="An instance workflow: owned by the Agnes identity, operated by admins, it may only start "
+        "its one granted service app job. Admins only.",
     )
 
 
@@ -192,6 +227,10 @@ class WorkflowShow(BaseModel):
         default=None, description="The version the head's \"Back to version\" goes to; null when there is none."
     )
     version: WorkflowVersionOut | None = None
+    instance: bool = Field(default=False, description="An instance workflow: owned by Agnes, operated by admins.")
+    job_grant: dict[str, Any] | None = Field(
+        default=None, description="The one service app job an instance workflow may start; null when none."
+    )
 
 
 class DslOut(BaseModel):
@@ -230,20 +269,26 @@ def _not_a_workflow() -> HTTPException:
     return HTTPException(status_code=404, detail={"error": "not_a_workflow"})
 
 
-@router.get("/dsl", response_model=DslOut, dependencies=[Depends(require_workflows_authoring)])
-def get_dsl(user: Any = Depends(get_current_user)) -> dict:
+@router.get("/dsl", response_model=DslOut)
+def get_dsl(
+    instance: bool = Query(default=False, description="Read it for an instance workflow (admins only)."),
+    user: Any = Depends(get_current_user),
+) -> dict:
     """The workflow language: its JSON Schema and the action contracts a call step may use."""
+    _require_authoring(user, instance=instance)
     return workflows.dsl_description()
 
 
-@router.post("/validate", response_model=ValidationOut, dependencies=[Depends(require_workflows_authoring)])
+@router.post("/validate", response_model=ValidationOut)
 def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user)) -> dict:
     """Check a definition without saving it. Returns every problem, each with a code and a path."""
+    _require_authoring(user, instance=body.instance)
     try:
         raw = workflows.parse_input(body.definition, body.yaml)
     except workflows.BadInput as exc:
         raise _bad_input(exc) from exc
-    return workflows.validate(raw, owner_user_id=human_id(user), actor=_actor(user)).public()
+    owner = exposure.instance_owner_id() if body.instance else human_id(user)
+    return workflows.validate(raw, owner_user_id=owner, actor=_actor(user), instance=body.instance).public()
 
 
 @router.get("", response_model=WorkflowListResponse)
@@ -267,16 +312,19 @@ def list_workflows(
     }
 
 
-@router.post("", status_code=201, response_model=WorkflowSaved, dependencies=[Depends(require_workflows_authoring)])
+@router.post("", status_code=201, response_model=WorkflowSaved)
 def create_workflow(body: WorkflowCreate, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Save a new workflow as an Artifact. The definition is validated first; nothing is activated."""
     from app.auth.session_principal import AgentPrincipal
 
+    _require_authoring(user, instance=body.instance)
     if not isinstance(user, AgentPrincipal):
         pub_access.require_person(user)
     try:
         raw = workflows.parse_input(body.definition, body.yaml)
-        saved = workflows.create_workflow(actor=_actor(user), title=body.title, raw=raw, artifacts_service=svc)
+        saved = workflows.create_workflow(
+            actor=_actor(user), title=body.title, raw=raw, artifacts_service=svc, instance=body.instance
+        )
     except workflows.BadInput as exc:
         raise _bad_input(exc) from exc
     except workflows.DefinitionInvalid as exc:
@@ -287,7 +335,7 @@ def create_workflow(body: WorkflowCreate, user: Any = Depends(get_current_user),
         user_id=human_id(user),
         action="workflow.create",
         resource=saved["artifact_id"],
-        params={"version": saved["version_number"], "digest": saved["digest"]},
+        params={"version": saved["version_number"], "digest": saved["digest"], "instance": body.instance},
     )
     return saved
 
@@ -329,6 +377,10 @@ def show_workflow(
             and workflow_authority_repo().is_active_deputy(pub["id"], human_id(user), datetime.now(UTC))
         ),
     }
+    if exposure.is_instance_workflow(shown):
+        from src.workflows.job_grants import job_grant
+
+        out.update(instance=True, job_grant=job_grant(pub["id"]))
     if level is None:
         out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
     return out
@@ -338,6 +390,7 @@ def show_workflow(
 def add_version(body: VersionCreate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
     """Save a new version of a workflow. An Editor writes it; activating a version is a separate, owner-only step."""
     user, pub, level = ctx
+    _require_instance_admin_for(user, pub["id"])
     try:
         raw = workflows.parse_input(body.definition, body.yaml)
         saved = workflows.add_version(
@@ -375,6 +428,7 @@ def restore_version(
 ) -> dict:
     """Save an older version's definition as a new version. An Editor does it; the active version does not change."""
     user, pub, level = ctx
+    _require_instance_admin_for(user, pub["id"])
     try:
         saved = workflows.restore_version(
             actor=_actor(user, level=level),

@@ -545,7 +545,7 @@ describe('ArtifactsFiltersPage', () => {
     )
     expect(screen.getByRole('menuitem', { name: 'Share…' })).toHaveAttribute(
       'href',
-      `${href}#pd-access`,
+      `${href}#share`,
     )
   })
 
@@ -706,7 +706,7 @@ describe('ArtifactsFiltersPage', () => {
     )
     const frame = document.querySelector<HTMLIFrameElement>('[data-preview] iframe')!
     expect(frame.getAttribute('src')).toMatch(
-      /^https:\/\/artifacts\.example\.com\/p\/[^/]+\/v\/1\/embed\?c=one-time&inert=1$/,
+      /^https:\/\/artifacts\.example\.com\/p\/[^/]+\/v\/1\/embed\?c=one-time&inert=1&scheme=(light|dark)$/,
     )
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
     expect(frame.tabIndex).toBe(-1)

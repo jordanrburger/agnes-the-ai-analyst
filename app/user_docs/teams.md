@@ -63,7 +63,8 @@ send `new` in a 1:1 chat, or start a new thread in a channel.
 
 Answers arrive as formatted text. An answer with a table or a chart arrives
 as a card: the table keeps its columns (up to 30 rows, with a note for the
-rest) and the chart is a picture. When {{ brand }} suggests follow-up
+rest) and the chart is drawn by Teams itself, so it matches your theme and
+shows each value when you point at it. When {{ brand }} suggests follow-up
 questions, they show as buttons under the answer; click one to ask it. The
 buttons work only for the person who asked and only in the current
 conversation: after `new`, or for someone else, the bot says so instead of

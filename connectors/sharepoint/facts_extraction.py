@@ -143,6 +143,7 @@ from connectors.sharepoint.facts_exclusions import collection_ids_for, included_
 from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint import facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
+from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
 from connectors.sharepoint.facts_retry import merge_retry_facts
@@ -1969,20 +1970,6 @@ _FENCE_BEGIN = "<<<UNTRUSTED_SOURCE_DATA"
 _FENCE_END = "<<<END_UNTRUSTED_SOURCE_DATA"
 
 
-def build_system_prompt(prompt_text: str, ontology_text: str) -> str:
-    """The system message: rules, then the ontology, in that order.
-
-    Byte-identical for every document of a run, which is the shape a prompt
-    cache can actually serve — see :func:`_create` for the breakpoint.
-    """
-    return (
-        prompt_text.strip()
-        + "\n\n---\n\nThe ontology (authoritative, do not deviate):\n\n```\n"
-        + ontology_text.strip()
-        + "\n```\n"
-    )
-
-
 def build_user_message(metadata: Dict[str, Any], text: str) -> str:
     """The per-document turn: the metadata row, then the fenced text."""
     sentinel = secrets.token_hex(8)
@@ -3005,8 +2992,7 @@ class _Report:
         #: general-ledger/EDI-shaped export to be worth extracting.
         self.docs_skipped_too_large_tabular = 0
         self.docs_truncated = 0
-        self.docs_in_parts = 0
-        self.document_parts = 0
+        self.docs_in_parts = self.document_parts = self.table_parts_empty = 0
         self.facts_failed = 0
         #: Per-document PERMANENT model-call failures
         #: (:class:`FactsDocumentError`), keyed by their short reason class
@@ -3203,6 +3189,7 @@ class _Report:
             "docs_truncated": self.docs_truncated,
             "docs_in_parts": self.docs_in_parts,
             "document_parts": self.document_parts,
+            "table_parts_empty": self.table_parts_empty,
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
@@ -4808,7 +4795,7 @@ def run_facts_extraction(
     from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(prompt_text, ontology_text)
+    system_prompt = build_system_prompt(prompt_text, ontology_text, table_relationships=table_relationships_enabled())
     fingerprint = prompt_fingerprint(system_prompt)
 
     model = _model()

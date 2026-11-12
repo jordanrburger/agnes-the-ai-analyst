@@ -24,6 +24,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `bigquery` Google BigQuery — Remote views, materialized SQL and passthrough reads under a scan cap
   - → `databricks` Databricks — Warehouse materialization and per-query remote execution
   - → `snowflake` Snowflake — Remote rows and materialized SQL
+  - → `claudeAnalytics` Claude Enterprise Analytics API — Per-user token usage and engagement
   - → `jira` Atlassian Jira — Fetches issues, SLA fields and organizations
   - → `sharepoint` Microsoft SharePoint — Delta crawl, permissions and change subscriptions
   - → `entra` Microsoft Entra ID — Signs users in; group sync; app-only Graph tokens
@@ -47,6 +48,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `slack` Slack — Socket Mode connection; threaded replies and digests
   - → `msTeams` Microsoft Teams — Replies in 1:1 chats through the Bot Framework Connector
   - → `telegram` Telegram — Notifications and verification codes
+  - → `googleChat` Google Chat — Notifications as direct messages from the Agnes Chat app
   - → `twilio` Twilio — Enrolment calls and workflow phone calls
   - → `apns` Apple Push Notification service — Push notifications to the iPhone app
   - → `smtpRelay` SMTP relay — Sends email
@@ -1230,7 +1232,7 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, ownership offers that take effect only when the offered person accepts, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, ownership offers that take effect only when the offered person accepts, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), each person's private Recently opened history (behind artifact_recently_opened: recorded from the artifact page and the reader host only for an interactive browser sign-in, readable only by that person and their own personal artifact agent, bounded by a server retention a person can shorten), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
@@ -1633,11 +1635,12 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
 
 *Component · FastAPI*
 
-Write-only PUT and DELETE plus presence-only GET for datasource credentials, the Slack bot, Jira and voice secrets and the kai-agent engine's E2B key: the paved path for a new secret. A value is never returned and never written to the audit record.
+Write-only PUT and DELETE plus presence-only GET for datasource credentials, the Slack bot, Jira, voice and Google Chat secrets (with a Google Chat test message to the calling admin) and the kai-agent engine's E2B key: the paved path for a new secret. A value is never returned and never written to the audit record.
 
 - Uses:
   - → `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets [in-process]
   - → `appState` App state — Vault rows and audit [SQL]
+  - → `googleChat` Google Chat — Test message to the calling admin: directory lookup, direct message lookup and send [HTTPS]
   - → `coordination` Coordination backend — Publishes slack-secrets-changed [in-process or Redis]
 - Used by:
   - ← `cliAdminData` Admin commands for data, access and the instance — Write-only secrets [HTTPS]
@@ -2475,10 +2478,11 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
 
 *Component · Python*
 
-Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, personal-agent-digest composes the once-a-day digest per local date without a model call, personal-agent-deliver rechecks access and pause before an inbox, Slack or Telegram send and writes the inbox entry, or with agent conversations on a post into the person's main conversation with the personal agent, together with its claim on the mention or share notice in one transaction, and the sweep, whatever the switch, sends the standard notice for a mention or share no agent message covered within five minutes. Rules are written only by the interactive MCP tools in the API.
+Autonomous wakes of each person's personal agent behind the personal_artifact_agent switch: personal-agent-provision creates the agent and its binding, personal-agent-sweep claims one durable batch of feed events per person (positions fixed at claim, one open batch each, wake and concurrency limits), personal-agent-wake runs a bounded Messages tool loop with server-side read tools evaluated as the owner without admin rights, a durable spend reservation before every model call and no write path to artifacts or rules, and finalizes dispositions, outbox, digest, notes, the agent run and the checkpoint in one transaction, personal-agent-digest composes the once-a-day digest per local date without a model call, personal-agent-deliver rechecks access and pause before an inbox, Slack, Telegram or Google Chat send and writes the inbox entry, or with agent conversations on a post into the person's main conversation with the personal agent, together with its claim on the mention or share notice in one transaction, and the sweep, whatever the switch, sends the standard notice for a mention or share no agent message covered within five minutes. Rules are written only by the interactive MCP tools in the API.
 
 - Uses:
   - → `anthropic` Anthropic API — Wake tool loop on Claude with SDK retries off [HTTPS]
+  - → `googleChat` Google Chat — Important agent messages as direct messages, idempotent per outbox row [HTTPS]
   - → `llmGateway` LLM gateway — Wake tool loop when chat runs on a gateway [HTTPS]
   - → `vertex` Google Vertex AI — Wake tool loop on Claude on Vertex with application default credentials [HTTPS]
   - → `apiLlmObservability` LLM observability and cost — One trace per wake model call [in-process]
@@ -2513,12 +2517,13 @@ Per-owner watching of workflow runs behind the agent_workflows switch: the engin
 
 *Component · Python, HTTPS*
 
-One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, artifact watch digests and relays to Slack, Telegram and webhook channels, mention delivery and expiry reminders. A user-supplied URL leaves the instance only through this transport.
+One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, artifact watch digests and relays to Slack, Telegram and webhook channels, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
 
 - Uses:
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
   - → `slack` Slack — Artifact watch digests [HTTPS]
   - → `telegram` Telegram — Artifact watch digests [HTTPS]
+  - → `googleChat` Google Chat — Expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
   - → `smtpRelay` SMTP relay — Mention and expiry emails [SMTP]
   - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry and agent results [in-process]
   - → `appState` App state — Delivery outbox, watch channels and agent webhooks [SQL]
@@ -2660,6 +2665,18 @@ Connects through DuckDB's snowflake community extension to ATTACH accounts for r
   - ← `apiInstanceAdmin` Instance admin and operations — Discovery and extract init on register [in-process]
   - ← `wkOrchestrator` SyncOrchestrator — attach_snowflake, the ADBC driver and the connection token on replay [in-process]
 
+##### Claude Enterprise connector — `wkClaudeEnterprise`
+
+*Component · Python, httpx*
+
+Pulls daily per-user token usage and engagement from the Claude Enterprise Analytics API on the sync schedule, re-pulls a trailing window because figures are revised, and materializes both to parquet. Reads the key from the connection vault slot; never ingests prompt content.
+
+- Uses:
+  - → `claudeAnalytics` Claude Enterprise Analytics API — Reads daily per-user usage and engagement [HTTPS REST]
+  - → `extracts` Extracts tree — data/\*.parquet and extract.duckdb views [File]
+  - → `appState` App state — Connection secrets and table_registry [SQL]
+  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish and connection resolution [in-process]
+
 ##### SyncOrchestrator — `wkOrchestrator`
 
 *Component · Python, DuckDB*
@@ -2710,6 +2727,7 @@ Helpers every writer of the extract.duckdb contract uses: atomic parquet publish
   - ← `wkBigQuery` BigQuery connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
   - ← `wkDatabricks` Databricks connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
   - ← `wkSnowflake` Snowflake connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
+  - ← `wkClaudeEnterprise` Claude Enterprise connector — Atomic publish and connection resolution [in-process]
   - ← `wkOrchestrator` SyncOrchestrator — Gates \_remote_attach replay on registered remote rows [in-process]
 
 ##### Data profiler — `wkProfiler`
@@ -3421,6 +3439,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
   - ← `wkSnowflake` Snowflake connector — Connection secrets and table_registry [SQL]
+  - ← `wkClaudeEnterprise` Claude Enterprise connector — Connection secrets and table_registry [SQL]
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
@@ -3461,6 +3480,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkBigQuery` BigQuery connector — extract.duckdb remote views and materialized data/\*.parquet [File]
   - ← `wkDatabricks` Databricks connector — data/\*.parquet and extract.duckdb remote views [File]
   - ← `wkSnowflake` Snowflake connector — data/\*.parquet and extract.duckdb views [File]
+  - ← `wkClaudeEnterprise` Claude Enterprise connector — data/\*.parquet and extract.duckdb views [File]
   - ← `wkOrchestrator` SyncOrchestrator — Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]
   - ← `wkExtractContract` Extract contract and remote-attach gate — Publishes parquet atomically; removes orphaned \_remote_attach rows [File]
   - ← `wkProfiler` Data profiler — read_parquet over data/\*.parquet [DuckDB]
@@ -3912,6 +3932,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Google BigQuery** — `bigquery`: Remote views through the DuckDB BigQuery extension, materialized SQL and per-user passthrough reads, under a dry-run scan cap. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiRemoteEngines`, `apiSourceAccess`, `wkBigQuery`, `wkOrchestrator`.
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
+- **Claude Enterprise Analytics API** — `claudeAnalytics`: Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content. Linked to: `agnes`, `wkClaudeEnterprise`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
 - **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
@@ -3940,6 +3961,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
 - **Microsoft Teams** — `msTeams`: Bot Framework Connector: signed activities from 1:1 chats with the Teams bot, and the bot's replies. Linked to: `agnes`, `gwSlackBot`.
+- **Google Chat** — `googleChat`: Chat API: direct messages from the organization's Agnes Chat app; Admin SDK Directory API: a person's Workspace user by email; OAuth token endpoint for the service account. Outbound only. Linked to: `agnes`, `apiVaultSecrets`, `wkDeliveries`, `wkPersonalAgent`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
 - **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.

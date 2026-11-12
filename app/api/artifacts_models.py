@@ -299,6 +299,10 @@ class ArtifactListItem(ArtifactDetail):
         description="With a search term and semantic search on: the section of the current document that matched best.",
     )
     webhook_count: int | None = None
+    head_source_type: str | None = Field(
+        default=None,
+        description="How the head version was written: 'markdown' for a document, 'html' for a page; null without one.",
+    )
     shared_directly: bool | None = None
     new_for_me: bool | None = None
     head_topics: list[str] | None = Field(
@@ -1650,6 +1654,11 @@ class ArtifactAskContext(_Out):
 
 class ArtifactPageContext(_Out):
     settings_redesign_enabled: bool = False
+    quick_share_enabled: bool = Field(
+        default=False,
+        description="Share opens the share dialog and access requests are answered with a role "
+        "(rollout switch `artifact_quick_share`).",
+    )
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
     imported_first: bool = False

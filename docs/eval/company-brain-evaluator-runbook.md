@@ -139,6 +139,9 @@ failed quote's kind:
 It also gives each truth fact of the document one of three outcomes: `kept`, `emitted_then_dropped` or `not_emitted`.
 `--documents` is a file with one document id per line. `--plan-only` prints the estimate first. A stopped run resumes from
 `sample.jsonl`.
+`--table-relationships` extracts as with the `extraction_facts_table_relationships` switch on: the fingerprint is still
+checked against the build's prompt, then the table-row rule is added, and `run.json` records it, so compare it with a
+sample of the same documents without the flag, in its own `--out`.
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval sample-extraction --lock <pinned lock> --documents <ids.txt> --provider scripted --max-usd 0 --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance --out <dir>

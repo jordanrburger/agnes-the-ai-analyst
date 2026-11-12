@@ -22,6 +22,7 @@ from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_directory import admin_directory_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
+from cli.commands.admin_google_chat import admin_google_chat_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
@@ -267,6 +268,12 @@ admin_app.add_typer(
     admin_teams_secret_app,
     name="teams-secret",
     help="Set the Microsoft Teams bot's app password.\n\nWrite-only; the value is kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_google_chat_app,
+    name="google-chat",
+    help="Set up Google Chat notifications: the key and a test message.\n\nThe key is write-only and kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
@@ -520,7 +527,8 @@ def _checked_enforcement_mode(value: str) -> str:
 def register_table(
     name: str = typer.Argument(..., help="Table display name (DuckDB view name for BQ)"),
     source_type: str = typer.Option(
-        "keboola", help="Source type: keboola | bigquery | jira | local | databricks | snowflake"
+        "keboola",
+        help="Source type: keboola | bigquery | jira | local | databricks | snowflake | claude_enterprise",
     ),
     bucket: str = typer.Option(
         "",
@@ -658,7 +666,7 @@ def register_table(
     if query_mode is None:
         if source_type == "bigquery":
             query_mode = "remote"
-        elif source_type in ("databricks", "snowflake"):
+        elif source_type in ("databricks", "snowflake", "claude_enterprise"):
             query_mode = "materialized"
         elif source_type != "keboola":
             query_mode = "local"
@@ -683,7 +691,11 @@ def register_table(
     # --query is still required — BQ has no analogous "full table" semantic
     # at the registry layer (the path is a SELECT against
     # `<project>.<dataset>.<table>`, which the admin must spell out).
-    if query_mode == "materialized" and not source_query and source_type not in ("keboola", "databricks", "snowflake"):
+    if (
+        query_mode == "materialized"
+        and not source_query
+        and source_type not in ("keboola", "databricks", "snowflake", "claude_enterprise")
+    ):
         typer.echo(
             "Error: --query-mode materialized requires --query (literal SQL or @path.sql) for source_type="
             + source_type,
@@ -697,7 +709,7 @@ def register_table(
     # registry" at query time). For Keboola it's the bucket id passed to
     # `/v2/storage/tables/<bucket>.<source_table>/export-async` — without
     # it the export call would 404. Same requirement, different rationale.
-    if query_mode == "materialized" and not bucket:
+    if query_mode == "materialized" and not bucket and source_type != "claude_enterprise":
         typer.echo(
             "Error: --query-mode materialized requires --bucket (the "
             "BQ dataset / Keboola bucket id for the source identifier).",
@@ -1229,16 +1241,6 @@ def update_table(
         "--policy-note",
         help="Why this access policy exists. Required whenever --policy sets a non-empty body.",
     ),
-    require_identity: str = typer.Option(
-        None,
-        "--require-identity",
-        help=(
-            "Linked identity the access policy requires of every non-admin reader, as "
-            "`entra_oidc:<Entra tenant GUID>`; a reader whose account is not linked to that tenant "
-            "gets 403 with the fix to sign in with SSO. `--require-identity=` (empty) clears it. "
-            "Needs a policy on the table and the synced_row_rules switch."
-        ),
-    ),
     policy_mapping: bool | None = typer.Option(
         None,
         "--policy-mapping/--no-policy-mapping",
@@ -1354,8 +1356,6 @@ def update_table(
             raise typer.Exit(2)
     if policy_note is not None:
         payload["access_policy_note"] = policy_note
-    if require_identity is not None:
-        payload["access_policy_required_identity"] = require_identity or None
     if policy_mapping is not None:
         payload["policy_mapping"] = policy_mapping
     if connection_id is not None:
@@ -1461,7 +1461,6 @@ def table_policy_show(
                     "access_policy_note": row.get("access_policy_note"),
                     "access_policy_updated_at": row.get("access_policy_updated_at"),
                     "access_policy_updated_by": row.get("access_policy_updated_by"),
-                    "access_policy_required_identity": row.get("access_policy_required_identity"),
                     "policy_mapping": bool(row.get("policy_mapping")),
                     "policy_mapping_status": mapping_status,
                 },
@@ -1481,7 +1480,6 @@ def table_policy_show(
     typer.echo(f"  updated_by:     {row.get('access_policy_updated_by') or ''}")
     typer.echo(f"  updated_at:     {row.get('access_policy_updated_at') or ''}")
     typer.echo(f"  policy_mapping: {bool(row.get('policy_mapping'))}")
-    typer.echo(f"  requires:       {row.get('access_policy_required_identity') or 'any caller'}")
     if mapping_status:
         typer.echo("  mapping status:")
         for entry in mapping_status:

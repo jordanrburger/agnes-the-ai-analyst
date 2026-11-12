@@ -78,6 +78,7 @@ class StepFailed:
     error: str
     retryable: bool = False
     agent_run_id: str | None = None
+    error_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,7 @@ class StepWaiting:
 @dataclass(frozen=True)
 class StepBlocked:
     reason: str
+    error_code: str | None = None
 
 
 StepOutcome = StepDone | StepFailed | StepWaiting | StepBlocked
@@ -107,6 +109,7 @@ class AuthorityVerdict:
     credential_subject_user_id: str | None = None
     consent_id: str | None = None
     limits: Mapping[str, Any] = field(default_factory=dict)
+    code: str | None = None
 
 
 @runtime_checkable
@@ -166,6 +169,7 @@ class SendResult:
     error: str | None = None
     cost_usd: Decimal | None = None
     permanent: bool = False
+    error_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -175,6 +179,7 @@ class AsyncObservation:
     error: str | None = None
     resume_at: datetime | None = None
     detail: Mapping[str, Any] | None = None
+    error_code: str | None = None
 
 
 class AsyncActionExecutor(Protocol):

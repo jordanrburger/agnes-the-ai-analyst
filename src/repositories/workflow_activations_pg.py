@@ -16,6 +16,7 @@ from src.workflows.errors import (
     WorkflowPaused,
     new_id,
 )
+from src.repositories.workflow_authority_pg import confirm_instance_admin_in
 from src.workflows.locks import lock_workflow
 
 
@@ -45,6 +46,7 @@ class WorkflowActivationsPgRepository:
         acknowledgements: list[Any],
         note: str | None = None,
         before_insert: Callable[[Any], None] | None = None,
+        instance_admin: bool = False,
     ) -> dict[str, Any]:
         activation_id = new_id("wfa")
         with self._engine.begin() as conn:
@@ -64,7 +66,9 @@ class WorkflowActivationsPgRepository:
                 raise ActivationConflict("no such workflow")
             if workflow["paused_at"] is not None:
                 raise WorkflowPaused("the workflow is paused")
-            if activated_by != workflow["owner_user_id"]:
+            if instance_admin:
+                confirm_instance_admin_in(conn, workflow["owner_user_id"], activated_by)
+            elif activated_by != workflow["owner_user_id"]:
                 raise NotEligible("only the workflow's owner activates it")
             if int(workflow["authority_epoch"]) != expected_epoch:
                 raise EpochMismatch("the authority epoch moved since the readiness check")
@@ -189,7 +193,7 @@ class WorkflowActivationsPgRepository:
             ).mappings()
             return [dict(r) for r in rows]
 
-    def retire(self, activation_id: str, by_owner: str | None = None) -> bool:
+    def retire(self, activation_id: str, by_owner: str | None = None, *, instance_admin: bool = False) -> bool:
         with self._engine.begin() as conn:
             artifact_id = conn.execute(
                 sa.text("SELECT artifact_id FROM workflow_activations WHERE id = :id"), {"id": activation_id}
@@ -204,7 +208,9 @@ class WorkflowActivationsPgRepository:
                 owner = conn.execute(
                     sa.text("SELECT owner_user_id FROM workflows WHERE artifact_id = :id"), {"id": artifact_id}
                 ).scalar()
-                if owner != by_owner:
+                if instance_admin:
+                    confirm_instance_admin_in(conn, owner, by_owner)
+                elif owner != by_owner:
                     raise NotEligible("only the workflow's owner can do this")
             result = conn.execute(
                 sa.text(

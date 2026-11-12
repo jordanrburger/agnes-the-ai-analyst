@@ -260,6 +260,10 @@ class WorkingCopyPublished(BaseModel):
     share_id: str | None = None
     head_version: int | None = None
     pinned: bool
+    notices: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="Things the author should know about this publish, such as an embedded Google file readers only see as a link (embeds_google_hidden).",
+    )
 
 
 class WorkingCopyPreview(BaseModel):

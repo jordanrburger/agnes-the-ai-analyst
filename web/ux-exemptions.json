@@ -1553,6 +1553,10 @@
       "kind": "not-a-page",
       "reason": "Filters the read-only uncovered-folders table inside the Completeness side panel; the term ends when the panel closes, and the page behind it keeps its own URL."
     },
+    "features/admin-server-config/aiProviders/ProviderDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "Filters the model list inside the provider dialog; the term ends when the dialog closes."
+    },
     "features/admin-tables/GroupByBucketDialog.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
@@ -1622,6 +1626,10 @@
       "kind": "debt",
       "count": 2,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/artifact-detail/ArtifactShareDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "The people filter is inside the Share dialog, which is not a route: the dialog has no URL of its own to hold the term, and closing it discards the term."
     },
     "features/artifact-detail/PeopleGrants.tsx": {
       "kind": "debt",
