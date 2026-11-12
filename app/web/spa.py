@@ -2156,6 +2156,7 @@ def build_bootstrap(
         "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
         "quick_search": bool(switch_value("quick_search")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
+        "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

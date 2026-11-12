@@ -4,6 +4,7 @@ summary: How to bring per-user token usage and engagement from your Claude Enter
 section: For admins
 order: 55
 audience: admin
+requires: claude_enterprise_analytics
 ---
 
 This page takes an admin from nothing to tables that answer "how many tokens

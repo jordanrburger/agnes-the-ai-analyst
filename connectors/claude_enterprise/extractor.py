@@ -234,6 +234,10 @@ def _write_merged(
     finally:
         conn.close()
     atomic_publish_finalize(tmp_path, parquet_path)
+    return _parquet_stats(parquet_path)
+
+
+def _parquet_stats(parquet_path: Path) -> tuple[int, int]:
     import pyarrow.parquet as pq
 
     return pq.read_metadata(str(parquet_path)).num_rows, parquet_path.stat().st_size
@@ -331,29 +335,33 @@ def materialize_query(
     lock = _table_lock(table_id)
     if not lock.acquire(blocking=False):
         raise MaterializeInFlightError(table_id, layer="process")
-    client = (client_factory or (lambda s: AnalyticsClient(s["api_key"], s["base_url"])))(settings)
+    client = None
     try:
+        client = (client_factory or (lambda s: AnalyticsClient(s["api_key"], s["base_url"])))(settings)
         existing_max = _existing_max_date(parquet_path)
         start = refresh_start(today, int(settings["refresh_days"]), backfill_from)
         if existing_max is None:
             start = backfill_from
+        else:
+            start = min(start, existing_max + timedelta(days=1))
         if source_table == "usage_daily":
-            if existing_max is None:
-                start = backfill_from
             records = _fetch_usage(client, start, today, fetched_at)
             schema, order_by = USAGE_SCHEMA, "date, email, product, model"
         else:
-            if existing_max is not None:
-                start = min(start, existing_max + timedelta(days=1))
             records = _fetch_engagement(client, start, today, fetched_at)
             schema, order_by = ENGAGEMENT_SCHEMA, "date, email"
-        rows, size_bytes = _write_merged(parquet_path, records, schema, start, order_by)
+        replaces_rows = existing_max is not None and existing_max >= start
+        if records or not replaces_rows:
+            rows, size_bytes = _write_merged(parquet_path, records, schema, start, order_by)
+        else:
+            logger.warning("%s: the API returned no rows from %s on, keeping the stored ones", table_id, start)
+            rows, size_bytes = _parquet_stats(parquet_path)
+        parquet_hash = hashlib.md5(parquet_path.read_bytes()).hexdigest()
+        _persist_materialized_inner_view(
+            out_path / "extract.duckdb", table_id, parquet_path, rows, size_bytes, _DESCRIPTIONS[source_table]
+        )
     finally:
-        client.close()
+        if client is not None:
+            client.close()
         lock.release()
-
-    parquet_hash = hashlib.md5(parquet_path.read_bytes()).hexdigest()
-    _persist_materialized_inner_view(
-        out_path / "extract.duckdb", table_id, parquet_path, rows, size_bytes, _DESCRIPTIONS[source_table]
-    )
     return {"rows": rows, "size_bytes": size_bytes, "query_mode": "materialized", "hash": parquet_hash}

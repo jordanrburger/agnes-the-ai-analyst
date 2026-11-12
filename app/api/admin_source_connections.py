@@ -904,6 +904,11 @@ def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | 
     """
     from src.connection_specs import validate_connection_config
 
+    if source_type == "claude_enterprise":
+        from app.switches import switch_value
+
+        if not switch_value("claude_enterprise_analytics"):
+            raise HTTPException(status_code=409, detail="claude_enterprise_analytics_disabled")
     cfg = config or {}
     if not cfg:
         try:
@@ -2803,15 +2808,16 @@ async def _test_claude_enterprise_connection(row: dict[str, Any]) -> dict[str, A
     """Connectivity check for a ``source_type='claude_enterprise'`` row: one minimal usage request
     with the stored key. A refused key and a missing key get their own sentence; the upstream text
     goes to the log only."""
+    from app.switches import switch_value
     from connectors.claude_enterprise.client import AnalyticsApiError, AnalyticsClient
     from connectors.claude_enterprise.settings import DEFAULT_BASE_URL
-    from src.connection_resolver import resolve_token
 
-    api_key = await run_in_threadpool(resolve_token, row)
+    if not switch_value("claude_enterprise_analytics"):
+        return {"ok": False, "error": "Claude Enterprise usage sync is switched off on this instance."}
+    api_key = await run_in_threadpool(connection_secrets_repo().get, row["id"])
     if not api_key:
         return {"ok": False, "error": "No API key is stored for this connection yet."}
-    config = row.get("config") if isinstance(row.get("config"), dict) else {}
-    client = AnalyticsClient(api_key, str(config.get("base_url") or DEFAULT_BASE_URL))
+    client = AnalyticsClient(api_key, DEFAULT_BASE_URL)
     try:
         await asyncio.wait_for(
             run_in_threadpool(client.probe),

@@ -8754,7 +8754,7 @@ def register_foundation_tools(
         Args:
             name: DuckDB view name the table will be known by in queries.
             source_type: ``keboola`` | ``bigquery`` | ``jira`` | ``local`` | ``databricks`` | ``snowflake`` |
-                ``claude_enterprise`` (``source_table`` is ``usage_daily`` or ``engagement_daily``; ``bucket`` is unused).
+                ``claude_enterprise`` (``source_table`` is ``usage_daily`` or ``engagement_daily``; pass any ``bucket``, it is not used).
             bucket: Source bucket (Keboola), dataset (BigQuery), or schema (Databricks/Snowflake).
             source_table: Raw table/view name in the bucket/dataset/schema. Defaults to ``name`` if omitted.
             query_mode: ``local`` | ``remote`` | ``materialized``. Defaults to ``materialized`` for

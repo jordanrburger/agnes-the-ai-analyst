@@ -20,18 +20,19 @@ def resolve_claude_enterprise_settings() -> dict[str, Any] | None:
 
     The key is read from the vault on every call, so an admin rotating it needs no restart.
     """
-    from src.connection_resolver import resolve_source_connection, resolve_token
+    from src.connection_resolver import resolve_source_connection
+    from src.repositories import connection_secrets_repo
 
     connection = resolve_source_connection("claude_enterprise")
     if not connection:
         return None
-    api_key = resolve_token(connection)
+    api_key = connection_secrets_repo().get(connection["id"])
     if not api_key:
         return None
     config = connection.get("config") or {}
     return {
         "api_key": api_key,
-        "base_url": str(config.get("base_url") or DEFAULT_BASE_URL).rstrip("/"),
+        "base_url": DEFAULT_BASE_URL,
         "backfill_days": int(config.get("backfill_days") or DEFAULT_BACKFILL_DAYS),
         "refresh_days": int(config.get("refresh_days") or DEFAULT_REFRESH_DAYS),
         "connection_id": connection["id"],

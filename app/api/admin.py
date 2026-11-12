@@ -13924,6 +13924,10 @@ class RegisterTableRequest(BaseModel):
         if self.source_type == "claude_enterprise":
             from connectors.claude_enterprise.extractor import SOURCE_TABLES
 
+            from app.switches import switch_value
+
+            if not switch_value("claude_enterprise_analytics"):
+                raise ValueError("claude_enterprise_analytics_disabled: switch on Claude Enterprise usage sync first")
             if self.query_mode != "materialized":
                 raise ValueError("source_type='claude_enterprise' supports only query_mode='materialized'")
             if not (self.sync_schedule or "").strip():

@@ -59,7 +59,7 @@ export function checkCeForm(form: CeForm, hasKey: boolean): string | null {
 
 export const ceConfig = (form: CeForm) => ({
   backfill_days: wholeDays(form.backfillDays, 1, 365) ?? 30,
-  refresh_days: wholeDays(form.refreshDays, 1, 31) ?? 7,
+  refresh_days: wholeDays(form.refreshDays, 1, 31) ?? 2,
 })
 
 export const ownRowsPolicy = (table: string) =>

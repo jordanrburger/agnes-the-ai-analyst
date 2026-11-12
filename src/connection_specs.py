@@ -162,9 +162,10 @@ def _validate_sharepoint(config: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _validate_claude_enterprise(config: Dict[str, Any]) -> Dict[str, Any]:
-    base_url = str(config.get("base_url") or "https://api.anthropic.com").strip().rstrip("/")
-    if not base_url.startswith("https://"):
-        raise ValueError(f"base_url must be https://, got: {base_url!r}")
+    if "base_url" in config:
+        raise ValueError(
+            "claude_enterprise connections always use https://api.anthropic.com; config.base_url is not accepted"
+        )
     try:
         backfill_days = int(config.get("backfill_days") or 30)
     except (TypeError, ValueError) as exc:
@@ -177,7 +178,7 @@ def _validate_claude_enterprise(config: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("refresh_days must be an integer between 1 and 31") from exc
     if not 1 <= refresh_days <= 31:
         raise ValueError("refresh_days must be an integer between 1 and 31")
-    return {**config, "base_url": base_url, "backfill_days": backfill_days, "refresh_days": refresh_days}
+    return {**config, "backfill_days": backfill_days, "refresh_days": refresh_days}
 
 
 _SPECS: Dict[str, ConnectionSpec] = {
@@ -237,9 +238,8 @@ _SPECS: Dict[str, ConnectionSpec] = {
     "claude_enterprise": ConnectionSpec(
         "claude_enterprise",
         _validate_claude_enterprise,
-        optional=("base_url", "backfill_days", "refresh_days"),
+        optional=("backfill_days", "refresh_days"),
         hints={
-            "base_url": "defaults to https://api.anthropic.com",
             "backfill_days": "how many days back the first run pulls, 1-365, defaults to 30",
             "refresh_days": "trailing days re-pulled on every run because figures are revised, 1-31, defaults to 2",
         },

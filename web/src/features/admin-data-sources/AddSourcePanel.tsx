@@ -182,6 +182,7 @@ export interface AddSourcePanelProps {
   fromPackageBuilder: boolean
   onSharePoint: () => void
   onClaudeEnterprise: () => void
+  claudeEnterprise: boolean
 }
 
 interface RegisterItem {
@@ -377,6 +378,7 @@ export function AddSourcePanel({
   fromPackageBuilder,
   onSharePoint,
   onClaudeEnterprise,
+  claudeEnterprise,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -1124,18 +1126,23 @@ export function AddSourcePanel({
         </p>
       ),
     },
-    {
-      value: 'claude_enterprise' as Choice,
-      title: 'Claude Enterprise',
-      description: 'Token usage and activity per person',
-      leading: <LogoOrMonogram name="Claude Enterprise" seed="claude_enterprise" size={24} />,
-      detail: (
-        <p>
-          Reads usage from the Claude Enterprise Analytics API, never prompt content. Continue to
-          connect the key and create a data package where each person sees only their own rows.
-        </p>
-      ),
-    },
+    ...(claudeEnterprise
+      ? [
+          {
+            value: 'claude_enterprise' as Choice,
+            title: 'Claude Enterprise',
+            description: 'Token usage and activity per person',
+            leading: <LogoOrMonogram name="Claude Enterprise" seed="claude_enterprise" size={24} />,
+            detail: (
+              <p>
+                Reads usage from the Claude Enterprise Analytics API, never prompt content. Continue
+                to connect the key and create a data package where each person sees only their own
+                rows.
+              </p>
+            ),
+          },
+        ]
+      : []),
     {
       value: 'csv' as Choice,
       title: 'CSV / files',

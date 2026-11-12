@@ -262,6 +262,7 @@ export const BootstrapSchema = z.object({
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
+      claude_enterprise_analytics: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
