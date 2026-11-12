@@ -147,7 +147,7 @@ def _hold_owner_lock(tmp: Path) -> int:
     lock_path = _owner_lock_path(tmp)
     while True:
         staged = _staged_lock_path(lock_path)
-        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o644)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             os.link(staged, lock_path)
@@ -190,6 +190,8 @@ def claim_publish_temp(dest: Path | str) -> Path:
 
 def discard_publish_temp(tmp: Path | str) -> None:
     tmp = Path(tmp)
+    if _OWNER_LOCKS_SUPPORTED and tmp not in _held_owner_locks:
+        return
     try:
         tmp.unlink(missing_ok=True)
     except BaseException:
@@ -429,7 +431,7 @@ def _reclaim_if_owner_gone(tmp: Path, lock_path: Path) -> bool:
     import fcntl
 
     try:
-        fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+        fd = os.open(lock_path, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
         return False
     try:
@@ -454,7 +456,7 @@ def _reclaim_staged_lock(staged: Path, modified_before: float) -> None:
     import fcntl
 
     try:
-        fd = os.open(staged, os.O_RDWR | os.O_NOFOLLOW)
+        fd = os.open(staged, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
         return
     try:
