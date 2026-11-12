@@ -6024,6 +6024,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
         "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
     },
+    "google_chat.enabled": {
+        "label": "Google Chat notifications",
+        "area": "integrations",
+        "group": "Google Chat",
+        "tier": "advanced",
+        "help": "Sends people direct messages in Google Chat as the Agnes Chat app. Store the service account key "
+        "and send a test message with `agnes admin google-chat`. Each person can turn the messages off.",
+    },
     "teams.app_id": {
         "label": "Teams app ID",
         "area": "integrations",
