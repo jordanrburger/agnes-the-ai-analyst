@@ -19,6 +19,7 @@ import {
   PLACE_TITLES,
   defaultSort,
   isLibraryView,
+  isRecentView,
   nextSearch,
   selectionOf,
   type FiltersSearch,
@@ -47,7 +48,7 @@ function readViews(me: string | null): SavedView[] {
       const view = item as Partial<SavedView>
       if (typeof view.id !== 'string' || typeof view.name !== 'string') return []
       const search = viewSearch(nextSearch((view.search ?? {}) as FiltersSearch))
-      if (isLibraryView(search.view)) return []
+      if (isLibraryView(search.view) || isRecentView(search.view)) return []
       return [
         {
           id: view.id,

@@ -4529,7 +4529,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
             "browser (the reader page or the artifact page), visible only to that person through "
-            "`GET /api/me/recent-artifacts`, `agnes artifact recent` and the `artifact_recent` assistant tool. "
+            "`GET /api/me/recent-artifacts`, `agnes artifact recent`, the `artifact_recent` assistant tool and "
+            "the Recently opened tab of the Artifacts list. "
             "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
             "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
             "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
