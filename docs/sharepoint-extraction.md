@@ -1233,13 +1233,16 @@ ontology. The call carries:
 
 At most 40 units go in one call. Id and person-name flags are not sent.
 
-Routing an amount: when the unit is quoted by kept nodes and none of their
-types has an attribute whose name or description fits the amount (a currency
-amount needs a price, cost, budget, sales or value attribute; a percentage a
-share or rate; "x out of y" a rating or score; any other number a count or
-measure), no call can store it. It is recorded as an **ontology-gap
-candidate** for ontology review instead. An amount on a unit no node quotes
-is sent.
+Routing an amount: the unit's entity types are those of the kept nodes that
+quote it or whose name it contains. When it has such types and none of them
+can hold the amount, no call can store it. A type holds an amount through an
+attribute whose name or description fits (a currency amount needs a price,
+cost, budget, sales or value attribute; a percentage a share or rate; "x out
+of y" a rating or score; any other number a count or measure), or through a
+relationship whose description says it carries such an attribute, as
+`supplies` carries a yearly cost. The amount is recorded as an **ontology-gap
+candidate** for ontology review instead. An amount on a unit with no such
+types is sent.
 
 The reply passes the same quote check as the first pass: the deterministic
 quote repair runs, and whatever is still not verbatim is dropped and counted.
@@ -1273,9 +1276,10 @@ the first pass's facts and never fails the document. The run report gains a
 `coverage_second_pass` block with the cap, spend, documents by status and
 the same totals; it is `null` when the switch is off.
 
-On Test B (5,000 synthetic documents) the 828 flagged documents become 666
-calls over 1,576 units, and 158 amount flags become ontology-gap candidates.
-The free estimate is about $0.28 a run synchronously on Haiku 5.5.
+On Test B (5,000 synthetic documents) the 828 flagged documents become 669
+calls over 1,318 units, and 387 amount flags become ontology-gap candidates,
+385 of them store sales and ratings the `store` type cannot hold. The free
+estimate is about $0.27 a run synchronously on Haiku 5.5.
 `python -m scripts.eval.coverage_check second-pass --dry-run` rebuilds those
 requests from a pinned build and prints the estimate.
 

@@ -15,7 +15,8 @@ TEXT = (
     "| --- | --- |\n"
     "| Ridge Pack | Waxed Canvas |\n"
     "| Ridge Pack | Silicone Coating |\n\n"
-    "The Harbour store sold $6.1M in fiscal 2022.\n"
+    "The Harbour store is in the North region.\n\n"
+    "Harbour sold $6.1M in fiscal 2022.\n"
 )
 HOLDERS = {"product": ("list price usd List price in USD",), "material": ("name",), "store": ("name", "region")}
 
@@ -69,7 +70,12 @@ def _result() -> _DocResult:
             "evidence": [{"quote": "Ridge Pack | Waxed Canvas"}],
         },
         {"id": "material:waxed-canvas", "type": "material", "attrs": {}, "evidence": [{"quote": "Waxed Canvas"}]},
-        {"id": "store:harbour", "type": "store", "attrs": {}, "evidence": [{"quote": "The Harbour store sold"}]},
+        {
+            "id": "store:harbour",
+            "type": "store",
+            "attrs": {"name": "Harbour"},
+            "evidence": [{"quote": "The Harbour store is in the North region."}],
+        },
     ]
     return _DocResult(
         work=work, nodes=nodes, edges=[], dropped=0, retried=False, repaired=0, parse_errors=0, seconds=0.0

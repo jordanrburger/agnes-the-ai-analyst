@@ -32,6 +32,7 @@ _CURRENCY = re.compile(r"usd|eur|gbp|chf|price|cost|budget|amount|revenue|sales|
 _PERCENT = re.compile(r"percent|share|rate|ratio|margin|%", re.I)
 _RATIO = re.compile(r"rating|score|out of|grade|rank", re.I)
 _COUNT = re.compile(r"number of|count|headcount|quantity|size|weight|length|duration|hours|days|age", re.I)
+_EDGE_ATTRIBUTES = re.compile(r"\battributes?\b", re.I)
 _CURRENCY_TOKEN = re.compile(r"usd|eur|gbp|chf|[$€£]", re.I)
 
 NOTE = (
@@ -81,6 +82,14 @@ def attribute_holders(models: Sequence[Mapping[str, Any]]) -> dict[str, tuple[st
             holders.setdefault(str(dataset.get("name")), []).extend(
                 f"{f['name']} {f.get('description') or ''}".replace("_", " ") for f in fields
             )
+        for relationship in (entry.get("model") or {}).get("relationships") or []:
+            if not isinstance(relationship, dict) or not _EDGE_ATTRIBUTES.search(
+                str(relationship.get("ai_context") or "")
+            ):
+                continue
+            text = f"{relationship.get('name') or ''} {relationship.get('ai_context') or ''}".replace("_", " ")
+            for end in {str(relationship.get("from") or ""), str(relationship.get("to") or "")} - {""}:
+                holders.setdefault(end, []).append(text)
     return {name: tuple(texts) for name, texts in holders.items()}
 
 
@@ -118,13 +127,22 @@ def plan_units(
         if flag["kind"] != "amount":
             continue
         box = (int(flag["unit_start"]), int(flag["unit_end"]))
-        types = sorted({t for t, spans in node_spans if t and any(coverage._overlaps(box, s) for s in spans)})
+        line = text[box[0] : box[1]].casefold()
+        types = sorted(
+            {t for t, spans in node_spans if t and any(coverage._overlaps(box, s) for s in spans)}
+            | {str(node.get("type") or "") for node in nodes if node.get("type") and _named_in(node, line)}
+        )
         pattern = _amount_pattern(text[int(flag["start"]) : int(flag["end"])])
         if types and not any(pattern.search(attr) for t in types for attr in holders.get(t, ())):
             gaps.append({"kind": "amount", "start": int(flag["start"]), "end": int(flag["end"]), "types": types})
             continue
         send.add(int(flag["unit"]))
     return Plan(units=tuple(sorted(send)[:MAX_UNITS]), gaps=tuple(gaps))
+
+
+def _named_in(node: Mapping[str, Any], line: str) -> bool:
+    name = str((node.get("attrs") or {}).get("name") or "").strip().casefold()
+    return len(name) >= 3 and name in line
 
 
 def _opening(text: str) -> str:

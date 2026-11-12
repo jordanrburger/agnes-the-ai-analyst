@@ -164,7 +164,7 @@ One more Claim Extraction call for a Document, over only the table rows and amou
 _Avoid_: Re-extraction, retry, gap fill
 
 **Ontology-Gap Candidate**:
-An amount a Document states on a unit whose quoting entity types have no attribute that could hold it, recorded for ontology review instead of being sent to a Coverage Second Pass.
+An amount a Document states on a unit whose entity types, those of the Nodes that quote the unit or that it names, have no attribute or attribute-carrying relationship that could hold it, recorded for ontology review instead of being sent to a Coverage Second Pass.
 _Avoid_: Missing field, schema gap
 
 **Claim Producer**:

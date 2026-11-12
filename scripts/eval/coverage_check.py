@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import re
 import threading
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -200,12 +201,85 @@ class Checkpoints:
         return reply, usage, truncated
 
 
+class OntologyHeldClient:
+    def __init__(self, client: Any, models: Sequence[Mapping[str, Any]]) -> None:
+        from connectors.sharepoint.facts_second_pass import attribute_holders
+
+        self.client = client
+        self.messages = self
+        self.holders = attribute_holders(models)
+        self.relationships: dict[tuple[str, str], str] = {}
+        for entry in models:
+            for relationship in (entry.get("model") or {}).get("relationships") or []:
+                ends = (str(relationship.get("from") or ""), str(relationship.get("to") or ""))
+                self.relationships.setdefault(ends, str(relationship.get("name") or ""))
+
+    def _held(self, node: dict[str, Any]) -> list[dict[str, Any]]:
+        kind = str(node.get("type") or "")
+        texts = " ".join(self.holders.get(kind, ())).casefold()
+        attrs = dict(node.get("attrs") or {})
+        values = {key: value for key, value in attrs.items() if key != "name"}
+        held = {key: value for key, value in values.items() if any(w in texts for w in key.casefold().split("_"))}
+        out: list[dict[str, Any]] = []
+        for key, value in values.items():
+            target = next((d for (f, d), _ in self.relationships.items() if f == kind and key in d), None)
+            if key not in held and target:
+                slug = re.sub(r"[^a-z0-9]+", "-", str(value).casefold()).strip("-")
+                out.append(
+                    {
+                        "edge": {
+                            "src": node["id"],
+                            "type": self.relationships[(kind, target)],
+                            "dst": f"{target}:{slug}",
+                            "evidence": node.get("evidence"),
+                        }
+                    }
+                )
+        if values and not held and not out:
+            return []
+        return [{**node, "attrs": {**({"name": attrs["name"]} if "name" in attrs else {}), **held}}, *out]
+
+    def _edge(self, edge: dict[str, Any]) -> dict[str, Any] | None:
+        name = self.relationships.get((str(edge["src"]).split(":", 1)[0], str(edge["dst"]).split(":", 1)[0]))
+        return {**edge, "type": name} if name else None
+
+    def create(self, **request: Any) -> Any:
+        from types import SimpleNamespace
+
+        from scripts.eval.company_build import reply_text
+
+        response = self.client.messages.create(**request)
+        lines: list[str] = []
+        edges: list[dict[str, Any]] = []
+        stream = None
+        for line in reply_text(response).splitlines():
+            if line in ("NODES", "EDGES"):
+                stream = line
+                lines.append(line)
+                continue
+            fact = json.loads(line)
+            if stream == "EDGES":
+                kept = self._edge(fact)
+                if kept is not None:
+                    lines.append(json.dumps(kept))
+                continue
+            for held in self._held(fact):
+                if "edge" in held:
+                    edges.append(held["edge"])
+                else:
+                    lines.append(json.dumps(held))
+        lines.extend(json.dumps(edge) for edge in edges)
+        return SimpleNamespace(
+            **{**vars(response), "content": [SimpleNamespace(type="text", text="\n".join(lines) + "\n")]}
+        )
+
+
 def make_extractor(inputs: Inputs, args: argparse.Namespace) -> Any:
     from connectors.sharepoint.facts_extraction import _Extractor
     from scripts.eval.company_build import GuardedClient, ScriptedClient
 
     if args.provider == PROVIDER_SCRIPTED:
-        client, model = ScriptedClient(inputs.fixture), inputs.model
+        client, model = OntologyHeldClient(ScriptedClient(inputs.fixture), inputs.models), inputs.model
     else:
         from scripts.eval.credentials import resolve_provider
 
