@@ -107,7 +107,7 @@ import {
 import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
-import { RecentlyOpened } from './RecentlyOpened'
+import { useRecentlyOpened } from './RecentlyOpened'
 import { recentArtifactsApi } from './recentApi'
 import { SearchModeBadge } from './SearchModeBadge'
 import {
@@ -369,6 +369,7 @@ export function ArtifactsFiltersPage({
     if (recentOff) onSearch(placeSearch('all'), { replace: true })
   }, [recentOff, onSearch])
   const recentApi = useMemo(() => recentArtifactsApi(client), [client])
+  const recent = useRecentlyOpened(recentApi, isRecent)
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
   const [layout, setLayout] = useLayout()
@@ -2187,6 +2188,7 @@ export function ArtifactsFiltersPage({
               }
               secondaryAction={headerSecondary}
               primaryAction={headerPrimary}
+              menu={isRecent ? recent.menu : undefined}
             />
             {lookNext ? (
               <>
@@ -2417,7 +2419,7 @@ export function ArtifactsFiltersPage({
               </p>
             )}
             {bulkBar}
-            {isRecent && <RecentlyOpened api={recentApi} />}
+            {isRecent && recent.view}
             {!isLibrary && !isRecent && !recentOff && (
               <div>
                 {searchMode && <SearchModeBadge mode={searchMode} />}

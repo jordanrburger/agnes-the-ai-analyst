@@ -39,7 +39,8 @@ and it does not copy the list into its digests.
 ## Removing entries
 
 On the Recently opened tab, the × at the end of a row removes that entry, and
-**Clear history** removes everything after you confirm it.
+**Clear history…** in the ⋯ menu at the top of the page removes everything after
+you confirm it.
 
 From a terminal:
 
@@ -56,8 +57,9 @@ already on its way when you cleared is not added back.
 
 This instance keeps the list for a number of days its admins set (90 by default).
 You can choose a shorter time for your own list. On the Recently opened tab,
-type the number of days under **Keep my history for** and select **Save**;
-**Follow server default** goes back to the instance's limit. From a terminal:
+open **History settings…** in the ⋯ menu at the top of the page, set the number
+of days and select **Save**; **Follow server default** goes back to the
+instance's limit. From a terminal:
 
 ```bash
 agnes artifact recent retention

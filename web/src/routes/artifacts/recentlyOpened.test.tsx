@@ -67,7 +67,11 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-function mount(recentlyOpened: boolean, url = '/artifacts') {
+function mount(
+  recentlyOpened: boolean,
+  url = '/artifacts',
+  overrides: Record<string, Handler> = {},
+) {
   handlers.set('GET /api/artifacts', () =>
     json({ data: [], total: 0, limit: 200, offset: 0, view: 'all' }),
   )
@@ -76,6 +80,7 @@ function mount(recentlyOpened: boolean, url = '/artifacts') {
   handlers.set('GET /api/me/recent-artifacts', () => json(HISTORY))
   handlers.set('GET /api/me/recent-artifacts/settings', () => json(SETTINGS))
   handlers.set('DELETE /api/me/recent-artifacts', () => new Response(null, { status: 204 }))
+  for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -103,6 +108,34 @@ const historyReads = () =>
   requests.filter(
     (r) => r.method === 'GET' && new URL(r.url).pathname === '/api/me/recent-artifacts',
   ).length
+
+function entry(id: string, title: string) {
+  return {
+    artifact_id: id,
+    last_opened_at: OPENED,
+    accessible: true,
+    title,
+    web_url: `/artifacts/${id}`,
+  }
+}
+
+function deferred() {
+  let resolve = () => {}
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+const deletes = () =>
+  requests.filter(
+    (r) => r.method === 'DELETE' && new URL(r.url).pathname === '/api/me/recent-artifacts',
+  ).length
+
+async function openMenuItem(user: ReturnType<typeof userEvent.setup>, name: string | RegExp) {
+  await user.click(screen.getByRole('button', { name: 'More actions for Artifacts' }))
+  await user.click(await screen.findByRole('menuitem', { name }))
+}
 
 describe('Recently opened', () => {
   it('has no tab and loads no history while the switch is off', async () => {
@@ -135,17 +168,136 @@ describe('Recently opened', () => {
     await user.click(within(await views()).getByRole('link', { name: /Recently opened/ }))
     await screen.findByText('Pricing review')
     const before = historyReads()
-    await user.click(screen.getByRole('button', { name: 'Clear history' }))
+    await openMenuItem(user, /^Clear history/)
     const dialog = await screen.findByRole('dialog')
-    expect(requests.some((r) => r.method === 'DELETE')).toBe(false)
+    expect(deletes()).toBe(0)
     await user.click(within(dialog).getByRole('button', { name: 'Clear history' }))
-    await waitFor(() =>
-      expect(
-        requests.filter(
-          (r) => r.method === 'DELETE' && new URL(r.url).pathname === '/api/me/recent-artifacts',
-        ),
-      ).toHaveLength(1),
-    )
+    await waitFor(() => expect(deletes()).toBe(1))
     await waitFor(() => expect(historyReads()).toBeGreaterThan(before))
+  })
+
+  it('a clear drops the loaded pages, so Load more never continues the old cursor', async () => {
+    const user = userEvent.setup()
+    let cleared = false
+    mount(true, '/artifacts?view=recent', {
+      'GET /api/me/recent-artifacts': (req) => {
+        if (cleared) return json({ ...HISTORY, items: [], next_cursor: null })
+        const cursor = new URL(req.url).searchParams.get('cursor')
+        return cursor === 'c1'
+          ? json({ ...HISTORY, items: [entry('a-3', 'Third page row')], next_cursor: null })
+          : json({ ...HISTORY, next_cursor: 'c1' })
+      },
+      'DELETE /api/me/recent-artifacts': () => {
+        cleared = true
+        return new Response(null, { status: 204 })
+      },
+    })
+    await screen.findByText('Pricing review')
+    await user.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Third page row')
+    await openMenuItem(user, /^Clear history/)
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Clear history' }),
+    )
+    await screen.findByText('Nothing opened yet')
+    const afterClear = requests.slice(requests.findIndex((r) => r.method === 'DELETE'))
+    const reads = afterClear.filter(
+      (r) => r.method === 'GET' && new URL(r.url).pathname === '/api/me/recent-artifacts',
+    )
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.every((r) => !new URL(r.url).searchParams.has('cursor'))).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+  })
+
+  it('a second Clear history waits for the first one instead of sending another', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    mount(true, '/artifacts?view=recent', {
+      'DELETE /api/me/recent-artifacts': async () => {
+        await gate.promise
+        return new Response(null, { status: 204 })
+      },
+    })
+    await screen.findByText('Pricing review')
+    await openMenuItem(user, /^Clear history/)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Clear history' }))
+    await waitFor(() => expect(deletes()).toBe(1))
+    expect(within(dialog).getByRole('button', { name: 'Clearing…' })).toBeDisabled()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'More actions for Artifacts' }))
+    expect(await screen.findByRole('menuitem', { name: /^Clear history/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    gate.resolve()
+    await waitFor(() => expect(deletes()).toBe(1))
+  })
+
+  it('removing two rows at once sends both and keeps each Remove busy until its own answer', async () => {
+    const user = userEvent.setup()
+    const gate = deferred()
+    mount(true, '/artifacts?view=recent', {
+      'POST /api/me/recent-artifacts/remove': async () => {
+        await gate.promise
+        return new Response(null, { status: 204 })
+      },
+    })
+    await screen.findByText('Pricing review')
+    const first = screen.getByRole('button', { name: 'Remove “Pricing review” from history' })
+    const second = screen.getByRole('button', { name: 'Remove “Old board deck” from history' })
+    await user.click(first)
+    await waitFor(() => expect(first).toBeDisabled())
+    expect(second).toBeEnabled()
+    await user.click(second)
+    await waitFor(() => expect(second).toBeDisabled())
+    await user.click(first)
+    const removed = async () =>
+      Promise.all(
+        requests
+          .filter((r) => r.method === 'POST' && r.url.endsWith('/api/me/recent-artifacts/remove'))
+          .map(async (r) => ((await r.clone().json()) as { artifact_id: string }).artifact_id),
+      )
+    await waitFor(async () => expect(await removed()).toEqual(['a-open', 'a-gone']))
+    gate.resolve()
+  })
+
+  it('saves the server limit when your own longer choice is capped by it', async () => {
+    const user = userEvent.setup()
+    const puts: unknown[] = []
+    mount(true, '/artifacts?view=recent', {
+      'GET /api/me/recent-artifacts/settings': () =>
+        json({ effective_retention_days: 7, user_retention_days: 90, server_retention_days: 7 }),
+      'PUT /api/me/recent-artifacts/settings': async (req) => {
+        puts.push(await req.json())
+        return json({
+          effective_retention_days: 7,
+          user_retention_days: 7,
+          server_retention_days: 7,
+        })
+      },
+    })
+    await screen.findByText('Pricing review')
+    await openMenuItem(user, 'History settings…')
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(puts).toEqual([{ retention_days: 7 }]))
+  })
+
+  it('pins the server default as your own choice when you follow the server today', async () => {
+    const user = userEvent.setup()
+    const puts: unknown[] = []
+    mount(true, '/artifacts?view=recent', {
+      'PUT /api/me/recent-artifacts/settings': async (req) => {
+        puts.push(await req.json())
+        return json({ ...SETTINGS, user_retention_days: 90 })
+      },
+    })
+    await screen.findByText('Pricing review')
+    await openMenuItem(user, 'History settings…')
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByRole('button', { name: 'Follow server default' })).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(puts).toEqual([{ retention_days: 90 }]))
   })
 })
