@@ -38,12 +38,15 @@ _CURRENCY_TOKEN = re.compile(r"usd|eur|gbp|chf|[$€£]", re.I)
 NOTE = (
     "\n\nThis is a second look at a document whose facts were already extracted. The text above shows the "
     "document's opening, then only the lines where a statement may have been missed: a table row no kept fact "
-    "ties to its cells, or an amount no kept attribute holds. The claims already kept for those lines are listed "
-    "below. Emit only the NODES and EDGES those lines state that the kept claims lack, such as a missing "
-    "relationship or a missing attribute value, each quoting its line verbatim. Reuse a kept node's id exactly "
-    "when you add an edge or an attribute to it, and repeat its type. Do not repeat a kept claim. When the lines "
-    "state nothing more, emit the two streams empty.\n\nClaims already kept for these lines:\n"
+    "ties to its cells, or an amount no kept attribute holds. Read every one of those lines and state each node, "
+    "attribute value and relationship it gives that the kept claims below lack, such as a missing relationship or "
+    "a missing attribute value, each quoting its line verbatim. Each table row states its own facts: go through the "
+    "rows to the last one. Reuse a kept node's id exactly when you add an edge or an attribute to it, and repeat "
+    "its type. Do not repeat a kept claim. Emit the two streams empty only when every fact the lines state is "
+    "already kept.\n\n"
 )
+KEPT_HEADING = "Claims already kept for these lines:\n"
+NONE_KEPT = "No claims are kept for these lines yet, so every fact they state is missing: state each one.\n"
 
 
 @dataclass(frozen=True)
@@ -218,8 +221,10 @@ def request_message(
     units = coverage.segment(text)
     metadata = {"doc_id": work.doc_id, "name": work.filename, "path": work.path, "pass": "coverage second pass"}
     listing = kept_listing(text, units, chosen, nodes, edges)
-    body = "\n".join(json.dumps(claim, sort_keys=True, ensure_ascii=False) for claim in listing) or "(none)"
-    return build_user_message(metadata, excerpt(text, units, chosen)) + NOTE + body
+    body = "\n".join(json.dumps(claim, sort_keys=True, ensure_ascii=False) for claim in listing)
+    return (
+        build_user_message(metadata, excerpt(text, units, chosen)) + NOTE + (KEPT_HEADING + body if body else NONE_KEPT)
+    )
 
 
 def estimate_usd(model: str, system_prompt: str, message: str, units: int) -> float:

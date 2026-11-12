@@ -373,6 +373,11 @@ def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Nam
 def second_pass_command(args: argparse.Namespace) -> int:
     inputs = load_inputs(args.lock, table_relationships=args.table_relationships)
     results = first_pass_results(inputs)
+    if args.doc:
+        unknown = set(args.doc) - {result.work.doc_id for result in results}
+        if unknown:
+            raise SecondPassRefused(f"the lock has no document {sorted(unknown)[0]!r}")
+        results = [result for result in results if result.work.doc_id in set(args.doc)]
     if args.limit:
         results = results[: args.limit]
     cap = float("inf") if args.provider == PROVIDER_SCRIPTED else args.max_usd
@@ -420,6 +425,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     second.add_argument("--max-usd", type=float, default=0.0)
     second.add_argument("--concurrency", type=int, default=4)
     second.add_argument("--limit", type=int, default=0)
+    second.add_argument("--doc", action="append", default=[])
     second.add_argument("--table-relationships", action="store_true")
     second.add_argument("--allow-prompt-drift", action="store_true")
     args = parser.parse_args(argv)
