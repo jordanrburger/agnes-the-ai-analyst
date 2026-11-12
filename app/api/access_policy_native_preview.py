@@ -317,24 +317,36 @@ class NativePolicyPreview:
         except Exception as exc:
             raise NativePreviewFailed(exc) from exc
 
-    def _run(
-        self,
-        sql: str,
-        query_parameters: list,
-        *,
-        max_bytes: int,
-        sink: dict[str, Any],
-        gate: tuple[str, list] | None = None,
+    def _run(self, sql: str, query_parameters: list, *, max_bytes: int, sink: dict[str, Any]) -> Any:
+        self._assert_service_statement(sql, query_parameters)
+        return self._execute(sql, query_parameters, max_bytes=max_bytes, sink=sink)
+
+    def _run_shadowed_sample(
+        self, persona: NativePersona, base_param: Any, *, max_bytes: int, sink: dict[str, Any]
     ) -> Any:
-        from connectors.bigquery.access import run_bq_query_to_arrow
+        self._assert_service_statement(self._shadowed_sample(self.full_probe_sql()), self._query_parameters(persona))
+        return self._execute(
+            self.shadowed_sample_sql(), self._query_parameters(persona, [base_param]), max_bytes=max_bytes, sink=sink
+        )
+
+    def _assert_service_statement(self, sql: str, query_parameters: list) -> None:
         from src.source_access import bq_references
         from src.source_access.refusals import SourceAccessRefusal
 
-        gate_sql, gate_parameters = gate or (sql, query_parameters)
         try:
             bq_references.assert_service_statement(
-                self.user, self.bq, gate_sql, labels=self.labels, query_parameters=gate_parameters
+                self.user, self.bq, sql, labels=self.labels, query_parameters=query_parameters
             )
+        except SourceAccessRefusal:
+            raise
+        except Exception as exc:
+            raise NativePreviewFailed(exc) from exc
+
+    def _execute(self, sql: str, query_parameters: list, *, max_bytes: int, sink: dict[str, Any]) -> Any:
+        from connectors.bigquery.access import run_bq_query_to_arrow
+        from src.source_access.refusals import SourceAccessRefusal
+
+        try:
             table, job_info = run_bq_query_to_arrow(
                 self.bq,
                 sql,
@@ -572,15 +584,7 @@ class NativePolicyPreview:
         )
         sample_rows: list[dict[str, Any]] = []
         if window is not None and base_param is not None:
-            sample_rows = _records(
-                self._run(
-                    self.shadowed_sample_sql(),
-                    self._query_parameters(persona, [base_param]),
-                    max_bytes=max_bytes,
-                    sink=sink,
-                    gate=(self._shadowed_sample(self.full_probe_sql()), self._query_parameters(persona)),
-                )
-            )
+            sample_rows = _records(self._run_shadowed_sample(persona, base_param, max_bytes=max_bytes, sink=sink))
         elif window is not None:
             sample_rows = _records(
                 self._run(self.policied_sample_sql(), self._query_parameters(persona), max_bytes=max_bytes, sink=sink)
