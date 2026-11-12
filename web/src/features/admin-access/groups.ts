@@ -45,7 +45,9 @@ export function ownedLabel(group: OverviewGroup): string | null {
 }
 
 export function listOriginLabel(group: OverviewGroup): string | null {
-  return syncLabel(group) ?? (group.owner_id ? OWNED_TERM : null) ?? (group.is_system ? 'System' : null)
+  return (
+    syncLabel(group) ?? (group.owner_id ? OWNED_TERM : null) ?? (group.is_system ? 'System' : null)
+  )
 }
 
 export function originLabel(group: OverviewGroup): string | null {

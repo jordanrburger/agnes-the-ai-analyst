@@ -139,7 +139,8 @@ const JOB_RIGHTS: { scope: string; label: string; description: string }[] = [
   {
     scope: 'write:service-problems',
     label: JOB_RIGHT_WORDS['write:service-problems'],
-    description: "Tell every admin in their inbox when a job of the app hits a problem it cannot fix.",
+    description:
+      'Tell every admin in their inbox when a job of the app hits a problem it cannot fix.',
   },
 ]
 
