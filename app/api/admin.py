@@ -14242,13 +14242,7 @@ class RegisterTableRequest(BaseModel):
     # through the DuckDB BQ extension via BqAccess and writes the result
     # to /data/extracts/bigquery/data/<id>.parquet.
     source_query: str | None = None
-    query_mode: str = Field(
-        default="local",
-        description=(
-            "'local', 'materialized' or 'remote'. When omitted: 'local', or 'materialized' for a Keboola "
-            "full_refresh row with a bucket and no where_filters while the keboola_export_full_refresh switch is on."
-        ),
-    )
+    query_mode: str = "local"
     defer_rebuild: bool = Field(
         default=False,
         description=(
@@ -14679,12 +14673,12 @@ def _keboola_large_local_table_warnings(table_id: str, table_info: Any) -> list[
     from app.instance_config import get_value
 
     threshold = get_value("data_source", "keboola", "local_rows_warning_threshold", default=5_000_000)
-    rows = table_info.get("rowsCount") if isinstance(table_info, dict) else None
-    if isinstance(rows, str) and rows.isdecimal():
-        rows = int(rows)
+    from connectors.keboola.storage_api import _coerce_rows_count
+
+    rows = _coerce_rows_count(table_info.get("rowsCount")) if isinstance(table_info, dict) else None
     if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold <= 0:
         return []
-    if not isinstance(rows, int) or isinstance(rows, bool) or rows <= threshold:
+    if rows is None or rows <= threshold:
         return []
     return [
         f"Keboola table '{table_id}' has {rows:,} rows, more than {threshold:,}. In query_mode='local' every "
