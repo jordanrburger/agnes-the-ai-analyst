@@ -6524,6 +6524,12 @@ host, all of them for **signed-in readers only**:
 - `POST /p/{share_id}/data/{name}/runs` — run a verified-metric entry with the reader's filters, body `{filters?, time_range?}`; `200` with the result when cached (or `viewer` mode), `202 {run_key, status, result_url, max_wait_s}` when queued or already in flight. `GET /p/{share_id}/data/{name}/runs/{run_key}` — that run's state and, when ready, its rows and verification projection. Same rules as `POST /api/artifacts/{id}/data/{name}/runs`; a view-as session on a `shared` report is refused.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
+- `GET /p/{share_id}/fetch-progress` — how far the caller's own MCP fetch
+  run has got (`viewer` mode with fetches): `{state: "idle"}` or `{state:
+  "running", phase, started_at, fetches: [{name, source, pages_received,
+  pages_expected, state}]}`. Any refusal (held version, unsupported session,
+  switch off, lost access) answers `idle`. See `docs/artifacts.md` →
+  *Live data from MCP tools*.
 - `GET /p/{share_id}/numbers[?result=<result_id>]` — the trusted inspection page for verified
   numbers (with `result`, one filtered run instead of the published snapshots) (HTML written by Agnes, no author content). Needs a signed-in reader
   session; the data token is not accepted (`403 sign_in_required`). Lists per
