@@ -124,8 +124,8 @@ catalog until the next sync brings them back, as after a sync that timed out.
 The server starts a new sync on a fixed interval (every 15 minutes by default),
 so the same tables will most likely sync again on the next run. To keep a table from syncing, set its sync
 schedule to manual on [Tables](/admin/tables). A custom connector mounted on the
-server is the exception: it runs whenever any table is due, so stop it in its
-own configuration. Switching a large table to the
+server is the exception: it runs whenever any table in the `local` query mode
+is due, so stop it in its own configuration. Switching a large table to the
 `materialized` query mode with a narrower query makes each sync smaller, but
 it still runs on its own schedule.
 

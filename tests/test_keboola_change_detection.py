@@ -462,9 +462,10 @@ def harness(tmp_path, monkeypatch):
             self._cmd = list(cmd)
             self.returncode = 0
             self.pid = 999
+            self._configs = kwargs["stdin"].read()
 
         def communicate(self, input=None, timeout=None):
-            invocations.append({"cmd": self._cmd, "tables": [tc["name"] for tc in json.loads(input)]})
+            invocations.append({"cmd": self._cmd, "tables": [tc["name"] for tc in json.loads(self._configs)]})
             return ("{}", "")
 
     monkeypatch.setattr(sync_module.subprocess, "Popen", _FakePopen)

@@ -1022,23 +1022,21 @@ def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
 
 def _communicate_unless_cancelled(
     proc: subprocess.Popen,
-    stdin_text: str,
     timeout_sec: float,
     cancel_event: threading.Event | None,
 ) -> tuple[str, str]:
     if cancel_event is None:
-        return proc.communicate(input=stdin_text, timeout=timeout_sec)
+        return proc.communicate(timeout=timeout_sec)
     deadline = time.monotonic() + timeout_sec
-    pending_input: str | None = stdin_text
     while True:
         _raise_if_cancelled(cancel_event)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise subprocess.TimeoutExpired(proc.args, timeout_sec)
         try:
-            return proc.communicate(input=pending_input, timeout=min(remaining, _CANCEL_POLL_SEC))
+            return proc.communicate(timeout=min(remaining, _CANCEL_POLL_SEC))
         except subprocess.TimeoutExpired:
-            pending_input = None
+            continue
 
 
 def _terminate_process_group(proc: subprocess.Popen) -> None:
@@ -1231,18 +1229,23 @@ _leave(compute_exit_code(result, len(configs)))
     # Storage export jobs, blocking the next sync cycle's
     # connectivity to those same job IDs.
     extractor_timeout = int(os.environ.get("AGNES_EXTRACTOR_TIMEOUT_SEC", "3600"))
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        cwd=str(Path(__file__).parent.parent.parent),
-        start_new_session=True,
-    )
+    import tempfile
+
+    with tempfile.TemporaryFile("w+") as configs_file:
+        _json.dump(serializable, configs_file)
+        configs_file.seek(0)
+        proc = subprocess.Popen(
+            cmd,
+            stdin=configs_file,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+            cwd=str(Path(__file__).parent.parent.parent),
+            start_new_session=True,
+        )
     try:
-        stdout, stderr = _communicate_unless_cancelled(proc, _json.dumps(serializable), extractor_timeout, cancel_event)
+        stdout, stderr = _communicate_unless_cancelled(proc, extractor_timeout, cancel_event)
         result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
     except SyncCancelled:
         _terminate_process_group(proc)
