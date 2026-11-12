@@ -246307,7 +246307,7 @@
     },
     "/api/v1/agents/{agent_id}/duplicate": {
       "post": {
-        "description": "Make your own copy of an agent you can use.\n\nThe copy is named \"<name> (copy)\" and keeps the role, instructions, tone,\ngreeting and model, and the plugins, connections, tables and memory scope\nmodes: an `all` mode on the copy reaches what you can reach yourself.\nAttached data, memory domains, plugins and connections\nare copied only where you have access yourself; the rest are left out,\ncounted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the\naction policy are never copied. Any user who can use the agent may copy it;\nthe default agent cannot be copied (`default_agent_not_duplicable`).",
+        "description": "Make your own copy of an agent you can use.\n\nThe copy is named \"<name> (copy)\" and keeps the role, instructions, tone,\ngreeting and model, and the plugins, connections, tables and memory scope\nmodes: an `all` mode on the copy reaches what you can reach yourself.\nAttached data, memory domains, plugins and connections\nare copied only where you have access yourself; the rest are left out,\ncounted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the\naction policy are never copied. Any user who can use the agent may copy it;\nthe default agent cannot be copied (`default_agent_not_duplicable`). A\nstack-surface or connector credential cannot copy an agent with an `all`\nmode (`full_surface_credential_required`).",
         "operationId": "duplicate_agent_api_v1_agents__agent_id__duplicate_post",
         "parameters": [
           {

@@ -11107,7 +11107,8 @@ def register_foundation_tools(
         counted in ``dropped_items`` and by kind in ``dropped`` (never by name).
         Schedules, sharing, tokens, memories and sign-in modes are never copied. The default agent cannot be duplicated
         (``default_agent_not_duplicable``). Only a person can duplicate: an agent run is refused
-        (``person_credential_required``).
+        (``person_credential_required``). The connector cannot copy an agent with an ``all``
+        mode (``full_surface_credential_required``); use the web UI for that.
 
         Args:
             agent_id: The agent's id (from ``agent_list``).

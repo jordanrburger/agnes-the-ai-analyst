@@ -2542,7 +2542,9 @@ async def duplicate_agent(
     are copied only where you have access yourself; the rest are left out,
     counted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the
     action policy are never copied. Any user who can use the agent may copy it;
-    the default agent cannot be copied (`default_agent_not_duplicable`).
+    the default agent cannot be copied (`default_agent_not_duplicable`). A
+    stack-surface or connector credential cannot copy an agent with an `all`
+    mode (`full_surface_credential_required`).
     """
     from app.api.agents_builder_shared import _classify_knowledge, _decode
     from src.agent_scope_intersection import first_inaccessible_data_item
@@ -2595,6 +2597,8 @@ async def duplicate_agent(
     is_owner = row["owner_user_id"] == user["id"]
     status = "draft" if is_owner and row.get("status") == "draft" else "ready"
     plugins = _decode(row.get("plugins"), None)
+    if not plugins:
+        plugins = [r["item_id"] for r in scope if r["item_type"] == "plugin"] or plugins
     kept_plugins: list[str] | None = None
     if isinstance(plugins, list):
         kept_plugins = [p for p in (str(x) for x in plugins) if admin or _plugin_visible(p, user, conn)]
