@@ -1,7 +1,7 @@
 """semantic_dataset_links: admin-set links from semantic model datasets to registered tables
 
-Revision ID: 0533_semantic_dataset_links
-Revises: 0532_drop_required_identity
+Revision ID: 0534_semantic_dataset_links
+Revises: 0533_workflow_job_grants
 Create Date: 2026-11-12
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0533_semantic_dataset_links"
-down_revision: str | Sequence[str] | None = "0532_drop_required_identity"
+revision: str = "0534_semantic_dataset_links"
+down_revision: str | Sequence[str] | None = "0533_workflow_job_grants"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

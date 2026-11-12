@@ -3,10 +3,16 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
-from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, OPENAI_RESPONSES_WIRE, SUPPORTED_MODELS, purpose_for
+from app.chat.copilot_policy import (
+    ANTHROPIC_WIRE,
+    OPENAI_COMPLETIONS_WIRE,
+    OPENAI_RESPONSES_WIRE,
+    SUPPORTED_MODELS,
+    purpose_for,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +25,7 @@ WIRE_BY_KIND = {
     "vertex": OPENAI_COMPLETIONS_WIRE,
 }
 VERTEX_PUBLISHER = "google"
+ChatModelBlock = Literal["providers_off", "runtime_off"]
 
 
 class ChatProviderUnavailable(Exception):
@@ -83,6 +90,16 @@ def provider_models(ai_config: dict | None) -> dict[str, ChatProviderModel]:
             if listed[model] == 1 and model not in SUPPORTED_MODELS and not claude_on_vertex:
                 models[model] = ChatProviderModel(provider.name, wire, effort)
     return models
+
+
+def chat_model_block(wire: str, *, providers_on: bool, runtime_on: bool) -> ChatModelBlock | None:
+    if wire == ANTHROPIC_WIRE:
+        return None
+    if not providers_on:
+        return "providers_off"
+    if wire == OPENAI_RESPONSES_WIRE and not runtime_on:
+        return "runtime_off"
+    return None
 
 
 def configured_models() -> dict[str, ChatProviderModel]:

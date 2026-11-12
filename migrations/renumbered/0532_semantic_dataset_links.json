@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0532_drop_required_identity"
+    "0532_drop_required_identity",
+    "0533_workflow_job_grants"
   ],
-  "stamp": "0533_semantic_dataset_links"
+  "stamp": "0534_semantic_dataset_links"
 }

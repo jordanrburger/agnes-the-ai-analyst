@@ -795,8 +795,32 @@ same generic not-found as for an artifact that does not exist.
 
 Lifecycle: `pending` becomes `approved` or `declined` by the owner (or an
 Admin), `resolved` when access arrives by another route, or `cancelled`.
-Approval always grants Reader, never a higher level. There is no withdraw in
-this version.
+Approval grants Reader. With the rollout switch `artifact_quick_share` the
+decider picks the role instead (`level`: Reader, Commenter or Editor, stored as
+`granted_level`); without it any other role is `422 level_not_available`.
+There is no withdraw in this version.
+
+**Sharing from the email** (`artifact_quick_share`). The owner's request email
+carries **Share as Reader / Commenter / Editor** and **Decline** links to
+`/artifacts/access-requests/{id}?role=…` or `?decision=decline` on the main
+origin, plus **Open sharing settings**; the Inbox item and chat message link to
+the same page. The page reads the request (`GET
+/api/artifacts/access-requests/{id}`, owner or Admin only, any status, `404`
+otherwise) and only a click on it decides, through the usual decision
+endpoint: a GET never changes anything, so a forwarded email, a link preview or
+a mail scanner cannot share. The link carries no token; the owner signs in as
+usual, and the page says how a request answered elsewhere ended.
+
+**Share dialog** (`artifact_quick_share`). On the artifact page the owner's
+**Share** opens one dialog — the header button (the ⋯ menu only while the
+header shows Edit), the sharing section's Share button, and the Artifacts
+list's **Share…**, which opens `/artifacts/{id}#share` (without the switch,
+`#share` lands on the sharing section) — pending requests with a role
+each, a people-and-groups picker, everyone with access and their role (Remove
+access), General access (Private, Everyone, Public link) and Copy link. It
+saves through the same sharing draft as the inline section (additive adds, one
+Save); passwords and access end dates stay in the section behind **More
+options**.
 
 Limits: the message is at most 1000 characters; a requester may send 150
 requests a day; an owner receives at most 20 notifications a day (further
@@ -804,9 +828,10 @@ requests still queue and show in the panel); a declined requester waits seven
 days before asking again. A deactivated owner's requests go to the Admin
 queue without a push notification.
 
-Surfaces: the owner panel on the artifact page (`#access-requests`),
-`agnes artifact access-requests`, and the MCP tools `artifact_access_requests`
-and `artifact_access_request_decide`.
+Surfaces: the owner panel on the artifact page (`#access-requests`), the
+Share dialog and the email's decision page (both with `artifact_quick_share`),
+`agnes artifact access-requests` (`approve --role`), and the MCP tools
+`artifact_access_requests` and `artifact_access_request_decide` (`role`).
 
 ### Ownership offers
 
@@ -7231,7 +7256,25 @@ request follows. Live data in `viewer` mode additionally waits for a
 per-version security check (see [Viewer data](#viewer-data-approved-authors-and-a-security-check-per-version)).
 
 **Embeds (switch `artifact_embeds`).** An author marks a link
-`<a href="PROVIDER URL" data-agnes-embed>Title</a>`. With the switch off,
+`<a href="PROVIDER URL" data-agnes-embed>Title</a>`, or in Markdown writes
+`[Title](PROVIDER URL){embed}`: the Markdown renderer (`_embed_link_rule` in
+`src/artifacts/builder.py`, part of every `make_markdown`) turns a `text`
+token that starts with `{embed}` directly after an inline or reference link
+into the same attribute, at publish time and regardless of the switch, so the
+stored document carries the marker and only the reader-host helper decides.
+It skips autolinks, an escaped `\{embed}` (a `text_special` token) and code
+spans, and strips the suffix without marking the link when its address is
+not `http` or `https` (page links, Asset links, `mailto:`). The web editor keeps the mark as an `embed` attribute of its link
+(`web/src/features/artifact-editor/embedLink.ts`), reads and writes the suffix
+whether or not the switch is on, escapes a literal `{embed}` after a link, and
+offers the "Show as embed" choice only with the switch on and for an address
+the TypeScript twin of the parser (`web/src/features/artifact-embeds/embedUrl.ts`,
+tested against the same vectors) accepts. Publish notices come from the
+document the publish itself built: the service reports a Google embed in that
+document with the written version (`built_embed_flags`), the route combines it
+with the artifact's live-data and form-response state, and the working-copy
+publish (`POST /api/artifacts/working-copies/{id}/publish`) returns the same
+`notices`; an idempotent retry that built nothing returns none. With the switch off,
 outside Agnes, without JavaScript and for an agent it is an ordinary working
 link. With it on, the reader host appends `/_static/embeds.js` to every route
 that serves a document for reading (`/p/{s}`, `/p/{s}/v/{n}`, HTML subpages,
@@ -7310,7 +7353,9 @@ makes, never those attributes.
   not revoke a provider link they copied. A switch turned off or a changed
   setting reaches pages when they are next requested; a page that is open
   keeps what it loaded. The publish notice (`embeds_google_hidden`) and the
-  code-review scan (`embedded_frame` stays) are advisory, never gates.
+  code-review scan (`embedded_frame` stays) are advisory, never gates. A
+  Markdown page whose text already had `{embed}` right after a link loses
+  that text on its next render, even with the switch off; `\{embed}` keeps it.
 
 **An artifact cannot drive the main origin (audited 2026-09-24).** The
 reader host is same-site with the main app, and with hosted data apps the

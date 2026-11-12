@@ -142,7 +142,7 @@ def create_page(
 ) -> dict:
     try:
         created = svc.create(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, **body.model_dump())
-        return {**created, "notices": publish_notices(body.html, user[1])}
+        return {**created, "notices": publish_notices(created, user[1])}
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
@@ -208,7 +208,7 @@ def publish_page(
         return {
             **item,
             "published_version": published.get("number"),
-            "notices": publish_notices(body.html, user[1]),
+            "notices": publish_notices(published, user[1]),
         }
     except ArtifactError as exc:
         raise _translate(exc) from exc

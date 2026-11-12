@@ -85,10 +85,16 @@ def facts_document_counts(connection_id: str, *, doc_ids: Optional[Sequence[str]
     if not ontology_models:
         return 0, 0
 
-    from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
+    from connectors.sharepoint.facts_prompt import (
+        prompt_fingerprint,
+        resolve_extraction_prompt,
+        table_relationships_enabled,
+    )
 
     prompt_text, _prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(prompt_text, render_ontology(ontology_models))
+    system_prompt = build_system_prompt(
+        prompt_text, render_ontology(ontology_models), table_relationships=table_relationships_enabled()
+    )
     fingerprint = prompt_fingerprint(system_prompt)
     model = _model()
 

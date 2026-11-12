@@ -3175,6 +3175,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_table_relationships",
+        purpose="rollout",
+        introduced="2026-11-12",
+        issue=7339,
+        config_keys=("extraction", "facts", "table_relationships_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction reads every table row as a statement: each cell naming an entity of an "
+            "ontology type yields that entity, and when a row names an entity of a "
+            "relationship type's source type and one of its target type, and the column headers fit "
+            "that relationship, the model emits the relationship for every such row, quoting the row "
+            "as its evidence. Driven by the ontology's relationship types, never by column names. "
+            "Off: the model treats two names in one row as co-occurrence and emits no relationship."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         purpose="config",
         config_keys=("extraction", "facts", "enabled"),
@@ -4226,7 +4247,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Disk guard: a table sync waits (shown as waiting for disk) instead of failing when the data disk is "
             "below the disk floor, and retries by itself. Its settings are the disk_guard section. Only the "
             "Keboola table sync and the materialized sync are held back so far; the free space is compared "
-            "with the floor, not with the size of the table."
+            "with the floor and with an estimate of the disk each table needs."
         ),
     ),
     Switch(
@@ -4504,11 +4525,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Embeds in HTML artifact pages: a link marked `data-agnes-embed` to YouTube, Vimeo, Loom or Figma "
+            "Embeds in artifact pages: a link marked `data-agnes-embed` in HTML, or `{embed}` right after a "
+            "Markdown link, to YouTube, Vimeo, Loom or Figma "
             "shows as a card that plays in a window outside the page's sandbox (`GET /_embed/play` on the reader "
             "host, or a dialog in the Agnes app), and a marked Google Sheets or Docs link shows inline on pages "
             "without live data or form responses. Publishing a page with an embed the reader would only see as a "
-            "link adds a `notices` entry to the publish response. Off: no helper script is added, the page "
+            "link adds a `notices` entry to the publish response, and the web editor's link dialog offers Show "
+            "as embed. Off: no helper script is added, the page "
             "policy is unchanged (no frames), `/_embed/play` answers 404, the Agnes app ignores play requests and "
             "no notices are returned; every marked link stays an ordinary link. Live, read per request; pages "
             "already open keep what they loaded."
@@ -4531,6 +4554,28 @@ SWITCHES: tuple[Switch, ...] = (
             "owns the artifact, who the request goes to (the owner, or the instance administrators when the owner "
             "cannot take requests) and when the artifact was last updated. Never the owner's email. "
             "Off: the page shows only the form. Live, read per request."
+        ),
+    ),
+    Switch(
+        name="artifact_quick_share",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-12",
+        config_keys=("features", "artifact_quick_share"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google-Docs-style sharing for artifacts. The artifact page's Share opens one dialog: pending access "
+            "requests, add people and groups, everyone with access and their role, who can open the link, and Copy "
+            "link. Answering an access request picks the role (Reader, Commenter or Editor), and the owner's request "
+            "email links to a page that shares in one click as the role chosen in the email or declines. Off: Share "
+            "jumps to the sharing section, approval grants Reader only (`422 level_not_available` for another role), "
+            "the email links to the artifact page and `GET /api/artifacts/access-requests/{id}` answers 404. "
+            "Live, read per request."
         ),
     ),
     Switch(
@@ -5889,9 +5934,36 @@ SWITCHES: tuple[Switch, ...] = (
             "provider from `chat.llm.provider` while chat is on), each with its kind, models, whether its key is "
             "stored and what uses it, and adds and edits providers through forms instead of the raw `ai.provider`, "
             "`ai.base_url`, `ai.vertex.project_id`, `ai.vertex.region` and `ai.providers` fields. "
-            "`GET /api/admin/server-config/overview` adds `ai_providers`. The forms save through the same "
-            "`POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do not "
-            "change. Off: the AI area as before and `ai_providers` is null. Read on every request."
+            "Under the list, the model `ai.model` reads as the model for Agnes's own work, and on the Copilot chat "
+            "engine the chat models move there from the Server area as pickers (`chat.copilot.conversation`, `work` "
+            "and `routing.*` models and efforts, `chat.copilot.choice.models`, the `copilot_model_providers` and "
+            "`copilot_model_choice` switches), offering only the models chat can run and showing the others "
+            "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
+            "The area's summary names what Agnes's own work and chat run on. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers` and `ai_chat`. The forms save through the "
+            "same `POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do "
+            "not change. Off: the AI and Server areas as before and both fields are null. Read on every request."
+        ),
+    ),
+    Switch(
+        name="claude_enterprise_analytics",
+        purpose="rollout",
+        issue=7288,
+        introduced="2026-11-12",
+        config_keys=("features", "claude_enterprise_analytics"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
+            "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
+            "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
+            "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
+            "created and its tables cannot be registered, the connection key test says the feature is off, and "
+            "Add source does not offer it. Read on every request."
         ),
     ),
 )
