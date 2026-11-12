@@ -1600,7 +1600,7 @@ def _record_completion(
                 bytes_forwarded,
                 incomplete_error_type,
                 stream_error_type,
-                summary.stream_error_message,
+                summary.stream_error_message if _otel.capture_content_enabled("chat") else None,
             )
         if status_code == 200 and not usage:
             # A 200 from the Messages API always carries usage, so "none
