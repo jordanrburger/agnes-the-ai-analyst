@@ -3344,3 +3344,74 @@ def test_a_batch_table_part_whose_rows_yield_no_facts_is_retried_once_then_count
     assert ({"product:sku-003", "product:sku-004", "product:sku-005"} <= products) is retry_answers
     assert dropped == 0
     assert report.table_parts_empty == (0 if retry_answers else 1)
+
+
+def test_a_quote_the_opening_text_shares_with_a_row_is_not_row_evidence():
+    rows = "\n".join(f"| SKU-{i:03d} | Fernhill Mills | {i}.50 EUR |" for i in range(6))
+    text = "Fernhill Mills price list\n\n| SKU | Supplier | Price |\n| --- | --- | --- |\n" + rows
+    metadata = {"doc_id": "doc1", "name": "prices.md", "path": "Sales/prices.xlsx", "collection_id": "col_a"}
+    work = table_parts.with_table_parts(
+        _work(text, user_message=build_user_message(metadata, text)), text=text, metadata=metadata, limits=(3, 10_000)
+    )
+    supplier = {"id": "supplier:fernhill-mills", "type": "supplier", "attrs": {}}
+    supplier["evidence"] = [{"quote": "Fernhill Mills"}]
+    product = {"id": "product:sku-004", "type": "product", "attrs": {}}
+    product["evidence"] = [{"quote": "SKU-004 | Fernhill Mills"}]
+
+    assert table_parts.is_empty_part(work.parts[1], [supplier], [])
+    assert not table_parts.is_empty_part(work.parts[1], [supplier, product], [])
+
+
+def test_a_batch_part_its_corrective_retry_fills_is_not_reported_empty_and_keeps_only_good_evidence():
+    work = _price_list_parts()
+    sku = {"id": "product:sku-003", "type": "product", "attrs": {}}
+    bad = {**sku, "evidence": [{"quote": "SKU-003 costs 3.5"}]}
+    good = {**sku, "evidence": [{"quote": "SKU-003 | Widget 3 | 3.50 EUR"}]}
+
+    def reply(message: str) -> str:
+        return _stream(bad) if '"part": "2 of 3"' in message else _row_facts_reply(message)
+
+    pending: list = []
+    docs_state: dict[str, Any] = {}
+    accepted: list[tuple] = []
+    report = SimpleNamespace(docs_in_parts=0, document_parts=0, table_parts_empty=0)
+    collector = table_parts.SplitBatchCollector(
+        report=report,
+        accept=lambda *args: accepted.append(args),
+        requeue=lambda *args, **kwargs: None,
+        sync_retry=lambda message, **kwargs: reply(message),
+        record_message=lambda file_id, message: "",
+        load_work=lambda file_id, limits: None,
+        limits=(3, 10_000),
+        pending_retries=pending,
+        docs_state=docs_state,
+        batch_attempts={},
+        retry_mode="on_gate_fail",
+        retry_transport="batch",
+        deadline=None,
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+        provider="anthropic",
+        model="claude-haiku-4-5",
+    )
+
+    collector._finalize_initial(work, work.parts, {i: reply(part.user_message) for i, part in enumerate(work.parts)})
+    assert len(pending) == 1
+    assert all(node["id"] != "product:sku-003" for node in pending[0][1])
+    table_parts.submit_retry_batch(
+        pending,
+        docs_state,
+        submit=lambda requests, messages: "batch-retry",
+        submitted_at="2026-11-12T00:00:00Z",
+        system_prompt_tokens=1_000,
+        max_prompt_tokens=100_000,
+    )
+    entry = json.loads(json.dumps(docs_state[work.file_id]))
+    reloaded = _price_list_parts()
+    collector._finalize_retry(reloaded, reloaded.parts, entry, {1: _stream(good)})
+    work_out, nodes, _edges, _dropped, _retried, _repaired, _parse_errors = accepted[0]
+    table_parts.note_done(report, work_out, entry)
+
+    assert entry["empty_retried_parts"] == [1]
+    assert report.table_parts_empty == 0 and "empty_parts" not in entry
+    assert [n["evidence"] for n in nodes if n["id"] == "product:sku-003"] == [good["evidence"]]

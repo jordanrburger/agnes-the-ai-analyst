@@ -1083,8 +1083,11 @@ default) reads such a table in parts:
   (`facts_replies_truncated`).
 - A table part whose rows yield no fact is a failure the reply doesn't
   announce: no truncation, no failed quote, just no facts. A part counts as
-  empty when none of its kept facts quotes text from one of its own rows
-  (facts from the opening text or the header don't count). An empty part is
+  empty when none of its facts quotes text that is in one of its own rows
+  and nowhere else in the part. A name the opening text, the header or the
+  text after the table also carries doesn't count as row evidence. In the
+  batch transport the part is judged on its final facts, after any
+  corrective retry, so a part that retry fills is not reported empty. An empty part is
   read once more, with a note that its rows are data, as an ordinary sync
   call in either transport. If it is still empty, the run report counts it
   in `table_parts_empty`, the document's state entry lists it under

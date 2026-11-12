@@ -35,7 +35,9 @@ class TablePart(NamedTuple):
     cache_suffix: str
     limits: tuple[int, int]
     rows: tuple[str, ...] = ()
+    other_text: str = ""
     empty: bool = False
+    empty_retried: bool = False
 
 
 def _positive_setting(key: str, default: int) -> int:
@@ -107,30 +109,41 @@ def split_table_parts(text: str, *, max_rows: int, max_chars: int) -> list[str]:
     return texts
 
 
-def part_rows(text: str) -> tuple[str, ...]:
+def part_rows(text: str) -> tuple[tuple[str, ...], str]:
     lines = text.split("\n")
     headers = {index for index in range(len(lines)) if _is_header(lines, index)}
-    return tuple(
-        line.strip()
-        for index, line in enumerate(lines)
-        if line.lstrip().startswith("|") and index not in headers and index - 1 not in headers
-    )
+    rows: list[str] = []
+    other: list[str] = []
+    for index, line in enumerate(lines):
+        is_row = line.lstrip().startswith("|") and index not in headers and index - 1 not in headers
+        (rows if is_row else other).append(line.strip() if is_row else line)
+    return tuple(rows), "\n".join(other)
 
 
-def rows_yield_facts(rows: Sequence[str], facts: Sequence[dict]) -> bool:
+def rows_yield_facts(part: TablePart, facts: Sequence[dict]) -> bool:
     for fact in facts:
         for entry in fact.get("evidence") or []:
             if not isinstance(entry, dict):
                 continue
             core = str(entry.get("quote") or "").strip().strip("|").strip()
-            if len(core) >= 2 and any(core in row for row in rows):
+            if len(core) >= 2 and core not in part.other_text and any(core in row for row in part.rows):
                 return True
     return False
 
 
 def is_empty_part(work: _Work, nodes: Sequence[dict], edges: Sequence[dict]) -> bool:
     part = work.part
-    return part is not None and bool(part.rows) and not rows_yield_facts(part.rows, [*nodes, *edges])
+    return part is not None and bool(part.rows) and not rows_yield_facts(part, [*nodes, *edges])
+
+
+def mark_still_empty(parts: Sequence[_Work], positions: Sequence[int], nodes: list[dict], edges: list[dict]) -> None:
+    for position in positions:
+        if 0 <= position < len(parts) and is_empty_part(parts[position], nodes, edges):
+            _mark_empty(parts[position])
+
+
+def empty_retried_positions(work: _Work) -> list[int]:
+    return [request.part.position for request in work.parts or () if request.part and request.part.empty_retried]
 
 
 def empty_part_retry(work: _Work) -> _Work:
@@ -215,6 +228,7 @@ def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits
     if len(texts) < 2:
         return work
     count = len(texts)
+    split = [part_rows(part_text) for part_text in texts]
     work.parts = [
         _Work(
             file_id=work.file_id,
@@ -234,7 +248,8 @@ def with_table_parts(work: _Work, *, text: str, metadata: dict[str, Any], limits
                 custom_id=f"{work.file_id}__p{index}",
                 cache_suffix=f"part:{index}/{count}:" + hashlib.sha256(part_text.encode("utf-8")).hexdigest(),
                 limits=limits,
-                rows=part_rows(part_text),
+                rows=split[index][0],
+                other_text=split[index][1],
             ),
         )
         for index, part_text in enumerate(texts)
@@ -370,8 +385,8 @@ def submit_retry_batch(
             "failed_identities": [identity for _, failures in retry_parts for identity in failed_identities(failures)],
             "parse_errors": parse_errors,
         }
-        if empty_positions(work):
-            entry["empty_parts"] = empty_positions(work)
+        if empty_retried_positions(work):
+            entry["empty_retried_parts"] = empty_retried_positions(work)
         note_submitted(work, entry, retry_parts)
         docs_state[work.file_id] = entry
     return batch_id
@@ -508,6 +523,7 @@ class SplitBatchCollector:
         ]
         empty_retried = any(outcome[6] for outcome in gated)
         gated = [outcome[:6] for outcome in gated]
+        retried_positions = empty_retried_positions(work)
         repaired = sum(outcome[5] for outcome in gated)
         if self.retry_transport == "batch" and self.retry_mode != "off" and any(outcome[4] for outcome in gated):
             kept_nodes: list[dict] = []
@@ -553,6 +569,7 @@ class SplitBatchCollector:
             retried = retried or part_retried
             parse_errors += part_errors
         retried = retried or empty_retried
+        mark_still_empty(parts, retried_positions, final_nodes, final_edges)
         self.accept(
             work, dedupe_facts(final_nodes), dedupe_facts(final_edges), dropped, retried, repaired, parse_errors
         )
@@ -560,21 +577,19 @@ class SplitBatchCollector:
     def _retry_if_empty(
         self, work: _Work, part: _Work, outcome: tuple[list[dict], list[dict], int, Failures, int]
     ) -> tuple[Any, ...]:
-        from connectors.sharepoint.facts_extraction import _deadline_expired, _filter_kept
+        from connectors.sharepoint.facts_extraction import _deadline_expired
 
         nodes, edges, errors, failures, repaired = outcome
-        if self.retry_mode == "off" or _deadline_expired(self.deadline):
-            return (part, nodes, edges, errors, failures, repaired, False)
-        if not is_empty_part(part, *_filter_kept(nodes, edges, failures)):
+        if self.retry_mode == "off" or _deadline_expired(self.deadline) or not is_empty_part(part, nodes, edges):
             return (part, nodes, edges, errors, failures, repaired, False)
         reply = self.sync_retry(part.user_message + EMPTY_PART_NOTE, subject_id=work.file_id)
         more_nodes, more_edges, more_errors, more_failures, more_repaired = gate_initial_reply(part, reply)
-        if is_empty_part(part, *_filter_kept(more_nodes, more_edges, more_failures)):
-            _mark_empty(part)
+        if part.part is not None:
+            part.part = part.part._replace(empty_retried=True)
         return (
             part,
-            dedupe_facts([*nodes, *more_nodes]),
-            dedupe_facts([*edges, *more_edges]),
+            [*nodes, *more_nodes],
+            [*edges, *more_edges],
             errors + more_errors,
             [*failures, *more_failures],
             repaired + more_repaired,
@@ -584,10 +599,6 @@ class SplitBatchCollector:
     def _finalize_retry(self, work: _Work, parts: list[_Work], entry: dict[str, Any], replies: dict[int, str]) -> None:
         from connectors.sharepoint.facts_extraction import _merge_retry_reply
 
-        for position in entry.get("empty_parts") or ():
-            marked = parts[int(position)].part if 0 <= int(position) < len(parts) else None
-            if marked is not None:
-                parts[int(position)].part = marked._replace(empty=True)
         failed_counts = entry.get("retry_parts") or {}
         identities = entry.get("retry_part_identities") or {}
         nodes = list(entry.get("kept_nodes") or [])
@@ -607,4 +618,5 @@ class SplitBatchCollector:
             nodes.extend(part_nodes)
             edges.extend(part_edges)
             dropped += part_dropped
+        mark_still_empty(parts, [int(p) for p in entry.get("empty_retried_parts") or ()], nodes, edges)
         self.accept(work, dedupe_facts(nodes), dedupe_facts(edges), dropped, True, 0, parse_errors)
