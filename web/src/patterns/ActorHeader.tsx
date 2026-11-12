@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
-import { usePaneTitleTag } from './PaneHost'
+import { RecordTitle } from './RecordTitle'
 import { StatusMark } from './StatusMark'
 import type { StatusTone } from './statusWords'
 
@@ -27,7 +27,6 @@ export function ActorHeader({
   menu,
   menuLabel,
 }: ActorHeaderProps) {
-  const TitleTag = usePaneTitleTag()
   const hasActions = secondaryAction || primaryAction || (menu && menu.length > 0)
   const parts: ReactNode[] = [
     ...(status ? [<StatusMark key="status" tone={status.tone} label={status.label} />] : []),
@@ -39,7 +38,7 @@ export function ActorHeader({
         {face}
       </span>
       <div className="actor-header__text">
-        <TitleTag className="actor-header__name">{name}</TitleTag>
+        <RecordTitle className="actor-header__name">{name}</RecordTitle>
         {parts.length > 0 ? (
           <p className="actor-header__meta">
             <span className="actor-header__parts">

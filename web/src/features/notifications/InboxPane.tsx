@@ -1,7 +1,8 @@
 import { Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { PaneHostContext, usePaneTitleTag } from '../../patterns/PaneHost'
+import { PaneHostContext } from '../../patterns/PaneHost'
+import { RecordTitle } from '../../patterns/RecordTitle'
 import { StateView } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { NotificationItem } from './api'
@@ -102,7 +103,6 @@ export function InboxPane({
     },
     [frameKey],
   )
-  const TitleTag = usePaneTitleTag()
   const [loadedFrame, setLoadedFrame] = useState<string | null>(null)
   const markLoaded = useCallback(() => setLoadedFrame(framedSrc), [framedSrc])
   const fullHref = current ?? (detailsId ? detailsHref(detailsId) : (item?.url ?? null))
@@ -155,25 +155,9 @@ export function InboxPane({
           />
         )}
         {item && (
-          <TitleTag
-            title={displayTitle(item)}
-            style={{
-              flex: '1 1 auto',
-              minWidth: 0,
-              margin: 0,
-              fontSize: 14,
-              lineHeight: 'inherit',
-              letterSpacing: 'inherit',
-              fontFamily: 'inherit',
-              fontWeight: 500,
-              color: 'var(--ds-text-primary)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
+          <RecordTitle variant="bar" title={displayTitle(item)}>
             {displayTitle(item)}
-          </TitleTag>
+          </RecordTitle>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
           {item && content.kind === 'panel' && content.panel.name === 'share_request' && (

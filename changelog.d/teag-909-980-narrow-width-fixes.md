@@ -6,6 +6,17 @@
   full width.
 - **An open Inbox item or agent always has the page's main heading.** With an
   item open on its own (tablet or phone width) its title is the page's `h1`;
-  beside the list it is an `h2` under the list's title. Before, an open Inbox
-  item had no heading at all and an open agent's name was a second `h1` on wide
-  screens. Nothing changes visually.
+  beside the list it is an `h2` under the list's title, and its sections step
+  down with it. Before, an open Inbox item had no heading at all and an open
+  agent's name was a second `h1` on wide screens. Nothing changes visually.
+
+### Internal
+- **Headings get their level from where they sit and their look from their
+  class.** New `RecordTitle` and `SectionTitle` patterns pick `h1`, `h2` or `h3`
+  from the page layout (`usePaneSectionTag()` joins `usePaneTitleTag()`), and
+  `PageHeader`, `ActorHeader`, the Inbox pane and `DetailPage` use them. The
+  paper and next-look theme sheets style bare `h1`–`h3` with zero specificity,
+  so a component class always wins; the titles the themes used to restyle by
+  tag are now named in the theme sheets instead. `heading-guard.test.ts` stops
+  new routes and features from writing their own `h1` or `h2`. The rule is
+  under "Headings" in `web/src/patterns/README.md`.
