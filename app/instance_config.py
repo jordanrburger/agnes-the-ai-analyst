@@ -1313,6 +1313,10 @@ def get_data_app_labels_enabled() -> bool:
     return bool(switch_value("data_app_labels"))
 
 
+def get_data_app_trash_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_trash"))
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60

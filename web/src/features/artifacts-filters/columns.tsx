@@ -740,7 +740,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         {canEdit && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
         )}
-        {canEdit && trashed && (
+        {(app ? app.can_edit : canEdit) && trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onRestore(row)}>Restore</DropdownMenu.Item>
         )}
       </DropdownMenu.Content>

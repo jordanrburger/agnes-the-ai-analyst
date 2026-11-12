@@ -530,6 +530,14 @@ _Avoid_: Variable, prompt, input field
 Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.
 _Avoid_: Row scope, data slice
 
+**Artifact fetch**:
+A call an Artifact's live data makes to a read-only tool of a connected MCP source, as each reader with that reader's own sign-in, whose rows become one table that the report's queries over fetches read. Only tools an admin approved for reports may be fetched, only in a report where each reader sees their own data, and the fetched rows are never shared with another reader. "Fetch" is the short form inside Artifacts.
+_Avoid_: Connector query, tool query, MCP query, sync
+
+**Fetch completeness**:
+Whether the numbers computed from a reader's Artifact fetches cover everything the tool would return: incomplete when a fetch stopped at its page limit or the tool said its own answer was incomplete. Incomplete numbers are still shown, marked as possibly undercounted. When a fetch fails, the previous numbers stay, marked as from an earlier refresh, unless the failure is a refused connection or access, which removes them.
+_Avoid_: Partial data, truncated (which means a query's row cap)
+
 **Report component**:
 A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified number* chip.
 _Avoid_: Widget, block, card (as the name)
@@ -667,6 +675,10 @@ _Avoid_: App authoring, publish apps, developer role
 **Collaborator**:
 A person or a group an App's owner lets change the App too: deploy it, edit its settings, secrets, files and tables, and see its logs and usage. A Collaborator can open the App without a separate share, and can share it and add other Collaborators, but cannot delete it; deleting stays with the owner and Admins. Not a Viewer, who can only open the App. Adding one to an App that reads data as its owner, or to a Service app, needs the owner's confirmation, because their code then runs with that data access.
 _Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
+
+**Trash (Apps)**:
+Where an App goes when its owner or an admin moves it there instead of deleting it. A trashed App is stopped, its drafts are deleted, and its source code, settings, collaborators and sharing are kept but confer nothing: only its owner and admins can see it, in the Trash view of the Apps list, and the only things they can do are Restore and Delete permanently. Its slug stays reserved, so no other App can take it, and its App tables stay in the catalog and readable. An App left in trash is deleted permanently after `data_apps.trash_retention_days` (default 30, 0 keeps it); that cleanup never deletes the App's tables. Moving to trash is offered only while its rollout switch is on.
+_Avoid_: Bin, recycle bin, archive, soft delete
 
 **App table**:
 A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name once its catalog view refresh finishes, a few moments after it is declared or changed; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
@@ -2053,7 +2065,7 @@ The least free space the data disk must keep, as a size and as a share of the di
 _Avoid_: Disk quota (a quota limits what one user or table may use), low-disk threshold, watermark
 
 **Waiting for disk**:
-The state of a table whose sync was held back because the data disk is at or below the Disk floor. It is not a failure: the table keeps its last good data, retries on its own and shows when it will next try, and no single wait is longer than an admin allows.
+The state of a table whose sync was held back because the data disk is below the Disk floor. It is not a failure: the table keeps its last good data, retries on its own, and no single wait is longer than an admin allows.
 _Avoid_: Disk full (the disk need not be full), disk error, blocked, paused
 
 ## Agnes Features

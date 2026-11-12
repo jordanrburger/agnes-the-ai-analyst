@@ -1224,6 +1224,7 @@ def status_bar_script_tag(
     support_url: str | None,
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
+    connect_base: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -1263,6 +1264,8 @@ def status_bar_script_tag(
         attrs.append(("data-hold-message", hold_message))
     if support_url:
         attrs.append(("data-support-url", support_url))
+    if connect_base:
+        attrs.append(("data-connect-base", connect_base))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
@@ -2178,7 +2181,9 @@ def visual_diff_page(
 # ---------------------------------------------------------------------------
 
 
-def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
+def design_systems_page(
+    rows: list[dict], *, base_url: str = "", next_url: str | None = None, is_continuation: bool = False
+) -> str:
     """The host's public design-system gallery (``GET /ds``).
 
     ``rows`` is exactly what ``GET /ds?format=json`` answers with: swatches
@@ -2229,6 +2234,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         else '<p class="note">No design system is registered on this instance yet. '
         "An owner registers one with <code>POST /api/design-systems</code>.</p>"
     )
+    if not cards and is_continuation:
+        listing = '<p class="note">No more design systems. <a href="/ds">Back to the gallery</a>.</p>'
     why = "".join(
         [
             _card(
@@ -2264,7 +2271,8 @@ def design_systems_page(rows: list[dict], *, base_url: str = "") -> str:
         f'<div class="grid">{why}</div>'
         '<h2 class="label">the gallery</h2>'
         f"{listing}"
-        '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
+        + (f'<p><a rel="next" href="{html.escape(next_url, quote=True)}">Next page</a></p>' if next_url else "")
+        + '<footer><span>Agnes &middot; Artifacts</span><span class="spacer"></span>'
         f'<a href="{html.escape(base_url.rstrip("/"), quote=True)}/llms.txt">for agents</a></footer>'
         "</main>",
     )

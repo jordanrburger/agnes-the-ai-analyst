@@ -783,6 +783,9 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/git-credential": "data_app.git_credential",
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
+    "POST /api/data-apps/{slug}/trash": "data_app.trash",
+    "POST /api/data-apps/{slug}/restore": "data_app.restore",
+    "POST /api/data-apps/purge-trash": "data_app.trash_cleanup",
     "POST /api/data-apps/{slug}/alerts/slack-channels": "data_app.alert_slack_channel_add",
     "DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}": "data_app.alert_slack_channel_remove",
     "POST /api/data-apps/{slug}/alerts/webhooks": "data_app.alert_webhook_add",
@@ -1139,6 +1142,7 @@ POSTURE: dict[str, str] = {
     "POST /api/sync/pull-confirm": "sync.pull_confirmed",
     "POST /api/sync/settings": "sync.settings_update",
     "POST /api/sync/table-subscriptions": "sync.subscriptions_update",
+    "POST /api/sync/cancel": "sync.cancel",
     "POST /api/sync/trigger": "sync.trigger",
     # -- app.api.telegram ------------------------------------------------------
     "POST /api/telegram/unlink": "telegram.unlink",
@@ -3592,6 +3596,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_secret_unset": "data_app.secret_unset",
     "data_app_readiness": "exempt:health",
     "data_app_stop": "data_app.stop",
+    "data_app_trash": "data_app.trash",
+    "data_app_restore": "data_app.restore",
     "data_app_delete": "data_app.delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.

@@ -172,6 +172,10 @@ _ERROR_MESSAGES = {
     "forbidden": "You don't have access to this data app.",
     "data_app_not_found": "Data app not found.",
     "data_app_labels_disabled": "My labels on apps are not enabled on this instance.",
+    "data_app_trash_disabled": "Move to trash is not enabled on this instance. Use `agnes app delete` to delete the app permanently.",
+    "data_app_trashed": "The app is in trash. Restore it first with `agnes app restore <slug>`.",
+    "data_app_not_trashed": "The app is not in trash.",
+    "slug_in_trash": "That slug is held by an app in trash. Restore or delete that app first.",
     "data_app_owner_alerts_disabled": "Alerts for apps are not enabled on this instance.",
     "alerts_not_supported": "Alerts are not available for drafts or linked apps.",
     "slack_channel_not_found": "That Slack channel is not set as an alert destination of this app.",
@@ -549,12 +553,17 @@ def list_apps(
         "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
     ),
     label: str = typer.Option("", "--label", help="Only apps carrying this one of your private labels"),
+    scope: str = typer.Option("auto", "--scope", help="auto | trash (trash = the apps you moved to trash)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """List the apps you can see; an admin sees every app, marked as such.
 
-    You see apps you own, collaborate on or were granted access to.
+    You see apps you own, collaborate on or were granted access to. --scope trash lists the apps you moved to trash.
     """
+    if scope not in ("auto", "trash"):
+        typer.echo("Error: --scope must be one of auto, trash", err=True)
+        raise typer.Exit(2)
+    trashed = scope == "trash"
     if view not in ("mine", "shared", "all", "instance"):
         typer.echo("Error: --view must be one of mine, shared, all, instance", err=True)
         raise typer.Exit(2)
@@ -563,6 +572,7 @@ def list_apps(
         **({"q": search} if search else {}),
         **({"view": view} if view != "all" else {}),
         **({"label": label} if label else {}),
+        **({"trashed": "true"} if trashed else {}),
     } or None
     resp = api_get("/api/data-apps", params=params)
     if resp.status_code != 200:
@@ -572,6 +582,18 @@ def list_apps(
 
     if json:
         typer.echo(json_lib.dumps(apps, indent=2, default=str))
+        return
+
+    if trashed:
+        if not apps:
+            typer.echo("No apps in trash.")
+            return
+        typer.echo(f"{'SLUG':20s} {'NAME':20s} {'KIND':8s} IN TRASH SINCE")
+        for a in apps:
+            typer.echo(
+                f"{a.get('slug', ''):20s} {a.get('name', ''):20s} {a.get('kind', ''):8s} "
+                f"{str(a.get('trashed_at') or '')[:10]}"
+            )
         return
 
     if not apps:
@@ -1267,6 +1289,49 @@ def stop_app(
     typer.echo(f"State: {body.get('state', '')}")
 
 
+@data_apps_app.command("trash", rich_help_panel=_SECTION_APPS)
+def trash_app(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Move a data app to trash.
+
+    The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+    """
+    resp = api_post(f"/api/data-apps/{slug}/trash")
+    if resp.status_code == 404 and _detail(resp, ()) == "Data app not found.":
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps(resp.json(), indent=2, default=str))
+        return
+    typer.echo(
+        f"Moved to trash: {slug}. Its container is stopped, its source code stays in the background"
+        f" and its slug stays reserved. Its drafts are deleted. Restore it with: agnes app restore {slug}"
+    )
+
+
+@data_apps_app.command("restore", rich_help_panel=_SECTION_APPS)
+def restore_app(
+    slug: str = typer.Argument(..., help="App slug"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Restore a data app from trash.
+
+    It comes back stopped, with its code, settings, collaborators and sharing.
+    """
+    resp = api_post(f"/api/data-apps/{slug}/restore")
+    if resp.status_code == 404:
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp)
+    if json:
+        typer.echo(json_lib.dumps(resp.json(), indent=2, default=str))
+        return
+    typer.echo(f"Restored: {slug}. It is stopped until you deploy it.")
+
+
 # ---------------------------------------------------------------------------
 # delete
 # ---------------------------------------------------------------------------
@@ -1276,22 +1341,27 @@ def stop_app(
 def delete_app(
     slug: str = typer.Argument(..., help="App slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    delete_tables: bool = typer.Option(False, "--delete-tables", help="Also delete the tables the app collected"),
     keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
 ):
-    """Delete a data app with the code Agnes hosts for it and its sharing.
+    """Delete a data app permanently, live or in trash.
+
+    Removes the code Agnes hosts for it, its deployments, secrets, files and sharing.
+
+    Without --delete-tables or --keep-tables the instance decides: its tables stay in the catalog while Move to trash is on, and are deleted while it is off.
 
     A linked app keeps the groups that can open it, which get it back only if an MCP server lists it again; an app linked again by hand starts shared with nobody.
     """
+    if delete_tables and keep_tables:
+        typer.echo("Error: pass only one of --delete-tables and --keep-tables", err=True)
+        raise typer.Exit(2)
     if not yes:
         confirmed = typer.confirm(f"Delete data app {slug}?")
         if not confirmed:
             raise typer.Abort()
 
-    resp = (
-        api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "false"})
-        if keep_tables
-        else api_delete(f"/api/data-apps/{slug}")
-    )
+    tables_param = {"delete_tables": "true" if delete_tables else "false"} if (delete_tables or keep_tables) else None
+    resp = api_delete(f"/api/data-apps/{slug}", params=tables_param)
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 204:
@@ -2574,7 +2644,7 @@ def jobs_runs(
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    rows = body.get("data") or []
+    rows = (body.get("data") or [])[:limit]
     if not rows:
         typer.echo("No runs yet.")
         typer.echo(f"Try: agnes app jobs run {slug} {job}")
@@ -3051,7 +3121,7 @@ def alerts_log(
 
     Server-only: the log is kept on the server, so there is no --scope.
     """
-    resp = api_get(_alerts_path(slug, "/deliveries"))
+    resp = api_get(_alerts_path(slug, "/deliveries"), params={"limit": limit})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

@@ -64,6 +64,20 @@ def test_an_unknown_schema_version_is_refused_rather_than_guessed():
 
 
 @pytest.mark.parametrize(
+    "document",
+    [{}, {"schema": 1}, {"schema": 1, "query": [_q()]}, {"fetchs": [], "queries": []}, {"queries": False}],
+)
+def test_a_document_without_a_queries_list_or_with_an_unknown_field_is_refused(document):
+    with pytest.raises(InvalidQueries) as exc:
+        _validate(document)
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+
+
+def test_an_explicit_empty_queries_list_is_still_an_empty_manifest():
+    assert _validate({"schema": 1, "queries": []}).queries == ()
+
+
+@pytest.mark.parametrize(
     "name",
     ["Revenue", "1revenue", "revenue-by-region", "revenue by region", "", "a" * 65, "../escape"],
 )
@@ -438,6 +452,19 @@ def test_a_manifest_without_fetches_keeps_its_old_bytes_and_hash():
     assert "fetches" not in manifest.as_dict()
 
 
+def test_missing_rows_are_empty_is_stored_only_when_true_so_older_bundles_keep_their_hash():
+    base = _fetch_validate(_bundle())
+    explicit_false = _fetch_validate(_bundle(fetches=[_fetch(missing_rows_are_empty=False)]))
+    assert explicit_false.to_json() == base.to_json()
+    assert "missing_rows_are_empty" not in json.loads(base.to_json())["fetches"][0]
+    opted_in = _fetch_validate(_bundle(fetches=[_fetch(missing_rows_are_empty=True)]))
+    stored = json.loads(opted_in.to_json())
+    assert stored["fetches"][0]["missing_rows_are_empty"] is True
+    assert opted_in.hash != base.hash
+    assert parse_manifest(stored).hash == opted_in.hash
+    assert parse_manifest(stored).fetches[0].missing_rows_are_empty is True
+
+
 def test_the_hash_moves_when_a_fetch_argument_moves():
     base = _fetch_validate(_bundle())
     moved = _fetch_validate(_bundle(fetches=[_fetch(arguments={"q": "is:closed", "perPage": 50})]))
@@ -506,6 +533,9 @@ def test_fetches_without_a_gate_or_with_the_switch_off_are_refused_before_their_
             "longer than 2000",
         ),
         (_fetch(dedupe_on=["id"]), "dedupe_on must name"),
+        (_fetch(missing_rows_are_empty=1), "missing_rows_are_empty must be true or false"),
+        (_fetch(missing_rows_are_empty="true"), "missing_rows_are_empty must be true or false"),
+        (_fetch(missing_rows_are_empty=None), "missing_rows_are_empty must be true or false"),
         (_fetch(dedupe_on={"id": 1}), "dedupe_on must name"),
         (_fetch(arguments={"$relative_date": "today"}), "is reserved"),
         (_fetch(arguments={"$concat": ["a"]}), "is reserved"),

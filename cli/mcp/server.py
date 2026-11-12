@@ -1213,6 +1213,7 @@ def data_apps_list(
     query: str = "",
     view: Literal["mine", "shared", "all", "instance"] = "all",
     label: str = "",
+    trashed: bool = False,
 ) -> dict:
     """List data apps you can see (RBAC-filtered).
 
@@ -1235,8 +1236,9 @@ def data_apps_list(
               ``"shared"`` (reachable through a grant only) or
               ``"instance"`` (every app, admins only; same as ``all`` for an admin).
         label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
+        trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
-    Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=&view=&label=&trashed=]`` and ``agnes app list [SEARCH] [--linked] [--view] [--label] [--scope]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
@@ -1247,6 +1249,7 @@ def data_apps_list(
             **({"q": query} if query else {}),
             **({"view": view} if view != "all" else {}),
             **({"label": label} if label else {}),
+            **({"trashed": "true"} if trashed else {}),
         )
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
@@ -2327,14 +2330,49 @@ def data_app_stop(slug: str) -> dict:
         raise ValueError(_mcp_error(f"data_app_stop({slug})", exc)) from exc
 
 
+@tool(read_only=False, destructive=True, idempotent=True)
+def data_app_trash(slug: str) -> dict:
+    """Move a hosted or linked app to trash - owner/Admin only.
+
+    The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"slug", "trashed_at"}``. Mirrors ``POST /api/data-apps/{slug}/trash`` and ``agnes app trash``.
+    Answers ``data_app_trash_disabled`` while Move to trash is off on this instance.
+    """
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/trash", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_trash({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_restore(slug: str) -> dict:
+    """Restore an app from trash - owner/Admin only.
+
+    The app comes back with its code, settings, collaborators and sharing, stopped until it is deployed.
+
+    Args:
+        slug: The app's slug.
+
+    Returns ``{"slug", "trashed_at": null}``. Mirrors ``POST /api/data-apps/{slug}/restore`` and ``agnes app restore``.
+    """
+    try:
+        return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/restore", {})
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_restore({slug})", exc)) from exc
+
+
 @tool(read_only=False, destructive=True)
-def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
+def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False, delete_tables: bool = False) -> dict:
     """Permanently delete a hosted or linked app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
     secrets, the git repository Agnes hosts for it with its whole history and
-    its sharing, and removes the registry row; its app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
-    the catalog for an admin. A linked app only loses its registry row and
+    its sharing, and removes the registry row; the tables the app collected stay in the catalog for an
+    admin or are deleted with it, as set below. A linked app only loses its registry row and
     collaborators: the groups that can open it are kept and get it back only if
     an MCP server lists it again under the same slug; an app linked again by
     hand starts shared with nobody. There is no undo, so ``confirm_slug`` must repeat
@@ -2343,17 +2381,21 @@ def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> 
     Args:
         slug:         The app's slug.
         confirm_slug: The same slug again, as an explicit confirmation.
-        keep_tables:  Keep the tables the app collected (default false).
+        delete_tables: Also delete the tables the app collected.
+        keep_tables:  Keep the tables the app collected. With neither set, the instance decides: they stay in the
+                      catalog while Move to trash is on and are deleted while it is off.
 
     Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}[?delete_tables=]``
-    and ``agnes app delete [--keep-tables]``.
+    and ``agnes app delete [--delete-tables|--keep-tables]``.
     """
     if confirm_slug != slug:
         raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
     try:
         path = f"/api/data-apps/{_app_segment(slug, 'slug')}"
-        if keep_tables:
-            api_delete(path, params={"delete_tables": "false"})
+        if delete_tables and keep_tables:
+            raise ValueError("data_app_delete refused: pass only one of delete_tables and keep_tables")
+        if delete_tables or keep_tables:
+            api_delete(path, params={"delete_tables": "true" if delete_tables else "false"})
         else:
             api_delete(path)
     except V2ClientError as exc:

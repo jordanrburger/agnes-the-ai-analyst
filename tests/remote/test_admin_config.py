@@ -64,6 +64,7 @@ EXCLUDED_FROM_SWEEP = {
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
+    "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "facts_extract_since": "its surfaces act on a SharePoint connection, and the shared instance has none",
@@ -75,6 +76,7 @@ EXCLUDED_FROM_SWEEP = {
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
     "data_app_owner_alerts": "its surface is an alerts section of one existing hosted app, and the shared instance has none",
     "data_app_labels": "its surface is a label on an existing hosted app, and the shared instance has none",
+    "data_app_trash": "its surface is an action on an existing hosted app, and the shared instance has none",
     "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",
@@ -391,6 +393,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "data_app_jobs": SweptFlag(("features", "data_app_jobs")),
+    "keboola_export_full_refresh": SweptFlag(("features", "keboola_export_full_refresh")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),

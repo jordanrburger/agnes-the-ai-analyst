@@ -3165,6 +3165,16 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.data_app_trash_enabled": {
+        "label": "Move apps to trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
+        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
+        "Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_owner_alerts_enabled": {
         "label": "Owner alerts for apps",
         "area": "integrations",
@@ -3254,6 +3264,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
         "row in Tables naming those columns. Off by default.",
+        "control": "toggle",
+    },
+    "features.keboola_export_full_refresh": {
+        "label": "Read Keboola Direct extract tables through the Storage API export",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A full refresh of a Direct extract (local) Keboola table downloads it as a parquet export, as "
+        "Whole table does, instead of reading it row by row through the DuckDB Keboola extension, so large "
+        "tables finish in minutes. The extension is used only when the export fails. A Keboola full-refresh table "
+        "with a bucket and no row filters registered without a query mode through the API, CLI or MCP becomes Whole table. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.native_table_definition_push": {
@@ -3909,6 +3931,17 @@ FIELDS: dict[str, _Field] = {
         "https://connection.keboola.com. Checked against internal "
         "addresses when saved.",
     },
+    "data_source.keboola.local_rows_warning_threshold": {
+        "label": "Warn when a large Keboola table is registered as Direct extract",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "unit": "rows",
+        "help": "Registering an unfiltered full-refresh Keboola table as Direct extract (local) with more rows "
+        "than this warns and suggests Whole table (Storage API export), unless Direct extract tables already "
+        "read through the export. "
+        "0 turns the warning off. Default 5,000,000.",
+    },
     "data_source.databricks.host": {
         "label": "Databricks workspace URL",
         "area": "data",
@@ -4391,6 +4424,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.data_sync_cancel": {
+        "label": "Cancel a running data sync",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
+        "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
+        "control": "toggle",
+    },
     "features.google_group_source": {
         "label": "Manage Google group sync here",
         "area": "access",
@@ -4551,7 +4593,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Storage",
         "tier": "advanced",
         "help": "A table sync waits and retries by itself instead of failing when the data disk is below "
-        "the disk floor. Only the settings exist so far: turning this on changes nothing yet. Off by default.",
+        "the disk floor. Only the Keboola table sync and the materialized sync are held back so far. Off by default.",
         "control": "toggle",
     },
     "disk_guard.floor_gib": {
@@ -5047,6 +5089,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "deployments",
         "help": "How many past deployments one hosted app keeps a history row for.",
+    },
+    "data_apps.trash_retention_days": {
+        "label": "Days an app stays in trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
+        "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
     },
     "artifacts.enabled": {
         "label": "Artifacts on",

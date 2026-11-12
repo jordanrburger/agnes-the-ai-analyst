@@ -1390,6 +1390,14 @@ def _create_agent_profile(
             **({"created_via": payload.created_via} if payload.created_via else {}),
         },
     )
+    product_events.record(
+        "agent.created",
+        actor=user,
+        object_id=agent_id,
+        agent_slug=slug,
+        source_ref=("agent", agent_id),
+        attrs={"origin": payload.created_via},
+    )
     # Same "Create your first agent" onboarding step the retired /agents
     # builder router marked (Task C1.2) — v1 create had never marked it, so
     # an agent built through the (now sole) v1 path counts toward it too.
@@ -1519,6 +1527,7 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
                 "is_default": bool(r.get("is_default")),
                 "mine": mine,
                 "initials": agent_initials(r.get("name") or ""),
+                "model": r.get("model") or None,
                 "voice_enabled": str(r["id"]) in voice_enabled_ids,
             }
             if not mine:

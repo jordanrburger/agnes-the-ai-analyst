@@ -739,7 +739,30 @@ html.agnes-presenting .pubmenu-notice { display: none; }
       (shownAt ? " (" + shownAt + ")" : "") +
       (info.mode === "viewer" ? " — computed for you" : "");
     var notes = [];
-    if (info.last_error) { notes.push("Last refresh reported: " + info.last_error); }
+    var refusals = info.refusals || [];
+    for (var r = 0; r < refusals.length; r++) {
+      var refusal = refusals[r];
+      var source = refusal.source || "the source";
+      if (refusal.kind === "needs_connection") {
+        notes.push("Connect " + source + " to see these numbers.");
+      } else if (refusal.kind === "budget_exhausted") {
+        notes.push("Daily limit reached" + (refusal.refreshed_at ? "; showing numbers from " + refusal.refreshed_at : "") + ".");
+      } else if (refusal.kind === "forbidden" || refusal.kind === "unavailable") {
+        notes.push("No access to " + source + " for these numbers.");
+      }
+    }
+    if (info.incomplete) { notes.push("Numbers may be incomplete."); }
+    if (info.stale) { notes.push("Some numbers are from an earlier refresh."); }
+    var failed = null;
+    var listed = info.queries || [];
+    for (var k = 0; k < listed.length; k++) {
+      if (listed[k] && listed[k].last_error && !listed[k].refusal) { failed = listed[k]; break; }
+    }
+    if (failed) {
+      notes.push("Last refresh of " + (failed.name || "a query") + " reported: " + failed.last_error);
+    } else if (info.last_error && !refusals.length) {
+      notes.push("Last refresh reported: " + info.last_error);
+    }
     if (info.truncated) { notes.push("A result hit its row limit and is truncated."); }
     freshNote.hidden = notes.length === 0;
     freshNote.textContent = notes.join(" ");
