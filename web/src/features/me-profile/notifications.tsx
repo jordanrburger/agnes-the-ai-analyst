@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { ConfirmAction, FactList, Note, type Fact } from '../../patterns'
+import { ConfirmAction, FactList, Note, StateView, type Fact } from '../../patterns'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { profileKeys, type MeProfileApi, type Profile } from './api'
@@ -200,30 +200,53 @@ function GoogleChatControl({
 }: {
   profile: Profile
   api: MeProfileApi
-  saved: { on: boolean | undefined; failed: boolean }
+  saved: UseQueryResult<boolean>
 }) {
   const queryClient = useQueryClient()
   const change = useMutation({
     mutationFn: (next: boolean) => api.setGoogleChatNotifications(next),
-    onSuccess: (_data, next) =>
-      toast.success(next ? 'Google Chat messages turned on' : 'Google Chat messages turned off'),
-    onError: () => toast.error('Changing Google Chat messages failed.'),
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: profileKeys.googleChat }),
-        queryClient.invalidateQueries({ queryKey: profileKeys.profile }),
-      ]),
+    onSuccess: (data) => {
+      queryClient.setQueryData(profileKeys.googleChat, data.google_chat_notifications)
+      toast.success(
+        data.google_chat_notifications
+          ? 'Google Chat messages turned on'
+          : 'Google Chat messages turned off',
+      )
+    },
+    onError: () => {
+      toast.error('Changing Google Chat messages failed.')
+      return queryClient.invalidateQueries({ queryKey: profileKeys.googleChat })
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: profileKeys.profile }),
   })
-  if (saved.on === undefined)
-    return <span>{saved.failed ? "Couldn't load your Google Chat setting." : null}</span>
-  const on = saved.on
+  if (saved.isPending)
+    return <StateView state="loading" message="Loading your Google Chat setting…" />
+  if (saved.isError)
+    return (
+      <StateView
+        state="failed"
+        message="Your Google Chat setting could not be loaded."
+        action={
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={saved.isFetching}
+            onClick={() => void saved.refetch()}
+          >
+            Try again
+          </Button>
+        }
+      />
+    )
+  const on = saved.data
   return (
     <span className="tw:flex tw:items-center tw:gap-3">
       <span>{googleChatLabel(on, profile)}</span>
       <Button
         variant="secondary"
         size="small"
-        disabled={change.isPending}
+        disabled={change.isPending || saved.isFetching}
         onClick={() => change.mutate(!on)}
       >
         {on ? 'Disable' : 'Enable'}
@@ -249,9 +272,8 @@ export function NotificationsBody({
     queryFn: api.googleChatNotifications,
     enabled: !!profile.google_chat,
   })
-  const googleChatSaved = { on: googleChat.data, failed: googleChat.isError }
   const googleChatHint =
-    profile.google_chat && googleChat.data !== undefined
+    profile.google_chat && googleChat.isSuccess
       ? googleChatNote(googleChat.data, profile, brand)
       : null
   const facts: Fact[] = []
@@ -265,7 +287,7 @@ export function NotificationsBody({
     facts.push({
       key: 'google-chat',
       label: 'Google Chat',
-      value: <GoogleChatControl profile={profile} api={api} saved={googleChatSaved} />,
+      value: <GoogleChatControl profile={profile} api={api} saved={googleChat} />,
     })
   if (hasNotificationApi())
     facts.push({ key: 'browser', label: 'This browser', value: <BrowserControl /> })
