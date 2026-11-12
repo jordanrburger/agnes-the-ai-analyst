@@ -483,15 +483,15 @@ def _plain_number(value: int | float | Decimal) -> str:
     return text if len(text) <= _MAX_PLAIN_NUMBER_LENGTH else format(number, _LONG_NUMBER_FORMAT)
 
 
-def _scaled_number(value: int | float, scale: int | float) -> Decimal:
+def _scaled_number(value: int | float, scale: int | float) -> float | Decimal:
     try:
         scaled = Decimal(value / scale)
     except OverflowError:
-        scaled = Decimal(value) / Decimal(scale)
+        return Decimal(value) / Decimal(scale)
     try:
-        return scaled.quantize(_SCALED_DISPLAY_STEP, rounding=ROUND_HALF_UP)
+        return float(scaled.quantize(_SCALED_DISPLAY_STEP, rounding=ROUND_HALF_UP))
     except InvalidOperation:
-        return scaled
+        return float(scaled)
 
 
 def _money(value: Any) -> str:
