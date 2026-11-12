@@ -36,19 +36,27 @@ class Inputs:
     limits: tuple[int, int] | None
 
 
+def jsonb_order(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: jsonb_order(value[key]) for key in sorted(value, key=lambda k: (len(k.encode()), k.encode()))}
+    if isinstance(value, list):
+        return [jsonb_order(item) for item in value]
+    return value
+
+
 def ontology_models(ontology_text: str) -> list[dict[str, Any]]:
+    from app.api.ontology import _draft_to_ontology_dict
     from scripts.eval.company_build import _ontology_row
     from scripts.ontology.import_ontology import translate_ontology
     from src.semantic.document_validation import validate_document
 
     ontology = yaml.safe_load(ontology_text)
-    document, _ = translate_ontology(
-        {
-            "name": ontology.get("name") or "ontology",
-            "node_types": ontology.get("node_types") or {},
-            "edge_types": ontology.get("edge_types") or {},
-        }
-    )
+    draft = {
+        "name": ontology.get("name") or "ontology",
+        "node_types": jsonb_order(ontology.get("node_types") or {}),
+        "edge_types": jsonb_order(ontology.get("edge_types") or {}),
+    }
+    document, _ = translate_ontology(_draft_to_ontology_dict(draft))
     validation = validate_document(document)
     if validation.errors:
         raise SecondPassRefused(f"the build's ontology does not translate: {validation.errors[0]}")
@@ -149,6 +157,7 @@ def plan(inputs: Inputs, results: Sequence[Any], second: Any) -> dict[str, Any]:
         "model": inputs.model,
         "system_prompt_chars": len(inputs.system_prompt),
         "system_prompt_fingerprint": prompt_fingerprint(inputs.system_prompt),
+        "first_pass_prompt_fingerprint": inputs.build.manifest.get("extraction_prompt_fingerprint"),
         "documents": len(results),
         "documents_flagged": flagged,
         "calls": len(requests),
@@ -302,6 +311,12 @@ def second_pass_command(args: argparse.Namespace) -> int:
     if args.dry_run:
         summary["dry_run"] = True
     else:
+        drift = planned["system_prompt_fingerprint"] != planned["first_pass_prompt_fingerprint"]
+        if drift and not args.allow_prompt_drift:
+            raise SecondPassRefused(
+                f"the second pass's prompt {planned['system_prompt_fingerprint']} is not the first pass's "
+                f"{planned['first_pass_prompt_fingerprint']}; pass --allow-prompt-drift to run it anyway"
+            )
         if args.provider != PROVIDER_SCRIPTED and planned["estimate_usd"] > args.max_usd:
             raise SecondPassRefused(
                 f"the estimate ${planned['estimate_usd']:.2f} is over --max-usd ${args.max_usd:.2f}; "
@@ -332,6 +347,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     second.add_argument("--concurrency", type=int, default=4)
     second.add_argument("--limit", type=int, default=0)
     second.add_argument("--table-relationships", action="store_true")
+    second.add_argument("--allow-prompt-drift", action="store_true")
     args = parser.parse_args(argv)
     if not args.dry_run and args.provider != PROVIDER_SCRIPTED and args.max_usd <= 0:
         parser.error("a paid second pass needs --max-usd above 0")
