@@ -99,12 +99,11 @@ def build(data_file: Path, root: Path, prefixes: list[str], commit: str) -> dict
             scope = table[line] if line < len(table) else MODULE_SCOPE
             scopes.setdefault(scope, set())
             for context in contexts:
-                test = test_id(context)
-                if not test:
+                if context_phase(context) in skipped_phases:
                     continue
-                position = index.setdefault(test, len(index))
-                if context_phase(context) not in skipped_phases:
-                    scopes[scope].add(position)
+                test = test_id(context)
+                if test:
+                    scopes[scope].add(index.setdefault(test, len(index)))
         files[rel] = {scope: sorted(tests) for scope, tests in sorted(scopes.items())}
     tests = list(index)
     hubs = drop_hub_scopes(files, tests, map_filter["hub_test_file_share"])
