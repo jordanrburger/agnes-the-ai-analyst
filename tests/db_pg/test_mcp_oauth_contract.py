@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from cryptography.fernet import Fernet
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,12 +35,9 @@ def _upgrade_pg_to_head(pg_engine_at_head, monkeypatch):
 
 
 def _make_duckdb_oauth_clients(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.mcp_source_oauth_clients import MCPSourceOAuthClientRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MCPSourceOAuthClientRepository(conn), conn
 
 
@@ -51,12 +49,9 @@ def _make_pg_oauth_clients(pg_engine_at_head, monkeypatch):
 
 
 def _make_duckdb_user_tokens(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.mcp_user_oauth_tokens import MCPUserOAuthTokenRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MCPUserOAuthTokenRepository(conn), conn
 
 
@@ -68,12 +63,9 @@ def _make_pg_user_tokens(pg_engine_at_head, monkeypatch):
 
 
 def _make_duckdb_flows(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.mcp_oauth_flows import MCPOAuthFlowRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return MCPOAuthFlowRepository(conn), conn
 
 
