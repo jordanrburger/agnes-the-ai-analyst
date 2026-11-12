@@ -296,6 +296,65 @@ def test_materialized_pass_waits_on_a_low_disk_and_an_explicit_trigger_still_che
     assert sync_state_repo().get_table_state("web_sessions")["status"] == "ok"
 
 
+@pytest.mark.parametrize(
+    ("export", "row", "path"),
+    [
+        (True, {}, disk_guard.PATH_STORAGE_EXPORT),
+        (False, {}, disk_guard.PATH_EXTENSION),
+        (False, {"where_filters": [{"column": "a"}]}, disk_guard.PATH_LEGACY_DOWNLOAD),
+        (True, {"sync_strategy": "incremental"}, None),
+        (False, {"sync_strategy": "partitioned"}, None),
+    ],
+)
+def test_the_path_a_keboola_table_takes_follows_the_export_switch_filters_and_strategy(monkeypatch, export, row, path):
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name, *a, **kw: export if name == "keboola_export_full_refresh" else False
+    )
+    assert sync_api._keboola_local_path(row) == path
+
+
+def test_concurrent_scratch_adds_up_and_the_tighter_disk_decides(monkeypatch):
+    need = disk_guard.DiskNeed(output_bytes=GIB, scratch_bytes=5 * GIB, concurrent=True)
+    budget = _budget(20)
+    assert budget.admit(need) is None
+    assert budget.admit(need) is not None
+
+    monkeypatch.setattr(disk_guard, "enabled", lambda: True)
+    monkeypatch.setattr(disk_guard, "_watched_paths", lambda _data, _temp: ["data", "scratch"])
+    free = {"data": 50, "scratch": 12}
+    monkeypatch.setattr(disk_guard, "snapshot", lambda path: disk_guard.DiskSnapshot(100 * GIB, free[path] * GIB))
+    assert disk_guard.begin_budget("data", "scratch").headroom_bytes == 2 * GIB
+
+
+def test_materialized_pass_estimates_from_the_size_of_the_last_run(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    table_registry_repo().register(
+        id="web_sessions",
+        name="web_sessions",
+        source_type="bigquery",
+        query_mode="materialized",
+        source_query="SELECT 1",
+        description="",
+    )
+    sync_state_repo().update_sync(
+        table_id="web_sessions", rows=1, file_size_bytes=8 * GIB, hash="h", bump_last_sync=False
+    )
+    monkeypatch.setattr(
+        sync_api,
+        "_materialize_table",
+        lambda **_kw: {"rows": 1, "size_bytes": 10, "hash": "abc", "query_mode": "materialized"},
+    )
+
+    _free_space(monkeypatch, 15)
+    tight = sync_api._run_materialized_pass(MagicMock(), MagicMock())
+    assert tight["waiting_for_disk"] == ["web_sessions"]
+    assert tight["materialized"] == []
+
+    _free_space(monkeypatch, 30)
+    roomy = sync_api._run_materialized_pass(MagicMock(), MagicMock())
+    assert roomy["materialized"] == ["web_sessions"]
+
+
 def test_wait_timer_holds_a_table_back_only_while_the_switch_is_on(monkeypatch):
     until = NOW + timedelta(minutes=10)
     table = {"id": "orders", "name": "orders"}
