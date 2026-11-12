@@ -2368,6 +2368,12 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_html_bytes",
         "max_versions_per_day",
         "max_live_versions",
+        "max_fetches_per_artifact",
+        "max_fetch_pages",
+        "max_fetch_rows",
+        "max_fetch_bytes",
+        "max_fetch_run_bytes",
+        "max_fetch_calls_per_day",
     }
 )
 
@@ -2405,6 +2411,18 @@ _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
 
 _ARTIFACTS_MAX_RESULT_BYTES_RANGE: tuple[int, int] = (65536, 33554432)
 
+_ARTIFACTS_FETCH_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "max_fetches_per_artifact": (1, 50),
+    "max_fetch_pages": (1, 100),
+    "max_fetch_rows": (1, 1000000),
+    "max_fetch_bytes": (65536, 67108864),
+    "max_fetch_run_bytes": (65536, 268435456),
+    "max_fetch_calls_per_day": (1, 10000000),
+}
+
+_ARTIFACTS_MCP_FETCH_TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}/[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
+_ARTIFACTS_MAX_MCP_FETCH_TOOLS = 500
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
     {
@@ -2421,7 +2439,9 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "reports",
         "follows",
         "engagement",
+        "live_cursors",
         "handover",
+        "mcp_fetch_tools",
     }
 )
 
@@ -2443,6 +2463,13 @@ _ARTIFACTS_EDITABLE_ENGAGEMENT_KEYS: dict[str, tuple[int, int]] = {
     "close_minutes": (1, 1440),
     "min_active_seconds": (1, 3600),
     "max_new_visits_per_hour": (1, 1000000),
+}
+
+_ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS: dict[str, tuple[int, int]] = {
+    "max_sockets_per_user": (1, 50),
+    "max_sockets_per_room": (1, 5000),
+    "max_sockets_per_process": (1, 100000),
+    "max_unauthenticated_sockets": (1, 10000),
 }
 
 _ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
@@ -2477,7 +2504,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.editor_assistant.*, artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, the live-data and form artifacts.limits.*, "
-                "artifacts.external_access, artifacts.reports.*, artifacts.engagement.* "
+                "artifacts.external_access, artifacts.reports.*, artifacts.engagement.*, artifacts.live_cursors.*, "
+                "artifacts.mcp_fetch_tools "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -2687,6 +2715,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             **_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES,
             **_ARTIFACTS_ACTION_LIMIT_RANGES,
             **_ARTIFACTS_WORKING_COPY_LIMIT_RANGES,
+            **_ARTIFACTS_FETCH_LIMIT_RANGES,
         }.items():
             value = limits.get(field)
             if value is not None and (
@@ -2705,8 +2734,12 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
             )
+    if "mcp_fetch_tools" in patch:
+        _validate_artifacts_mcp_fetch_tools(patch["mcp_fetch_tools"])
     if "engagement" in patch:
         _validate_artifacts_engagement(patch["engagement"])
+    if "live_cursors" in patch:
+        _validate_artifacts_live_cursors(patch["live_cursors"])
     if "handover" in patch:
         _validate_artifacts_handover(patch["handover"])
     if "reports" in patch:
@@ -2715,6 +2748,22 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         _validate_artifacts_follows(patch["follows"])
     if "object_store" in patch:
         _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_mcp_fetch_tools(tools: Any) -> None:
+    if not isinstance(tools, list) or any(not isinstance(item, str) for item in tools):
+        raise HTTPException(status_code=422, detail='artifacts.mcp_fetch_tools must be a list of "source/tool" names')
+    if len(tools) > _ARTIFACTS_MAX_MCP_FETCH_TOOLS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"artifacts.mcp_fetch_tools may list at most {_ARTIFACTS_MAX_MCP_FETCH_TOOLS} tools",
+        )
+    bad = next((item for item in tools if not _ARTIFACTS_MCP_FETCH_TOOL_RE.fullmatch(item.strip())), None)
+    if bad is not None:
+        raise HTTPException(
+            status_code=422,
+            detail=f'artifacts.mcp_fetch_tools entry {bad[:200]!r} is not "<source name>/<tool name>"',
+        )
 
 
 def _validate_artifacts_editor_assistant(editor_assistant: Any) -> None:
@@ -2778,6 +2827,25 @@ def _validate_artifacts_engagement(engagement: Any) -> None:
         if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
             raise HTTPException(
                 status_code=422, detail=f"artifacts.engagement.{key} must be an integer from {low} to {high}"
+            )
+
+
+def _validate_artifacts_live_cursors(live_cursors: Any) -> None:
+    if not isinstance(live_cursors, dict):
+        raise HTTPException(status_code=422, detail="artifacts.live_cursors must be an object")
+    for key, value in live_cursors.items():
+        if key not in _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.live_cursors.{key} cannot be changed here; only "
+                    f"{', '.join(_ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS)} are."
+                ),
+            )
+        low, high = _ARTIFACTS_EDITABLE_LIVE_CURSORS_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.live_cursors.{key} must be an integer from {low} to {high}"
             )
 
 
@@ -4675,6 +4743,9 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
         "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
         "artifacts.limits.max_html_bytes (the largest built page or Markdown source of one version) and "
+        "artifacts.limits.max_fetches_per_artifact, max_fetch_pages, max_fetch_rows, max_fetch_bytes, "
+        "max_fetch_run_bytes and max_fetch_calls_per_day (MCP tool fetches in live data) and "
+        "artifacts.mcp_fetch_tools (the MCP tools artifact fetches may call) and "
         "artifacts.reports.* (the recommended report design and content system) and "
         "artifacts.handover.request_budget_s (the time budget of one bulk reassign request); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
@@ -4758,6 +4829,13 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_html_bytes"),
         ("limits", "max_versions_per_day"),
         ("limits", "max_live_versions"),
+        ("limits", "max_fetches_per_artifact"),
+        ("limits", "max_fetch_pages"),
+        ("limits", "max_fetch_rows"),
+        ("limits", "max_fetch_bytes"),
+        ("limits", "max_fetch_run_bytes"),
+        ("limits", "max_fetch_calls_per_day"),
+        ("mcp_fetch_tools",),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -4772,6 +4850,10 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("engagement", "close_minutes"),
         ("engagement", "min_active_seconds"),
         ("engagement", "max_new_visits_per_hour"),
+        ("live_cursors", "max_sockets_per_user"),
+        ("live_cursors", "max_sockets_per_room"),
+        ("live_cursors", "max_sockets_per_process"),
+        ("live_cursors", "max_unauthenticated_sockets"),
         ("handover", "request_budget_s"),
     ),
     "observability": (("otlp", "endpoint"),),
@@ -7401,6 +7483,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "mcp_fetch_tools": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                'MCP tools an artifact fetch may call, as "<source name>/<tool name>". Only a read-only '
+                "passthrough tool of a source with per-person sign-in is ever admitted, and only while the "
+                "artifact_mcp_live_data switch is on. Empty admits none. Read per call."
+            ),
+        },
         "download_mode": {
             "kind": "select",
             "default": "redirect",
@@ -7563,6 +7655,35 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "live_cursors": {
+            "kind": "object",
+            "hint": (
+                "Limits for live cursors on artifact documents (switch features.artifact_live_cursors), each "
+                "per app process. Read per connection, so a save applies to the next socket."
+            ),
+            "fields": {
+                "max_sockets_per_user": {
+                    "kind": "int",
+                    "default": 5,
+                    "hint": "Open cursor connections one person may hold on one document version.",
+                },
+                "max_sockets_per_room": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": "Open cursor connections per document version on one app process.",
+                },
+                "max_sockets_per_process": {
+                    "kind": "int",
+                    "default": 3000,
+                    "hint": "Open cursor connections on one app process, all documents together.",
+                },
+                "max_unauthenticated_sockets": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": "Cursor connections on one app process still waiting for their ticket; above it new ones are refused.",
+                },
+            },
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -7692,6 +7813,39 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Most versions one artifact keeps (1 to 100000); for a page, every revision of that page "
                         "counts. A publish at the cap is refused; lowering it never deletes versions. Read per call."
                     ),
+                },
+                "max_fetches_per_artifact": {
+                    "kind": "int",
+                    "default": 10,
+                    "hint": "Most MCP tool fetches one artifact may declare (1 to 50). Checked at publish.",
+                },
+                "max_fetch_pages": {
+                    "kind": "int",
+                    "default": 10,
+                    "hint": "Most pages one MCP tool fetch may read in a run (1 to 100). Checked at publish.",
+                },
+                "max_fetch_rows": {
+                    "kind": "int",
+                    "default": 10000,
+                    "hint": "Most rows one MCP tool fetch may return (1 to 1000000). Read per run.",
+                },
+                "max_fetch_bytes": {
+                    "kind": "int",
+                    "default": 5242880,
+                    "hint": "Largest result, in bytes, one MCP tool fetch may read (65536 to 67108864). Read per run.",
+                },
+                "max_fetch_run_bytes": {
+                    "kind": "int",
+                    "default": 20971520,
+                    "hint": (
+                        "Largest total, in bytes, all MCP tool fetches of one reader's refresh may read "
+                        "(65536 to 268435456). Read per run."
+                    ),
+                },
+                "max_fetch_calls_per_day": {
+                    "kind": "int",
+                    "default": 20000,
+                    "hint": "MCP tool calls one artifact's fetches may make per day, every page counted (1 to 10000000).",
                 },
                 "max_working_copy_bytes": {
                     "kind": "int",
@@ -10854,6 +11008,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_mcp_live_data": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_mcp_live_data", False),
+            "hint": (
+                "Let an artifact's live data fetch rows from MCP tools as each reader, and query them with SQL. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_reader_parameters": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_reader_parameters", False),
@@ -10878,6 +11040,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "half-written comment on its passage when other text is selected (computer only). "
                 "Cmd/Ctrl+Enter sends and Esc closes an empty comment box. The reader menu of every document "
                 "shows the Open comments count. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "artifact_live_cursors": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_live_cursors", False),
+            "hint": (
+                "Signed-in readers of the same artifact document see each other's cursor and name, and the reader "
+                "menu shows who is reading now. Each reader chooses whether they are shown. OFF by default. "
+                "Takes effect on the next page load; open cursors close within 30 seconds."
             ),
         },
         "artifact_embeds": {

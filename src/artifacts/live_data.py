@@ -885,6 +885,9 @@ class LiveDataService:
         expires_at: str,
     ) -> dict[str, Any]:
         pid = artifact["id"]
+        if getattr(query, "over_fetches", False):
+            refusal = _fetch_execution_refusal()
+            return {**_viewer_carry_forward(None, None, refusal.message, attempt), "error_code": refusal.code}
         try:
             sql, resolution = self._resolve_executable(query)
         except ArtifactError as exc:
@@ -1342,6 +1345,8 @@ class LiveDataService:
         return {"tables": tables, "metrics": metrics}
 
     def _query_table_ids(self, query: Any) -> list[str]:
+        if getattr(query, "over_fetches", False):
+            return []
         if query.metric is not None or query.certified is not None:
             tables = query.pinned_tables
             if not tables:
@@ -1361,6 +1366,8 @@ class LiveDataService:
         return self._resolve_executable(query)[0]
 
     def _resolve_executable(self, query: Any) -> tuple[str, Any]:
+        if getattr(query, "over_fetches", False):
+            raise _fetch_execution_refusal()
         if query.metric is None and query.certified is None:
             return (reader_params.default_sql(query) if query.parameters else query.sql), None
         try:
@@ -1460,6 +1467,8 @@ class LiveDataService:
     def _run(
         self, query: Any, user: dict, *, shared_identity: bool = False, http_request: Any = None, sql: str | None = None
     ) -> Any:
+        if getattr(query, "over_fetches", False):
+            raise _fetch_execution_refusal()
         result = self.runner.run(
             query.sql if sql is None else sql,
             user=user,
@@ -1564,9 +1573,9 @@ class LiveDataService:
         same ``audience_exceeded`` the data routes answer."""
         check = self._audience_check
         if check is None:
-            from src.artifacts.audience import audience_covers
+            from src.artifacts.audience import live_audience_covers
 
-            check = audience_covers
+            check = live_audience_covers
         if not check(artifact):
             raise ArtifactError(
                 "audience_exceeded",
@@ -2087,6 +2096,18 @@ def shared_refresh_pending(live: Any, artifact: dict) -> str | None:
         raise _no_queries()
     pending = live.next_allowed_at(artifact)
     return pending.isoformat() if pending is not None else None
+
+
+def _fetch_execution_refusal() -> ArtifactError:
+    from src.artifacts.mcp_fetch_admission import enabled
+
+    if not enabled():
+        return ArtifactError(
+            "fetches_disabled", 409, "MCP tool fetches in artifact live data are turned off on this instance"
+        )
+    return ArtifactError(
+        "fetch_execution_unavailable", 409, "queries over MCP tool fetches cannot run on this instance yet"
+    )
 
 
 def _no_queries() -> ArtifactError:

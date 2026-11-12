@@ -1,7 +1,8 @@
 {
   "apply": [
     "0526_artifact_access_ends",
-    "0527_chat_session_model"
+    "0527_chat_session_model",
+    "0528_artifact_live_cursors"
   ],
-  "stamp": "0528_graph_match_keys"
+  "stamp": "0529_graph_match_keys"
 }
