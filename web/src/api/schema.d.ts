@@ -44194,6 +44194,16 @@ export interface components {
              * @description On a re-run or an admin decision only.
              */
             previous_state?: string | null;
+            /**
+             * Reader Version
+             * @description The version readers see and whose queries live data runs; null when off.
+             */
+            reader_version?: number | null;
+            /**
+             * Readers Message
+             * @description Why readers see another version than this one, for the people who edit it.
+             */
+            readers_message?: string | null;
             /** Requested At */
             requested_at?: string | null;
             /** Reviewed At */
@@ -46933,6 +46943,11 @@ export interface components {
             head_version?: number | null;
             /** May Publish */
             may_publish: boolean;
+            /**
+             * Reader Version
+             * @description The version readers see when it differs from the current version: per-reader data mode, while the current version's security check has not approved it.
+             */
+            reader_version?: number | null;
         };
         /** ArtifactViewerAuthors */
         ArtifactViewerAuthors: {

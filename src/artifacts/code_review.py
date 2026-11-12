@@ -240,6 +240,74 @@ def ensure_head_reviewed(artifact: dict, repo: Any = None, *, strict: bool = Fal
         log.exception("artifacts: could not request a code review for %s", artifact.get("id"))
 
 
+def reader_version_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_reader_version"))
+
+
+def reader_version(artifact: dict, repo: Any = None) -> int | None:
+    head = artifact.get("head_version")
+    if head is None or (artifact.get("data_mode") or "none") != "viewer" or not reader_version_enabled():
+        return head
+    from src.request_memo import memoized
+
+    key = ("artifact_reader_version", str(artifact["id"]), int(head))
+    return memoized(key, lambda: _newest_approved(artifact, int(head), repo or _repo()))
+
+
+def _newest_approved(artifact: dict, head: int, repo: Any) -> int:
+    found = repo.newest_approved_live_version(str(artifact["id"]), head)
+    if found is None or found == head:
+        return head
+    from src.artifacts.owner_only_data import owner_only_chat_live_data
+
+    if owner_only_chat_live_data(artifact, repo.get_version(str(artifact["id"]), head)):
+        return head
+    return int(found)
+
+
+def reader_view(artifact: dict, repo: Any = None) -> dict:
+    number = reader_version(artifact, repo)
+    if number == artifact.get("head_version"):
+        return artifact
+    return {**artifact, "head_version": number}
+
+
+def as_seen_at(artifact: dict, level: str | None) -> dict:
+    from app.artifacts.access import at_least
+
+    return artifact if at_least(level, "manage") else reader_view(artifact)
+
+
+READERS_MESSAGES: dict[str, str] = {
+    "pending": "Readers see version {n} until this version passes the security check.",
+    "flagged": "Readers see version {n}: the security check flagged this version. Fix it and publish again.",
+    "needs_admin": "Readers see version {n} until an admin approves this version.",
+    "error": "Readers see version {n}: the security check of this version could not finish.",
+    "author_not_approved": "Readers see version {n}: the author of this version is not approved for per-reader data.",
+}
+
+
+READERS_HELD = (
+    "Readers see version {n}, and its live data is held: its author is not approved for per-reader data."
+)
+
+
+def readers_message(artifact: dict, number: int | None, state: str | None, repo: Any = None) -> str | None:
+    if number is None or number != artifact.get("head_version"):
+        return None
+    readers = reader_version(artifact, repo)
+    if readers is None or readers == number:
+        return None
+    from src.artifacts.viewer_authors import version_author_approved
+
+    if not version_author_approved((repo or _repo()).get_version(str(artifact["id"]), readers) or {}):
+        return READERS_HELD.format(n=readers)
+    template = READERS_MESSAGES.get(state or "pending", READERS_MESSAGES["pending"])
+    return template.format(n=readers)
+
+
 # ---------------------------------------------------------------------------
 # the gate
 # ---------------------------------------------------------------------------
@@ -270,12 +338,6 @@ def viewer_hold(artifact: dict, number: Any, repo: Any = None, *, schedule: bool
     hold = _version_hold(artifact, num, repo, schedule=schedule)
     if hold is not None:
         return hold
-    # The data routes run the HEAD's queries (``LiveDataService.manifest``),
-    # whatever version the page was rendered from. An older page's approval
-    # covers its own script and queries only, so the head must clear the same
-    # two gates: otherwise an Editor who is not an approved author could
-    # publish new SQL and have it run, as each reader, into an old approved
-    # page — code and author that were never checked.
     head = artifact.get("head_version")
     if head is not None and int(head) != num:
         return _version_hold(artifact, int(head), repo, schedule=schedule)
@@ -370,6 +432,10 @@ def status(artifact: dict, number: int | None = None, repo: Any = None) -> dict:
         "reviewed_at": _iso((version or {}).get("code_review_reviewed_at")),
         "automatic": automatic,
         "message": HOLDS[state][1] if state in HOLDS else None,
+        "reader_version": reader_version(artifact, repo) if reader_version_enabled() else None,
+        "readers_message": readers_message(
+            artifact, int(num) if num is not None else None, state if author_ok else "author_not_approved", repo
+        ),
     }
 
 
@@ -526,7 +592,11 @@ def admin_decide(
     else:
         _resolve_holds(str(artifact["id"]), int(version["number"]), "Reviewed again", keep=state)
         _announce_hold(artifact, int(version["number"]), state)
-    return {"previous_state": before.get("code_review_state"), **status(artifact, int(version["number"]), repo=repo)}
+    result = {"previous_state": before.get("code_review_state"), **status(artifact, int(version["number"]), repo=repo)}
+    readers = result.get("reader_version")
+    if state != "approved" and readers is not None and readers != int(version["number"]):
+        result["readers_message"] = f"Readers now see version {readers}."
+    return result
 
 
 _HOLD_STATES = ("flagged", "needs_admin", "error")
@@ -1197,6 +1267,17 @@ def _record(artifact: dict, number: int, *, state: str, findings: list[dict], re
         _announce_hold(artifact, number, state)
 
 
+def _readers_on(artifact: dict, number: int) -> str | None:
+    try:
+        readers = reader_version(artifact)
+    except Exception:
+        log.debug("artifacts: could not resolve the reader version of %s", artifact.get("id"), exc_info=True)
+        return None
+    if readers is None or readers == number:
+        return None
+    return f"Readers still see version {readers}"
+
+
 def _announce_hold(artifact: dict, number: int, state: str) -> None:
     owner = artifact.get("owner_user_id")
     if not owner:
@@ -1215,7 +1296,7 @@ def _announce_hold(artifact: dict, number: int, state: str) -> None:
                 "version": number,
                 "state": state,
                 "summary": HOLDS[state][1],
-                "body": row_body(HOLD_EVENTS[state], f"Version {number}"),
+                "body": row_body(HOLD_EVENTS[state], f"Version {number}", _readers_on(artifact, number)),
                 "url": f"/artifacts/{artifact.get('id')}#pd-data",
                 "event_key": f"code_review:{artifact.get('id')}:{number}:{state}",
                 "target_type": "artifact",
@@ -1233,9 +1314,12 @@ __all__ = [
     "POLICY_VERSION",
     "STATES",
     "admin_decide",
+    "as_seen_at",
     "binding_for",
     "ensure_head_reviewed",
     "hold_error",
+    "reader_version",
+    "reader_view",
     "request_review",
     "rerun",
     "run_code_review_job",

@@ -1024,8 +1024,10 @@ def resolve_reader_context(
         else:
             raise PasswordChallenge(share_id=str(artifact["share_id"]))
 
+    from src.artifacts.code_review import as_seen_at
+
     return ReaderContext(
-        artifact=artifact,
+        artifact=as_seen_at(artifact, credentials.level),
         actor=credentials.actor,
         level=credentials.level,
         unlocked=unlocked,
@@ -1331,6 +1333,9 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
+    from src.artifacts.code_review import reader_view
+
+    artifact = reader_view(artifact)
     if str(claims.get("art") or "") != str(artifact["id"]):
         raise ArtifactError("invalid_data_token", 403, "this data token is for another artifact")
     if int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0):

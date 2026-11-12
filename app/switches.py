@@ -6016,6 +6016,28 @@ SWITCHES: tuple[Switch, ...] = (
             "Add source does not offer it. Read on every request."
         ),
     ),
+    Switch(
+        name="artifact_reader_version",
+        purpose="rollout",
+        issue=7359,
+        introduced="2026-11-12",
+        config_keys=("features", "artifact_reader_version"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Per-reader live data keeps readers on the version they can use: while the current version of an "
+            "artifact in `viewer` data mode waits for its security check, is flagged, needs an admin or failed, "
+            "Readers, Commenters and public-link visitors see the newest version whose check approved it, with "
+            "its live data, and every live-data call runs that version's queries. Editors still see the current "
+            "version, and the detail page, the status bar, the hold notification, the CLI and MCP say which "
+            "version readers see. Off: every reader sees the current version and its data is held until its "
+            "check passes. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

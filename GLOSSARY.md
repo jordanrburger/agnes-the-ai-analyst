@@ -459,8 +459,12 @@ The standard `utm_*` parameters on a public Artifact link, naming the channel it
 _Avoid_: Tracking link, personal link, recipient
 
 **Current version**:
-The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version.
+The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version. With per-reader data and the `artifact_reader_version` switch on, readers see the Reader version until the current version passes its security check.
 _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI keep `head_version`)
+
+**Reader version**:
+With per-reader data, the version Readers, Commenters and public-link visitors are shown while the Current version has not passed its security check: the newest version at or below the current one that passed. Its queries are the ones live data runs. Editors see the current version and a line such as "Readers see version 4 until this version passes the security check"; the Version history marks it "readers see this version". The API and CLI call it `reader_version`.
+_Avoid_: Last good version, approved head, reader head
 
 **Artifact comment**:
 A note a person or their assistant leaves on an Artifact: on a passage of one version or on the whole document, with replies under it and a status of Open, Addressed (in a named version) or Dismissed. The button that starts one is Comment and the one that sends it is Post.

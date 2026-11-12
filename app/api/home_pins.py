@@ -198,8 +198,12 @@ def _view(user: Any, row: dict) -> HomePin:
     pub = artifacts_repo().get(row["artifact_id"])
     if pub is None or pub.get("status") == "trashed":
         return HomePin(**base, available=False, unavailable_reason="removed")
-    if pub_access.effective_level(user, pub) is None:
+    level = pub_access.effective_level(user, pub)
+    if level is None:
         return HomePin(**base, available=False, unavailable_reason="no_access")
+    from src.artifacts.code_review import as_seen_at
+
+    pub = as_seen_at(pub, level)
     title = pub.get("title")
     if (pub.get("data_mode") or "none") not in ("shared", "viewer"):
         return HomePin(**base, artifact_title=title, available=False, unavailable_reason="no_live_data")
@@ -294,7 +298,9 @@ def create_pin(
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     if (pub.get("data_mode") or "none") not in ("shared", "viewer"):
         raise HTTPException(status_code=400, detail={"error": "no_live_data"})
-    if body.query_name not in _head_queries(pub):
+    from src.artifacts.code_review import as_seen_at
+
+    if body.query_name not in _head_queries(as_seen_at(pub, pub_access.effective_level(user, pub))):
         raise HTTPException(status_code=400, detail={"error": "unknown_query"})
     uid = human_id(user)
     try:

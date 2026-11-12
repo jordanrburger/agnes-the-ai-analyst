@@ -12176,6 +12176,30 @@
             "description": "On a re-run or an admin decision only.",
             "title": "Previous State"
           },
+          "reader_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version readers see and whose queries live data runs; null when off.",
+            "title": "Reader Version"
+          },
+          "readers_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why readers see another version than this one, for the people who edit it.",
+            "title": "Readers Message"
+          },
           "requested_at": {
             "anyOf": [
               {
@@ -22630,6 +22654,18 @@
           "may_publish": {
             "title": "May Publish",
             "type": "boolean"
+          },
+          "reader_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version readers see when it differs from the current version: per-reader data mode, while the current version's security check has not approved it.",
+            "title": "Reader Version"
           }
         },
         "required": [

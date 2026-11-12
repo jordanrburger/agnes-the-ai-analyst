@@ -2985,6 +2985,8 @@ def _print_code_review(row: dict) -> None:
     )
     if not row.get("automatic"):
         typer.echo("  no automatic check on this instance: an Admin approves each version")
+    if row.get("readers_message"):
+        typer.echo(f"  {row['readers_message']}")
     if row.get("note"):
         typer.echo(f"  note: {row['note']}")
     for finding in row.get("findings") or []:

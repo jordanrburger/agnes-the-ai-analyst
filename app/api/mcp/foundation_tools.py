@@ -19385,7 +19385,10 @@ def register_foundation_tools(
         Returns ``{"version", "state" (pending|approved|flagged|needs_admin|
         error|null), "data_released", "findings": [{severity, where, trace,
         why, source}], "reviewer", "note", "automatic", "author": {user_id,
-        approved, group}, ...}``. Mirrors ``GET /api/artifacts/{id}/code-review``,
+        approved, group}, "reader_version", "readers_message", ...}``.
+        ``reader_version`` is the version readers see and whose queries live
+        data runs; ``readers_message`` says why readers see another version
+        than this one. Mirrors ``GET /api/artifacts/{id}/code-review``,
         ``POST .../code-review/rerun`` and ``agnes artifact code-review
         [--rerun]``.
         """
@@ -19419,7 +19422,8 @@ def register_foundation_tools(
             reason:      Why (1-1000 characters).
             version:     Version number; omit for the head.
 
-        Returns the version's review status plus ``previous_state``. Mirrors
+        Returns the version's review status plus ``previous_state``; after a
+        revoke, ``readers_message`` names the version readers now see. Mirrors
         ``POST /api/admin/artifacts/{id}/code-review`` and ``agnes admin
         artifacts code-review --approve|--revoke --reason``.
         """
