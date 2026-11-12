@@ -42,7 +42,7 @@ whole previous file or the whole new one, never a prefix.
 
 Two incidents shaped this, both worth keeping in mind before changing it:
 
-- The temp name is per-process (``<dest name>.<pid>.tmp``), not a fixed name
+- The temp name is per-call (``<dest name>.<pid>.<token>.tmp``), not a fixed name
   derived only from ``dest``. A shared name let two writers each
   ``os.replace`` the other's in-flight file, with the loser's cleanup then
   deleting the winner's temp out from under it (Devin Review on #1274).
@@ -97,13 +97,12 @@ Two call shapes, one protocol:
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import os
 import re
+import secrets
 import stat
 import sys
-import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -131,132 +130,69 @@ _UNSAFE_SEGMENT_CHARS = frozenset({"/", "\\", "\x00", "*", "?", "[", "]"})
 
 
 def atomic_publish_temp_path(dest: Path | str) -> Path:
-    """The per-process temp path a publish to *dest* must stage through.
+    """A fresh temp path beside *dest*, unique to this call.
 
     Exposed so callers that can't use the `atomic_publish` context manager
     directly (a write spanning retries/branches — see the module docstring)
     can still get the exact same per-process name, and so tests can assert
-    against it without duplicating the naming scheme. Two processes (or two
-    calls with a different ``os.getpid()``) publishing to the same *dest*
-    always get two different temp paths.
+    against it without duplicating the naming scheme. Every call returns a
+    different path, so two publishes to the same *dest* never share a temp.
+    A publish stages through `claim_publish_temp`, which also holds the
+    owner lock the orphaned-temp sweep checks.
     """
     dest = Path(dest)
-    return dest.parent / f"{dest.name}.{os.getpid()}.tmp"
+    return dest.parent / f"{dest.name}.{os.getpid()}.{secrets.token_hex(_TEMP_TOKEN_BYTES)}.tmp"
 
 
 _OWNER_LOCK_SUFFIX = ".lock"
 _OWNER_LOCKS_SUPPORTED = sys.platform != "win32"
-_PUBLISH_TEMP_NAME = re.compile(r"^[^.].*\.\d+\.tmp$")
+_TEMP_TOKEN_BYTES = 4
+_PUBLISH_TEMP_NAME = re.compile(rf"^[^.].*\.\d+\.[0-9a-f]{{{_TEMP_TOKEN_BYTES * 2}}}\.tmp$")
 _LEGACY_PARQUET_TEMP_NAME = re.compile(r"^[^.].*\.parquet\.\d+\.tmp$")
-
-
-@dataclasses.dataclass
-class _OwnerClaim:
-    thread: int
-    depth: int = 1
-    fd: int | None = None
-
-
-_claims: dict[str, _OwnerClaim] = {}
-_claims_changed = threading.Condition()
+_held_owner_locks: dict[Path, int] = {}
 
 
 def _owner_lock_path(tmp: Path) -> Path:
     return tmp.with_name(f"{tmp.name}{_OWNER_LOCK_SUFFIX}")
 
 
-def _claim_key(tmp: Path) -> str:
-    return os.path.join(os.path.realpath(tmp.parent), tmp.name)
-
-
-def _fd_is_path(fd: int, path: Path) -> bool:
-    try:
-        on_disk = os.stat(path, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    held = os.fstat(fd)
-    return (on_disk.st_dev, on_disk.st_ino) == (held.st_dev, held.st_ino)
-
-
-def _acquire_owner_lock(lock_path: Path) -> int:
+def _hold_owner_lock(tmp: Path) -> int:
     import fcntl
 
-    while True:
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            if _fd_is_path(fd, lock_path):
-                return fd
-        except BaseException:
-            os.close(fd)
-            raise
+    lock_path = _owner_lock_path(tmp)
+    staged = lock_path.with_name(f"{lock_path.name}.{secrets.token_hex(_TEMP_TOKEN_BYTES)}.staged")
+    fd = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.rename(staged, lock_path)
+    except BaseException:
         os.close(fd)
-
-
-def _holds_claim(tmp: Path) -> bool:
-    with _claims_changed:
-        claim = _claims.get(_claim_key(tmp))
-        return claim is not None and claim.thread == threading.get_ident()
+        staged.unlink(missing_ok=True)
+        raise
+    return fd
 
 
 def _release_owner_lock(tmp: Path) -> None:
-    key = _claim_key(tmp)
-    with _claims_changed:
-        claim = _claims.get(key)
-        if claim is None or claim.thread != threading.get_ident():
-            return
-        claim.depth -= 1
-        if claim.depth:
-            return
-        del _claims[key]
-        fd = claim.fd
+    fd = _held_owner_locks.pop(tmp, None)
+    if fd is None:
+        return
     try:
         _owner_lock_path(tmp).unlink(missing_ok=True)
     finally:
-        if fd is not None:
-            os.close(fd)
-        with _claims_changed:
-            _claims_changed.notify_all()
+        os.close(fd)
 
 
 def claim_publish_temp(dest: Path | str) -> Path:
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = atomic_publish_temp_path(dest)
-    if not _OWNER_LOCKS_SUPPORTED:
-        return tmp
-    key = _claim_key(tmp)
-    me = threading.get_ident()
-    with _claims_changed:
-        while True:
-            claim = _claims.get(key)
-            if claim is None:
-                claim = _OwnerClaim(thread=me)
-                _claims[key] = claim
-                break
-            if claim.thread == me:
-                claim.depth += 1
-                return tmp
-            _claims_changed.wait()
-    try:
-        fd = _acquire_owner_lock(_owner_lock_path(tmp))
-    except BaseException:
-        with _claims_changed:
-            _claims.pop(key, None)
-            _claims_changed.notify_all()
-        raise
-    with _claims_changed:
-        claim.fd = fd
+    if _OWNER_LOCKS_SUPPORTED:
+        _held_owner_locks[tmp] = _hold_owner_lock(tmp)
     return tmp
 
 
 def discard_publish_temp(tmp: Path | str) -> None:
     tmp = Path(tmp)
-    if not _OWNER_LOCKS_SUPPORTED:
-        tmp.unlink(missing_ok=True)
-        return
-    if not _holds_claim(tmp):
-        return
     try:
         tmp.unlink(missing_ok=True)
     finally:
@@ -511,26 +447,18 @@ def retire_superseded_parquet(dest: Path | str, *, root: Path | str) -> bool:
     return True
 
 
-def _reclaim_if_owner_gone(tmp: Path, lock_path: Path) -> bool | None:
+def _reclaim_if_owner_gone(tmp: Path, lock_path: Path) -> bool:
     import fcntl
 
     try:
         fd = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
     except FileNotFoundError:
         return False
-    except OSError as e:
-        logger.warning("Cannot probe the owner lock %s, keeping %s: %s", lock_path, tmp, e)
-        return None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return None
-        except OSError as e:
-            logger.warning("Cannot probe the owner lock %s, keeping %s: %s", lock_path, tmp, e)
-            return None
-        if not _fd_is_path(fd, lock_path):
-            return None
+            return False
         try:
             tmp.unlink()
             removed = True
@@ -542,28 +470,15 @@ def _reclaim_if_owner_gone(tmp: Path, lock_path: Path) -> bool | None:
         os.close(fd)
 
 
-def _reclaim_legacy_temp(tmp: Path, lock_path: Path, modified_before: float) -> bool:
-    import fcntl
-
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+def _reclaim_legacy_temp(tmp: Path, modified_before: float) -> bool:
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        st = os.stat(tmp, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode) or st.st_mtime >= modified_before:
             return False
-        if not _fd_is_path(fd, lock_path):
-            return False
-        try:
-            st = os.stat(tmp, follow_symlinks=False)
-            removed = stat.S_ISREG(st.st_mode) and st.st_mtime < modified_before
-            if removed:
-                tmp.unlink()
-        except FileNotFoundError:
-            removed = False
-        lock_path.unlink(missing_ok=True)
-        return removed
-    finally:
-        os.close(fd)
+        tmp.unlink()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def sweep_orphaned_publish_temps(root: Path | str, *, legacy_max_age_seconds: float) -> int:
@@ -573,38 +488,29 @@ def sweep_orphaned_publish_temps(root: Path | str, *, legacy_max_age_seconds: fl
     if not root.is_dir():
         return 0
     removed = 0
-    now = time.time()
+    modified_before = time.time() - legacy_max_age_seconds
     for dirpath, _dirnames, filenames in os.walk(root):
-        names = set(filenames)
         base = Path(dirpath)
         for name in filenames:
-            if name.endswith(_OWNER_LOCK_SUFFIX):
-                tmp_name = name[: -len(_OWNER_LOCK_SUFFIX)]
-                if not _PUBLISH_TEMP_NAME.match(tmp_name):
-                    continue
-                tmp = base / tmp_name
-                try:
-                    outcome = _reclaim_if_owner_gone(tmp, base / name)
-                except OSError as e:
-                    logger.warning("Failed to sweep orphaned publish temp %s: %s", tmp, e)
-                    continue
-                if outcome:
-                    removed += 1
-                    logger.info("Swept orphaned publish temp %s (owner process gone)", tmp)
-                continue
-            if not _LEGACY_PARQUET_TEMP_NAME.match(name) or f"{name}{_OWNER_LOCK_SUFFIX}" in names:
-                continue
-            tmp = base / name
+            tmp_name = name[: -len(_OWNER_LOCK_SUFFIX)] if name.endswith(_OWNER_LOCK_SUFFIX) else None
             try:
-                outcome = _reclaim_legacy_temp(tmp, base / f"{name}{_OWNER_LOCK_SUFFIX}", now - legacy_max_age_seconds)
+                if tmp_name is not None and _PUBLISH_TEMP_NAME.match(tmp_name):
+                    tmp = base / tmp_name
+                    if not _reclaim_if_owner_gone(tmp, base / name):
+                        continue
+                    reason = "owner process gone"
+                elif _LEGACY_PARQUET_TEMP_NAME.match(name):
+                    tmp = base / name
+                    if not _reclaim_legacy_temp(tmp, modified_before):
+                        continue
+                    reason = f"written before owner locks, older than {legacy_max_age_seconds:.0f}s"
+                else:
+                    continue
             except OSError as e:
-                logger.warning("Failed to sweep orphaned publish temp %s: %s", tmp, e)
+                logger.warning("Failed to sweep orphaned publish temp under %s: %s", base / name, e)
                 continue
-            if outcome:
-                removed += 1
-                logger.info(
-                    "Swept orphaned publish temp %s (no owner lock, older than %.0fs)", tmp, legacy_max_age_seconds
-                )
+            removed += 1
+            logger.info("Swept orphaned publish temp %s (%s)", tmp, reason)
     if removed:
         logger.info("Orphaned publish-temp sweep removed %d file(s) under %s", removed, root)
     return removed

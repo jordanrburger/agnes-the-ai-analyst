@@ -41,10 +41,11 @@ def _boom(path: Path) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_temp_path_is_per_process(tmp_path):
+def test_temp_path_is_per_call(tmp_path):
     dest = tmp_path / "t.parquet"
     tmp = pub.atomic_publish_temp_path(dest)
     assert str(os.getpid()) in tmp.name
+    assert pub.atomic_publish_temp_path(dest) != tmp
 
 
 def test_temp_path_never_matches_the_parquet_glob(tmp_path):
@@ -125,9 +126,10 @@ def test_two_concurrent_writers_do_not_clobber_each_others_temp(tmp_path, monkey
     monkeypatch.setattr(os, "getpid", lambda: 11111)
     with pytest.raises(RuntimeError):
         with pub.atomic_publish(dest) as tmp_a2:
-            assert tmp_a2 == tmp_a
+            assert tmp_a2 != tmp_a
             raise RuntimeError("writer A died")
-    assert not tmp_a.exists(), "writer A's own cleanup should remove its own temp"
+    assert not tmp_a2.exists(), "writer A's own cleanup should remove its own temp"
+    assert tmp_a.read_bytes() == b"A-IN-FLIGHT", "a cleanup must never remove another call's temp"
     assert dest.read_bytes() == b"B-CONTENT", "writer A's failure must not touch writer B's publish"
 
 

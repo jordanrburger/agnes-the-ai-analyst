@@ -22,7 +22,6 @@ from src.identifier_validation import (
 from src.parquet_publish import (
     atomic_publish,
     atomic_publish_finalize,
-    atomic_publish_temp_path,
     claim_publish_temp,
     discard_publish_temp,
 )
@@ -641,7 +640,6 @@ def materialize_query(
     # `with` block. Per-process naming replaces the previous shared
     # `<id>.parquet.tmp` name, which raced two writers (#1274); the final
     # commit chmods 0644, which a restrictive umask needs (#203).
-    tmp_parquet = atomic_publish_temp_path(parquet_path)
 
     # Per-call temp dir for the intermediate file (CSV or parquet) —
     # separates concurrent exports cleanly without the os.chdir() race
@@ -662,7 +660,7 @@ def materialize_query(
         dir=get_temp_root(),
         ignore_cleanup_errors=True,
     )
-    claim_publish_temp(parquet_path)
+    tmp_parquet = claim_publish_temp(parquet_path)
     try:
         with _tmp_ctx as tmpdir, hold_scratch_owner_lock(tmpdir):
             full_table_id = f"{bucket}.{source_table}"

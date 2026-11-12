@@ -20,7 +20,6 @@ import duckdb
 from connectors.bigquery.auth import BQMetadataAuthError, get_metadata_token
 from src.parquet_publish import (
     atomic_publish_finalize,
-    atomic_publish_temp_path,
     claim_publish_temp,
     discard_publish_temp,
 )
@@ -1032,18 +1031,18 @@ def materialize_query(
     # the same table_id — but removes the residual race outright rather than
     # relying solely on that locking); the final commit chmods 0644, which a
     # restrictive umask needs (#203).
-    tmp_path = atomic_publish_temp_path(parquet_path)
+    tmp_path = claim_publish_temp(parquet_path)
     lock_path = data_dir / f"{table_id}.parquet.lock"
 
     proc_lock = _get_table_lock(table_id)
     if not proc_lock.acquire(blocking=False):
+        discard_publish_temp(tmp_path)
         raise MaterializeInFlightError(table_id, layer="process")
     try:
         file_lock = _try_acquire_file_lock(lock_path)
         if file_lock is None:
             raise MaterializeInFlightError(table_id, layer="file")
         try:
-            claim_publish_temp(parquet_path)
             # Build the wrapped SQL once — both the cost guardrail dry-run and
             # the COPY operate on `sql` (the inner BQ SQL); only the COPY needs
             # the DuckDB-side bigquery_query() envelope.
@@ -1189,7 +1188,6 @@ def materialize_query(
                 "source_bases": source_bases.record(),
             }
         finally:
-            discard_publish_temp(tmp_path)
             try:
                 file_lock.close()  # releases flock
             except Exception:
@@ -1197,6 +1195,7 @@ def materialize_query(
             # Don't unlink lock_path — its mtime is the TTL signal for
             # the next reclaim. Leaving it in place is intentional.
     finally:
+        discard_publish_temp(tmp_path)
         proc_lock.release()
 
 

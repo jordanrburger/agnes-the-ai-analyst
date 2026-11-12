@@ -27,7 +27,6 @@ from src.identifier_validation import validate_identifier
 from src.orchestrator_security import is_attach_host_allowed
 from src.parquet_publish import (
     atomic_publish_finalize,
-    atomic_publish_temp_path,
     claim_publish_temp,
     discard_publish_temp,
 )
@@ -214,18 +213,18 @@ def materialize_query(
     # below) rather than the `with atomic_publish(...)` block, because the write
     # spans the COPY, a `finally` that tears down the DuckDB session, and a
     # budget check that deletes the temp instead of publishing it.
-    tmp_path = atomic_publish_temp_path(parquet_path)
+    tmp_path = claim_publish_temp(parquet_path)
     tmp_db = out_path / f".tmp_materialize_{table_id}.duckdb"
 
     lock = _get_table_lock(table_id)
     if not lock.acquire(blocking=False):
         from connectors.bigquery.extractor import MaterializeInFlightError
 
+        discard_publish_temp(tmp_path)
         raise MaterializeInFlightError(table_id, layer="process")
 
     conn: Optional[duckdb.DuckDBPyConnection] = None
     try:
-        claim_publish_temp(parquet_path)
         if tmp_path.exists():
             tmp_path.unlink()
 
