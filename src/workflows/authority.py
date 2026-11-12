@@ -142,6 +142,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
     if not rights.user_is_active(owner):
         gate.refuse("owner_inactive", "the workflow's owner is not an active account")
     _check_contract(gate, contract, activation)
+    _check_instance(gate, contract, owner)
 
     if op.operation not in (None, contract.name):
         gate.refuse("operation_mismatch", f"{contract.name} is the only operation this contract performs")
@@ -226,6 +227,16 @@ def _check_activation(gate: _Gate, activation: dict[str, Any], workflow: dict[st
         )
     if activation["owner_user_id"] != workflow["owner_user_id"] or run["owner_user_id"] != workflow["owner_user_id"]:
         gate.refuse("owner_changed", "the workflow has a new owner and has to be activated again")
+
+
+def _check_instance(gate: _Gate, contract: Any, owner: str | None) -> None:
+    from src.workflows import exposure
+    from src.workflows.instance_definition import INSTANCE_ACTIONS
+
+    if exposure.is_instance_owner(owner) and contract.name not in INSTANCE_ACTIONS:
+        gate.refuse(
+            "instance_action_refused", f"an instance workflow may only start its granted job, not {contract.name}"
+        )
 
 
 def _check_contract(gate: _Gate, contract: Any, activation: dict[str, Any]) -> None:

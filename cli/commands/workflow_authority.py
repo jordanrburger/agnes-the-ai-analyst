@@ -178,6 +178,31 @@ def workflow_deactivate(artifact_id: str = _WORKFLOW):
     typer.echo("Deactivated.")
 
 
+@workflow_app.command("grant-job", rich_help_panel="Admin")
+def workflow_grant_job(
+    artifact_id: str = _WORKFLOW,
+    app: str = typer.Argument(..., metavar="APP", help="The service app's slug."),
+    job: str = typer.Argument(..., metavar="JOB", help="The job's name in the app's jobs.json."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Grant an instance workflow the one service app job it may start (admins)."""
+    resp = api_put(f"/api/workflows/{artifact_id}/job-grant", json={"app": app, "job": job})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        typer.echo(f"Granted job {body['job_name']} of app {body['app_slug']}.")
+
+
+@workflow_app.command("revoke-job", rich_help_panel="Admin")
+def workflow_revoke_job(artifact_id: str = _WORKFLOW):
+    """Revoke an instance workflow's job grant (admins). New runs can no longer start the job."""
+    resp = api_delete(f"/api/workflows/{artifact_id}/job-grant")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Revoked.")
+
+
 @workflow_app.command("pause", rich_help_panel="Run and own")
 def workflow_pause(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
     """Pause a workflow (the owner or an active deputy)."""

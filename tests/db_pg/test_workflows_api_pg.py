@@ -444,3 +444,105 @@ def test_a_restore_that_fails_validation_or_the_lineage_write_saves_nothing(
     with pytest.raises(RuntimeError):
         _restore(c, tok, wf_id, 1, 3)
     assert head() == (3, 3)
+
+
+_INSTANCE_YAML = """
+workflow: pbi-sync
+goal: Start the Power BI row rule sync
+trigger:
+  schedule: every 15m
+budget:
+  usd: 1
+do:
+  - sync:
+      call: app.run_job
+      approval: none
+      input:
+        app: pbi-sync
+        job: sync
+"""
+
+
+@pytest.mark.pg_only
+def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    import uuid
+
+    from src.repositories import data_app_jobs_repo, data_apps_repo, users_repo
+    from src.workflows import contracts
+    from src.workflows.job_grants import check_job_start
+
+    monkeypatch.setitem(
+        contracts.REGISTRY,
+        "app.run_job",
+        contracts.ActionContract(
+            name="app.run_job",
+            title="Run a service app job",
+            provider="agnes",
+            effect="write",
+            credential_source="owner_service",
+            retry="keyed",
+            destinations=(),
+            inputs=(contracts.InputField("app"), contracts.InputField("job")),
+            output_schema={"type": "object"},
+        ),
+    )
+    c = seeded_app_both["client"]
+    user, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    switch["on"], switch["engine"] = False, True
+    body = {"yaml": _INSTANCE_YAML, "instance": True}
+
+    assert c.post("/api/workflows", json=body, headers=user).status_code == 404
+    refused = c.post("/api/workflows", json={"yaml": _yaml(), "instance": True}, headers=admin)
+    assert refused.status_code == 422, refused.text
+    assert {e["code"] for e in refused.json()["detail"]["errors"]} >= {"instance_definition_refused"}
+    created = c.post("/api/workflows", json=body, headers=admin)
+    assert created.status_code == 201, created.text
+    wf = created.json()["artifact_id"]
+    shown = c.get(f"/api/workflows/{wf}", headers=admin).json()
+    assert shown["instance"] is True and shown["owner_email"] == "agnes@system.local"
+    assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
+
+    account_id = str(uuid.uuid4())
+    users_repo().create_service_account(account_id, "pbi-sync@service.local", "pbi-sync")
+    apps = data_apps_repo()
+    app_id = apps.create(slug="pbi-sync", name="pbi-sync", owner_user_id="admin1")
+    apps.set_data_identity("pbi-sync", f"service_account:{account_id}")
+    data_app_jobs_repo().replace_jobs(
+        app_id,
+        [{"name": "sync", "command": "python sync.py", "schedule": "manual", "timeout_s": 600, "position": 0}],
+        deployment_id=None,
+        sha="abc",
+    )
+
+    grant_path = f"/api/workflows/{wf}/job-grant"
+    assert c.put(grant_path, json={"app": "pbi-sync", "job": "sync"}, headers=user).status_code == 403
+    granted = c.put(grant_path, json={"app": "pbi-sync", "job": "sync"}, headers=admin)
+    assert granted.status_code == 200, granted.text
+    assert granted.json()["service_account_id"] == account_id
+    assert check_job_start(wf, app_id, "sync") is None
+    assert check_job_start(wf, app_id, "report") == "job_not_granted"
+
+    activated = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
+    assert activated.status_code == 200, activated.text
+    assert (activated.json()["activated_by"], activated.json()["owner_user_id"]) == ("admin1", shown["owner_user_id"])
+    assert c.post(f"/api/workflows/{wf}/activation", json={}, headers=user).status_code == 404
+    paused = c.post(f"/api/workflows/{wf}/pause", headers=admin)
+    assert (paused.status_code, paused.json()["by"]) == (200, "instance_admin"), paused.text
+    assert c.post(f"/api/workflows/{wf}/resume", headers=admin).json()["by"] == "instance_admin"
+    assert c.post(f"/api/workflows/{wf}/pause", headers=user).status_code == 404
+
+    users_repo().update(id=account_id, active=False)
+    assert check_job_start(wf, app_id, "sync") == "service_account_inactive"
+    apps.set_data_identity("pbi-sync", "owner")
+    assert check_job_start(wf, app_id, "sync") == "service_account_changed"
+    assert c.delete(grant_path, headers=admin).status_code == 204
+    assert check_job_start(wf, app_id, "sync") == "job_not_granted"
+
+    switch["on"] = True
+    personal = c.post("/api/workflows", json={"yaml": _yaml()}, headers=user).json()["artifact_id"]
+    assert c.post(f"/api/workflows/{personal}/pause", headers=admin).status_code in (403, 404)
+    agnes_id = users_repo().get_by_email("agnes@system.local")["id"]
+    handed = c.post(f"/api/workflows/{personal}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
+    assert handed.status_code in (400, 409), handed.text

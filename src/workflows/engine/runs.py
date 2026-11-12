@@ -79,16 +79,24 @@ def _test_input(definition: dict[str, Any], raw_input: Any, seeded: bool) -> dic
     return cleaned
 
 
-def _require_owner(workflow: dict[str, Any], caller_user_id: str) -> None:
-    if workflow["owner_user_id"] != caller_user_id:
+def _require_owner(workflow: dict[str, Any], caller_user_id: str, principal: Any, operation: str) -> None:
+    from src.workflows.operators import resolve_operator
+
+    try:
+        operator = resolve_operator(caller_user_id, workflow["artifact_id"], operation, principal=principal)
+    except WorkflowError as exc:
+        raise RunRefused("not_owner", "only the workflow's owner starts a run", 403) from exc
+    if not operator.has_owner_authority:
         raise RunRefused("not_owner", "only the workflow's owner starts a run", 403)
 
 
-def start_run(*, caller_user_id: str, artifact_id: str, idempotency_key: str | None = None) -> dict[str, Any]:
+def start_run(
+    *, caller_user_id: str, artifact_id: str, idempotency_key: str | None = None, principal: Any = None
+) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo
 
     workflow = _workflow(artifact_id)
-    _require_owner(workflow, caller_user_id)
+    _require_owner(workflow, caller_user_id, principal, "start_run")
     activation = _active(artifact_id)
     if form_rules.declares_form(_active_definition(activation)):
         raise RunRefused("form_required", "this workflow starts from its form; submit the form instead")
@@ -127,7 +135,7 @@ def start_test_run(
     from src.workflows import service as workflow_service
 
     workflow = _workflow(artifact_id)
-    _require_owner(workflow, caller_user_id)
+    _require_owner(workflow, caller_user_id, user, "test_run")
     activation = _active(artifact_id)
     if (from_step is None) != (seed_run_id is None):
         raise RunRefused("invalid_request", "from_step and seed_run_id go together", 422)
@@ -230,10 +238,14 @@ def _level(user: Any, artifact_id: str) -> str | None:
 def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_tree: bool = False) -> dict[str, Any]:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
 
+    from src.workflows import exposure
+
     root = run if run["id"] == run["root_run_id"] else run_for(run["root_run_id"])
     level = _level(user, root["artifact_id"])
     if level is None:
         raise RunRefused("run_not_found", "no such run", 404)
+    if exposure.is_instance_owner(root["owner_user_id"]) and not exposure.is_instance_admin(user):
+        raise RunRefused("insufficient_level", "only an admin operates an instance workflow", 403)
     is_person = not isinstance(user, PRINCIPAL_TYPES)
     submitted_by_other = root["trigger_kind"] == "form" and root["initiator_user_id"] != root["owner_user_id"]
     if not (

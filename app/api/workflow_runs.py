@@ -207,6 +207,7 @@ def start_run(
             caller_user_id=human_id(user),
             artifact_id=pub["id"],
             idempotency_key=(body.idempotency_key if body else None),
+            principal=user,
         )
     except RunRefused as exc:
         raise _refused(exc) from exc
