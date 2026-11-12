@@ -480,3 +480,98 @@ def test_a_job_token_reaches_only_its_app_and_the_job_rights_of_its_account(env)
     env["flags"]["data_app_jobs"] = False
     off = client.patch(f"/api/admin/service-accounts/{plain['id']}", json={"job_scopes": []}, headers=admin)
     assert (off.status_code, off.json()["detail"]["error"]) == (409, "data_app_jobs_disabled")
+
+
+_RUN_JOB = """
+workflow: sync-rules
+goal: Start the row rule sync
+trigger:
+  schedule: every 15m
+budget:
+  usd: 1
+  minutes: 9
+do:
+  - sync:
+      call: app.run_job
+      approval: none
+      input:
+        app: sync
+        job: sync
+"""
+
+
+class _Crash(BaseException):
+    pass
+
+
+def test_a_workflow_starts_its_granted_job_once_and_finds_it_again_after_a_crash(env, monkeypatch):
+    from src.repositories import data_app_jobs_repo, workflow_engine_repo, workflow_job_links_pg
+    from src.workflows.actions import install_action_executors
+    from src.workflows.engine.coordinator import Coordinator
+    from tests.db_pg.test_workflows_engine_pg import _fence
+
+    install_action_executors()
+    from tests.artifacts.fakes import FakeObjectStore
+
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    client, admin, runner = env["client"], env["admin"], env["runner"]
+    env["flags"].update(agent_workflows=False, agent_workflows_engine=True)
+    _deploy(env, JOBS)
+    account = client.post("/api/admin/service-accounts", json={"name": "Sync HR", "slug": "sync-hr"}, headers=admin)
+    bound = client.patch(
+        "/api/data-apps/sync", json={"data_identity": f"service_account:{account.json()['id']}"}, headers=admin
+    )
+    assert bound.status_code == 200, bound.text
+    created = client.post("/api/workflows", json={"yaml": _RUN_JOB, "instance": True}, headers=admin)
+    assert created.status_code == 201, created.text
+    wf = created.json()["artifact_id"]
+    granted = client.put(f"/api/workflows/{wf}/job-grant", json={"app": "sync", "job": "sync"}, headers=admin)
+    assert granted.status_code == 200, granted.text
+    activated = client.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
+    assert activated.status_code == 200, activated.text
+
+    def start() -> str:
+        started = client.post(f"/api/workflows/{wf}/runs", json={}, headers=admin)
+        assert started.status_code in (200, 201, 202), started.text
+        return started.json()["id"]
+
+    def tick(root: str):
+        return Coordinator(fence=_fence()).tick(root)
+
+    def job_runs() -> list[dict]:
+        return data_app_jobs_repo().list_runs(env["app_id"], "sync", limit=20)
+
+    real_up = runner.job_up
+
+    def up_then_crash(slug, run_id, spec, config_json):
+        real_up(slug, run_id, spec, config_json)
+        raise _Crash()
+
+    monkeypatch.setattr(runner, "job_up", up_then_crash)
+    root = start()
+    with pytest.raises(_Crash):
+        tick(root)
+    monkeypatch.setattr(runner, "job_up", real_up)
+    assert not tick(root).done
+    [job] = job_runs()
+    runner.exit(job["id"], 0, "pushed 3 rules\n")
+    _sweep()
+    assert tick(root).state == "succeeded"
+    assert len(job_runs()) == 1
+    [step] = [s for s in workflow_engine_repo().steps_for_root(root) if s["step_path"] == "sync"]
+    assert (step["output"]["job_run_id"], step["output"]["status"]) == (job["id"], "succeeded")
+
+    def crash_before_commit(conn, **kwargs):
+        raise _Crash()
+
+    real_insert = workflow_job_links_pg.insert_link_in
+    monkeypatch.setattr(workflow_job_links_pg, "insert_link_in", crash_before_commit)
+    second = start()
+    with pytest.raises(_Crash):
+        tick(second)
+    monkeypatch.setattr(workflow_job_links_pg, "insert_link_in", real_insert)
+    assert tick(second).state == "failed"
+    assert len(job_runs()) == 1
