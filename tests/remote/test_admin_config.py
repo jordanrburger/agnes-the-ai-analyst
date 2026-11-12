@@ -70,6 +70,7 @@ EXCLUDED_FROM_SWEEP = {
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
     "data_app_owner_alerts": "its surface is an alerts section of one existing hosted app, and the shared instance has none",
     "data_app_labels": "its surface is a label on an existing hosted app, and the shared instance has none",
+    "data_app_trash": "its surface is an action on an existing hosted app, and the shared instance has none",
     "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
     "product_events": "turning it on records every action and sends batches to the external events receiver",
     "ops_export": "turning it on writes the instance's operating aggregates to an external Storage bucket",

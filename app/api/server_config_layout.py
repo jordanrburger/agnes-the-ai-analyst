@@ -3159,6 +3159,16 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.data_app_trash_enabled": {
+        "label": "Move apps to trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
+        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
+        "Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_owner_alerts_enabled": {
         "label": "Owner alerts for apps",
         "area": "integrations",
@@ -5073,6 +5083,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "deployments",
         "help": "How many past deployments one hosted app keeps a history row for.",
+    },
+    "data_apps.trash_retention_days": {
+        "label": "Days an app stays in trash",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long an app stays in trash before a daily cleanup deletes it permanently, freeing its slug. "
+        "Zero keeps apps in trash until someone deletes them. The cleanup never deletes the data an app collected.",
     },
     "artifacts.enabled": {
         "label": "Artifacts on",
