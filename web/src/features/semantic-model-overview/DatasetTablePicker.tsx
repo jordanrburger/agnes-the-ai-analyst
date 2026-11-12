@@ -11,7 +11,12 @@ export interface DatasetTablePickerProps {
   onDismiss: () => void
 }
 
-export function DatasetTablePicker({ dataset, tables, onLink, onDismiss }: DatasetTablePickerProps) {
+export function DatasetTablePicker({
+  dataset,
+  tables,
+  onLink,
+  onDismiss,
+}: DatasetTablePickerProps) {
   return (
     <ResourcePicker
       open={dataset !== null}
