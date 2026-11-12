@@ -7290,6 +7290,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "accepted. Read on every read of replies."
             ),
         },
+        "instance_freshness_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": (
+                "Minutes since the last successful run of an instance workflow after which admins get a second, "
+                "escalation alert while it keeps failing or stays paused. At least 1; default 60. Read on every "
+                "watcher check."
+            ),
+        },
         "approver_budget_usd": {
             "kind": "float",
             "default": 0.05,
