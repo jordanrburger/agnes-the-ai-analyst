@@ -66,6 +66,7 @@ export function AccessEndField({
         )}
       </div>
       {endsAt && <FormGroup.Help>{endSummary(endsAt)}</FormGroup.Help>}
+      {closed && !disabled && latestReason && <FormGroup.Help>{latestReason}</FormGroup.Help>}
       {problem && <FormGroup.Error role="alert">{problem}</FormGroup.Error>}
     </FormGroup>
   )
