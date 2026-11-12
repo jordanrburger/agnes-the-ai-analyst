@@ -344,6 +344,13 @@ export { SettingGroup, SettingRow, type SettingRowProps } from './SettingRow'
 export { PanelFilter, type PanelFilterProps } from './PanelFilter'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
+export {
+  PersonAvatar,
+  personColor,
+  personInitials,
+  type PersonAvatarProps,
+  type PersonAvatarUser,
+} from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export {
@@ -527,4 +534,5 @@ export {
   type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'

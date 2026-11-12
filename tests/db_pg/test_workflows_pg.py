@@ -53,6 +53,7 @@ def svc(state_backend, pg_engine):
 
 def _definition(goal: str | None = None) -> dict:
     raw = parse_definition_text(FIXTURE.read_text(encoding="utf-8"))
+    raw["trigger"] = {"manual": True}
     if goal:
         raw["goal"] = goal
     return raw

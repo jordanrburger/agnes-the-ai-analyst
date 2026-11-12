@@ -18017,6 +18017,18 @@
             ],
             "title": "Head Mode"
           },
+          "head_source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the head version was written: 'markdown' for a document, 'html' for a page; null without one.",
+            "title": "Head Source Type"
+          },
           "head_summary": {
             "anyOf": [
               {

@@ -1316,6 +1316,13 @@ def ask_helper_script_tag(origin: str) -> str:
     return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
 
 
+PREVIEW_SCHEMES = ("light", "dark")
+
+
+def preview_scheme_script_tag(scheme: str) -> str:
+    return f'<script src="/_static/preview-scheme.js"{_html_attr("data-scheme", scheme)}></script>'
+
+
 def embeds_script_tag(*, mode: str, google: bool, google_off: str, parent_origin: str, player: str) -> str:
     return (
         '<script src="/_static/embeds.js"'
