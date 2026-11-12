@@ -95,8 +95,8 @@ def _after_pass(before: dict[str, dict[str, Any]]) -> None:
         _stamp(repo, waiting, last)
 
 
-def after_pass(before: dict[str, dict[str, Any]] | None) -> None:
-    if before is None:
+def after_pass(before: dict[str, dict[str, Any]] | None, held: bool = True) -> None:
+    if before is None or (not before and not held):
         return
     try:
         _after_pass(before)

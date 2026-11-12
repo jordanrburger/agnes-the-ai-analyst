@@ -2598,8 +2598,10 @@ def _run_sync(
             waiting = waiting_for_disk + list((mat_summary_result or {}).get("waiting_for_disk") or [])
             if waiting:
                 result_sink["waiting_for_disk"] = waiting
-        disk_guard_alert.after_pass(disk_waiting_before)
         _sync_lock.release()
+        disk_guard_alert.after_pass(
+            disk_waiting_before, held=bool(waiting_for_disk or (mat_summary_result or {}).get("waiting_for_disk"))
+        )
 
 
 # ---- Manifest ----
