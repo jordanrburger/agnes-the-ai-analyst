@@ -10,8 +10,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "precheck": "agent-precheck --all --no-knip --no-deps-check",
-    "precheck:check": "agent-precheck --all --check --no-knip --no-deps-check",
+    "precheck": "oxfmt && oxlint --fix --quiet",
+    "precheck:check": "oxfmt --check && oxlint --quiet",
     "lint": "eslint . --max-warnings=0",
     "format": "oxfmt --check",
     "format:write": "oxfmt",
@@ -70,7 +70,6 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.10.0",
     "@eslint/js": "10.0.1",
-    "@keboola/agent-precheck": "0.2.5",
     "@playwright/test": "^1.54.0",
     "@storybook/addon-a11y": "10.6.2",
     "@storybook/addon-docs": "10.6.2",
