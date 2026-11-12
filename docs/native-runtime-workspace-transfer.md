@@ -164,20 +164,28 @@ conversation by conversation as above:
   remote provider cannot be exported this way.
 
 Every command takes `--root`, an absolute directory on the shared data volume
-at the same path on the host and in the container. `export` makes it and its
-`archives` directory owned by and writable for the application user; the
-captured sandbox state in `raw` stays readable by root only. After the provider switch, once the Kai gateway has stopped every
+at the same path on the host and in the container. `export` creates it owned
+by root and readable by the application's group; it refuses an existing
+directory owned by anyone else. The archives, `sources.json` and the empty
+archive stay root-owned and read-only for the application; the captured
+sandbox state in `raw` is readable by root only. Only `state/`, which holds
+the plan and `results.jsonl`, is writable by the application user.
+
+After the provider switch, once the Kai gateway has stopped every
 Kai sandbox:
 
 1. On the host, as root, with the script copied out of the application image:
    `export --root <dir> --app-container <api or gateway container>
    --kai-db-container <Kai Postgres container>`. It refuses unless every Kai
-   sandbox (warm spares excluded) is Exited and maps through the Kai database
-   to a conversation in the background inventory, archives
+   sandbox (warm spares excluded) is Exited and maps to a Kai engine chat in
+   the Kai database. It archives the sandbox of every conversation in the
+   background inventory, skips (and lists) one whose conversation is no longer
+   pending, such as one already continued on native chat, and archives
    `/home/kai/workspace` of each (a missing or non-directory root is blocked), and
    writes `sources.json` with a new capture ID. A sandbox it cannot copy is
-   recorded as blocked and is never imported empty. A rerun sets the previous
-   `sources.json` and plan aside.
+   recorded as blocked and is never imported empty. Two conversations that
+   share one Kai engine chat are refused. A rerun sets the previous
+   `sources.json` aside; a plan from an earlier capture is refused.
 2. In the application container: `plan --root <dir> --days <N>` lists every
    pending conversation with a message in the last N days whose sandbox was
    neither archived nor blocked in the capture, with per-conversation evidence (no sandbox in the capture, number of user
@@ -191,9 +199,12 @@ Kai sandbox:
    is refused. The digest detects edits; it does not authenticate the operator.
 4. `migrate --root <dir> --days <N> [--sample] [--workers 1-8]` imports newest
    first: a conversation with an archive from it, an accepted one with an empty
-   workspace after rechecking its engine period and host directory just before
-   its own import, and nothing else. Each
-   result, including the acceptance, is appended to `results.jsonl`.
+   workspace after rechecking its host directory just before its own import,
+   and nothing else. The importer itself refuses a conversation whose Kai
+   engine period differs from the one captured or accepted. If the result log
+   cannot be written, queued imports are cancelled and the conversations
+   without a record are listed. Each
+   result, including the acceptance, is appended to `state/results.jsonl`.
    `--sample` imports one of each kind. A rerun skips prepared conversations.
 5. On the host, as root, `check --root <dir>` before and after each `migrate`
    refuses if any Kai sandbox changed since the capture.

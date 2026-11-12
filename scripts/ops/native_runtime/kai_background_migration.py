@@ -7,6 +7,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -20,7 +21,10 @@ SPARE_PREFIX = "agnes-kaisbx-spare-"
 KAI_WORKSPACE = "/home/kai/workspace"
 APP_WORK_DIR = "work"
 SOURCES = "sources.json"
-PLAN = "unavailable-sources.json"
+STATE = "state"
+PLAN = "state/unavailable-sources.json"
+RESULTS = "state/results.jsonl"
+EMPTY = ".empty.tar"
 CHAT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
@@ -70,6 +74,57 @@ def write_json(path, value, *, owner=None, mode=0o640):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def open_dir(name, dir_fd=None):
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+
+
+def open_root_owned(name, dir_fd=None):
+    descriptor = open_dir(name, dir_fd)
+    if os.fstat(descriptor).st_uid != 0:
+        os.close(descriptor)
+        raise Refused("Expected a directory owned by root: " + str(name))
+    return descriptor
+
+
+def ensure_dir(parent, name, mode, uid, gid):
+    try:
+        os.mkdir(name, 0o700, dir_fd=parent)
+        created = True
+    except FileExistsError:
+        created = False
+    descriptor = open_dir(name, parent)
+    if os.fstat(descriptor).st_uid != (0 if created else uid):
+        os.close(descriptor)
+        raise Refused("Unexpected owner of an existing directory: " + name)
+    os.fchown(descriptor, uid, gid)
+    os.fchmod(descriptor, mode)
+    return descriptor
+
+
+def create_at(directory, name, gid, mode=0o640):
+    descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=directory)
+    os.fchown(descriptor, 0, gid)
+    os.fchmod(descriptor, mode)
+    return descriptor
+
+
+def write_json_at(directory, name, value, gid, mode=0o640):
+    temporary = ".tmp-" + os.urandom(8).hex()
+    with os.fdopen(create_at(directory, temporary, gid, mode), "w") as stream:
+        json.dump(value, stream, indent=1, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+
+
+def read_json_at(directory, name):
+    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or os.fstat(stream.fileno()).st_uid != 0:
+            raise Refused("Expected a regular file owned by root: " + name)
+        return json.load(stream)
 
 
 def digest(value):
@@ -160,7 +215,7 @@ def rerooted(member, name):
 
 
 def reroot(stream, target):
-    with tarfile.open(fileobj=stream, mode="r|") as source, tarfile.open(target, mode="w") as archive:
+    with tarfile.open(fileobj=stream, mode="r|") as source, tarfile.open(fileobj=target, mode="w") as archive:
         count = 0
         root_seen = False
         for member in source:
@@ -197,91 +252,140 @@ def export_sandbox(container, target):
     return count
 
 
+def reverse_inventory(inventory):
+    result = {}
+    for row in inventory:
+        if row["engine_chat_id"] in result:
+            raise Refused("Two conversations share one Kai engine chat: resolve them before exporting")
+        result[row["engine_chat_id"]] = row["chat_id"]
+    return result
+
+
 def export(args):
     if os.geteuid():
         raise Refused("Export requires root")
-    root = args.root
-    owner = app_owner(args.app_container)
-    raw = root / "raw"
-    for directory in (root, root / "archives"):
-        directory.mkdir(mode=0o750, exist_ok=True)
-        os.chown(directory, *owner)
-        os.chmod(directory, 0o750)
-    raw.mkdir(mode=0o700, exist_ok=True)
-    for name in (SOURCES, PLAN):
-        if (root / name).exists():
-            os.replace(root / name, raw / (name + ".superseded-" + stamp()))
+    uid, gid = app_owner(args.app_container)
+    parent = open_dir(str(args.root.parent))
+    try:
+        root = ensure_dir(parent, args.root.name, 0o750, 0, gid)
+    finally:
+        os.close(parent)
+    raw = ensure_dir(root, "raw", 0o700, 0, 0)
+    archives_root = ensure_dir(root, "archives", 0o750, 0, gid)
+    os.close(ensure_dir(root, STATE, 0o750, uid, gid))
+    try:
+        os.replace(SOURCES, SOURCES + ".superseded-" + stamp(), src_dir_fd=root, dst_dir_fd=raw)
+    except FileNotFoundError:
+        pass
     capture_id = socket.gethostname().split(".")[0].lower() + "-" + stamp()
     state = kai_state()
-    write_json(raw / ("kai-state-" + capture_id + ".json"), state, mode=0o600)
+    write_json_at(raw, "kai-state-" + capture_id + ".json", state, 0, 0o600)
     if any(row["status"] != "exited" for row in state):
         raise Refused("A Kai sandbox is not Exited: let the Kai gateway stop it, then rerun")
     inventory = background_inventory_from(args.app_container)
-    by_engine = {row["engine_chat_id"]: row["chat_id"] for row in inventory}
+    by_engine = reverse_inventory(inventory)
     sandboxes = kai_sandbox_map(args.kai_db_container)
-    write_json(raw / ("inventory-" + capture_id + ".json"), inventory, mode=0o600)
-    archives = root / "archives" / capture_id
-    archives.mkdir(mode=0o750)
-    os.chown(archives, *owner)
-    real, blocked, unmapped, report = {}, [], [], []
+    write_json_at(raw, "inventory-" + capture_id + ".json", inventory, 0, 0o600)
+    os.mkdir(capture_id, 0o750, dir_fd=archives_root)
+    archives = open_root_owned(capture_id, archives_root)
+    os.fchown(archives, 0, gid)
+    os.fchmod(archives, 0o750)
+    real, blocked, unmapped, not_pending, report = {}, [], [], [], []
     for row in state:
         engine_chat_id = sandboxes.get(row["sandbox_id"])
+        if not engine_chat_id:
+            unmapped.append(row["container"])
+            continue
         chat_id = by_engine.get(engine_chat_id)
         if not chat_id:
-            unmapped.append(row["container"])
+            not_pending.append(row["container"])
+            report.append({"container": row["container"], "ok": True, "skipped": "conversation is not pending"})
             continue
         if not CHAT_ID.fullmatch(chat_id) or chat_id in real or chat_id in blocked:
             raise Refused("Unexpected or duplicate conversation identity for " + row["container"])
-        target = archives / (chat_id + ".tar")
+        name = chat_id + ".tar"
         try:
-            files = export_sandbox(row["container"], target)
+            with os.fdopen(create_at(archives, name, gid), "wb") as target:
+                files = export_sandbox(row["container"], target)
+                target.flush()
+                os.fsync(target.fileno())
         except (Refused, OSError, tarfile.TarError) as error:
-            target.unlink(missing_ok=True)
+            try:
+                os.unlink(name, dir_fd=archives)
+            except FileNotFoundError:
+                pass
             blocked.append(chat_id)
             report.append({"chat_id": chat_id, "container": row["container"], "ok": False, "error": str(error)})
             continue
-        os.chown(target, *owner)
-        os.chmod(target, 0o640)
         real[chat_id] = engine_chat_id
         report.append({"chat_id": chat_id, "container": row["container"], "ok": True, "entries": files})
     if kai_state() != state:
         raise Refused("A Kai sandbox changed during the export: rerun")
     if unmapped:
-        raise Refused(str(len(unmapped)) + " Kai sandboxes map to no pending conversation: " + " ".join(unmapped))
-    empty = root / "empty.tar"
-    if not empty.exists():
-        with tarfile.open(empty, mode="w"):
+        raise Refused(str(len(unmapped)) + " Kai sandboxes map to no Kai engine chat: " + " ".join(unmapped))
+    with os.fdopen(create_at(archives, EMPTY, gid), "wb") as target:
+        with tarfile.open(fileobj=target, mode="w"):
             pass
-        os.chown(empty, *owner)
-        os.chmod(empty, 0o640)
-    write_json(
-        root / SOURCES,
-        {"capture_id": capture_id, "complete": True, "real": real, "blocked": blocked},
-        owner=owner,
+    write_json_at(
+        root,
+        SOURCES,
+        {"capture_id": capture_id, "complete": True, "real": real, "blocked": blocked, "not_pending": not_pending},
+        gid,
     )
+    for descriptor in (archives, archives_root, raw, root):
+        os.close(descriptor)
     for entry in report:
         print(json.dumps(entry))
-    print(json.dumps({"capture_id": capture_id, "real": len(real), "blocked": len(blocked)}))
+    print(
+        json.dumps(
+            {"capture_id": capture_id, "real": len(real), "blocked": len(blocked), "not_pending": len(not_pending)}
+        )
+    )
 
 
 def check(args):
     if os.geteuid():
         raise Refused("Check requires root")
-    capture_id = load_sources(args.root)["capture_id"]
-    captured = json.loads((args.root / "raw" / ("kai-state-" + capture_id + ".json")).read_text())
+    root = open_root_owned(str(args.root))
+    try:
+        capture_id = load_sources(args.root)["capture_id"]
+        raw = open_root_owned("raw", root)
+        captured = read_json_at(raw, "kai-state-" + capture_id + ".json")
+        os.close(raw)
+    finally:
+        os.close(root)
     if kai_state() != captured:
         raise Refused("Kai sandboxes changed since capture " + capture_id)
     print(json.dumps({"kai_unchanged": True, "capture_id": capture_id, "containers": len(captured)}))
 
 
-def load_sources(root):
-    path = root / SOURCES
-    if not path.is_file():
-        raise Refused("No sources.json: run the export first")
-    sources = json.loads(path.read_text())
-    if sources.get("complete") is not True:
+def load_sources(root_path):
+    try:
+        root = open_root_owned(str(root_path))
+    except FileNotFoundError as error:
+        raise Refused("No migration root: run the export first") from error
+    try:
+        sources = read_json_at(root, SOURCES)
+        archives = open_root_owned("archives", root)
+        os.close(open_root_owned(sources["capture_id"], archives))
+        os.close(archives)
+    except FileNotFoundError as error:
+        raise Refused("No complete capture: run the export first") from error
+    finally:
+        os.close(root)
+    if sources.get("complete") is not True or not CHAT_ID.fullmatch(str(sources.get("capture_id", ""))):
         raise Refused("sources.json is not a complete capture: rerun the export")
     return sources
+
+
+def verified_empty(path):
+    observed = os.lstat(path)
+    if not stat.S_ISREG(observed.st_mode) or observed.st_uid != 0:
+        raise Refused("The empty workspace archive is not a root-owned regular file")
+    with tarfile.open(path, mode="r") as archive:
+        if archive.getmembers():
+            raise Refused("The empty workspace archive is not empty")
+    return path
 
 
 def application():
@@ -481,21 +585,21 @@ def classify(repo, chat_id, sources, document, archives, empty):
     if chat_id in real:
         archive = archives / (chat_id + ".tar")
         if archive.is_file() and real[chat_id] == current:
-            return "real", archive, None
+            return "real", archive, current
         return "blocked", None, "exported archive is missing or belongs to an earlier runtime period"
     if chat_id in accepted:
         if accepted[chat_id] != current:
             return "blocked", None, "the conversation changed runtime period since the exception was accepted"
         try:
             if host_user_files(repo, chat_id) == 0:
-                return "empty", empty, None
+                return "empty", empty, current
             return "blocked", None, "host workspace has user files"
         except Unverified as error:
             return "blocked", None, str(error)
     return "blocked", None, "no exported archive and no accepted unavailable-source entry"
 
 
-def import_one(chat_id, source):
+def import_one(chat_id, source, expected_engine_key):
     result = subprocess.run(
         [
             sys.executable,
@@ -506,6 +610,8 @@ def import_one(chat_id, source):
             "--archive",
             str(source),
             "--source-quiesced",
+            "--expected-engine-key",
+            expected_engine_key,
         ],
         check=False,
         capture_output=True,
@@ -516,11 +622,11 @@ def import_one(chat_id, source):
 
 
 def attempt(repo, chat_id, sources, document, archives, empty):
-    kind, source, reason = classify(repo, chat_id, sources, document, archives, empty)
+    kind, source, detail = classify(repo, chat_id, sources, document, archives, empty)
     if kind == "blocked":
-        return kind, False, reason
+        return kind, False, detail
     try:
-        ok, error = import_one(chat_id, source)
+        ok, error = import_one(chat_id, source, detail)
     except (OSError, subprocess.SubprocessError) as failure:
         return "failed", False, type(failure).__name__ + ": " + str(failure)
     return kind, ok, None if ok else error
@@ -531,7 +637,7 @@ def migrate(args):
     document = accepted_plan(args.root, sources)
     repo = application()
     archives = args.root / "archives" / sources["capture_id"]
-    empty = args.root / "empty.tar"
+    empty = verified_empty(archives / EMPTY)
     pending = {chat_id for chat_id, row in background_inventory().items() if not row.get("prepared")}
     scope = in_scope(repo, args.days, pending)
     if args.sample:
@@ -560,7 +666,7 @@ def migrate(args):
         "failed": 0,
     }
     report = []
-    with (args.root / "results.jsonl").open("a") as log, ThreadPoolExecutor(max_workers=args.workers) as pool:
+    with (args.root / RESULTS).open("a") as log, ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = {
             pool.submit(attempt, repo, chat_id, sources, document, archives, empty): chat_id for chat_id in selected
         }
@@ -590,9 +696,20 @@ def migrate(args):
                     accepted_by=document["accepted_by"],
                     acceptance_reference=document["acceptance_reference"],
                 )
-            log.write(json.dumps(entry) + "\n")
-            log.flush()
-            os.fsync(log.fileno())
+            try:
+                log.write(json.dumps(entry) + "\n")
+                log.flush()
+                os.fsync(log.fileno())
+            except OSError as failure:
+                pool.shutdown(wait=False, cancel_futures=True)
+                unrecorded = sorted(
+                    {futures[item] for item in futures if not item.done() or item is future}
+                    - {row["chat_id"] for row in report}
+                )
+                raise Refused(
+                    "The result log failed; check these conversations in the background inventory: "
+                    + " ".join(unrecorded)
+                ) from failure
             report.append(entry)
     for entry in report:
         if args.sample or not entry["ok"]:
