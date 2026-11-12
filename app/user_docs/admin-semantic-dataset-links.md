@@ -9,7 +9,7 @@ requires: semantic_dataset_links
 
 A semantic model describes datasets, and each dataset should point at a table registered in {{ brand }}. That link tells the agent where the data lives, binds the model's metrics to the table and puts the table's column descriptions in the right place. {{ brand }} makes the link on its own when a dataset's source is a table's id or name, or reads as `DATABASE.SCHEMA.TABLE` and matches a registered table's schema and name.
 
-A model imported from a BI tool often does neither. A Power BI model, for example, names its own tables in the source, so nothing matches. Those datasets show as **Unmapped**.
+A model imported from a BI tool often does neither: it names the BI tool's own tables in the source, so nothing matches. Those datasets show as **Unmapped**.
 
 ## Find unmapped datasets
 

@@ -667,8 +667,8 @@ HTTP reference: [`api-reference.md`](api-reference.md), *Semantic annotations*.
 A dataset is resolved to a registered table in this order: an admin-set link,
 then an exact match of its `source` (or name) on the table id or name, then
 `DATABASE.SCHEMA.TABLE` matched against the registered schema and table name.
-A model imported from a BI tool often matches none of these: a Power BI model
-puts its own table name in `source`. The agent then cannot tell where the data
+A model imported from a BI tool often matches none of these: the tool's own
+table name sits in `source`. The agent then cannot tell where the data
 lives, the model's metrics do not bind and the table looks uncovered.
 
 A **dataset link** closes the gap. It is kept in `semantic_dataset_links`,

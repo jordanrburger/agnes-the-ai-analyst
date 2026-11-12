@@ -9494,7 +9494,7 @@ def register_foundation_tools(
         """Link one dataset of a semantic model to a registered table (admin only).
 
         For a dataset the automatic match could not place, typically one
-        imported from Power BI. The link survives every sync and works on
+        imported from a BI tool. The link survives every sync and works on
         source-owned models. OFFER it rather than choosing the table yourself:
         say which table you would link and why, and link once the user agrees.
 
