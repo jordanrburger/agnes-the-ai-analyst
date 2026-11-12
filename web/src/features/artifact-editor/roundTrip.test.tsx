@@ -74,6 +74,38 @@ describe('what the editor writes back', () => {
     },
   )
 
+  it('reads the embed suffix into the link it follows and shows one chip per embed link', () => {
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions: editorExtensions(),
+      content:
+        '[**Demo** clip](https://youtu.be/dQw4w9WgXcQ "Watch"){embed}[Site](https://example.com) and [a][1]{embed}\n\n[1]: https://vimeo.com/76979871\n',
+      contentType: 'markdown',
+    })
+    const links: { text: string; href: unknown; embed: unknown }[] = []
+    editor.state.doc.descendants((node) => {
+      const mark = node.marks.find((m) => m.type.name === 'link')
+      if (node.isText && mark)
+        links.push({ text: node.text ?? '', href: mark.attrs.href, embed: mark.attrs.embed })
+      return true
+    })
+    expect(links).toEqual([
+      { text: 'Demo', href: 'https://youtu.be/dQw4w9WgXcQ', embed: true },
+      { text: ' clip', href: 'https://youtu.be/dQw4w9WgXcQ', embed: true },
+      { text: 'Site', href: 'https://example.com', embed: false },
+      { text: 'a', href: 'https://vimeo.com/76979871', embed: true },
+    ])
+    expect(editor.view.dom.querySelectorAll('[title="Shown as an embed"]')).toHaveLength(2)
+    editor.destroy()
+  })
+
+  it('escapes a typed {embed} right after an ordinary link so it stays text', () => {
+    const written = save('[Site](https://example.com) x\n', (editor) => {
+      editor.commands.insertContentAt(5, '{embed}')
+    })
+    expect(written).toBe('[Site](https://example.com)\\{embed} x\n')
+  })
+
   it('keeps an unchanged formula byte for byte when a neighbouring paragraph is edited', () => {
     const written = save('Intro\n\nUse $a\\_b$ and \\(x\\_1\\) here\n', (editor) => {
       editor.commands.insertContentAt(1, 'New ')

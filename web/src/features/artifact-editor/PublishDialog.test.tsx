@@ -74,6 +74,22 @@ describe('the publish dialog', () => {
     expect(screen.queryByRole('button', { name: 'Open the page' })).toBeNull()
   })
 
+  it('tells the author what the publish response notices say', async () => {
+    const { api } = mount(null)
+    const message = 'Embedded Google Sheets or Docs are not shown here; readers see a link instead.'
+    api.publish.mockResolvedValueOnce({
+      artifact_id: 'a1',
+      page_id: null,
+      version: 4,
+      pinned: false,
+      url: null,
+      notices: [{ code: 'embeds_google_hidden', message }],
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await screen.findByText(/Version 4/)
+    expect(screen.getByText(message)).toBeTruthy()
+  })
+
   it('for the home page keeps the summary, keywords and open comments', async () => {
     const { api } = mount(null)
     await screen.findByLabelText(/What changed/)
