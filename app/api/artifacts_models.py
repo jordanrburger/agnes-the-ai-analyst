@@ -278,6 +278,7 @@ class ArtifactListItem(ArtifactDetail):
     owner_email: str | None = None
     is_space: bool | None = None
     space_member_count: int | None = None
+    space_locked_count: int | None = None
     space_preview: list[str] | None = None
     spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None

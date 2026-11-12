@@ -14561,8 +14561,10 @@ export interface paths {
          *     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
          *     With Spaces on, ``space`` keeps the members of one space (each still under
          *     its own access) and ``is_space`` keeps or drops spaces; each row adds
-         *     ``is_space``, ``space_member_count``, ``space_preview`` (the titles of a
-         *     space's first three members the caller can read, in the space's order) and
+         *     ``is_space``, ``space_member_count`` (every member that isn't trashed,
+         *     including the ones the caller can't open), ``space_locked_count`` (how many
+         *     of those the caller can't open), ``space_preview`` (the titles of a space's
+         *     first three members the caller can read, in the space's order) and
          *     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
          */
         get: operations["list_artifacts_api_artifacts_get"];
@@ -45547,6 +45549,8 @@ export interface components {
              * @description Set by some publish paths; absent otherwise.
              */
             source_type?: string | null;
+            /** Space Locked Count */
+            space_locked_count?: number | null;
             /** Space Member Count */
             space_member_count?: number | null;
             /** Space Preview */
@@ -81534,6 +81538,12 @@ export interface components {
             /** Data */
             data: components["schemas"]["SpaceItem"][];
             /**
+             * Locked Count
+             * @description How many more are there that the viewer can't open. They are left out of data; trashed ones are not counted.
+             * @default 0
+             */
+            locked_count: number;
+            /**
              * Partial
              * @default false
              */
@@ -81658,6 +81668,11 @@ export interface components {
         };
         /** SpaceMemberInput */
         SpaceMemberInput: {
+            /**
+             * Group Label
+             * @description Group label in a curated space index. Omitted or empty keeps the current label; Undo of a removal sends the old one back.
+             */
+            group_label?: string | null;
             /** Position */
             position?: number | null;
         };

@@ -39,6 +39,7 @@ import { Snippet } from './Snippet'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
+import { artifactCount } from '../artifact-detail/InSpaces'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const EXPIRY_WARNING_DAYS = 14
@@ -296,13 +297,10 @@ function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32
 }
 
 export function spaceFacts(row: ArtifactRowData): string | null {
-  if (row.is_space) {
-    const n = row.space_member_count ?? 0
-    return n === 0 ? 'No artifacts yet' : pluralize(n, 'artifact')
-  }
+  if (row.is_space) return artifactCount(row.space_member_count ?? 0, row.space_locked_count ?? 0)
   const spaces = row.spaces ?? []
   if (spaces.length === 0) return null
-  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(', ')}`
+  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(' and ')}`
   return `In ${spaces[0]?.title} and ${spaces.length - 1} more spaces`
 }
 

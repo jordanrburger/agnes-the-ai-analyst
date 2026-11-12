@@ -289,8 +289,8 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
         )
     spaces = spaces_service()
     is_space = spaces.repo.get(aid) is not None
-    members, partial = (
-        spaces.list_members(user=user, artifact_id=aid) if is_space and not reader_enabled() else ([], False)
+    members, partial, _locked = (
+        spaces.list_members(user=user, artifact_id=aid) if is_space and not reader_enabled() else ([], False, 0)
     )
     reader_context = {}
     if is_space and reader_enabled():

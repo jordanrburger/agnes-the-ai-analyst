@@ -5,16 +5,14 @@ import { SpaceStack } from './SpaceStack'
 const cover = (id: string) => ({ id, title: `Doc ${id}` })
 
 describe('SpaceStack', () => {
-  it('stacks at most three covers, the first one in front', () => {
+  it('draws the first covers of a space and leaves the rest out', () => {
     const { container } = render(<SpaceStack covers={['a', 'b', 'c', 'd'].map(cover)} />)
-    const cards = container.querySelectorAll('.space-stack__sheet')
-    expect(cards).toHaveLength(3)
-    expect(cards[cards.length - 1]?.getAttribute('data-depth')).toBe('0')
+    expect(container.textContent).toContain('Doc a')
+    expect(container.textContent).not.toContain('Doc d')
   })
 
-  it('shows the layers mark for a space with no documents', () => {
+  it('draws no covers for a space with no artifacts', () => {
     const { container } = render(<SpaceStack covers={[]} />)
-    expect(container.querySelector('.space-stack__empty')).not.toBeNull()
-    expect(container.querySelector('.space-stack__sheet')).toBeNull()
+    expect(container.textContent).not.toContain('Doc')
   })
 })

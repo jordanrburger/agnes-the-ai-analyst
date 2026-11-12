@@ -313,7 +313,7 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
   const kinds = splitValues(search.kind)
-  if (kinds.includes(REPORT) && !kinds.includes(PAGE)) query.report = true
+  if (kinds.length > 0 && kinds.every((kind) => kind === REPORT)) query.report = true
   if (kinds.length > 0 && kinds.every((kind) => kind === SPACE)) query.is_space = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))

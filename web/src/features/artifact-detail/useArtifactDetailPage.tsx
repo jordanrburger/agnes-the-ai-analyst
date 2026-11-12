@@ -574,6 +574,7 @@ export function useArtifactDetailPage(
             spaceShareId={activePath.at(-1)}
             spacePath={activePath}
             isSpace={context.is_space}
+            canManage={abilities(artifact, context).manage}
             readerUrl={artifact.url}
             notes={items}
           />
@@ -1016,6 +1017,7 @@ export function useArtifactDetailPage(
                   <SpaceSection
                     client={client}
                     artifactId={artifactId}
+                    spaceTitle={artifact.title || 'this space'}
                     enabled={context.is_space}
                     spaceShareId={artifact.share_id}
                     ancestorPath={activePath}
