@@ -1,7 +1,9 @@
 import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { Button } from '@keboola/design'
+import { Tooltip, TooltipProvider } from '@keboola/design'
+import { Pencil, X } from '@keboola/design/icons'
 import { AppLink, StatusMark, type Column } from '../../patterns'
+import { IconButton } from '../../patterns/IconButton'
 import { crossHref, objectHref } from './links'
 import type {
   DatasetLinkActions,
@@ -14,6 +16,8 @@ import type {
 const MUTED = 'tw:text-muted-foreground'
 
 const dash = <span className={MUTED}>—</span>
+
+const SHOW_ON_ROW_HOVER = 'row-hover-reveal'
 
 function column(id: string, header: string, headTitle?: string): Column<OverviewRow> {
   return { id, header, headTitle, cell: (row) => row.cells[id] }
@@ -80,34 +84,41 @@ function tableCell(
 ) {
   if (!table) return dash
   const manual = table.status === 'linked' && table.via === 'manual'
+  const reason = UNMAPPED_REASONS[table.reason ?? ''] ?? 'No registered table matches.'
   return (
-    <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
+    <span className="tw:flex tw:items-center tw:gap-1">
       {table.status === 'linked' ? (
-        <>
-          <code className="tw:text-xs">{table.table_id}</code>
-          {manual && (
-            <Badge variant="pill" color="gray-inverse">
-              Linked by an admin
-            </Badge>
-          )}
-        </>
+        <code className="tw:text-xs">{table.table_id}</code>
       ) : (
-        <>
-          <StatusMark tone="needs-you" label="Unmapped" />
-          <span className={MUTED}>
-            {UNMAPPED_REASONS[table.reason ?? ''] ?? 'No registered table matches.'}
-          </span>
-        </>
+        <TooltipProvider>
+          <Tooltip tooltip={reason} placement="top" triggerAsChild>
+            <span>
+              <StatusMark tone="needs-you" label="Unmapped" />
+            </span>
+          </Tooltip>
+        </TooltipProvider>
       )}
       {actions && (
-        <Button type="button" variant="invisible" onClick={() => actions.link(name)}>
-          {table.status === 'linked' ? 'Change table' : 'Link table'}
-        </Button>
+        <IconButton
+          variant="invisible"
+          size="icon-xs"
+          className={SHOW_ON_ROW_HOVER}
+          label={table.status === 'linked' ? 'Change table' : 'Link table'}
+          onClick={() => actions.link(name)}
+        >
+          <Pencil aria-hidden size={12} className="tw:text-muted-foreground" />
+        </IconButton>
       )}
       {actions && manual && (
-        <Button type="button" variant="invisible" onClick={() => actions.unlink(name)}>
-          Remove link
-        </Button>
+        <IconButton
+          variant="invisible"
+          size="icon-xs"
+          className={SHOW_ON_ROW_HOVER}
+          label="Remove link"
+          onClick={() => actions.unlink(name)}
+        >
+          <X aria-hidden size={12} className="tw:text-muted-foreground" />
+        </IconButton>
       )}
     </span>
   )

@@ -27,15 +27,18 @@ export function DatasetTablePicker({
           key: 'table',
           label: 'Tables',
           glyph: 'table',
-          items: tables.map((table) => ({
-            id: table.id,
-            kind: 'table',
-            name: tableLabel(table),
-            meta: tableMeta(table),
-            keywords: `${table.name} ${table.id}`,
-          })),
+          items: tables
+            .filter((table) => table.source_type !== 'internal')
+            .map((table) => ({
+              id: table.id,
+              kind: 'table',
+              name: tableLabel(table),
+              meta: tableMeta(table),
+              keywords: `${table.name} ${table.id}`,
+            })),
         },
       ]}
+      single
       empty="No registered tables yet. Register the table in Admin → Tables first."
       submitLabel={() => 'Link table'}
       onSubmit={async (picked) => {

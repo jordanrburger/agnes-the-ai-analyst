@@ -43,6 +43,7 @@ export interface ResourcePickerProps {
   submitLabel: (count: number) => string
   busyLabel?: string
   empty?: string
+  single?: boolean
   onSubmit: (chosen: PickerItem[]) => Promise<void> | void
   onDismiss: () => void
   source?: string
@@ -132,6 +133,7 @@ export function ResourcePicker({
   submitLabel,
   busyLabel = 'Saving…',
   empty = 'Nothing to choose from yet.',
+  single = false,
   onSubmit,
   onDismiss,
   source = title,
@@ -181,7 +183,11 @@ export function ResourcePicker({
   }
   const toggle = (item: PickerItem, on: boolean) =>
     setChosen((now) =>
-      on ? [...now, item] : now.filter((other) => pickerKey(other) !== pickerKey(item)),
+      on
+        ? single
+          ? [item]
+          : [...now, item]
+        : now.filter((other) => pickerKey(other) !== pickerKey(item)),
     )
   const submit = async () => {
     setBusy(true)
