@@ -636,11 +636,9 @@ export const ChatPage = ({
   const panelInParent = embeddedAgent !== null && window.parent !== window
   const chatComputer = useAgentComputer(agentId ?? '')
   const dockedComputer = useDockedComputer()
-  const paneComputerId =
-    computersAvailable() && chatId && !panelInParent
-      ? (dockedComputer ?? chatComputer?.id ?? null)
-      : null
-  const chatComputerState = useComputer(paneComputerId ? chatComputer?.id : undefined)
+  const conversationComputerId = computersAvailable() && chatId ? chatComputer?.id : undefined
+  const paneComputerId = !panelInParent ? (conversationComputerId ?? null) : null
+  const chatComputerState = useComputer(conversationComputerId)
   const startingComputer = session.state.turnInFlight && computerIsStarting(chatComputerState.data)
   const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null
   const openComputerPane = useCallback(() => {
