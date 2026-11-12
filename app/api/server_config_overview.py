@@ -471,9 +471,14 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+_SCALED_DISPLAY_DECIMALS = 3
+_MAX_PLAIN_NUMBER_LENGTH = 60
+
+
 def _plain_number(value: int | float) -> str:
     text = format(Decimal(str(value)), "f")
-    return text.rstrip("0").rstrip(".") if "." in text else text
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    return text if len(text) <= _MAX_PLAIN_NUMBER_LENGTH else str(value)
 
 
 def _money(value: Any) -> str:
@@ -835,8 +840,9 @@ def _fmt_value(value: Any, meta: dict[str, Any] | None) -> str:
     scale = (meta or {}).get("display_scale")
     unit = (meta or {}).get("unit")
     if isinstance(value, int | float):
-        text = _plain_number((value / scale) if scale else value)
-    text = text if len(text) <= 60 else text[:59] + "…"
+        text = _plain_number(round(value / scale, _SCALED_DISPLAY_DECIMALS) if scale else value)
+    else:
+        text = text if len(text) <= 60 else text[:59] + "…"
     return f"{text} {unit}" if unit else text
 
 

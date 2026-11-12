@@ -563,6 +563,8 @@ def test_history_formats_config_diffs_with_layout_labels(seeded_app):
                      "0.1234567890123456 → 0.0000001", id="fraction-precision"),
         pytest.param("memory.rules_budget_tokens", None, 0,
                      "not set → 0 tokens", id="default-budget"),
+        pytest.param("data_apps.host_memory_reserve_bytes", None, 322122547,
+                     "not set → 0.3 GiB", id="scaled-matches-editor"),
     ],
 )
 def test_history_retains_saved_numeric_precision(seeded_app, path, before, after, expected):
