@@ -2,8 +2,8 @@
 - **Admins can cancel a queued or running data sync.** The Sync page shows a
   Cancel sync action while a sync is live, and `agnes admin sync-cancel` and
   `POST /api/sync/cancel` do the same. A running Keboola extractor is stopped
-  within about two minutes with the default settings and the run's temporary
-  files are removed; a table
+  within about two minutes with the default settings and its temporary database
+  and download folders are removed; a table
   the run had not reached keeps the data of its last finished sync, except on
   an instance with several Keboola connections, where a cancelled full sync
   can leave the later connections' tables out until the next sync. The

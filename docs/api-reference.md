@@ -11805,7 +11805,9 @@ fanned out into group members' installs and cannot be uninstalled
   finishes first and the rest of the run is skipped (the event is checked
   between items). Tables the run had not reached keep their previous
   `extract.duckdb` rows and parquet files, and the run's temporary extract
-  build and scratch directories are removed. Exception: a full sweep over
+  build and scratch directories are removed (a per-process parquet staging
+  file can remain). The cancel is observed at the next heartbeat, so a run
+  that finishes before then completes normally, notifications included. Exception: a full sweep over
   several Keboola connections rebuilds the extract from scratch with the first
   connection (`merge=False`), so cancelling it after that group leaves the
   later groups' tables out of the extract until the next sync, the same as a

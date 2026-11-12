@@ -3847,11 +3847,15 @@ def _cancel_every_live_sync_job() -> list[dict]:
     cancelled: list[dict] = []
     while True:
         done_in_round = 0
-        for status in _LIVE_JOB_STATUSES:
-            for job in repo.list(status=status, kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_BATCH):
-                if repo.cancel(str(job["id"]), error="cancelled_by_admin"):
-                    cancelled.append({"job_id": str(job["id"]), "was": job["status"]})
-                    done_in_round += 1
+        scans = [
+            repo.list(status=status, kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_BATCH)
+            for status in _LIVE_JOB_STATUSES
+        ]
+        scans.append(repo.list(kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_BATCH))
+        for job in (job for scan in scans for job in scan if job.get("status") in _LIVE_JOB_STATUSES):
+            if repo.cancel(str(job["id"]), error="cancelled_by_admin"):
+                cancelled.append({"job_id": str(job["id"]), "was": job["status"]})
+                done_in_round += 1
         if done_in_round == 0:
             return cancelled
 
