@@ -2609,6 +2609,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
     "GET /api/artifacts/access-requests": "artifact.access_request.list",
     "GET /api/artifacts/access-requests/mine": "artifact.access_request.view",
+    "GET /api/artifacts/access-requests/{request_id}": "artifact.access_request.view",
     "GET /api/artifacts/{artifact_id}/ownership-transfer": "artifact.ownership.offer_view",
     "GET /api/artifact-ownership-transfers/{transfer_id}": "artifact.ownership.offer_view",
     "GET /api/me/artifact-ownership-transfers": "exempt:self",

@@ -682,6 +682,26 @@ missing access is resolved; it cannot silently remove hidden members.
 
 ## Sharing
 
+### The Share dialog
+
+Where your administrator has turned on the Share dialog, **Share** at the top of
+an artifact you own opens one dialog, the way a shared document does elsewhere.
+**Share…** in an artifact's ⋯ menu on the [Artifacts](/artifacts) list opens the
+same dialog:
+
+- **People who ask for access** are listed first. Pick a role for each and
+  choose **Share**, or **Decline**.
+- **Add people and groups** finds people by name or email and groups by name.
+  Someone you add starts as Reader.
+- **People with access** lists you as the owner and everyone else with a role.
+  Change a role, or choose **Remove access**.
+- **General access** decides who can open the link: **Private** (only the
+  people and groups listed), **Everyone** signed in to {{ brand }}, or a
+  **Public link** that opens without signing in.
+- **Copy link** copies the saved link. **Save** keeps your changes; **Done**
+  closes the dialog when nothing changed. **More options** opens the full
+  sharing section for passwords and access end dates.
+
 Where focused artifact settings are enabled, **Share** takes you to the inline
 **Sharing** section. Choose who can open the document, add people or groups,
 and set their roles. **Save sharing** saves the requested changes; **Cancel**
@@ -818,7 +838,8 @@ access, you can ask the owner for it. Sign in, then use the request page at
 [/artifacts-access](/artifacts-access) that the link sends you to, add a short
 message if you like (up to 1000 characters) and send it. The owner is told
 by their usual channels, and you see on the same page when the request is
-decided. Access is granted as **Reader**. A declined request cannot be sent
+decided. You ask only to read it; the owner chooses your role when sharing
+(**Reader** unless they pick another). A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
 
@@ -833,10 +854,18 @@ automatically. The owner's email is never shown.
 As the owner you see pending requests in the **Access requests** section of the
 artifact's page, which opens directly from the notification. Each row shows who
 asked, their message and when. **Approve as Reader** gives them Reader access;
-**Decline** closes the request. If you change the artifact's sharing so the
+**Decline** closes the request.
+
+Where the Share dialog is turned on, you choose the role instead: Reader,
+Commenter or Editor, then **Share**. You can also answer straight from the
+request email: **Share as Reader**, **Share as Commenter**, **Share as Editor**
+and **Decline** each open the request in {{ brand }} with that choice made, and
+one more click shares or declines. Nothing changes until you click, so a link
+that someone else opens, or a mail scanner follows, does nothing. If the
+request was already answered, the page says how. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
-From a terminal, use `agnes artifact access-requests`.
+From a terminal, use `agnes artifact access-requests` (`approve --role commenter` gives a role other than Reader).
 
 To hand an artifact you own to someone else, offer it to them; it changes hands only when they accept
 and you stay an Editor. See [Handing an artifact to someone else](/documentation/artifact-ownership-offers).

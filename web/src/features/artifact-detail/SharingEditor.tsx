@@ -12,26 +12,12 @@ import { Globe, Lock, Search, User, Users } from '@keboola/design/icons'
 import { useId, useState } from 'react'
 import { ListRow, Note, StateView } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
-import type { PersonMatch, ShareTarget } from './api'
+import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import type { UseArtifactSharing } from './useArtifactSharing'
 import { useChoiceOrientation } from './useChoiceOrientation'
 import { SharingSummary } from './SharingSummary'
 import { AccessEndField, endedAccess } from './AccessEndField'
 import { FOREIGN_END_REASON } from './sharing'
-
-const ROLES = [
-  { value: 'read', label: 'Reader', hint: 'Opens and reads the artifact' },
-  { value: 'contribute', label: 'Commenter', hint: 'Reads and adds comments' },
-  {
-    value: 'manage',
-    label: 'Editor',
-    hint: 'Publishes versions and changes settings. Cannot change sharing.',
-  },
-]
-
-type Target =
-  | { key: string; label: string; person: PersonMatch; group?: never }
-  | { key: string; label: string; group: ShareTarget; person?: never }
 
 export function SharingEditor({
   sharing,
@@ -70,33 +56,7 @@ export function SharingEditor({
     : 'You cannot change who can open this artifact.'
   const grantEnds = (grant: (typeof draft.grants)[number]) =>
     grant.isEveryone ? draft.everyoneEndsAt : grant.endsAt
-  const targets: Target[] = [
-    ...sharing.groups
-      .filter(
-        (group) =>
-          !group.is_everyone &&
-          !draft.grants.some(
-            (grant) => grant.kind === 'group' && grant.id === group.id && !grant.removed,
-          ) &&
-          matchesAllTerms([group.name], sharing.query),
-      )
-      .map((group) => ({ key: `group:${group.id}`, label: group.name, group })),
-    ...sharing.people
-      .filter(
-        (person) =>
-          !draft.grants.some(
-            (grant) =>
-              grant.kind === 'person' &&
-              grant.email?.toLowerCase() === person.email.toLowerCase() &&
-              !grant.removed,
-          ),
-      )
-      .map((person) => ({
-        key: `person:${person.user_id}`,
-        label: person.name || person.email,
-        person,
-      })),
-  ]
+  const targets = shareTargets(draft, sharing.groups, sharing.people, sharing.query)
   const grants = draft.grants.filter((grant) =>
     matchesAllTerms([grant.name, grant.email || ''], recipientQuery),
   )
@@ -195,7 +155,7 @@ export function SharingEditor({
       <div className="tw:flex tw:flex-col tw:gap-2">
         <p className="tw:m-0 tw:font-semibold">People and groups</p>
         {sharing.canShare && (
-          <Combobox<Target>
+          <Combobox<ShareTargetOption>
             key={pickerKey}
             aria-label="Add people or groups"
             placeholder="Search people or groups"
@@ -312,7 +272,7 @@ export function SharingEditor({
                   <Select
                     aria-label={`Role for ${grant.name}`}
                     items={[
-                      ...ROLES.filter((role) =>
+                      ...SHARING_ROLES.filter((role) =>
                         sharing.allowedRoles(grant).some((level) => level === role.value),
                       ),
                       ...(!grant.locked

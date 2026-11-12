@@ -4538,6 +4538,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_quick_share",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-12",
+        config_keys=("features", "artifact_quick_share"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Google-Docs-style sharing for artifacts. The artifact page's Share opens one dialog: pending access "
+            "requests, add people and groups, everyone with access and their role, who can open the link, and Copy "
+            "link. Answering an access request picks the role (Reader, Commenter or Editor), and the owner's request "
+            "email links to a page that shares in one click as the role chosen in the email or declines. Off: Share "
+            "jumps to the sharing section, approval grants Reader only (`422 level_not_available` for another role), "
+            "the email links to the artifact page and `GET /api/artifacts/access-requests/{id}` answers 404. "
+            "Live, read per request."
+        ),
+    ),
+    Switch(
         name="artifact_watch_manager_events",
         purpose="rollout",
         issue=6602,

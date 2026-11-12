@@ -14634,6 +14634,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/access-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Access Request
+         * @description One access request, for its artifact's owner or an Admin: the page an
+         *     owner's request email links to. Any status, so a request answered
+         *     elsewhere says so. `404 not_found` for anyone else and while the rollout
+         *     switch `artifact_quick_share` is off.
+         */
+        get: operations["get_access_request_api_artifacts_access_requests__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/access-requests/{request_id}/decision": {
         parameters: {
             query?: never;
@@ -14647,8 +14670,10 @@ export interface paths {
          * Decide Access Request
          * @description Approve or decline the request (owner or Admin).
          *
-         *     `approve` grants the requester Reader access: it adds one grant and keeps
-         *     every other. `decline` tells the requester once, neutrally, with no
+         *     `approve` grants the requester the role in `level` (Reader when omitted):
+         *     it adds one grant and keeps every other. `422 invalid_level` for an
+         *     unknown role, `422 level_not_available` for a role other than Reader
+         *     while `artifact_quick_share` is off. `decline` tells the requester once, neutrally, with no
          *     reviewer identity. `404 not_found` for anyone who may not decide, `409
          *     request_closed` when the request was already answered or is no longer
          *     open, `409 audience_exceeded` when the artifact's audience rule forbids
@@ -40181,6 +40206,37 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "decline";
+            /**
+             * Level
+             * @description The role an approval grants: "reader", "commenter" or "editor" (or "read", "contribute", "manage"). Omitted: Reader. A role other than Reader needs the rollout switch `artifact_quick_share`.
+             */
+            level?: string | null;
+        };
+        /** AccessRequestDetail */
+        AccessRequestDetail: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Granted Level */
+            granted_level?: string | null;
+            /** Id */
+            id: string;
+            /** Message */
+            message: string;
+            requester: components["schemas"]["AccessRequester"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
         };
         /** AccessRequestItem */
         AccessRequestItem: {
@@ -45953,6 +46009,12 @@ export interface components {
             page_edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /** Public Links */
             public_links: boolean;
+            /**
+             * Quick Share Enabled
+             * @description Share opens the share dialog and access requests are answered with a role (rollout switch `artifact_quick_share`).
+             * @default false
+             */
+            quick_share_enabled: boolean;
             reach: components["schemas"]["ArtifactReach"];
             /** Reader Menu Items */
             reader_menu_items?: components["schemas"]["ArtifactReaderMenuItem"][];
@@ -118923,6 +118985,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessRequestMine"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_access_request_api_artifacts_access_requests__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequestDetail"];
                 };
             };
             /** @description Not authenticated */

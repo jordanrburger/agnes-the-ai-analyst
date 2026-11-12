@@ -5597,6 +5597,15 @@ FIELDS: dict[str, _Field] = {
         "artifact, who the request goes to and when it was last updated, before they send the request.",
         "control": "toggle",
     },
+    "features.artifact_quick_share": {
+        "label": "Share dialog and share from email",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Share opens one dialog with access requests, people and groups, their roles and who can open the "
+        "link. An owner answers an access request with a role, also straight from the request email.",
+        "control": "toggle",
+    },
     "features.artifact_watch_manager_events": {
         "label": "Read and Expiry on watch channels",
         "area": "integrations",
