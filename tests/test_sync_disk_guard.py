@@ -40,6 +40,57 @@ def test_next_wait_follows_the_backoff_and_is_capped(step, max_wait, expected):
     assert disk_guard.next_wait(step, [5, 15, 60], max_wait) == expected
 
 
+@pytest.mark.parametrize(
+    ("row", "pending"),
+    [
+        (None, False),
+        ({"status": "skipped", "wait_until": NOW + timedelta(minutes=5)}, True),
+        ({"status": "skipped", "wait_until": (NOW + timedelta(minutes=5)).replace(tzinfo=None)}, True),
+        ({"status": "skipped", "wait_until": NOW}, False),
+        ({"status": "skipped", "wait_until": NOW - timedelta(minutes=1)}, False),
+        ({"status": "ok", "wait_until": NOW + timedelta(minutes=5)}, False),
+        ({"status": "skipped", "wait_until": None}, False),
+    ],
+)
+def test_wait_is_pending_only_for_a_skipped_row_with_a_future_deadline(row, pending):
+    assert disk_guard.wait_pending(row, NOW) is pending
+
+
+LOW = disk_guard.LowDisk(free_bytes=GIB, floor_bytes=2 * GIB, backoff_minutes=(5, 15, 60), max_wait_minutes=60)
+FIRST_WAIT = "2026-11-12T10:00:00+00:00"
+
+
+@pytest.mark.parametrize(
+    ("row", "step", "since", "minutes"),
+    [
+        (None, 0, NOW.isoformat(), 5),
+        ({"status": "ok"}, 0, NOW.isoformat(), 5),
+        (
+            {"status": "skipped", "error": "waiting_for_disk: x", "wait_state": {"step": 0, "since": FIRST_WAIT}},
+            1,
+            FIRST_WAIT,
+            15,
+        ),
+        (
+            {
+                "status": "skipped",
+                "error": "waiting_for_disk: x",
+                "wait_state": '{"step": 1, "since": "%s"}' % FIRST_WAIT,
+            },
+            2,
+            FIRST_WAIT,
+            60,
+        ),
+        ({"status": "skipped", "error": "waiting_for_disk: x", "wait_state": "not json"}, 0, NOW.isoformat(), 5),
+    ],
+)
+def test_wait_record_steps_up_on_consecutive_waits_and_keeps_the_first_start(row, step, since, minutes):
+    reason, until, wait_state = disk_guard.wait_record(row, LOW, NOW)
+    assert reason.startswith("waiting_for_disk")
+    assert until == NOW + timedelta(minutes=minutes)
+    assert (wait_state["step"], wait_state["since"]) == (step, since)
+
+
 def test_unreadable_disk_fails_open(monkeypatch, tmp_path):
     def broken(_path):
         raise OSError("no such device")
