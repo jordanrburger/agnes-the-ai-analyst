@@ -110,12 +110,14 @@ to remove it, delete the file from its collection and the table goes with it.
 When a sync takes too long or uses too much memory, for example after you
 registered a very large table, open [Sync](/admin/sync) and choose **Cancel
 sync** while it shows **Syncing**. From a terminal, `agnes admin sync-cancel`
-does the same. The sync stops within about two minutes, every table keeps the
-data of its last finished sync, and the temporary files of the stopped run are
-removed.
+does the same. A Keboola extraction stops within about two minutes; a
+materialized query or custom connector that is already running finishes first,
+and the rest of the run is skipped. Tables the run had not finished keep the
+data of their last finished sync, and the temporary files of the stopped
+extraction are removed.
 
-The server starts a new sync every 15 minutes, so the same tables will most
-likely sync again on the next run. To keep a table from syncing, set its sync
+The server starts a new sync on a fixed interval (every 15 minutes by default),
+so the same tables will most likely sync again on the next run. To keep a table from syncing, set its sync
 schedule to manual on [Tables](/admin/tables), or switch it to the
 `materialized` query mode with a narrower query.
 

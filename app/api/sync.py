@@ -1010,7 +1010,11 @@ _KILL_GRACE_SEC = 5
 
 
 def _raise_if_cancelled(cancel_event: threading.Event | None) -> None:
-    if cancel_event is not None and cancel_event.is_set():
+    if cancel_event is None or not cancel_event.is_set():
+        return
+    from app.switches import switch_value
+
+    if switch_value("data_sync_cancel"):
         raise SyncCancelled("data sync cancelled by an admin")
 
 
@@ -2396,6 +2400,8 @@ def _run_sync(
             for rejected_source, reason in rejected_sources.items():
                 collected_errors.append({"table": f"(source: {rejected_source})", "error": reason})
 
+        _raise_if_cancelled(cancel_event)
+
         # Auto-profile synced tables (best-effort, don't fail sync on profile error).
         #
         # Each profile runs in a fresh Python subprocess (``src._profiler_worker``)
@@ -2442,6 +2448,8 @@ def _run_sync(
             print(f"[SYNC] Profiled {profiled} tables", file=_sys.stderr, flush=True)
         except Exception as e:
             print(f"[SYNC] Profiler skipped: {e}", file=_sys.stderr, flush=True)
+
+        _raise_if_cancelled(cancel_event)
 
         # Operator alert on per-table sync errors (non-fatal). Fired at the
         # END of the try — AFTER the orchestrator rebuild — not mid-flow:
@@ -3783,10 +3791,11 @@ def trigger_sync(
 
 _DATA_REFRESH_KIND = "data-refresh"
 _LIVE_JOB_STATUSES = ("running", "queued")
+_LIVE_SYNC_JOBS_LIMIT = 500
 _CANCEL_RERUN_NOTE = (
-    "The scheduler starts a data sync every 15 minutes, so the tables of this run will most likely sync "
-    "again on the next tick. To keep a table from syncing, set its schedule to manual or switch it to "
-    "materialized on the Tables page."
+    "The scheduler starts a data sync on every tick (every 15 minutes by default), so the tables of this run "
+    "will most likely sync again on the next one. To keep a table from syncing, set its schedule to manual or "
+    "switch it to materialized on the Tables page."
 )
 
 
@@ -3817,7 +3826,11 @@ def _live_sync_jobs(job_id: str | None) -> list[dict]:
                 detail={"error": "sync_not_active", "job_id": job_id, "status": job.get("status")},
             )
         return [job]
-    live = [job for status in _LIVE_JOB_STATUSES for job in repo.list(status=status, kind=_DATA_REFRESH_KIND)]
+    live = [
+        job
+        for status in _LIVE_JOB_STATUSES
+        for job in repo.list(status=status, kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_LIMIT)
+    ]
     if not live:
         raise HTTPException(status_code=409, detail={"error": "no_active_sync"})
     return live
@@ -3847,7 +3860,12 @@ def cancel_sync(
         client_kind=client_kind_from_user(user),
     )
     running = any(c["was"] == "running" for c in cancelled)
-    stopping = "The extractor is being stopped; it ends within about two minutes. " if running else ""
+    stopping = (
+        "A running Keboola extraction stops within about two minutes; a materialized query or custom connector "
+        "already in progress finishes first, and the rest of the run is skipped. "
+        if running
+        else ""
+    )
     return {
         "status": "cancelled",
         "cancelled": cancelled,

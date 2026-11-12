@@ -1031,9 +1031,10 @@ def sync_cancel(
 ):
     """Cancel a queued or running data sync.
 
-    Posts to `/api/sync/cancel`. A running Keboola extractor is stopped and the
-    previous data stays. The scheduler starts a new sync every 15 minutes, so
-    set a table's schedule to manual to keep it from syncing again.
+    Posts to `/api/sync/cancel`. A running Keboola extractor is stopped and
+    tables the run had not finished keep their previous data. The scheduler
+    starts a new sync on every tick (every 15 minutes by default), so set a
+    table's schedule to manual to keep it from syncing again.
     """
     resp = api_post("/api/sync/cancel", json={"job_id": job_id} if job_id else None)
     if resp.status_code == 409:

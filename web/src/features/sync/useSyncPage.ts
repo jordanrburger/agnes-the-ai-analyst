@@ -182,25 +182,27 @@ export function useSyncPage(api: ApiClient) {
     [client, checkStatus],
   )
 
-  const cancel = useCallback(async (): Promise<boolean> => {
-    if (!liveJob) return false
-    setCancelling(true)
-    try {
-      const result = await client.cancel(liveJob.id)
-      if (!mountedRef.current) return true
-      toast(result.message, 'success')
-      setLiveJob(null)
-      await checkStatus()
-      return true
-    } catch (e) {
-      const error = e instanceof Error ? e : new Error(String(e))
-      toast('Could not cancel the sync: ' + humanError(error), 'error')
-      await checkStatus()
-      return false
-    } finally {
-      if (mountedRef.current) setCancelling(false)
-    }
-  }, [client, liveJob, checkStatus])
+  const cancel = useCallback(
+    async (jobId: string): Promise<boolean> => {
+      setCancelling(true)
+      try {
+        const result = await client.cancel(jobId)
+        if (!mountedRef.current) return true
+        toast(result.message, 'success')
+        setLiveJob(null)
+        await checkStatus()
+        return true
+      } catch (e) {
+        const error = e instanceof Error ? e : new Error(String(e))
+        toast('Could not cancel the sync: ' + humanError(error), 'error')
+        await checkStatus()
+        return false
+      } finally {
+        if (mountedRef.current) setCancelling(false)
+      }
+    },
+    [client, checkStatus],
+  )
 
   return {
     rows,

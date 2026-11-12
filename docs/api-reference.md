@@ -11795,11 +11795,14 @@ fanned out into group members' installs and cannot be uninstalled
 
 - /api/sync/cancel — admin only. Cancels a queued or running `data-refresh`
   job: body `{"job_id": "..."}`, or no body to cancel every live data sync.
-  Returns `{status: "cancelled", cancelled: [{job_id, was}], message}`; the
-  job row ends `failed` with `error: "cancelled_by_admin"`. A running Keboola
-  extractor's process group is stopped (SIGTERM, then SIGKILL) within about
-  two minutes, the previous `extract.duckdb` and parquet files stay, and the
-  run's temporary extract build and scratch directories are removed. `404
+  Returns `{status: "cancelled", cancelled: [{job_id, was}], message}`
+  (`was` is the status read just before the cancel); the job row ends
+  `failed` with `error: "cancelled_by_admin"`. A running Keboola extractor's
+  process group is stopped (SIGTERM, then SIGKILL) within about two minutes;
+  a materialized query or custom connector already running finishes first and
+  the rest of the run is skipped. Tables the run had not finished keep their
+  previous `extract.duckdb` rows and parquet files, and the run's temporary
+  extract build and scratch directories are removed. `404
   sync_job_not_found` for an unknown or non-sync job id, `409 sync_not_active`
   for a finished one, `409 no_active_sync` when nothing is live, `403` for a
   non-admin. Behind the rollout switch `data_sync_cancel`: off, the route
