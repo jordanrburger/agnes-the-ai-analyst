@@ -683,101 +683,112 @@ def migrate(args):
         "failed": 0,
     }
     report = []
-    log_failure = None
-    interrupted = False
-    log = (args.root / RESULTS).open("a+")
+    state = {"interrupted": False, "log_failure": None}
+
+    def request_stop(_signum, _frame):
+        state["interrupted"] = True
+
+    previous_handler = signal.signal(signal.SIGINT, request_stop)
+    try:
+        run_imports(args, repo, sources, document, archives, empty, selected, summary, report, state)
+        unrecorded = sorted(set(selected) - {row["chat_id"] for row in report})
+        if state["log_failure"] is not None:
+            raise Refused(
+                "The result log failed; check these conversations in the background inventory: " + " ".join(unrecorded)
+            ) from state["log_failure"]
+        for entry in report:
+            if args.sample or not entry["ok"]:
+                print(json.dumps(entry))
+        if state["interrupted"]:
+            print(json.dumps({**summary, "interrupted": True, "not_started": len(unrecorded)}))
+            raise Refused("Interrupted: started imports were recorded, queued ones were not started; rerun to continue")
+        print(json.dumps(summary))
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
+
+
+def open_results(root):
+    log = (root / RESULTS).open("a+")
     try:
         fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as error:
         log.close()
         raise Refused("Another migrate run holds the result log") from error
+    log.seek(0, os.SEEK_END)
+    if log.tell():
+        log.seek(log.tell() - 1)
+        if log.read(1) != "\n":
+            log.write("\n")
+            log.flush()
+    return log
+
+
+def run_imports(args, repo, sources, document, archives, empty, selected, summary, report, state):
+    log = open_results(args.root)
     try:
-        log.seek(0, os.SEEK_END)
-        if log.tell():
-            log.seek(log.tell() - 1)
-            if log.read(1) != "\n":
-                log.write("\n")
-                log.flush()
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
-
-            def request_stop(_signum, _frame):
-                nonlocal interrupted
-                interrupted = True
-
-            previous_handler = signal.signal(signal.SIGINT, request_stop)
-            try:
-                futures = {}
-                for chat_id in selected:
-                    if interrupted:
-                        break
+            futures = {}
+            for chat_id in selected:
+                if state["interrupted"]:
+                    break
+                try:
+                    futures[pool.submit(attempt, repo, chat_id, sources, document, archives, empty)] = chat_id
+                except RuntimeError:
+                    break
+            pending = set(futures)
+            cancelled = False
+            while pending and state["log_failure"] is None:
+                if state["interrupted"] and not cancelled:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    cancelled = True
+                    pending = {future for future in pending if not future.cancelled()}
+                done, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
+                for future in done:
+                    if future.cancelled():
+                        continue
+                    entry = result_entry(future, futures[future], sources, document, summary)
                     try:
-                        futures[pool.submit(attempt, repo, chat_id, sources, document, archives, empty)] = chat_id
-                    except RuntimeError:
-                        break
-                pending = set(futures)
-                cancelled = False
-                while pending and log_failure is None:
-                    if interrupted and not cancelled:
+                        log.write(json.dumps(entry) + "\n")
+                        log.flush()
+                        os.fsync(log.fileno())
+                    except OSError as failure:
+                        state["log_failure"] = failure
                         pool.shutdown(wait=False, cancel_futures=True)
-                        cancelled = True
-                        pending = {future for future in pending if not future.cancelled()}
-                    done, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
-                    for future in done:
-                        if future.cancelled():
-                            continue
-                        chat_id = futures[future]
-                        try:
-                            kind, ok, error = future.result()
-                        except Exception as failure:
-                            kind, ok, error = "failed", False, type(failure).__name__ + ": " + str(failure)
-                        if kind in ("blocked", "failed"):
-                            summary[kind] += 1
-                        else:
-                            summary["attempted"] += 1
-                            summary[kind if ok else "refused"] += 1
-                        entry = {
-                            "at": now(),
-                            "run_id": run_id,
-                            "capture_id": sources["capture_id"],
-                            "chat_id": chat_id,
-                            "kind": kind,
-                            "ok": ok,
-                            "error": error,
-                        }
-                        if kind == "empty":
-                            entry.update(
-                                source_kind="retained_local",
-                                accepted_by=document["accepted_by"],
-                                acceptance_reference=document["acceptance_reference"],
-                            )
-                        try:
-                            log.write(json.dumps(entry) + "\n")
-                            log.flush()
-                            os.fsync(log.fileno())
-                        except OSError as failure:
-                            log_failure = failure
-                            pool.shutdown(wait=False, cancel_futures=True)
-                            break
-                        report.append(entry)
-            finally:
-                signal.signal(signal.SIGINT, previous_handler)
+                        break
+                    report.append(entry)
     finally:
         try:
             log.close()
         except OSError as failure:
-            log_failure = log_failure or failure
-    unrecorded = sorted(set(selected) - {row["chat_id"] for row in report})
-    if interrupted and log_failure is None:
-        print(json.dumps({**summary, "interrupted": True, "not_started": len(unrecorded)}))
-        raise Refused("Interrupted: started imports were recorded, queued ones were not started; rerun to continue")
-    if log_failure is not None:
-        raise Refused(
-            "The result log failed; check these conversations in the background inventory: " + " ".join(unrecorded)
-        ) from log_failure
-    for entry in report:
-        if args.sample or not entry["ok"]:
-            print(json.dumps(entry))
-    print(json.dumps(summary))
+            state["log_failure"] = state["log_failure"] or failure
+
+
+def result_entry(future, chat_id, sources, document, summary):
+    try:
+        kind, ok, error = future.result()
+    except Exception as failure:
+        kind, ok, error = "failed", False, type(failure).__name__ + ": " + str(failure)
+    if kind in ("blocked", "failed"):
+        summary[kind] += 1
+    else:
+        summary["attempted"] += 1
+        summary[kind if ok else "refused"] += 1
+    entry = {
+        "at": now(),
+        "run_id": summary["run_id"],
+        "capture_id": sources["capture_id"],
+        "chat_id": chat_id,
+        "kind": kind,
+        "ok": ok,
+        "error": error,
+    }
+    if kind == "empty":
+        entry.update(
+            source_kind="retained_local",
+            accepted_by=document["accepted_by"],
+            acceptance_reference=document["acceptance_reference"],
+        )
+    return entry
 
 
 def main(argv=None):

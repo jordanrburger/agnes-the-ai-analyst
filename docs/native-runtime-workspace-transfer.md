@@ -208,7 +208,11 @@ Kai sandbox:
    the conversations without a record are listed. An interruption (Ctrl-C;
    run `docker exec` with `-it` so it reaches the tool) cancels queued
    imports, lets the running ones finish, records them and stops; rerun to
-   continue. One run at a time holds the result log. Each
+   continue. One run at a time holds the result log. Imports have no deadline
+   and run in their own process session, so only Ctrl-C drains them: after
+   killing the tool any other way, wait for or stop the remaining
+   `prepare_chat_runtime.py` processes in the container and reconcile the
+   background inventory with `state/results.jsonl` before rerunning. Each
    result, including the acceptance, is appended to `state/results.jsonl`.
    `--sample` imports one of each kind. A rerun skips prepared conversations.
 5. On the host, as root, `check --root <dir>` before and after each `migrate`
