@@ -59,9 +59,12 @@ def _issues(label: str, issues: list[dict]) -> None:
 
 
 @workflow_app.command("dsl", rich_help_panel="Write")
-def workflow_dsl(as_json: bool = typer.Option(False, "--json")):
+def workflow_dsl(
+    instance: bool = typer.Option(False, "--instance", help="Read it for an instance workflow (admins)."),
+    as_json: bool = typer.Option(False, "--json"),
+):
     """Show the workflow language and the actions a call step may use."""
-    resp = api_get("/api/workflows/dsl")
+    resp = api_get("/api/workflows/dsl", params={"instance": "true"} if instance else None)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -78,9 +81,16 @@ def workflow_dsl(as_json: bool = typer.Option(False, "--json")):
 
 
 @workflow_app.command("validate", rich_help_panel="Write")
-def workflow_validate(file: str = _FILE, as_json: bool = typer.Option(False, "--json")):
+def workflow_validate(
+    file: str = _FILE,
+    instance: bool = typer.Option(False, "--instance", help="Check it as an instance workflow (admins)."),
+    as_json: bool = typer.Option(False, "--json"),
+):
     """Check a workflow without saving it."""
-    resp = api_post("/api/workflows/validate", json=_body(file))
+    payload = _body(file)
+    if instance:
+        payload["instance"] = True
+    resp = api_post("/api/workflows/validate", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -228,12 +238,19 @@ def workflow_show(
 def workflow_create(
     file: str = _FILE,
     title: str | None = typer.Option(None, "--title", help="The artifact's title; the workflow name by default."),
+    instance: bool = typer.Option(
+        False,
+        "--instance",
+        help="Create an instance workflow: owned by Agnes, run by admins, it may only start its granted job (admins).",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Save a new workflow. Nothing is activated or run."""
     payload = _body(file)
     if title:
         payload["title"] = title
+    if instance:
+        payload["instance"] = True
     resp = api_post("/api/workflows", json=payload)
     if resp.status_code != 201:
         _fail(resp)

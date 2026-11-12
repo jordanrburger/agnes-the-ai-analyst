@@ -329,6 +329,12 @@ def _gate_agent_workflows() -> bool:
     return exposure.visible() and _gate_artifacts()
 
 
+def _gate_agent_workflows_engine() -> bool:
+    from src.workflows import exposure
+
+    return exposure.instance_ops_on() and _gate_artifacts()
+
+
 def _gate_workflow_data_reads() -> bool:
     from app.switches import switch_value
 
@@ -473,6 +479,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "agnes_features": _gate_agnes_features,
     "desktop_app_download": _gate_desktop_app_download,
     "agent_workflows": _gate_agent_workflows,
+    "agent_workflows_engine": _gate_agent_workflows_engine,
     "workflow_data_reads": _gate_workflow_data_reads,
     "workflow_web_reads": _gate_workflow_web_reads,
     "metric_governance": _gate_metric_governance,

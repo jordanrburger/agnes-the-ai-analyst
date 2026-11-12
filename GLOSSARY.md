@@ -1804,7 +1804,7 @@ A process written in the Agnes workflow language: a goal, a trigger, bindings an
 _Avoid_: Flow, pipeline, automation, playbook
 
 **Instance Workflow**:
-A Workflow owned by the Agnes system identity rather than by a person; admins operate it for the whole instance. While only `agent_workflows_engine` is on, it is the only kind of Workflow anyone sees, and only admins see it.
+A Workflow owned by the Agnes system identity rather than by a person; admins operate it for the whole instance. It runs as Agnes, and its only authority is to start the one service app Job Grant names, which runs with its service account's current rights. While only `agent_workflows_engine` is on, it is the only kind of Workflow anyone sees, and only admins see it.
 _Avoid_: System workflow, admin workflow, global workflow
 
 **Transient Error**:
@@ -1818,6 +1818,10 @@ _Avoid_: Permanent error, hard failure, fatal error
 **Delay after the previous run**:
 A Workflow schedule (`after <N>m`) that starts the next run N minutes after the previous live run finished, whatever its result; at least 1 minute. It sits next to the interval and cron schedules (at least 15 minutes). A Workflow with any schedule runs one live run at a time.
 _Avoid_: Interval (that counts from activation), cooldown
+
+**Job Grant**:
+The one service app job an Instance Workflow may start, set by an admin and bound to the app's service account at that moment. Revoking it, or a change of the app's service account, stops new runs.
+_Avoid_: Job permission, job binding
 
 **Workflow Version**:
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.

@@ -1356,6 +1356,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/workflows/{artifact_id}/deputies/{deputy_user_id}": "workflow.deputy.set",
     "DELETE /api/workflows/{artifact_id}/deputies/{deputy_user_id}": "workflow.deputy.remove",
     "POST /api/workflows/{artifact_id}/handover": "workflow.handover",
+    "PUT /api/workflows/{artifact_id}/job-grant": "workflow.job_grant",
+    "DELETE /api/workflows/{artifact_id}/job-grant": "workflow.job_revoke",
     "PUT /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.set",
     "DELETE /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.remove",
     "POST /api/workflows/{artifact_id}/event-webhook/rotate-secret": "workflow.event_webhook.rotate",
