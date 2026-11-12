@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -18,8 +17,6 @@ reader_state = _fx.reader_state
 reader_client = _fx.reader_client
 
 SHARE = "sharE1"
-ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "app" / "web" / "static" / "artifacts" / "preview-scheme.js"
 
 
 class _Scripts(HTMLParser):
@@ -107,14 +104,14 @@ global.document = {
 """
 
 
-def _run(scheme: str, declared: str = "light dark") -> dict:
+def _run(client, scheme: str, declared: str = "light dark") -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
     program = (
         f"const SCHEME = {json.dumps(scheme)};\nconst DECLARED = {json.dumps(declared)};\n"
         + _SHIM
-        + SCRIPT.read_text()
+        + client.get("/_static/preview-scheme.js").text
         + "\nlisteners.load && listeners.load();\n"
         + "const dark = window.matchMedia('(prefers-color-scheme: dark)').matches;\n"
         + "console.log(JSON.stringify({ dark, scheme: document.documentElement.style.colorScheme || null, media: ["
@@ -125,8 +122,8 @@ def _run(scheme: str, declared: str = "light dark") -> dict:
     return json.loads(out.stdout)
 
 
-def test_a_light_pin_turns_dark_rules_off_and_light_rules_on():
-    got = _run("light")
+def test_a_light_pin_turns_dark_rules_off_and_light_rules_on(reader_client):
+    got = _run(reader_client, "light")
     assert got["scheme"] == "light"
     assert got["dark"] is False
     assert got["media"] == [
@@ -137,8 +134,8 @@ def test_a_light_pin_turns_dark_rules_off_and_light_rules_on():
     ]
 
 
-def test_a_dark_pin_turns_dark_rules_on_and_light_rules_off():
-    got = _run("dark")
+def test_a_dark_pin_turns_dark_rules_on_and_light_rules_off(reader_client):
+    got = _run(reader_client, "dark")
     assert got["scheme"] == "dark"
     assert got["dark"] is True
     assert got["media"] == [
@@ -149,13 +146,13 @@ def test_a_dark_pin_turns_dark_rules_on_and_light_rules_off():
     ]
 
 
-def test_a_page_that_only_knows_light_keeps_its_own_colours():
-    got = _run("dark", declared="normal")
+def test_a_page_that_only_knows_light_keeps_its_own_colours(reader_client):
+    got = _run(reader_client, "dark", declared="normal")
     assert got["scheme"] is None
     assert got["media"][0] == "(min-width: 0px)"
 
 
-def test_an_unknown_scheme_changes_nothing():
-    got = _run("sepia")
+def test_an_unknown_scheme_changes_nothing(reader_client):
+    got = _run(reader_client, "sepia")
     assert got["scheme"] is None
     assert got["media"][0] == "(prefers-color-scheme: dark)"
