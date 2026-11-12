@@ -522,7 +522,7 @@ def attempt(repo, chat_id, sources, document, archives, empty):
     try:
         ok, error = import_one(chat_id, source)
     except (OSError, subprocess.SubprocessError) as failure:
-        ok, error = False, type(failure).__name__ + ": " + str(failure)
+        return "failed", False, type(failure).__name__ + ": " + str(failure)
     return kind, ok, None if ok else error
 
 

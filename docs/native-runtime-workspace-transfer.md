@@ -151,12 +151,12 @@ about the importer's checks; each conversation still goes through
 databases or change the host's upgrade mode: backups and pausing releases stay
 with the deployment's own procedure.
 
-It applies only when all of these hold; otherwise use the per-conversation
-procedure above:
+Like the per-conversation background import, it needs Postgres app-state (a
+Compose container or an external managed database; the tool reads it only
+through the application) and `chat.provider` already switched to `docker`.
+In addition it applies only when the following hold; otherwise import
+conversation by conversation as above:
 
-- app-state is Postgres (a Compose container or an external managed
-  database; the tool reads it only through the application);
-- `chat.provider` is already `docker`;
 - the Kai engine's database is a local Postgres container whose `chat` table
   maps `sandbox_id` to the engine chat;
 - Kai sandboxes are local Docker containers created by apps-runner's Kai
