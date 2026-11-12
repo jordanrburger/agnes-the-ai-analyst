@@ -37,7 +37,6 @@ from src.repositories import (
     users_repo,
 )
 from src.request_memo import ensure_request_memo, memoized, prime, request_memo_scope
-from src.service_accounts import is_service_account
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 

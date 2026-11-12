@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.audit_helpers import log_safe
-from src.repositories import owned_groups_repo
+from src.repositories import owned_groups_repo, use_pg
 from src.repositories.owned_groups_pg import MEMBER_SOURCE, GroupNameTaken
 
 TERM = "owned group"
@@ -74,6 +74,8 @@ def delete(group_id: str, owner_id: str, audit: dict | None = None) -> None:
 
 
 def owned_count(owner_id: str) -> int:
+    if not use_pg():
+        return 0
     return owned_groups_repo().count_owned(owner_id)
 
 
