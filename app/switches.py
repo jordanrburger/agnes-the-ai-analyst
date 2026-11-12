@@ -277,8 +277,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Admins can cancel a queued or running data sync from /admin/sync, `agnes admin sync-cancel` or "
             "POST /api/sync/cancel: the job is marked cancelled, the Keboola extractor's process group is "
-            "stopped (SIGTERM, then SIGKILL), the previous extract stays and the run's temporary build is "
-            "removed. Off: POST /api/sync/cancel answers 404 and a running sync cannot be stopped."
+            "stopped (SIGTERM, then SIGKILL), tables the run had not reached keep their previous extract and the "
+            "run's temporary build is removed. Off: POST /api/sync/cancel answers 404 and a running sync cannot be stopped."
         ),
     ),
     Switch(

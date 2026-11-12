@@ -470,7 +470,11 @@ def harness(tmp_path, monkeypatch):
     monkeypatch.setattr(sync_module.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _conn, _bq, *, tables=None, source_type=None: {"materialized": [], "skipped": [], "errors": []},
+        lambda _conn, _bq, *, tables=None, source_type=None, cancel_event=None: {
+            "materialized": [],
+            "skipped": [],
+            "errors": [],
+        },
     )
 
     class _OrchStub:

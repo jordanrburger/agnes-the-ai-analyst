@@ -360,6 +360,7 @@ def _run_materialized_pass(
     bq,
     tables: list[str] | None = None,
     source_type: str | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict:
     """Walk `table_registry` for `query_mode='materialized'` rows and run any
     that are due, dispatching by ``source_type`` to the correct connector's
@@ -569,6 +570,7 @@ def _run_materialized_pass(
     waiting_keys = disk_guard.waiting_keys(state.get_all_states()) if disk_guard_on else set()
 
     for row in registry.list_all():
+        _raise_if_cancelled(cancel_event)
         if row.get("query_mode") != "materialized":
             continue
 
@@ -2261,6 +2263,7 @@ def _run_sync(
             )
             if connectors_dir.exists():
                 for connector_dir in sorted(connectors_dir.iterdir()):
+                    _raise_if_cancelled(cancel_event)
                     if not connector_dir.is_dir():
                         continue
                     extractor = connector_dir / "extractor.py"
@@ -2328,6 +2331,7 @@ def _run_sync(
                     bq_access,
                     tables=tables,
                     source_type=source_type_filter,
+                    cancel_event=cancel_event,
                 )
             finally:
                 if mat_conn is not None:
@@ -2357,6 +2361,8 @@ def _run_sync(
             # successfully this tick — feed straight into the "what did THIS
             # run actually sync" set for notify_sync_completed below.
             synced_table_names.update(mat_summary["materialized"])
+        except SyncCancelled:
+            raise
         except Exception as e:
             print(
                 f"[SYNC] Materialized SQL pass FAILED: {e}",
@@ -2428,6 +2434,7 @@ def _run_sync(
             profiled = 0
             for source_name, table_names in views.items():
                 for table_name in table_names[:10]:  # Limit per sync
+                    _raise_if_cancelled(cancel_event)
                     pq_path = extracts_dir / source_name / "data" / f"{table_name}.parquet"
                     if not pq_path.exists():
                         continue
@@ -2446,6 +2453,8 @@ def _run_sync(
                     except Exception as pe:
                         print(f"[SYNC] Profile {table_name}: {pe}", file=_sys.stderr, flush=True)
             print(f"[SYNC] Profiled {profiled} tables", file=_sys.stderr, flush=True)
+        except SyncCancelled:
+            raise
         except Exception as e:
             print(f"[SYNC] Profiler skipped: {e}", file=_sys.stderr, flush=True)
 
@@ -3791,7 +3800,7 @@ def trigger_sync(
 
 _DATA_REFRESH_KIND = "data-refresh"
 _LIVE_JOB_STATUSES = ("running", "queued")
-_LIVE_SYNC_JOBS_LIMIT = 500
+_LIVE_SYNC_JOBS_BATCH = 500
 _CANCEL_RERUN_NOTE = (
     "The scheduler starts a data sync on every tick (every 15 minutes by default), so the tables of this run "
     "will most likely sync again on the next one. To keep a table from syncing, set its schedule to manual or "
@@ -3814,26 +3823,35 @@ class CancelSyncResponse(BaseModel):
     message: str
 
 
-def _live_sync_jobs(job_id: str | None) -> list[dict]:
+def _cancel_requested_sync_job(job_id: str) -> list[dict]:
     repo = jobs_repo()
-    if job_id is not None:
-        job = repo.get(job_id)
-        if job is None or job.get("kind") != _DATA_REFRESH_KIND:
-            raise HTTPException(status_code=404, detail={"error": "sync_job_not_found", "job_id": job_id})
-        if job.get("status") not in _LIVE_JOB_STATUSES:
-            raise HTTPException(
-                status_code=409,
-                detail={"error": "sync_not_active", "job_id": job_id, "status": job.get("status")},
-            )
-        return [job]
-    live = [
-        job
-        for status in _LIVE_JOB_STATUSES
-        for job in repo.list(status=status, kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_LIMIT)
-    ]
-    if not live:
-        raise HTTPException(status_code=409, detail={"error": "no_active_sync"})
-    return live
+    job = repo.get(job_id)
+    if job is None or job.get("kind") != _DATA_REFRESH_KIND:
+        raise HTTPException(status_code=404, detail={"error": "sync_job_not_found", "job_id": job_id})
+    if job.get("status") not in _LIVE_JOB_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "sync_not_active", "job_id": job_id, "status": job.get("status")},
+        )
+    if not repo.cancel(job_id, error="cancelled_by_admin"):
+        return []
+    return [{"job_id": job_id, "was": job["status"]}]
+
+
+def _cancel_every_live_sync_job() -> list[dict]:
+    repo = jobs_repo()
+    cancelled: list[dict] = []
+    for status in _LIVE_JOB_STATUSES:
+        while True:
+            batch = repo.list(status=status, kind=_DATA_REFRESH_KIND, limit=_LIVE_SYNC_JOBS_BATCH)
+            done_in_batch = 0
+            for job in batch:
+                if repo.cancel(str(job["id"]), error="cancelled_by_admin"):
+                    cancelled.append({"job_id": str(job["id"]), "was": job["status"]})
+                    done_in_batch += 1
+            if len(batch) < _LIVE_SYNC_JOBS_BATCH or done_in_batch == 0:
+                break
+    return cancelled
 
 
 @router.post("/cancel", response_model=CancelSyncResponse)
@@ -3846,10 +3864,10 @@ def cancel_sync(
     if not switch_value("data_sync_cancel"):
         raise HTTPException(status_code=404, detail="Not Found")
     requested_job_id = body.job_id if body is not None else None
-    cancelled: list[dict] = []
-    for job in _live_sync_jobs(requested_job_id):
-        if jobs_repo().cancel(str(job["id"]), error="cancelled_by_admin"):
-            cancelled.append({"job_id": str(job["id"]), "was": job["status"]})
+    if requested_job_id is not None:
+        cancelled = _cancel_requested_sync_job(requested_job_id)
+    else:
+        cancelled = _cancel_every_live_sync_job()
     if not cancelled:
         raise HTTPException(status_code=409, detail={"error": "no_active_sync", "job_id": requested_job_id})
     log_safe(
@@ -3861,8 +3879,8 @@ def cancel_sync(
     )
     running = any(c["was"] == "running" for c in cancelled)
     stopping = (
-        "A running Keboola extraction stops within about two minutes; a materialized query or custom connector "
-        "already in progress finishes first, and the rest of the run is skipped. "
+        "A running Keboola extraction stops within about two minutes; a materialized query, custom connector or "
+        "table profile already in progress finishes first, and the rest of the run is skipped. "
         if running
         else ""
     )

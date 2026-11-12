@@ -14,7 +14,7 @@ export function CancelSyncAction({
 }) {
   const [target, setTarget] = useState<JobRecord | null>(null)
   const open = target !== null && target.id === job.id
-  const running = (target ?? job).status === 'running'
+  const running = job.status === 'running'
   return (
     <>
       <Button
@@ -32,8 +32,8 @@ export function CancelSyncAction({
           <>
             <p>
               {running
-                ? 'A Keboola extraction stops within about two minutes; a materialized query or custom connector already running finishes first. Tables this run has not finished keep the data of their last finished sync.'
-                : 'The sync is removed from the queue before it starts.'}
+                ? 'A Keboola extraction stops within about two minutes. A materialized query, custom connector or table profile that is already running finishes first, and the rest of the run is skipped.'
+                : 'The sync is removed from the queue. If it starts in the meantime, it is stopped like a running one.'}
             </p>
             <p>
               The scheduler starts a new sync on every tick (every 15 minutes by default), so these
