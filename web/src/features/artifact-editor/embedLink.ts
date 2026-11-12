@@ -65,8 +65,9 @@ export const EmbedLink = Link.extend({
         checking = true
         try {
           const first = helpers.inlineTokens(candidate)[0]
-          if (first?.type === 'link' && src.startsWith(EMBED_SUFFIX, first.raw.length)) {
-            return { ...first, type: 'link', raw: `${first.raw}${EMBED_SUFFIX}`, embed: true }
+          const raw = first?.type === 'link' ? first.raw : undefined
+          if (raw && src.startsWith(EMBED_SUFFIX, raw.length)) {
+            return { ...first, type: 'link', raw: `${raw}${EMBED_SUFFIX}`, embed: true }
           }
         } finally {
           checking = false
