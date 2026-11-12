@@ -174,6 +174,7 @@ __all__ = [
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
+    "extraction_coverage_repo",
     # Fleet-level provider-refusal conditions (TCRD-296 synthesis F.25)
     "extraction_conditions_repo",
     # Table access-policy revision history (#1979)
@@ -817,6 +818,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # ratchet: no DuckDB backend.
     "extraction_conditions": {
         PG: ("src.repositories.extraction_conditions_pg", "ExtractionConditionsPgRepository"),
+    },
+    "extraction_coverage": {
+        PG: ("src.repositories.extraction_coverage_pg", "ExtractionCoveragePgRepository"),
     },
     # Table access-policy revision history (#1979 K1-sweep finding 1) —
     # PG-only, A3 ratchet: no DuckDB backend. Deliberately NOT audit_log:
@@ -1976,6 +1980,10 @@ def extraction_runs_repo() -> Any:
     last N runs' outcomes. PG-only — raises ``RequiresPostgresBackend`` on a
     DuckDB-backed instance."""
     return _build("extraction_runs")
+
+
+def extraction_coverage_repo() -> Any:
+    return _build("extraction_coverage")
 
 
 def extraction_conditions_repo() -> Any:

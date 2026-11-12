@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0535_artifact_recent_opens"
+    "0535_artifact_recent_opens",
+    "0536_extraction_coverage"
   ],
-  "stamp": "0536_computers"
+  "stamp": "0537_computers"
 }

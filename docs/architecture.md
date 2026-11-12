@@ -1787,7 +1787,10 @@ apart so a 30-minute agent turn never holds up scheduled maintenance), and extra
 one of the four that isn't hardcoded — parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
 connection), not sharding within one.
-Each lane slot repeats `claim_next()` → runs the kind's
+Each lane slot repeats `claim_next()` (highest `priority` first, then the
+oldest `created_at`; most kinds enqueue at 0, background continuations at -1,
+SharePoint permission path refreshes and memory check requests at 10, and an
+artifact's security check, which a reader is waiting for, at 20) → runs the kind's
 handler on the worker's own thread pool (`agnes-worker-*` threads, one per
 slot, never the event loop's default executor that lease renewal and health
 probes share) while a heartbeat extends the lease →

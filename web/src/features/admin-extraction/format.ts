@@ -44,6 +44,13 @@ function throughputNote(facts: FactsInfo): string {
   return parts.length ? `(${parts.join(', ')})` : ''
 }
 
+function coverageNote(facts: FactsInfo): string {
+  const flagged = facts.coverage_docs_flagged
+  if (flagged == null) return ''
+  const untied = facts.coverage_rows_untied ?? 0
+  return ` (coverage: ${pluralize(flagged, 'doc')} flagged, ${pluralize(untied, 'row')} untied)`
+}
+
 export function factsText(facts: FactsInfo | null | undefined): string {
   if (!facts) return '—'
   const done = facts.docs_done
@@ -57,7 +64,7 @@ export function factsText(facts: FactsInfo | null | undefined): string {
   if (done != null) {
     const swept = facts.orphans_swept
     const sweptNote = swept != null && swept > 0 ? ` (${pluralize(swept, 'orphan')} swept)` : ''
-    return `${done} (0 pending)${sweptNote} ${throughput}`.trim()
+    return `${done} (0 pending)${sweptNote}${coverageNote(facts)} ${throughput}`.trim()
   }
   return throughput ? `— ${throughput}` : '—'
 }

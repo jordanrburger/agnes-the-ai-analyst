@@ -6,7 +6,8 @@
     "0532_drop_required_identity",
     "0533_workflow_job_grants",
     "0534_google_chat",
-    "0535_artifact_recent_opens"
+    "0535_artifact_recent_opens",
+    "0536_extraction_coverage"
   ],
-  "stamp": "0537_computer_hand"
+  "stamp": "0538_computer_hand"
 }

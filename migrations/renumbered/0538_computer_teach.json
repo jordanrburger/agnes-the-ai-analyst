@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0535_artifact_recent_opens"
+    "0535_artifact_recent_opens",
+    "0536_extraction_coverage"
   ],
-  "stamp": "0539_computer_teach"
+  "stamp": "0540_computer_teach"
 }
