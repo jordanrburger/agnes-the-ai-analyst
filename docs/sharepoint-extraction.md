@@ -1259,9 +1259,14 @@ document's batch result is accepted. Second-pass replies are not cached.
 
 **Spend.** The second pass runs only while
 `extraction.facts.coverage_second_pass_max_usd` is above 0. It is the most
-one pass may spend on second-pass calls, read at the start of every pass:
-each call reserves its estimate first, and a document whose estimate would
-pass the cap is skipped (`skipped_cap`). Calls are recorded in `llm_calls`
+one pass may spend on second-pass calls, read at the start of every pass.
+The cap holds on actual spend: before each call starts, the pass reserves the
+most that call could cost, its input plus the full output allowance, and once
+the call returns the reservation is replaced by the cost its usage records. A
+document whose reservation would take spend past the cap is skipped
+(`skipped_cap`). The reported estimate prices output by unit kind, about 180
+tokens a call plus 360 a table row and 90 per other unit, measured on Test B
+where an answered price-list row ran about 355 tokens. Calls are recorded in `llm_calls`
 as purpose `facts_second_pass`, priced through `src/llm_pricing.py`, and
 count toward the daily spend cap (`extraction_facts_spend_cap`) like every
 other extraction call.
@@ -1279,7 +1284,8 @@ the same totals; it is `null` when the switch is off.
 On Test B (5,000 synthetic documents) the 828 flagged documents become 669
 calls over 1,318 units, and 387 amount flags become ontology-gap candidates,
 385 of them store sales and ratings the `store` type cannot hold. The free
-estimate is about $0.27 a run synchronously on Haiku 5.5.
+estimate is about $0.43 a run synchronously on Haiku 5.5; two paid runs cost
+$0.21 each.
 `python -m scripts.eval.coverage_check second-pass --dry-run` rebuilds those
 requests from a pinned build and prints the estimate.
 

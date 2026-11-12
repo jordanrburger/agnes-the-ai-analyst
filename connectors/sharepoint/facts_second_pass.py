@@ -23,7 +23,9 @@ PURPOSE = "facts_second_pass"
 CAP_KEY = ("extraction", "facts", "coverage_second_pass_max_usd")
 SENT_KINDS = ("table_row", "amount")
 LEAD_CHARS = 1_500
-OUTPUT_TOKENS_PER_UNIT = 120
+OUTPUT_TOKENS_PER_CALL = 180
+OUTPUT_TOKENS_PER_ROW = 360
+OUTPUT_TOKENS_PER_UNIT = 90
 MAX_LISTED_CLAIMS = 60
 MAX_UNITS = 40
 CHARS_PER_TOKEN = 4
@@ -227,14 +229,18 @@ def request_message(
     )
 
 
-def estimate_usd(model: str, system_prompt: str, message: str, units: int) -> float:
+def output_tokens_estimate(rows: int, others: int, ceiling: int) -> int:
+    return min(ceiling, OUTPUT_TOKENS_PER_CALL + rows * OUTPUT_TOKENS_PER_ROW + others * OUTPUT_TOKENS_PER_UNIT)
+
+
+def input_tokens_estimate(system_prompt: str, message: str) -> int:
+    return (len(system_prompt) + len(message)) // CHARS_PER_TOKEN
+
+
+def call_usd(model: str, input_tokens: int, output_tokens: int) -> float:
     from src.llm_pricing import call_cost_usd
 
-    return call_cost_usd(
-        model=model,
-        input_tokens=(len(system_prompt) + len(message)) // CHARS_PER_TOKEN,
-        output_tokens=units * OUTPUT_TOKENS_PER_UNIT,
-    )
+    return call_cost_usd(model=model, input_tokens=input_tokens, output_tokens=output_tokens)
 
 
 def _usage_cost(model: str, usage: Any) -> tuple[float, dict[str, int]]:
@@ -332,11 +338,19 @@ def merge(kept: list[dict], added: Sequence[dict]) -> tuple[list[dict], int, int
     return out, new, enriched
 
 
+def _max_output_tokens(extractor: Any) -> int:
+    from connectors.sharepoint.facts_extraction import DEFAULT_MAX_OUTPUT_TOKENS
+
+    return int(getattr(extractor, "max_output_tokens", 0) or DEFAULT_MAX_OUTPUT_TOKENS)
+
+
 @dataclass
 class Prepared:
     state: dict[str, Any]
     message: str | None = None
     estimate_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 @dataclass
@@ -373,7 +387,10 @@ class SecondPass:
         units = coverage.segment(text)
         state["unit_offsets"] = [[units[i].start, units[i].end] for i in plan.units]
         message = request_message(work, text, plan.units, result.nodes, result.edges)
-        return Prepared(state, message, estimate_usd(self.model, self.system_prompt, message, len(plan.units)))
+        rows = sum(1 for i in plan.units if units[i].kind == "row")
+        input_tokens = input_tokens_estimate(self.system_prompt, message)
+        output_tokens = output_tokens_estimate(rows, len(plan.units) - rows, _max_output_tokens(None))
+        return Prepared(state, message, call_usd(self.model, input_tokens, output_tokens), input_tokens, output_tokens)
 
     def run(
         self, extractor: Any, result: _DocResult, *, deadline: Any = None, sender: Callable[..., Any] = send
@@ -389,13 +406,14 @@ class SecondPass:
             state["status"] = "skipped_deadline"
             return state
         estimate = prepared.estimate_usd
-        if not self.cap.reserve(estimate):
+        ceiling = call_usd(self.model, prepared.input_tokens, _max_output_tokens(extractor))
+        if not self.cap.reserve(ceiling):
             state["status"] = "skipped_cap"
             return state
         try:
             reply, response_usage, truncated = sender(extractor, prepared.message, subject_id=work.file_id)
         except Exception as exc:
-            self.cap.settle(estimate, estimate)
+            self.cap.settle(ceiling, estimate)
             state.update(status="failed", reason=type(exc).__name__, cost_usd=round(estimate, 6))
             logger.warning(
                 "facts extraction: document %s — coverage second pass failed (%s); the first pass's facts stand",
@@ -404,7 +422,7 @@ class SecondPass:
             )
             return state
         cost, usage = _usage_cost(getattr(extractor, "model", self.model), response_usage)
-        self.cap.settle(estimate, cost)
+        self.cap.settle(ceiling, cost)
         nodes, edges, dropped, repaired, parse_errors = gate_reply(work, reply)
         result.nodes, nodes_added, nodes_enriched = merge(result.nodes, nodes)
         result.edges, edges_added, edges_enriched = merge(result.edges, edges)

@@ -125,7 +125,6 @@ def second_pass_of(inputs: Inputs, max_usd: float) -> Any:
 def plan(inputs: Inputs, results: Sequence[Any], second: Any) -> dict[str, Any]:
     from connectors.sharepoint import facts_coverage as coverage
     from connectors.sharepoint.facts_prompt import prompt_fingerprint
-    from connectors.sharepoint.facts_second_pass import CHARS_PER_TOKEN, OUTPUT_TOKENS_PER_UNIT
     from src.llm_pricing import call_cost_usd
 
     requests = []
@@ -138,8 +137,7 @@ def plan(inputs: Inputs, results: Sequence[Any], second: Any) -> dict[str, Any]:
         gaps += len(prepared.state["gap_candidates"])
         if prepared.message is None:
             continue
-        input_tokens = (len(inputs.system_prompt) + len(prepared.message)) // CHARS_PER_TOKEN
-        output_tokens = int(prepared.state["units"]) * OUTPUT_TOKENS_PER_UNIT
+        input_tokens, output_tokens = prepared.input_tokens, prepared.output_tokens
         requests.append(
             {
                 "doc_id": result.work.doc_id,

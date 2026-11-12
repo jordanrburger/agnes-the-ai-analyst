@@ -113,10 +113,11 @@ def test_an_amount_no_quoting_type_can_hold_is_a_gap_candidate_not_a_call() -> N
     assert state["units"] == 2
 
 
-def test_a_document_over_the_cap_is_skipped_without_a_call() -> None:
+def test_a_document_whose_output_ceiling_would_pass_the_cap_is_skipped_without_a_call() -> None:
     extractor, client = _extractor("NODES\nEDGES\n")
     result = _result()
-    state = _second(cap=0.000001).run(extractor, result)
+    estimate = _second().prepare(result).estimate_usd
+    state = _second(cap=estimate * 2).run(extractor, result)
     assert state["status"] == "skipped_cap" and not client.requests
     assert len(result.nodes) == 3
 
