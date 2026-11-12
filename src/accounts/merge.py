@@ -449,10 +449,10 @@ def _rebind_own_workflows(conn: Connection, tombstone: str, final: str, artifact
     return ColumnResult(before=moved, moved=moved, kept_conflict=0)
 
 
-def _cancel_transfer_offers(conn: Connection, merged_id: str) -> None:
+def _cancel_transfer_offers(conn: Connection, merged_id: str) -> list[str]:
     from src.repositories import artifact_ownership_transfers_repo
 
-    artifact_ownership_transfers_repo().cancel_pending_for_user_in(conn, merged_id, TRANSFER_CLOSE_REASON)
+    return artifact_ownership_transfers_repo().cancel_pending_for_user_in(conn, merged_id, TRANSFER_CLOSE_REASON)
 
 
 def _move_deactivated_by(conn: Connection, merged_id: str, survivor_id: str) -> ColumnResult:
@@ -598,7 +598,7 @@ def _merge_rows(
     unhandled: dict[str, int],
     dry_run: bool,
     started: float,
-) -> MergeReport:
+) -> tuple[MergeReport, list[str]]:
     survivor_id, merged_id = survivor["id"], merged["id"]
     survivor_email, merged_email = survivor["email"], merged["email"]
     final = survivor_email if keep_email == "survivor" else merged_email
@@ -628,8 +628,7 @@ def _merge_rows(
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
     own_sessions = _own_sessions(conn, tombstone) if inactive else []
     own_workflows = _own_workflows(conn, merged_id) if inactive else []
-    if inactive:
-        _cancel_transfer_offers(conn, merged_id)
+    offers_cancelled = _cancel_transfer_offers(conn, merged_id) if inactive else []
     refs = [
         ref
         for ref in id_refs(conn)
@@ -710,7 +709,16 @@ def _merge_rows(
         kept_email=keep_email,
         report=asdict(report),
     )
-    return report
+    return report, offers_cancelled
+
+
+def _settle_cancelled_offers(transfer_ids: list[str]) -> None:
+    try:
+        from src.artifacts.ownership_offers import settle_closed
+
+        settle_closed(transfer_ids, TRANSFER_CLOSE_REASON)
+    except Exception:
+        logger.exception("account merge: could not settle the cancelled ownership offers %s", transfer_ids)
 
 
 def _drop_membership_snapshots(user_ids: list[str]) -> None:
@@ -865,7 +873,7 @@ def merge_accounts(
             for user_id in sorted((survivor_id, merged_id)):
                 conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:id))"), {"id": user_id})
             survivor, merged = _refuse_pair(conn, survivor_id, merged_id, actor_id, lock=True)
-            report = _merge_rows(
+            report, offers_cancelled = _merge_rows(
                 conn,
                 survivor,
                 merged,
@@ -886,6 +894,7 @@ def merge_accounts(
         on_recorded(report)
     if dry_run:
         return report
+    _settle_cancelled_offers(offers_cancelled)
     linked_changed = report.identity_swaps.get("user_external_identities") in ("moved", "swapped")
     _drop_membership_snapshots([merged_id, survivor_id] if linked_changed else [merged_id])
     return _move_files(report)

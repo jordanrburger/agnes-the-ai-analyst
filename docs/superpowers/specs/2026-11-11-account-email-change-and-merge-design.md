@@ -514,8 +514,14 @@ Where the build deviated from this design:
   its rows in the sessions of its own that actually moved go with them, and
   where the survivor already takes part its row is reopened and the
   duplicate's is marked left), a pending `artifact_ownership_transfers`
-  offer to or from it (cancelled with reason `account_merged` through
-  `cancel_pending_for_user_in`, `to_user_id` and `from_user_id` kept),
+  offer to or from it (deactivation through `PATCH /api/users/{id}` or
+  `POST /api/users/{id}/deactivate` already cancels these with reason
+  `deactivated`; one still pending, on an
+  account deactivated before that or by a path that bypasses it, is
+  cancelled with reason `account_merged` through
+  `cancel_pending_for_user_in`, `to_user_id` and `from_user_id` kept, and
+  after the commit settled through `ownership_offers.settle_closed`, which
+  resolves its notices and audits `artifact.ownership.offer_close`),
   `workflow_approvals` and `workflow_human_tasks` assignees,
   `workflow_deputies`,
   `issue_participants`, user-principal `spending_mandate_spenders`,

@@ -898,6 +898,13 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
             )
         )
     assert env.client.post("/api/users/dup1/deactivate", headers=env.admin).status_code == 200
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_ownership_transfers (id, artifact_id, from_user_id, to_user_id) "
+                "VALUES ('offer2', 'wf-own', 'dup1', 'admin1')"
+            )
+        )
 
     merged = _api_merge(env, keep_email=keep_email)
 
@@ -914,11 +921,18 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
         "agent exchange allow-list of admin1",
         "workflow person binding wf-foreign",
         "source connection owner sc1",
-        "artifact ownership offer offer1 (cancelled)",
+        "artifact ownership offer offer2 (cancelled)",
     }
     access_kept = set(merged.json()["access_kept"])
     assert kept <= access_kept
-    assert not {f"chat session {own.id} (owner)", "workflow person binding wf-own"} & access_kept
+    assert (
+        not {
+            f"chat session {own.id} (owner)",
+            "workflow person binding wf-own",
+            "artifact ownership offer offer1 (cancelled)",
+        }
+        & access_kept
+    )
     assert merged.json()["groups_brought"] == {}
     assert not is_user_admin("analyst1")
     assert _scalar(env, "SELECT count(*) FROM artifact_user_grants WHERE user_id = 'analyst1'") == 0
@@ -948,9 +962,12 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
     assert _scalar(env, person, a="wf-foreign") == TOMBSTONE
     assert _scalar(env, person, a="wf-own") == final
     assert _scalar(env, "SELECT owner_user_id FROM workflows WHERE artifact_id = 'wf-own'") == "analyst1"
-    assert _scalar(
-        env, "SELECT to_user_id || ':' || status || ':' || close_reason FROM artifact_ownership_transfers"
-    ) == ("dup1:cancelled:account_merged")
+    offers = "SELECT string_agg(id || ':' || status || ':' || close_reason, ',' ORDER BY id) "
+    offers += "FROM artifact_ownership_transfers"
+    assert _scalar(env, offers) == "offer1:cancelled:deactivated,offer2:cancelled:account_merged"
+    closed = "SELECT string_agg(params->>'transfer_id' || ':' || (params->>'close_reason'), ',' "
+    closed += "ORDER BY params->>'transfer_id') FROM audit_log WHERE action = 'artifact.ownership.offer_close'"
+    assert _scalar(env, closed) == "offer1:deactivated,offer2:account_merged"
 
 
 def test_merge_moves_a_time_limited_artifact_share_with_its_end(env):

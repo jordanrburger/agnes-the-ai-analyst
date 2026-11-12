@@ -279,8 +279,9 @@ What to know before you run them:
     exchange allow-lists, person bindings in other owners' workflows, source
     connections it owns by address), which keep its placeholder address
     instead of the original's; bindings in its own workflows, which move to
-    the original paused, follow the original. Pending offers to hand an
-    artifact to it or from it are cancelled. Its own connections to outside
+    the original paused, follow the original. Deactivating an account
+    already cancels its pending offers to hand an artifact to it or from it;
+    the merge cancels any that are still pending. Its own connections to outside
     systems (data-source sign-ins and MCP source tokens and secrets) stay
     too; the person connects them again on the original. The report and the
     dry run list all of these by type and id (`access_kept`); give the
