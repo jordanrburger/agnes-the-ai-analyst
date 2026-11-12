@@ -1,4 +1,4 @@
-import { Button, Skeleton } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -16,8 +16,6 @@ export interface OwnershipOfferPanelProps {
   transferId: string
   now: Date
 }
-
-const WRAP_STYLE = { padding: '20px 24px' } as const
 
 const CLOSED_TEXT: Record<string, string> = {
   accepted: 'This offer was accepted.',
@@ -43,13 +41,7 @@ export function OwnershipOfferPanel({ api, item, transferId, now }: OwnershipOff
     />
   )
 
-  if (offer.isPending) {
-    return (
-      <div role="status" aria-busy="true" aria-label="Loading" style={WRAP_STYLE}>
-        <Skeleton height="lg" />
-      </div>
-    )
-  }
+  if (offer.isPending) return <StateView state="loading" message="Loading the offer…" />
   if (offer.isError) {
     const status = offer.error instanceof ApiError ? offer.error.status : 0
     if (status === 403 || status === 404) return <Unavailable />
