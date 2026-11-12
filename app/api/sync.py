@@ -22,6 +22,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import distribution_signed_urls_mode
 from app.job_correlation import stamp_request_id
 from app.utils import get_data_dir as _get_data_dir
+from app.services import disk_guard_alert
 from src import disk_guard
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.distribution import cached_mirror_index
@@ -332,6 +333,7 @@ def _begin_disk_guard_pass() -> disk_guard.LowDisk | None:
 
 def _record_disk_wait(state, sync_key: str, sync_kind: str, state_row: dict | None, low: disk_guard.LowDisk) -> None:
     reason, wait_until, wait_state = disk_guard.wait_record(state_row, low, datetime.now(UTC))
+    disk_guard_alert.note_wait()
     state.set_skipped(sync_key, reason, key_kind=sync_kind, wait_until=wait_until, wait_state=wait_state)
 
 
@@ -1919,6 +1921,8 @@ def _run_sync(
         )
         return None
 
+    disk_waiting_before = disk_guard_alert.waiting_before_pass()
+
     # Accumulates per-table failures across the sync (materialized pass +
     # extractor) so both the per-table operator alert below and the fatal-path
     # alert in the outer `except` can report the same context.
@@ -2596,6 +2600,7 @@ def _run_sync(
             if waiting:
                 result_sink["waiting_for_disk"] = waiting
         _sync_lock.release()
+        disk_guard_alert.after_pass(disk_waiting_before)
 
 
 # ---- Manifest ----

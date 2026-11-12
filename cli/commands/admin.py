@@ -1102,6 +1102,8 @@ def list_tables(as_json: bool = typer.Option(False, "--json")):
                 if reason:
                     line += f" ({reason})"
                 typer.echo(line)
+            if t.get("last_sync_wait_until"):
+                typer.echo(f"    waiting for disk until {t['last_sync_wait_until']}")
 
 
 @admin_app.command("unregister-table", rich_help_panel=_SECTION_DATA)

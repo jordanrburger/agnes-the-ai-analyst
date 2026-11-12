@@ -306,7 +306,7 @@ export function scheduleNote(schedule: NextSchedule | null | undefined): string 
     case 'inactive':
       return 'No version is active'
     case 'previous_open':
-      return 'The previous scheduled run is still open, so the next one waits'
+      return 'The previous run is still open, so the next one waits'
     case 'due':
       return 'Due now, starts at the next check'
     default:

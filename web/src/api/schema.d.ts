@@ -6369,6 +6369,8 @@ export interface paths {
          *         no sync_state row exists yet.
          *       - `last_sync_error`: the persisted error/skip-reason string when
          *         `last_sync_status` is 'error' or 'skipped'; None otherwise.
+         *       - `last_sync_wait_until`: ISO time a table held back by the disk
+         *         guard is next retried; None for every other row.
          *       - `last_sync`: full ISO timestamp of the last successful sync, or
          *         None if never synced. (`last_sync_display` below is the
          *         pre-existing truncated "YYYY-MM-DD HH:MM" form, kept for backward
@@ -14559,6 +14561,13 @@ export interface paths {
          *     for ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one
          *     origin (``person``, ``agent``, ``confluence``, ``notion``); it answers
          *     ``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.
+         *     With Spaces on, ``space`` keeps the members of one space (each still under
+         *     its own access) and ``is_space`` keeps or drops spaces; each row adds
+         *     ``is_space``, ``space_member_count`` (every member that isn't trashed,
+         *     including the ones the caller can't open), ``space_locked_count`` (how many
+         *     of those the caller can't open), ``space_preview`` (the titles of a space's
+         *     first three members the caller can read, in the space's order) and
+         *     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
          */
         get: operations["list_artifacts_api_artifacts_get"];
         put?: never;
@@ -14692,7 +14701,9 @@ export interface paths {
          *     and is ``null`` for an agent or shared-session credential. ``report`` keeps
          *     only reports, as on the list. ``origins`` counts each origin over the same
          *     rows except that it ignores ``origin``; it is absent while the
-         *     ``confluence_import`` switch is off.
+         *     ``confluence_import`` switch is off. ``spaces`` does the same for
+         *     ``space``: rows per space the caller can read, as ``{space, title, count}``,
+         *     absent while Spaces are off.
          */
         get: operations["list_facets_api_artifacts_facets_get"];
         put?: never;
@@ -32380,11 +32391,15 @@ export interface paths {
          * @description Make your own copy of an agent you can use.
          *
          *     The copy is named "<name> (copy)" and keeps the role, instructions, tone,
-         *     greeting and model. Attached data, memory domains, plugins and connections
+         *     greeting and model, and the plugins, connections, tables and memory scope
+         *     modes: an `all` mode on the copy reaches what you can reach yourself.
+         *     Attached data, memory domains, plugins and connections
          *     are copied only where you have access yourself; the rest are left out,
          *     counted in `dropped_items` and by kind in `dropped` (never by name). Schedules, sharing, tokens, memories, sign-in modes and the
          *     action policy are never copied. Any user who can use the agent may copy it;
-         *     the default agent cannot be copied (`default_agent_not_duplicable`).
+         *     the default agent cannot be copied (`default_agent_not_duplicable`). A
+         *     stack-surface or connector credential cannot copy an agent with an `all`
+         *     mode (`full_surface_credential_required`).
          */
         post: operations["duplicate_agent_api_v1_agents__agent_id__duplicate_post"];
         delete?: never;
@@ -44791,6 +44806,15 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** ArtifactFacetSpace */
+        ArtifactFacetSpace: {
+            /** Count */
+            count: number;
+            /** Space */
+            space: string;
+            /** Title */
+            title: string;
+        };
         /** ArtifactFacetStatus */
         ArtifactFacetStatus: {
             /** Draft */
@@ -44825,6 +44849,11 @@ export interface components {
             origins?: components["schemas"]["ArtifactFacetOrigin"][] | null;
             /** Owners */
             owners: components["schemas"]["ArtifactFacetOwner"][];
+            /**
+             * Spaces
+             * @description Rows per space the caller can read, ignoring the space filter; absent while Spaces are off.
+             */
+            spaces?: components["schemas"]["ArtifactFacetSpace"][] | null;
             status: components["schemas"]["ArtifactFacetStatus"];
             /** Topics */
             topics: components["schemas"]["ArtifactFacetTopic"][];
@@ -45434,6 +45463,8 @@ export interface components {
             } | null;
             /** Instance Audience */
             instance_audience?: string | null;
+            /** Is Space */
+            is_space?: boolean | null;
             /**
              * Last Edited At
              * @description The last real publish after an import; absent until one happens.
@@ -45520,6 +45551,14 @@ export interface components {
              * @description Set by some publish paths; absent otherwise.
              */
             source_type?: string | null;
+            /** Space Locked Count */
+            space_locked_count?: number | null;
+            /** Space Member Count */
+            space_member_count?: number | null;
+            /** Space Preview */
+            space_preview?: string[] | null;
+            /** Spaces */
+            spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             /** Status */
             status?: string | null;
             /** Title */
@@ -46165,6 +46204,13 @@ export interface components {
             name: string;
             /** User Id */
             user_id: string;
+        };
+        /** ArtifactSpaceRef */
+        ArtifactSpaceRef: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** ArtifactStarter */
         ArtifactStarter: {
@@ -55999,12 +56045,63 @@ export interface components {
         };
         /** DesignSystemCreate */
         DesignSystemCreate: {
+            /** Bundle */
+            bundle?: {
+                [key: string]: unknown;
+            } | null;
             /** Description */
             description?: string | null;
             /** Name */
             name: string;
             /** Slug */
             slug: string;
+        };
+        /** DesignSystemCreated */
+        DesignSystemCreated: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Font Links
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: only Agnes's bundled font stylesheet; external font links are never emitted.
+             */
+            font_links?: string[] | null;
+            /** Forked From */
+            forked_from?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Guide Url
+             * @description Rendered style guide on the reader host; null when no reader host is configured.
+             */
+            guide_url?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /**
+             * Swatches
+             * @description The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.
+             */
+            swatches?: {
+                [key: string]: string | string[];
+            } | null;
+            /** Updated At */
+            updated_at?: string | null;
+            version?: components["schemas"]["DesignSystemVersionCreated"] | null;
         };
         /** DesignSystemDetail */
         DesignSystemDetail: {
@@ -81443,6 +81540,12 @@ export interface components {
             /** Data */
             data: components["schemas"]["SpaceItem"][];
             /**
+             * Locked Count
+             * @description How many more are there that the viewer can't open. They are left out of data; trashed ones are not counted.
+             * @default 0
+             */
+            locked_count: number;
+            /**
              * Partial
              * @default false
              */
@@ -81567,6 +81670,11 @@ export interface components {
         };
         /** SpaceMemberInput */
         SpaceMemberInput: {
+            /**
+             * Group Label
+             * @description Group label in a curated space index. Omitted or empty keeps the current label; Undo of a removal sends the old one back.
+             */
+            group_label?: string | null;
             /** Position */
             position?: number | null;
         };
@@ -83078,6 +83186,8 @@ export interface components {
             last_sync_error?: string | null;
             /** Last Sync Status */
             last_sync_status: string;
+            /** Last Sync Wait Until */
+            last_sync_wait_until?: string | null;
             /** Max History Days */
             max_history_days?: number | null;
             /** Name */
@@ -118429,6 +118539,8 @@ export interface operations {
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
+                space?: string | null;
+                is_space?: boolean | null;
                 sort?: ("updated" | "created" | "opens" | "title" | "relevance") | null;
                 limit?: number;
                 offset?: number;
@@ -118785,6 +118897,8 @@ export interface operations {
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
+                space?: string | null;
+                is_space?: boolean | null;
             };
             header?: {
                 authorization?: string | null;
@@ -134382,7 +134496,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DesignSystemOut"];
+                    "application/json": components["schemas"]["DesignSystemCreated"];
                 };
             };
             /** @description Not authenticated */
