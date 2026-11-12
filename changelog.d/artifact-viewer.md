@@ -135,3 +135,8 @@
   links, Webhooks adds delivery status, saved channels and the Marked as final and Visit ended events, and
   Ownership holds rename, the link and password, trash and transfer. Publishing in the editor says when
   readers still see a pinned version.
+  A Page of an artifact now opens inside the viewer (`?page=<id>`, from Contents or a comment on it): the
+  bar names the Page under its artifact, a comment written there is about that Page, and Edit opens the
+  editor on it; a Page that was moved or deleted says so and links back. A Space's automatic overview
+  lists the documents you can't open too, by title, with Request access when you may ask, and counts
+  them ("4 documents · 1 you can't open"), matching the Contents tree.

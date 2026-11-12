@@ -13,7 +13,7 @@ const PAGE = 50
 
 async function fetchIndex(api: ApiClient, id: string, q: string, offset: number) {
   const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/space-index', {
-    params: { path: { artifact_id: id }, query: { limit: PAGE, offset, q } },
+    params: { path: { artifact_id: id }, query: { limit: PAGE, offset, q, include_locked: true } },
   } as never)
   if (error || !response.ok) throw new Error('The space couldn’t be loaded.')
   return data as unknown as SpaceIndex
@@ -52,6 +52,19 @@ export function mergeIndex(
       for (const item of group.items) {
         if (seen.has(item.id)) continue
         seen.add(item.id)
+        if (item.locked) {
+          target.items.push({
+            id: item.id,
+            title: item.title,
+            locked: true,
+            href: item.request_access_url ?? '',
+            summary: item.request_access_url
+              ? 'You don’t have access to this one yet.'
+              : 'You don’t have access to this one.',
+            meta: item.request_access_url ? 'Request access' : undefined,
+          })
+          continue
+        }
         target.items.push({
           id: item.id,
           title: item.title,
@@ -148,7 +161,13 @@ export function SpaceHome({
             }
           : undefined
       }
-      onOpen={(item) => void router.navigate({ href: item.href })}
+      onOpen={(item) => {
+        if (item.locked) {
+          if (item.href) window.location.assign(item.href)
+          return
+        }
+        void router.navigate({ href: item.href })
+      }}
     />
   )
 }

@@ -77,7 +77,13 @@ export function commentsApi(api: ApiClient, id: string) {
       if (error || !response.ok)
         throw new Error(detailText(error) ?? 'The reply couldn’t be posted.')
     },
-    post: async (body: { body: string; title?: string; selector?: Passage; version?: number }) => {
+    post: async (body: {
+      body: string
+      title?: string
+      selector?: Passage
+      version?: number
+      page_id?: string
+    }) => {
       const { error, response } = await api.POST('/api/artifacts/{artifact_id}/comments', {
         params: { path },
         body,
@@ -499,11 +505,13 @@ export function CommentComposer({
   head,
   showing,
   trashed,
+  page,
 }: {
   state: CommentsState
   head: number | null
   showing: number | null
   trashed: boolean
+  page?: { id: string; title: string } | null
 }) {
   const titleId = useId()
   const bodyId = useId()
@@ -516,7 +524,11 @@ export function CommentComposer({
       state.client.post(
         passage
           ? { body, selector: passage, ...(showing ? { version: showing } : {}) }
-          : { body, ...(title.trim() ? { title: title.trim() } : {}) },
+          : {
+              body,
+              ...(title.trim() ? { title: title.trim() } : {}),
+              ...(page ? { page_id: page.id } : {}),
+            },
       ),
     meta: { errorShownInline: true },
     onSuccess: () => {
@@ -535,7 +547,8 @@ export function CommentComposer({
   if (state.query.data && !state.query.data.may_comment)
     return <StateView state="empty" message="You can read comments here but not write them." />
   const expanded = open || body.trim() !== '' || title.trim() !== '' || passage !== null
-  const label = passage ? 'Comment on the selected passage' : 'Comment on the whole page'
+  const whole = page ? `Comment on ${page.title || 'this page'}` : 'Comment on the whole page'
+  const label = passage ? 'Comment on the selected passage' : whole
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       {passage && (
@@ -567,7 +580,7 @@ export function CommentComposer({
           autoFocus={passage !== null}
           minRows={expanded ? 3 : 1}
           value={body}
-          placeholder={passage ? 'Comment on this passage…' : 'Comment on the whole page…'}
+          placeholder={passage ? 'Comment on this passage…' : `${whole}…`}
           onFocus={() => setOpen(true)}
           onValueChange={setBody}
           maxLength={204800}

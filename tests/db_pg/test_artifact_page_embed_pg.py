@@ -182,6 +182,8 @@ def test_mint_refuses_unknown_trashed_and_home_pages_and_versions(main, world):
 
 
 def test_mint_for_a_page_is_plain_preview_only(main, world):
-    response = _mint(main, world, {"versions": [1], "page_id": world["page"], "purpose": "ask"})
-    assert response.status_code == 422
+    for purpose in ("ask", "view"):
+        response = _mint(main, world, {"versions": [1], "page_id": world["page"], "purpose": purpose})
+        assert response.status_code == 422
+        assert response.json()["detail"]["error"] == "page_embed_plain_only"
     assert _mint(main, world, {"versions": [1], "page_id": "bad id!"}).status_code == 422

@@ -89,7 +89,7 @@ describe('treeFromMap', () => {
     const page = treeFromMap(map)[0]?.children?.find((c) => c.label === 'Travel')?.children?.[0]
     expect(page?.label).toBe('Per diem')
     expect(page?.group).toBeUndefined()
-    expect(page?.href).toBe('/artifacts/a?space=root&space_path=root&page=p1#pd-pages')
+    expect(page?.href).toBe('/artifacts/a?space=root&space_path=root&page=p1')
   })
 
   it('offers access to a locked member without a link to it', () => {

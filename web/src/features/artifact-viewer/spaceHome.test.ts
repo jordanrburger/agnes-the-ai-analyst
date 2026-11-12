@@ -79,4 +79,36 @@ describe('mergeIndex', () => {
     )
     expect(group?.items[0]?.href).toBe('/artifacts/a')
   })
+
+  it('keeps documents the reader cannot open, titled only, with Request access when they may ask', () => {
+    const [group] = mergeIndex(
+      [
+        page([
+          {
+            label: null,
+            items: [
+              {
+                id: 'l1',
+                title: 'Board pack',
+                locked: true,
+                request_access_url: 'https://agnes.example.com/artifacts-access?share=s1',
+              } as never,
+              { id: 'l2', title: 'Payroll', locked: true } as never,
+            ],
+          },
+        ]),
+      ],
+      null,
+      null,
+    )
+    const [asked, closed] = group!.items
+    expect(asked).toMatchObject({
+      locked: true,
+      href: 'https://agnes.example.com/artifacts-access?share=s1',
+      meta: 'Request access',
+    })
+    expect(asked!.cover).toBeUndefined()
+    expect(closed).toMatchObject({ locked: true, href: '' })
+    expect(closed!.meta).toBeUndefined()
+  })
 })

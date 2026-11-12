@@ -3474,7 +3474,7 @@ def _embed_code_context(
     page_id: str | None = None,
 ) -> tuple[ReaderContext, str] | None:
     """Redeem a one-time embed code into a read-only :class:`ReaderContext`,
-    plus whether the response is to be rendered in ask mode.
+    plus the mode the response renders in: ``"ask"``, ``"view"`` or ``"embed"``.
 
     ``None`` on ANY failure — unknown, spent, expired, minted for another
     share, version or host, a trashed artifact, a user who no longer exists or

@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -229,7 +229,12 @@ export function useArtifactViewer(
   const [settings, setSettings] = useState<string | null>(() => sheetTarget(window.location.hash))
   const askedPage = search.page
   useEffect(() => {
-    if (askedPage) setSettings('pd-pages')
+    anchored.current = new Set()
+    if (!askedPage || askedPage === 'home') return
+    pendingReveal.current = null
+    setPicked(null)
+    setComparing(null)
+    setHighlight(false)
   }, [askedPage])
   useEffect(() => {
     const onHash = () => {
@@ -310,7 +315,8 @@ export function useArtifactViewer(
   })
   const mutateEditor = openEditor.mutate
   const startEdit = () => {
-    if (!openEditor.isPending) mutateEditor()
+    if (!openEditor.isPending)
+      mutateEditor(search.page && search.page !== 'home' ? search.page : undefined)
   }
   const reopenToEdit = () => setSettings('lifecycle')
   const [editAsked] = useState(editParam)
@@ -401,9 +407,27 @@ export function useArtifactViewer(
   const pageList = useQuery({
     queryKey: ['artifact-viewer', id, 'comment-pages'],
     queryFn: () => artifactDetailApi(api).pages(id),
-    enabled: enabled && !!spaceContext.data?.has_pages,
+    enabled: enabled && (!!spaceContext.data?.has_pages || !!askedPage),
     staleTime: 60_000,
   })
+  const viewedPage = askedPage
+    ? ((pageList.data ?? []).find((p) => p.id === askedPage && p.id !== 'home' && !p.trashed_at) ??
+      null)
+    : null
+  const onPage = !!askedPage && askedPage !== 'home'
+  const pageMissing = onPage && pageList.isSuccess && !viewedPage
+  const pageVersion =
+    viewedPage && search.page_version && search.page_version <= (viewedPage.latest_version ?? 0)
+      ? search.page_version
+      : (viewedPage?.head_version ?? null)
+  const homeHref = () => {
+    const params = new URLSearchParams(window.location.search)
+    params.delete('page')
+    params.delete('page_version')
+    const rest = params.toString()
+    return `/artifacts/${encodeURIComponent(id)}${rest ? `?${rest}` : ''}`
+  }
+  const goHome = () => void router.navigate({ href: homeHref() })
   const pageTitles = useMemo(
     () =>
       Object.fromEntries(
@@ -419,11 +443,14 @@ export function useArtifactViewer(
     pages: pageTitles,
     onOpenPage: data?.url
       ? (pageId: string) =>
-          window.open(
-            `${String(data.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(pageId)}`,
-            '_blank',
-            'noopener,noreferrer',
-          )
+          void router.navigate({
+            to: '.',
+            search: (prev: Record<string, unknown>) => ({
+              ...prev,
+              page: pageId,
+              page_version: undefined,
+            }),
+          } as never)
       : undefined,
     manage,
     versions: (versions.data ?? []).map((v) => v.number).sort((a, b) => b - a),
@@ -437,8 +464,19 @@ export function useArtifactViewer(
       data.status !== 'trashed'
         ? `/chat?artifact=${encodeURIComponent(data.share_id)}`
         : null,
-    onShowVersion: (n: number) => setPicked(n === head ? null : n),
+    onShowVersion: (n: number) => {
+      setPicked(n === head ? null : n)
+      if (onPage) goHome()
+    },
     onShowPassage: (thread: { id: string; version_number?: number | null }) => {
+      if (onPage) {
+        pendingReveal.current = thread.id
+        setPicked(
+          thread.version_number && thread.version_number !== head ? thread.version_number : null,
+        )
+        goHome()
+        return
+      }
       if (anchored.current.has(thread.id)) {
         postToFrame({ type: 'pub-reveal', tid: thread.id })
         return
@@ -479,6 +517,9 @@ export function useArtifactViewer(
     postToFrame({ type: 'pub-anchors', anchors })
   }, [anchors])
   const { setPassage, setActive } = comments
+  useEffect(() => {
+    setPassage(null)
+  }, [askedPage, setPassage])
   useEffect(() => {
     postToFrame({ type: 'pub-active', tid: comments.active ?? '' })
   }, [comments.active])
@@ -530,8 +571,12 @@ export function useArtifactViewer(
     onView: (n: number) => {
       setPicked(n === head ? null : n)
       setComparing(null)
+      if (onPage) goHome()
     },
-    onCompare: (from: number, to: number) => setComparing({ from, to }),
+    onCompare: (from: number, to: number) => {
+      setComparing({ from, to })
+      if (onPage) goHome()
+    },
   }
   const allPanels: ViewerPanel[] = [
     {
@@ -541,7 +586,13 @@ export function useArtifactViewer(
       body: <CommentsBody ctx={commentsCtx} state={comments} />,
       footer:
         head === null ? undefined : (
-          <CommentComposer state={comments} head={head} showing={showing} trashed={trashed} />
+          <CommentComposer
+            state={comments}
+            head={head}
+            showing={showing}
+            trashed={trashed}
+            page={viewedPage ? { id: viewedPage.id, title: viewedPage.title } : null}
+          />
         ),
     },
     {
@@ -595,24 +646,32 @@ export function useArtifactViewer(
     onPresentingChange: setPresenting,
     bar: (a) => ({
       back: { href: backHref(), label: 'Back to Artifacts' },
-      crumbs: trail.pending ? undefined : trail.crumbs,
+      crumbs: trail.pending
+        ? undefined
+        : onPage
+          ? [...trail.crumbs, { label: a.title || 'Untitled artifact', href: homeHref() }]
+          : trail.crumbs,
       lead: <Lead />,
-      title: a.title || 'Untitled artifact',
+      title: onPage
+        ? (viewedPage?.title ?? (pageMissing ? 'Page not found' : ''))
+        : a.title || 'Untitled artifact',
       marks: (
         <>
-          <VersionChip
-            versions={versions.data ?? []}
-            head={head}
-            showing={showing}
-            fresh={!!changes && changes.items.length > 0}
-            onPick={(n) => {
-              setPicked(n === head ? null : n)
-              setHighlight(false)
-              setComparing(null)
-            }}
-            onCompare={(from, to) => setComparing({ from, to })}
-            onAll={() => setSettings('pd-versions')}
-          />
+          {!onPage && (
+            <VersionChip
+              versions={versions.data ?? []}
+              head={head}
+              showing={showing}
+              fresh={!!changes && changes.items.length > 0}
+              onPick={(n) => {
+                setPicked(n === head ? null : n)
+                setHighlight(false)
+                setComparing(null)
+              }}
+              onCompare={(from, to) => setComparing({ from, to })}
+              onAll={() => setSettings('pd-versions')}
+            />
+          )}
           <Marks
             artifact={a}
             sharing={!at(a.viewer?.level, 'owner') || trashed}
@@ -670,7 +729,11 @@ export function useArtifactViewer(
         brand,
         narrow,
         present:
-          !comparing && head !== null && a.presentation !== 'off' && !hides.has('present')
+          !comparing &&
+          !onPage &&
+          head !== null &&
+          a.presentation !== 'off' &&
+          !hides.has('present')
             ? () => setPresenting(true)
             : undefined,
         edit: a.viewer?.edit
@@ -702,12 +765,12 @@ export function useArtifactViewer(
       comparing ? null : (
         <Banners
           trashed={trashed}
-          showing={showing}
+          showing={onPage ? head : showing}
           head={head}
-          showingNote={showingRow?.note}
+          showingNote={onPage ? undefined : showingRow?.note}
           onBackToCurrent={() => setPicked(null)}
           onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
-          changes={changesShut ? null : changes}
+          changes={changesShut || onPage ? null : changes}
           highlight={highlight}
           onHighlight={setHighlight}
           onDismissChanges={() => setChangesShut(true)}
@@ -728,7 +791,53 @@ export function useArtifactViewer(
         />
       ),
     canvas: (a) =>
-      comparing && !trashed && a.url ? (
+      onPage && !trashed ? (
+        viewedPage && pageVersion && a.url ? (
+          <ArtifactFrame
+            key={viewedPage.id}
+            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            onFrame={(node) => {
+              frameRef.current = node
+            }}
+            bare
+            title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
+            seed={`${a.id}:${viewedPage.id}`}
+            openHref={`${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`}
+            loadKey={`${viewedPage.id}:${pageVersion}`}
+            load={() =>
+              embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
+                pageId: viewedPage.id,
+              })
+            }
+          />
+        ) : pageList.isError ? (
+          <StateView
+            size="page"
+            state="failed"
+            title="The page couldn’t be loaded"
+            message="Check your connection and try again."
+            action={<ButtonInline onClick={() => void pageList.refetch()}>Try again</ButtonInline>}
+          />
+        ) : pageMissing || (viewedPage && !pageVersion) ? (
+          <StateView
+            size="page"
+            state="empty"
+            title={pageMissing ? 'This page isn’t here' : 'Nothing published on this page yet'}
+            message={
+              pageMissing
+                ? 'It may have been moved or deleted.'
+                : 'It shows here once a version is published.'
+            }
+            action={
+              <ButtonInline onClick={() => void router.navigate({ href: homeHref() })}>
+                Open {a.title || 'the home page'}
+              </ButtonInline>
+            }
+          />
+        ) : (
+          <StateView size="page" state="loading" title="Loading the page…" />
+        )
+      ) : comparing && !trashed && a.url ? (
         <CompareView
           key={`${comparing.from}-${comparing.to}`}
           ctx={versionsCtx}

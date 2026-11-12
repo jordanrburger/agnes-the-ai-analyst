@@ -19,6 +19,7 @@ export interface SpaceSearch {
   space?: string
   space_path?: string
   page?: string
+  page_version?: number
 }
 
 export function useSpaceTrail(
@@ -71,7 +72,7 @@ function hrefFor(node: MapNode): string {
   const base = spaceManageHref(node.artifact_id, ancestors.at(-1), ancestors)
   if (node.kind !== 'page' || !node.page_id) return base
   const joiner = base.includes('?') ? '&' : '?'
-  return `${base}${joiner}page=${encodeURIComponent(node.page_id)}#pd-pages`
+  return `${base}${joiner}page=${encodeURIComponent(node.page_id)}`
 }
 
 function iconFor(kind: MapNode['kind']) {
@@ -173,6 +174,13 @@ function mapHref(url: string | null | undefined, path: string | null | undefined
 
 export function Contents({ api, id, title, url, shareId, isSpace, trail, pageId }: ContentsProps) {
   const client = artifactDetailApi(api)
+  const pageHref = (target?: string) => {
+    const params = new URLSearchParams(window.location.search)
+    for (const key of ['page', 'page_version', 'version', 'q', 'edit']) params.delete(key)
+    if (target) params.set('page', target)
+    const rest = params.toString()
+    return `/artifacts/${encodeURIComponent(id)}${rest ? `?${rest}` : ''}`
+  }
   const root = trail[0]?.id ?? (isSpace ? id : null)
   const currentPath = [...trail.map((s) => s.shareId), ...(shareId ? [shareId] : [])]
   const map = useQuery({
@@ -249,14 +257,14 @@ export function Contents({ api, id, title, url, shareId, isSpace, trail, pageId 
                 label: title,
                 icon: iconFor('artifact'),
                 current: !pageId,
-                href: !pageId ? undefined : `/artifacts/${encodeURIComponent(id)}`,
+                href: !pageId ? undefined : pageHref(),
                 onPath: true,
                 children: pageRows.map((p) => ({
                   current: p.id === pageId,
                   id: p.id,
                   label: p.title,
                   icon: iconFor('page'),
-                  href: `/artifacts/${encodeURIComponent(id)}?page=${encodeURIComponent(p.id)}#pd-pages`,
+                  href: pageHref(p.id),
                 })),
               },
             ]

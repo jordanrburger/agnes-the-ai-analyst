@@ -209,6 +209,50 @@ describe('artifact viewer', () => {
     expect(await screen.findByText(/new line/)).toBeInTheDocument()
   })
 
+  it('reads a sub-Page in the canvas, titled by the Page under its artifact', async () => {
+    const minted: unknown[] = []
+    handlers.set(`GET /api/artifacts/${ID}/page-context`, () =>
+      json({ has_pages: true, is_space: false }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/pages`, () =>
+      json({
+        data: [
+          { id: 'home', kind: 'home', title: 'Q3 revenue review', head_version: 2 },
+          { id: 'p1', kind: 'page', title: 'EMEA detail', head_version: 3, latest_version: 3 },
+        ],
+      }),
+    )
+    mount('read', {}, `/artifacts/${ID}?page=p1`)
+    handlers.set(`POST /api/artifacts/${ID}/embed-codes`, async (req) => {
+      minted.push(await req.json())
+      return json({ codes: { '3': 'c3' } })
+    })
+    expect(await screen.findByRole('heading', { name: 'EMEA detail' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Q3 revenue review' })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}`,
+    )
+    expect(screen.queryByRole('button', { name: /^Version 2/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(minted).toEqual([{ versions: [3], page_id: 'p1' }]))
+    await waitFor(() =>
+      expect(document.querySelector('iframe')?.getAttribute('src')).toBe(
+        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3',
+      ),
+    )
+  })
+
+  it('says when a sub-Page is gone and offers the artifact instead', async () => {
+    handlers.set(`GET /api/artifacts/${ID}/page-context`, () =>
+      json({ has_pages: true, is_space: false }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/pages`, () =>
+      json({ data: [{ id: 'home', kind: 'home', title: 'Q3 revenue review', head_version: 2 }] }),
+    )
+    mount('read', {}, `/artifacts/${ID}?page=gone`)
+    expect(await screen.findByText('This page isn’t here')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open Q3 revenue review' })).toBeInTheDocument()
+  })
+
   it('lands a #pd-access link on Share for the owner', async () => {
     window.history.replaceState(null, '', '#pd-access')
     mount('owner')

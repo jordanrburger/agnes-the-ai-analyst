@@ -1,4 +1,5 @@
 import { Button, SearchInput } from '@keboola/design'
+import { LockIcon } from '@keboola/design/icons'
 import { useState } from 'react'
 import { ArtifactCover } from './ArtifactCover'
 import { AppLink } from './AppLink'
@@ -16,6 +17,7 @@ export interface SpaceOverviewItem {
   cover?: string | null
   coverSrcSet?: string
   meta?: string
+  locked?: boolean
 }
 
 export interface SpaceOverviewGroup {
@@ -43,7 +45,11 @@ const columns: Column<SpaceOverviewItem>[] = [
     header: 'Document',
     cell: (item) => (
       <div className="space-overview__name">
-        <AppLink href={item.href}>{item.title}</AppLink>
+        {item.locked && !item.href ? (
+          <span>{item.title}</span>
+        ) : (
+          <AppLink href={item.href}>{item.title}</AppLink>
+        )}
         {item.summary && <span className="index-cell-muted">{item.summary}</span>}
       </div>
     ),
@@ -52,6 +58,12 @@ const columns: Column<SpaceOverviewItem>[] = [
 
 function Media({ item }: { item: SpaceOverviewItem }) {
   const [failed, setFailed] = useState(false)
+  if (item.locked)
+    return (
+      <span className="space-overview__locked" aria-hidden>
+        <LockIcon size={20} />
+      </span>
+    )
   return item.cover && !failed ? (
     <img
       className="space-overview__cover"
@@ -83,6 +95,8 @@ export function SpaceOverview({
   onOpen,
 }: SpaceOverviewProps) {
   const rows = groups.flatMap((g) => g.items)
+  const locked = rows.filter((item) => item.locked).length
+  const total = `${rows.length}${more ? '+' : ''} ${rows.length === 1 && !more ? 'document' : 'documents'}`
   const indexGroups: IndexGroup<SpaceOverviewItem>[] = groups.map((g) => ({
     key: g.key,
     label: g.label,
@@ -101,9 +115,7 @@ export function SpaceOverview({
           {summary && <p className="space-overview__summary">{summary}</p>}
           {state === 'ready' && (
             <p className="space-overview__count">
-              {rows.length === 1 && !more
-                ? '1 document'
-                : `${rows.length}${more ? '+' : ''} documents`}
+              {locked > 0 ? `${total} · ${locked} you can’t open` : total}
             </p>
           )}
         </header>
@@ -135,18 +147,26 @@ export function SpaceOverview({
           }}
           onClear={search.value ? () => search.onChange('') : undefined}
           onRowActivate={onOpen}
-          card={(item) => (
-            <IndexCardLink
-              href={item.href}
-              title={item.title}
-              description={item.summary ?? undefined}
-              detail={item.meta}
-              media={<Media item={item} />}
-              mediaHeight={layout === 'compact' ? 88 : 132}
-              mediaFlush
-              onActivate={onOpen ? () => onOpen(item) : undefined}
-            />
-          )}
+          card={(item) =>
+            item.locked && !item.href ? (
+              <div className="space-overview__locked-card">
+                <Media item={item} />
+                <span className="space-overview__locked-title">{item.title}</span>
+                {item.summary && <span className="index-cell-muted">{item.summary}</span>}
+              </div>
+            ) : (
+              <IndexCardLink
+                href={item.href}
+                title={item.title}
+                description={item.summary ?? undefined}
+                detail={item.meta}
+                media={<Media item={item} />}
+                mediaHeight={layout === 'compact' ? 88 : 132}
+                mediaFlush
+                onActivate={onOpen && !item.locked ? () => onOpen(item) : undefined}
+              />
+            )
+          }
         />
         {notice && <p className="space-overview__notice">{notice}</p>}
         {more && (

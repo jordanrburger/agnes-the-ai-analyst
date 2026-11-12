@@ -60,4 +60,36 @@ describe('SpaceOverview', () => {
     expect(onClick).toHaveBeenCalled()
     expect(screen.getByText('Some connected artifacts are unavailable.')).toBeTruthy()
   })
+
+  it('counts documents the reader cannot open and leaves them out of in-app navigation', () => {
+    const onOpen = vi.fn()
+    render(
+      <SpaceOverview
+        {...base}
+        layout="cards"
+        onOpen={onOpen}
+        groups={[
+          {
+            key: 'all',
+            label: '',
+            items: [
+              { id: 'a1', title: 'Expense policy 2026', href: '/artifacts/a1' },
+              {
+                id: 'l1',
+                title: 'Board pack',
+                href: 'https://agnes.example.com/artifacts-access?share=s1',
+                locked: true,
+                meta: 'Request access',
+              },
+              { id: 'l2', title: 'Payroll', href: '', locked: true },
+            ],
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByText('3 documents · 2 you can’t open')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Payroll/ })).toBeNull()
+    fireEvent.click(screen.getByRole('link', { name: /Board pack/ }))
+    expect(onOpen).not.toHaveBeenCalled()
+  })
 })
