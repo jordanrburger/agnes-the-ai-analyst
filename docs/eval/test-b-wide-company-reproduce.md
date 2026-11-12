@@ -115,6 +115,10 @@ the build's count less the nodes merged away, and no asker may see more than the
 Seeds 20261112 and 20261113 stop with "no case fits shape 8 in tier medium": the generator found no medium
 intersection case for them. 20261114 is the first seed after them that fits every case.
 
+Its `protocol.stage2.lock` pins the same ontology (a copy, `ontology.stage2.yaml`) and table-row relationships, so
+the two stage2 builds differ only in the company. Run each build on its own stack from its own worktree, because
+`load-build` adds to a graph and a stub stack's files live in the worktree.
+
 ## 2. The paid stack for arms A, B and C
 
 Load the key into a temporary file with `envtool copy`, start the stack, and delete the file once `up` returns:
