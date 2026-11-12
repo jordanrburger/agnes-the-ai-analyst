@@ -2176,6 +2176,7 @@ def build_bootstrap(
         "person_initials_avatars": bool(switch_value("person_initials_avatars")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
+        "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
     }
     if any(switches.values()):

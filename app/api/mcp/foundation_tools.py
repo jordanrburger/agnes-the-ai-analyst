@@ -8849,11 +8849,12 @@ def register_foundation_tools(
 
         Args:
             name: DuckDB view name the table will be known by in queries.
-            source_type: ``keboola`` | ``bigquery`` | ``jira`` | ``local`` | ``databricks`` | ``snowflake``.
+            source_type: ``keboola`` | ``bigquery`` | ``jira`` | ``local`` | ``databricks`` | ``snowflake`` |
+                ``claude_enterprise`` (``source_table`` is ``usage_daily`` or ``engagement_daily``; pass any ``bucket``, it is not used).
             bucket: Source bucket (Keboola), dataset (BigQuery), or schema (Databricks/Snowflake).
             source_table: Raw table/view name in the bucket/dataset/schema. Defaults to ``name`` if omitted.
             query_mode: ``local`` | ``remote`` | ``materialized``. Defaults to ``materialized`` for
-                Databricks/Snowflake, ``remote`` for BigQuery, and ``local`` for Jira/Local; for Keboola
+                Databricks/Snowflake/Claude Enterprise, ``remote`` for BigQuery, and ``local`` for Jira/Local; for Keboola
                 the server decides. A Keboola ``local`` table above the instance's row threshold comes
                 back with ``warnings``.
             source_query: Optional SQL/materialize query. Omit for full-table auto-generation.
@@ -8870,7 +8871,7 @@ def register_foundation_tools(
         if not query_mode:
             if source_type == "bigquery":
                 query_mode = "remote"
-            elif source_type in ("databricks", "snowflake"):
+            elif source_type in ("databricks", "snowflake", "claude_enterprise"):
                 query_mode = "materialized"
             elif source_type != "keboola":
                 query_mode = "local"

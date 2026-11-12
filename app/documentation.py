@@ -83,6 +83,12 @@ def _gate_data_apps() -> bool:
     return data_apps_nav_enabled()
 
 
+def _gate_claude_enterprise_analytics() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("claude_enterprise_analytics"))
+
+
 def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
@@ -457,6 +463,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifact_live_cursors": _gate_artifact_live_cursors,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
+    "claude_enterprise_analytics": _gate_claude_enterprise_analytics,
     "issue_reports": _gate_issue_reports,
     "issue_triage": _gate_issue_triage,
     "issue_participants": _gate_issue_participants,

@@ -467,6 +467,7 @@ def _run_materialized_pass(
     kb_output_dir = Path(_get_data_dir()) / "extracts" / "keboola" / "data"
     dbx_output_dir = str(Path(_get_data_dir()) / "extracts" / "databricks")
     sf_output_dir = str(Path(_get_data_dir()) / "extracts" / "snowflake")
+    ce_output_dir = str(Path(_get_data_dir()) / "extracts" / "claude_enterprise")
 
     # Sentinel: max_bytes <= 0 (or None) disables the guardrail. `get_value()`
     # treats YAML `null` as "missing" → returns the default; operators must use
@@ -885,6 +886,27 @@ def _run_materialized_pass(
                     settings=sf_settings,
                     max_bytes=sf_max_bytes,
                 )
+            elif row_source_type == "claude_enterprise":
+                from app.switches import switch_value
+
+                if not switch_value("claude_enterprise_analytics"):
+                    summary["skipped"].append({"table": ref_name, "reason": "feature_disabled"})
+                    continue
+                from connectors.claude_enterprise.extractor import materialize_query as ce_materialize_query
+                from connectors.claude_enterprise.settings import resolve_claude_enterprise_settings
+
+                ce_settings = resolve_claude_enterprise_settings(row.get("connection_id"))
+                if ce_settings is None:
+                    ce_error = "Claude Enterprise connection missing or its API key is not stored"
+                    summary["errors"].append({"table": ref_name, "error": ce_error})
+                    state.set_error(sync_key, ce_error, key_kind=sync_kind)
+                    continue
+                stats = ce_materialize_query(
+                    table_id=ref_name,
+                    output_dir=ce_output_dir,
+                    source_table=row.get("source_table"),
+                    settings=ce_settings,
+                )
             else:
                 summary["errors"].append(
                     {
@@ -955,6 +977,7 @@ def _run_materialized_pass(
                 "bigquery": bq_output_dir,
                 "databricks": dbx_output_dir,
                 "snowflake": sf_output_dir,
+                "claude_enterprise": ce_output_dir,
                 "keboola": str(kb_output_dir.parent),
             }.get(row_source_type)
             if output_dir_for_hash is None:
