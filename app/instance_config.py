@@ -3297,15 +3297,23 @@ ARTIFACT_RECENT_OPENS_DAYS_DEFAULT = 90
 ARTIFACT_RECENT_OPENS_DAYS_MAX = 3650
 
 
+_recent_opens_days_warned: set[str] = set()
+
+
 def get_artifact_recent_opens_retention_days() -> int:
     val = get_value("retention", "artifact_recent_opens_days", default=ARTIFACT_RECENT_OPENS_DAYS_DEFAULT)
-    if isinstance(val, bool):
+    days = val if isinstance(val, int) and not isinstance(val, bool) else None
+    if days is None or days < 1:
+        marker = repr(val)
+        if marker not in _recent_opens_days_warned:
+            _recent_opens_days_warned.add(marker)
+            logger.warning(
+                "retention.artifact_recent_opens_days must be a whole number from 1 to %d; using %d",
+                ARTIFACT_RECENT_OPENS_DAYS_MAX,
+                ARTIFACT_RECENT_OPENS_DAYS_DEFAULT,
+            )
         return ARTIFACT_RECENT_OPENS_DAYS_DEFAULT
-    try:
-        days = int(val)
-    except (TypeError, ValueError):
-        return ARTIFACT_RECENT_OPENS_DAYS_DEFAULT
-    return min(max(days, 1), ARTIFACT_RECENT_OPENS_DAYS_MAX)
+    return min(days, ARTIFACT_RECENT_OPENS_DAYS_MAX)
 
 
 def get_web_journey_retention_days() -> int:

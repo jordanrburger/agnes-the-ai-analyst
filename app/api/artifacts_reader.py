@@ -2717,7 +2717,7 @@ def _page_home(request: Request, ctx: ReaderContext, number: int | None = None, 
     return response
 
 
-def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> Iterator[bytes]:
+def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False, source: str = "page") -> Iterator[bytes]:
     key = row.get("source_key") if markdown else row.get("html_key")
     if not key:
         raise NotFound("Page content not found")
@@ -2726,7 +2726,7 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> It
         first = next(iterator, b"")
     except KeyError as exc:
         raise NotFound("Page content not found") from exc
-    _record_read(ctx, int(ctx.artifact["head_version"]), source="page", recent=not markdown)
+    _record_read(ctx, int(ctx.artifact["head_version"]), source=source, recent=not markdown)
     return _Primed(first, iterator)
 
 
@@ -2756,7 +2756,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
             response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + "raw=1"
         return response
     page, row = _reader_page(ctx, page_id, number)
-    stream = _page_stream(ctx, row)
+    stream = _page_stream(ctx, row, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
     stream = _delivered(

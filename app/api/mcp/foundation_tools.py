@@ -37,6 +37,7 @@ from mcp.server.lowlevel.server import Server as LowLevelServer
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
+from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
@@ -2445,7 +2446,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         personal_artifact_agent_on = False
     if not personal_artifact_agent_on:
-        hidden |= PERSONAL_ARTIFACT_AGENT_TOOL_NAMES
+        hidden |= PERSONAL_ARTIFACT_AGENT_TOOL_NAMES - PRIVATE_HISTORY_TOOL_NAMES
     try:
         from src.artifacts.recent_opens import enabled as recently_opened_enabled
 
@@ -16807,7 +16808,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return {"ok": True}
 
-    @tool(read_only=False, destructive=True, title="Clear Recently Opened History")
+    @tool(read_only=False, destructive=True, title="Delete Recently Opened History")
     async def artifact_recent_clear() -> dict:
         """Clear your whole Recently opened history of artifacts. It cannot be undone.
 
@@ -16816,9 +16817,9 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.delete(f"{base_url}/api/me/recent-artifacts", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            return {"ok": True}
 
-    @tool(read_only=False, title="Recently Opened Retention")
+    @tool(read_only=False, title="Get Or Set Recently Opened Retention")
     async def artifact_recent_settings(retention_days: int | None = None, reset: bool = False) -> dict:
         """Read or change how long your Recently opened history is kept.
 

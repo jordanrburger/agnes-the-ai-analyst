@@ -3268,20 +3268,31 @@ it started after the person's last clear (`user_preferences.recent_opens_cleared
 set in the same transaction that deletes the rows under the exclusive lock).
 
 **Retention.** The server keeps `retention.artifact_recent_opens_days` (default
-90, 1 to 3650; `0` is not forever). A person may choose a shorter time
+90, 1 to 3650). Unlike the other retention keys, `0` is not forever: `0` or any
+value that is not a positive whole number in `instance.yaml` reads as the default
+90 (with a warning in the log), a value above 3650 as 3650, and the admin write
+path refuses them with `422`. A person may choose a shorter time
 (`user_preferences.recent_opens_retention_days`); saving it deletes older rows in
 the same transaction, so a longer choice later never brings them back. The list
 filters by the effective window and first prunes the caller's expired rows; the
 daily `retention-prune` sweep prunes everyone, re-checking each row's window in
-the delete itself.
+the delete itself. One window is accepted: if an admin lowers the server value and
+raises it again before the next daily prune, a person who did not open their list in
+between keeps the entries the lower value would have removed.
 
 **The list.** Newest first with a keyset cursor. An item the person can still open
 (the same rule as the Artifacts list, or the same public link it was opened through,
 still live) carries its current title, owner and links; any other item carries only
 the title seen at the open. Being listed is not a permission: every open is
-authorised again. The person's own personal artifact agent reads it through
-`artifact_recent`, limited to what that agent can reach; every other agent,
-view-as, chat, Storage API and stack credentials are refused.
+authorised again. The person reads and changes it with their own session, PAT
+or MCP connector. Their own personal artifact agent only reads it, through
+`artifact_recent`, in its own conversation (recognised server-side from the
+conversation's agent and the person's live binding) or on its agent session,
+limited to what it can reach and with the page cursor taken only from entries it
+may see. Every other agent, an ordinary chat conversation, view-as, restricted
+principals, service and Storage API credentials are refused. MCP calls of the
+four history tools are audited without an argument hash and send no product
+event, and recording failures are logged by error class only.
 
 Surfaces: `GET|DELETE /api/me/recent-artifacts`, `POST
 /api/me/recent-artifacts/remove`, `GET|PUT /api/me/recent-artifacts/settings`,

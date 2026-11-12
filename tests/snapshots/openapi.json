@@ -100848,7 +100848,6 @@
         "properties": {
           "artifact_id": {
             "maxLength": 200,
-            "minLength": 1,
             "title": "Artifact Id",
             "type": "string"
           }
@@ -100857,19 +100856,6 @@
           "artifact_id"
         ],
         "title": "RecentArtifactRemove",
-        "type": "object"
-      },
-      "RecentArtifactsCleared": {
-        "properties": {
-          "removed": {
-            "title": "Removed",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "removed"
-        ],
-        "title": "RecentArtifactsCleared",
         "type": "object"
       },
       "RecentArtifactsResponse": {
@@ -196246,7 +196232,6 @@
     },
     "/api/artifacts/{artifact_id}/opened": {
       "post": {
-        "description": "Record that you opened this artifact's page in the browser, for your own Recently opened history.\n\nAnswers 204 in every case; it records nothing for a token, an agent,\nview-as, or while the feature is off.",
         "operationId": "artifact_opened_api_artifacts__artifact_id__opened_post",
         "parameters": [
           {
@@ -228575,14 +228560,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecentArtifactsCleared"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

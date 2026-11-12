@@ -21,6 +21,7 @@ this module, just defined here alongside the rest of the request context.
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime, timedelta
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -92,6 +93,13 @@ def auto_duration_ms() -> int | None:
     if t0 is None:
         return None
     return int((time.monotonic() - t0) * 1000)
+
+
+def request_started_at() -> datetime | None:
+    t0 = _request_started.get()
+    if t0 is None:
+        return None
+    return datetime.now(UTC) - timedelta(seconds=time.monotonic() - t0)
 
 
 def run_without_request_timing(fn, /, *args, **kwargs):

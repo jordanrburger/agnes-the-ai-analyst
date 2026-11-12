@@ -970,9 +970,10 @@ def resolve_reader_context(
     from app.artifacts.access import at_least, public_link_active
     from app.instance_config import artifacts_config
     from src.artifacts.recent_opens import speculative_request
+    from src.audit_context import request_started_at
     from src.repositories import artifacts_repo
 
-    opened_at = datetime.now(UTC)
+    opened_at = request_started_at() or datetime.now(UTC)
     if request.method in _MUTATING:
         require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 

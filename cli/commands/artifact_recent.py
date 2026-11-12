@@ -8,7 +8,7 @@ import typer
 from cli.client import api_delete, api_get, api_post, api_put
 
 recent_app = typer.Typer(
-    help="Your own Recently opened artifacts: list, remove one, clear, and how long they are kept.",
+    help="List the artifacts you recently opened in a browser.",
     invoke_without_command=True,
 )
 
@@ -71,7 +71,10 @@ def recent_list(
 
 @recent_app.command("remove")
 def recent_remove(artifact_id: str = typer.Argument(..., metavar="ARTIFACT_ID", help="Artifact id from the list")):
-    """Remove one artifact from your Recently opened history; opening it again adds it back."""
+    """Remove one artifact from your Recently opened history.
+
+    Opening it again adds it back.
+    """
     resp = api_post("/api/me/recent-artifacts/remove", json={"artifact_id": artifact_id})
     if resp.status_code != 204:
         _fail(resp)
@@ -84,9 +87,9 @@ def recent_clear(yes: bool = typer.Option(False, "--yes", "-y", help="Clear with
     if not yes and not typer.confirm("Clear your whole Recently opened history?"):
         raise typer.Exit(1)
     resp = api_delete("/api/me/recent-artifacts")
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         _fail(resp)
-    typer.echo(f"cleared {resp.json().get('removed', 0)} entries")
+    typer.echo("cleared your Recently opened history")
 
 
 @recent_app.command("retention")

@@ -16031,13 +16031,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Artifact Opened
-         * @description Record that you opened this artifact's page in the browser, for your own Recently opened history.
-         *
-         *     Answers 204 in every case; it records nothing for a token, an agent,
-         *     view-as, or while the feature is off.
-         */
+        /** Artifact Opened */
         post: operations["artifact_opened_api_artifacts__artifact_id__opened_post"];
         delete?: never;
         options?: never;
@@ -74133,11 +74127,6 @@ export interface components {
         RecentArtifactRemove: {
             /** Artifact Id */
             artifact_id: string;
-        };
-        /** RecentArtifactsCleared */
-        RecentArtifactsCleared: {
-            /** Removed */
-            removed: number;
         };
         /** RecentArtifactsResponse */
         RecentArtifactsResponse: {
@@ -144970,13 +144959,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["RecentArtifactsCleared"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

@@ -8,9 +8,13 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 SWITCH = "artifact_recently_opened"
+PRIVATE_HISTORY_TOOL_NAMES = frozenset(
+    {"artifact_recent", "artifact_recent_remove", "artifact_recent_clear", "artifact_recent_settings"}
+)
 TITLE_MAX = 300
 RECORDED_READER_SOURCES = frozenset({"page", "review"})
 INTERACTIVE_ORIGINS = frozenset({"session", "dev"})
+_ARTIFACT_ID = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩]")
 _SPECULATIVE_HEADERS = ("sec-purpose", "purpose", "x-purpose", "x-moz")
 _SPECULATIVE_WORDS = ("prefetch", "prerender", "preview")
@@ -20,6 +24,10 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def valid_artifact_id(value: Any) -> bool:
+    return isinstance(value, str) and _ARTIFACT_ID.fullmatch(value) is not None
 
 
 def clean_title(value: Any) -> str:
@@ -60,8 +68,8 @@ def record(*, user_id: str, artifact_id: str, title: Any, share_id: str | None, 
                 opened_at=opened_at or datetime.now(UTC),
             )
         )
-    except Exception:
-        log.warning("recently opened: recording an open failed for artifact=%s", artifact_id, exc_info=True)
+    except Exception as exc:
+        log.warning("recently opened: recording an open failed (%s)", type(exc).__name__)
         return False
 
 
@@ -103,8 +111,8 @@ def record_reader_open(ctx: Any, source: str) -> bool:
             share_id=ctx.share_id,
             opened_at=getattr(ctx, "opened_at", None),
         )
-    except Exception:
-        log.warning("recently opened: a reader open could not be checked", exc_info=True)
+    except Exception as exc:
+        log.warning("recently opened: a reader open could not be checked (%s)", type(exc).__name__)
         return False
 
 

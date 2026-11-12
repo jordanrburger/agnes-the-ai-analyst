@@ -115,3 +115,64 @@ def test_a_space_home_read_is_not_an_open(reader_state, monkeypatch):
     assert calls == []
     artifacts_reader._record_read(ctx, 1, source="page")
     assert calls == ["page"]
+
+
+def test_a_failed_insert_never_logs_what_was_opened(monkeypatch, caplog):
+    import logging
+
+    from sqlalchemy.exc import IntegrityError
+
+    class _Broken:
+        def record(self, **_kwargs):
+            raise IntegrityError(
+                "INSERT INTO artifact_recent_opens",
+                {"title": "Confidential acquisition", "uid": "u-secret", "share": "share-secret"},
+                Exception("violates foreign key constraint"),
+            )
+
+    monkeypatch.setattr(recent_opens, "enabled", lambda: True)
+    monkeypatch.setattr("src.repositories.artifact_recent_opens_repo", lambda: _Broken())
+    with caplog.at_level(logging.DEBUG):
+        stored = recent_opens.record(
+            user_id="u-secret",
+            artifact_id="a1",
+            title="Confidential acquisition",
+            share_id="share-secret",
+            opened_at=None,
+        )
+    assert stored is False
+    assert "IntegrityError" in caplog.text
+    for secret in ("Confidential acquisition", "u-secret", "share-secret", "foreign key"):
+        assert secret not in caplog.text
+
+
+def test_a_raw_page_read_is_not_an_open(reader_state, monkeypatch):
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    from app.api import artifacts_reader
+
+    sources: list[str] = []
+    monkeypatch.setattr(recent_opens, "record_reader_open", lambda ctx, source: sources.append(source))
+    monkeypatch.setattr(reader_state["service"], "record_read", lambda **_kw: True, raising=False)
+    monkeypatch.setattr(
+        reader_state["service"], "store", SimpleNamespace(iter_bytes=lambda key: iter([b"<p>page</p>"]))
+    )
+    monkeypatch.setattr(
+        artifacts_reader,
+        "resolve_page",
+        lambda artifact_id, page_id: SimpleNamespace(is_home=False, canonical_id=page_id),
+    )
+    monkeypatch.setattr(
+        artifacts_reader,
+        "_reader_page",
+        lambda ctx, page_id, number=None: ({"id": page_id}, {"html_key": "k", "number": 1}),
+    )
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/p/s/pages/P1/raw", "headers": [], "query_string": b""}
+    )
+    ctx = ReaderContext(artifact=reader_state["artifact"], actor=None)
+    artifacts_reader._page_response(request, ctx, "P1", None, raw=True)
+    assert sources == ["raw"]
+    assert recent_opens.reader_open_qualifies(_ctx(), sources[0]) is False

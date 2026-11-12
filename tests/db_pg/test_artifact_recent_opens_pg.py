@@ -133,7 +133,7 @@ def test_clear_wins_over_an_open_that_started_before_it(env, pg_engine):
     pub = _create(env)
     started = datetime.now(UTC)
     r = env["c"].delete(LIST, headers=env["reader"])
-    assert r.status_code == 200
+    assert r.status_code == 204
     assert _record(READER_ID, pub["id"], started) is False
     assert _rows(pg_engine, READER_ID) == []
     assert _record(READER_ID, pub["id"], datetime.now(UTC) + timedelta(seconds=1)) is True
@@ -146,7 +146,7 @@ def test_clear_removes_every_entry_and_counts_them(env, pg_engine):
     _record(READER_ID, first["id"], now)
     _record(READER_ID, second["id"], now)
     r = env["c"].delete(LIST, headers=env["reader"])
-    assert r.status_code == 200 and r.json() == {"removed": 2}
+    assert r.status_code == 204
     assert _rows(pg_engine, READER_ID) == []
     with pg_engine.connect() as conn:
         params = conn.execute(
@@ -219,7 +219,8 @@ def test_switch_off_hides_the_list_but_keeps_clear_remove_and_settings(env, pg_e
     assert c.put(SETTINGS, json={"retention_days": 30}, headers=h).status_code == 200
     assert c.post(REMOVE, json={"artifact_id": pub["id"]}, headers=h).status_code == 204
     _record_direct(pg_engine, READER_ID, pub["id"])
-    assert c.delete(LIST, headers=h).json() == {"removed": 1}
+    assert c.delete(LIST, headers=h).status_code == 204
+    assert _rows(pg_engine, READER_ID) == []
 
 
 def _record_direct(pg_engine, user_id: str, artifact_id: str) -> None:
@@ -455,3 +456,117 @@ def test_any_other_agent_or_a_borrowed_personal_agent_is_refused(env, pg_engine,
     assert env["c"].get(LIST, headers=env["owner"]).status_code == 403
     as_principal(_agent_principal(str(binding["agent_id"]), READER_ID, {pub["id"]}))
     assert env["c"].get(LIST, headers=env["owner"]).status_code == 403
+
+
+def test_an_open_stalled_before_a_clear_is_not_added_back(env, pg_engine):
+    from app.auth.dependencies import get_current_user
+    from src.repositories import users_repo
+
+    pub = _create(env)
+    person = users_repo().get_by_id(READER_ID)
+    app = env["c"].app
+
+    def _clear_while_the_open_waits():
+        _repo().clear(READER_ID, cleared_at=datetime.now(UTC))
+        return person
+
+    app.dependency_overrides[get_current_user] = _clear_while_the_open_waits
+    try:
+        r = env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+    assert r.status_code == 204
+    assert _rows(pg_engine, READER_ID) == []
+
+
+def test_the_agent_cursor_never_points_at_an_entry_it_cannot_open(env, pg_engine, as_principal):
+    import base64
+
+    from src.personal_agent.provisioning import ensure_personal_agent
+
+    gone, kept = _create(env), _create(env)
+    now = datetime.now(UTC)
+    _record(OWNER_ID, gone["id"], now)
+    _record(OWNER_ID, kept["id"], now - timedelta(minutes=5))
+    _sql(pg_engine, "UPDATE artifacts SET status = 'trashed', trashed_at = now() WHERE id = :id", id=gone["id"])
+    binding = ensure_personal_agent(OWNER_ID)
+    as_principal(_agent_principal(str(binding["agent_id"]), OWNER_ID, {gone["id"], kept["id"]}))
+    body = _list(env, "owner", limit=1)
+    assert [i["artifact_id"] for i in body["items"]] == [kept["id"]]
+    cursor = body.get("next_cursor")
+    if cursor:
+        assert gone["id"] not in base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
+
+
+def test_ids_postgres_cannot_store_are_refused_before_the_query(env):
+    import base64
+
+    nul = base64.urlsafe_b64encode("2026-11-12T00:00:00+00:00|A\x00".encode()).decode().rstrip("=")
+    r = env["c"].get(LIST, params={"cursor": nul}, headers=env["reader"])
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "invalid_cursor"
+    for bad in ("A\x00", "a/b", "", "x" * 201):
+        r = env["c"].post(REMOVE, json={"artifact_id": bad}, headers=env["reader"])
+        assert r.status_code == 422, bad
+
+
+def _chat_headers(session_id: str) -> dict:
+    from app.auth.jwt import create_access_token
+
+    return _auth(
+        create_access_token(
+            user_id=OWNER_ID,
+            email="analyst@test.com",
+            extra_claims={"scope": "chat", "chat_session_id": session_id},
+        )
+    )
+
+
+def test_the_personal_agent_reads_in_its_own_conversation_and_plain_chat_is_refused(env, pg_engine):
+    from app.auth.access import mint_agent_session_jwt
+    from app.chat.types import Surface
+    from src.personal_agent.provisioning import ensure_personal_agent
+    from src.repositories import chat_session_repo
+
+    pub = _create(env)
+    _record(OWNER_ID, pub["id"], datetime.now(UTC))
+    binding = ensure_personal_agent(OWNER_ID)
+    own = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, agent_id=str(binding["agent_id"])
+    )
+    plain = chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB)
+    c = env["c"]
+    r = c.get(LIST, headers=_chat_headers(own.id))
+    assert r.status_code == 200, r.text
+    assert [i["artifact_id"] for i in r.json()["items"]] == [pub["id"]]
+    for method, path, body in (
+        ("DELETE", LIST, None),
+        ("POST", REMOVE, {"artifact_id": pub["id"]}),
+        ("GET", SETTINGS, None),
+        ("PUT", SETTINGS, {"retention_days": 7}),
+    ):
+        assert c.request(method, path, json=body, headers=_chat_headers(own.id)).status_code == 403, path
+    assert c.get(LIST, headers=_chat_headers(plain.id)).status_code == 403
+    assert c.get(LIST, headers=_auth(mint_agent_session_jwt(own.id))).status_code == 200
+    env["switch"]["personal"] = False
+    assert c.get(LIST, headers=_chat_headers(own.id)).status_code == 403
+    assert len(_rows(pg_engine, OWNER_ID)) == 1
+
+
+def test_a_person_on_their_own_mcp_connector_is_the_person(env, pg_engine, monkeypatch):
+    from app.auth.jwt import create_access_token
+
+    monkeypatch.setattr("app.auth.mcp_oauth.issued_access_token", lambda _token: object())
+    connector = _auth(
+        create_access_token(user_id=READER_ID, email="other@test.com", extra_claims={"scope": "mcp-oauth"})
+    )
+    pub = _create(env)
+    _record(READER_ID, pub["id"], datetime.now(UTC))
+    c = env["c"]
+    r = c.get(LIST, headers=connector)
+    assert r.status_code == 200 and [i["artifact_id"] for i in r.json()["items"]] == [pub["id"]]
+    assert c.get(SETTINGS, headers=connector).status_code == 200
+    assert c.put(SETTINGS, json={"retention_days": 30}, headers=connector).status_code == 200
+    assert c.post(REMOVE, json={"artifact_id": pub["id"]}, headers=connector).status_code == 204
+    assert c.delete(LIST, headers=connector).status_code == 204
+    assert c.post(f"/api/artifacts/{pub['id']}/opened", headers=connector).status_code == 204
+    assert _rows(pg_engine, READER_ID) == []

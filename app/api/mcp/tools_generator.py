@@ -46,6 +46,7 @@ from connectors.mcp.client import (
     call_tool_async,
     exc_summary,
 )
+from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.artifacts.action_dispatch import (
     DispatchGuard,
     DispatchRefused,
@@ -994,7 +995,8 @@ def install_tool_call_audit(
             raise
         finally:
             duration_ms = int((time.perf_counter() - started) * 1000)
-            args_hash = hash_args(arguments)
+            private = name in PRIVATE_HISTORY_TOOL_NAMES
+            args_hash = None if private else hash_args(arguments)
             user_agent = _user_agent_of(context)
             edge_params = _edge_audit_params(context) if edge else {}
 
@@ -1006,7 +1008,7 @@ def install_tool_call_audit(
                     resource=f"mcp_tool:{name}",
                     params={
                         "tool": name,
-                        "args_hash": args_hash,
+                        **({"args_hash": args_hash} if args_hash is not None else {}),
                         **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
                         **({"client": client} if client else {}),
                         **edge_params,
@@ -1014,6 +1016,8 @@ def install_tool_call_audit(
                     result=result_marker,
                     duration_ms=duration_ms,
                 )
+                if private:
+                    return
                 _record_tool_called(
                     caller=caller,
                     caller_user_id=caller_user_id,

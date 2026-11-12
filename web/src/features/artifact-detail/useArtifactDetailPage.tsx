@@ -223,7 +223,10 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
-  useRecordOpen(artifactId, page.isSuccess, client.opened)
+  const navigationKey = useRouterState({
+    select: (state) => state.location.state.__TSR_key ?? state.location.href,
+  })
+  useRecordOpen(artifactId, navigationKey, page.isSuccess, client.opened)
   const panelMode = page.data?.context.data_panel
     ? dataModeOf(page.data.context.data_panel)
     : 'none'

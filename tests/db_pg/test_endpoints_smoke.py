@@ -265,7 +265,7 @@ class TestRecentArtifactsSmoke:
         assert (
             c.post("/api/me/recent-artifacts/remove", json={"artifact_id": artifact_id}, headers=h).status_code == 204
         )
-        assert c.delete("/api/me/recent-artifacts", headers=h).json() == {"removed": 0}
+        assert c.delete("/api/me/recent-artifacts", headers=h).status_code == 204
 
 
 @pytest.mark.pg_only
