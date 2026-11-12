@@ -11,6 +11,7 @@ import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   Chart,
+  ConfirmAction,
   FactList,
   IndexBody,
   KpiTiles,
@@ -668,7 +669,7 @@ function sessionColumns(
                 disabled={busy}
                 onClick={() => onHold(row, false)}
               >
-                Release my hold
+                Remove restriction
               </Button>
             )}
           </span>
@@ -680,7 +681,7 @@ function sessionColumns(
             disabled={busy}
             onClick={() => onHold(row, true)}
           >
-            Hold back
+            Restrict
           </Button>
         ) : (
           '—'
@@ -699,14 +700,16 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
     placeholderData: keepPreviousData,
   })
   const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState<SelfSessionRow | null>(null)
   const hold = useMutation({
     mutationFn: ({ row, restricted }: { row: SelfSessionRow; restricted: boolean }) =>
       meActivityApi(api).holdSession(row.session_id ?? '', restricted),
     onSuccess: (_, { restricted }) => {
+      setConfirming(null)
       toast.success(
         restricted
-          ? 'Session held back: only you and a super admin can read it.'
-          : 'Your hold is released.',
+          ? 'Session restricted: only you and a super admin can read it.'
+          : 'Restriction removed.',
       )
       void queryClient.invalidateQueries({ queryKey: ['me-activity', 'sessions'] })
     },
@@ -720,7 +723,8 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
       <IndexBody
         columns={sessionColumns(
           sessions.data?.sensitivity_enabled ?? false,
-          (row, restricted) => hold.mutate({ row, restricted }),
+          (row, restricted) =>
+            restricted ? setConfirming(row) : hold.mutate({ row, restricted }),
           hold.isPending,
         )}
         rows={sessions.data?.rows}
@@ -750,6 +754,17 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
             />
           ) : null
         }
+      />
+      <ConfirmAction
+        open={confirming !== null}
+        title="Restrict this session?"
+        body="Only you and a super admin will be able to read this session. Other admins can no longer open it, and it is left out of shared statistics and organization memory. It stays stored, and you can remove the restriction any time."
+        confirmLabel="Restrict session"
+        busyLabel="Restricting…"
+        busy={hold.isPending}
+        tone="primary"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => confirming && hold.mutate({ row: confirming, restricted: true })}
       />
       <Lead>
         Waiting means the session is on the server but its usage has not been counted yet. That

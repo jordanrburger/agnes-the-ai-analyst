@@ -223,18 +223,18 @@ telemetry of it.
 ### Keep a session stored but readable only by you
 
 When your administrator has turned on session sensitivity, Agnes scores each
-analysed session and holds back the ones that look confidential or personal.
-To hold one of your own sessions back yourself, use Hold back in the Sessions
-table of [your activity](/me/activity?view=sessions) (Release my hold undoes it), or run:
+analysed session and restricts the ones that look confidential or personal.
+To restrict one of your own sessions yourself, use Restrict in the Sessions
+table of [your activity](/me/activity?view=sessions) (Remove restriction undoes it), or run:
 
 ```
-agnes hold-session --session <id>
+agnes restrict-session --session <id>
 ```
 
-Without `--session` it holds the session it runs in. The session stays stored,
+Without `--session` it restricts the session it runs in. The session stays stored,
 but only you and a super admin can read it, and it is left out of shared
-statistics and organization memory. `agnes hold-session --release` takes your
-hold off; it never lowers a hold the model or a super admin made. To erase a
+statistics and organization memory. `agnes restrict-session --release` removes
+your restriction; it never lowers a restriction the model or a super admin made. To erase a
 session instead, use `agnes mark-private`.
 
 ## Who can see your conversations

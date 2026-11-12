@@ -308,15 +308,20 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
         {ctx.startedBy && <AudienceChips filters={ctx.audience} />}
         <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={4} />
         <ViewTabs
-          views={(['overview', 'conversations', 'audit', 'sensitivity'] as View[]).map((view) => ({
-            id: view,
-            label: VIEW_LABELS[view],
-            href: hrefFor({
-              ...search,
-              view: view === 'overview' ? undefined : view,
-              page: undefined,
-            }),
-          }))}
+          views={(['overview', 'conversations', 'audit', 'sensitivity'] as View[])
+            .filter(
+              (view) =>
+                view !== 'sensitivity' || ctx.sensitivity.data?.enabled || resolved.view === view,
+            )
+            .map((view) => ({
+              id: view,
+              label: VIEW_LABELS[view],
+              href: hrefFor({
+                ...search,
+                view: view === 'overview' ? undefined : view,
+                page: undefined,
+              }),
+            }))}
           activeId={resolved.view}
           onSelect={(id) =>
             setSearch({ view: id === 'overview' ? undefined : (id as Exclude<View, 'overview'>) })

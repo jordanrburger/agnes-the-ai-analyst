@@ -15,7 +15,7 @@
   Held-back sessions are left out of the facets, topics, taxonomy and memory signals, and
   signals already captured from a session are deleted when it becomes held.
   A super admin's read of a held-back transcript is audited as
-  `session_analysis.restricted_read`. A person can hold one of their own sessions back with `agnes hold-session`
+  `session_analysis.restricted_read`. A person can hold one of their own sessions back with `agnes restrict-session`
   (`--release` undoes it), which calls `PUT /api/upload/restricted-sessions/{session_id}`; it only adds to the decision and answers 404 while the switch is off.
   A transcript upload that carries no session id is refused to an admin who cannot read
   restricted sessions while scoring is on.

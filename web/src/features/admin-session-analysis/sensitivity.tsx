@@ -241,21 +241,25 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
         <StateView state="failed" message="Failed to load session sensitivity." />
       ) : !report?.enabled ? (
         <Note tone="neutral">
-          Sensitive sessions are not being checked. When this is on, each analysed session is
-          scored for confidential, work-unrelated and personal data, and risky ones are held back
-          from other people. Ask the person who runs your Agnes instance to turn it on.
+          Sensitive sessions are not being checked. Turn on the Session sensitivity switch in
+          Instance settings to score each analysed session and hold back confidential or personal
+          ones.
         </Note>
       ) : (
         <KpiTiles label="Session sensitivity" tiles={sensitivityTiles(report)} columns={4} />
       ),
     },
-    {
-      id: 'held',
-      title: 'Held-back sessions',
-      meta: report?.can_override
-        ? 'Release, restrict or erase a session on a super admin’s say-so.'
-        : 'Only a super admin can change a decision.',
-      body: report?.enabled ? <HeldTable client={client} report={report} /> : null,
-    },
+    ...(report?.enabled
+      ? [
+          {
+            id: 'held',
+            title: 'Held-back sessions',
+            meta: report?.can_override
+              ? 'Release, restrict or erase a session on a super admin’s say-so.'
+              : 'Only a super admin can change a decision.',
+            body: report ? <HeldTable client={client} report={report} /> : null,
+          },
+        ]
+      : []),
   ]
 }

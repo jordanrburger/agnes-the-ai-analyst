@@ -145,7 +145,7 @@ from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
 from cli.commands.issue import issue_app
 from cli.commands.library import library_app
-from cli.commands.hold_session import hold_session_app
+from cli.commands.restrict_session import restrict_session_app
 from cli.commands.mark_private import mark_private_app
 from cli.commands.marketplace import marketplace_app
 from cli.commands.mcp import mcp_app
@@ -685,7 +685,7 @@ app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(push_app, name="push", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(update_workspace_app, name="update-workspace", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(mark_private_app, name="mark-private", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
-app.add_typer(hold_session_app, name="hold-session", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(restrict_session_app, name="restrict-session", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(statusline_app, name="statusline", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(onboarded_app, name="onboarded", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 
