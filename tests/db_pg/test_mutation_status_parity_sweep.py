@@ -82,7 +82,7 @@ _SKIP_SUBSTR = (
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "DELETE /api/me/recent-artifacts": (
-        "artifact_recent_opens_repo() is PG-only (0534_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
+        "artifact_recent_opens_repo() is PG-only (0535_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
     ),
     "POST /api/admin/artifacts/reassign": (
         "artifacts_repo() is PG-only (A3 ratchet) and resolves as a route dependency before the body is "

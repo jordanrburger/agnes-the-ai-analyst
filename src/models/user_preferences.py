@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, PrimaryKeyConstraint, String
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, PrimaryKeyConstraint, String
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,6 +24,7 @@ class UserPreference(Base):
     artifact_live_cursors: Mapped[str | None] = mapped_column(String, nullable=True)
     recent_opens_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     recent_opens_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    google_chat_notifications: Mapped[bool] = mapped_column(Boolean, server_default=sql_text("true"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sql_text("CURRENT_TIMESTAMP"), nullable=False
     )

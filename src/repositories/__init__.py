@@ -406,6 +406,7 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
     "agent_voice_extensions_repo",
@@ -1549,6 +1550,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "google_chat_bindings": {
+        PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
     },
     "agent_voice_extensions": {
         PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
@@ -2829,6 +2833,10 @@ def home_pins_repo() -> Any:
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def google_chat_bindings_repo() -> Any:
+    return _build("google_chat_bindings")
 
 
 def agent_voice_extensions_repo() -> Any:

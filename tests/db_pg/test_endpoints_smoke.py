@@ -406,6 +406,61 @@ class TestTeamsSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestGoogleChatSmoke:
+    def test_key_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+        import json
+
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert c.get("/api/admin/google-chat", headers=h).json()["detail"] == {"kind": "google_chat_disabled"}
+        switch_on = {"sections": {"google_chat": {"enabled": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+
+            pem = (
+                rsa.generate_private_key(public_exponent=65537, key_size=2048)
+                .private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                )
+                .decode()
+            )
+            path = "/api/admin/google-chat/service-account-key"
+            key = {
+                "type": "service_account",
+                "client_email": "agnes-chat@example.iam.gserviceaccount.com",
+                "private_key": pem,
+                "token_uri": "https://oauth2.googleapis.com/token",
+            }
+            bad = c.put(path, json={"value": json.dumps({**key, "token_uri": "https://evil.test/token"})}, headers=h)
+            assert bad.status_code == 422 and pem not in bad.text
+            not_pem = c.put(path, json={"value": json.dumps({**key, "private_key": "secret-material"})}, headers=h)
+            assert not_pem.status_code == 422 and "secret-material" not in not_pem.text
+            assert c.put(path, json={"value": json.dumps(key)}, headers=h).status_code == 200
+            r = c.get("/api/admin/google-chat", headers=h)
+            assert r.json() == {
+                "enabled": True,
+                "has_key": True,
+                "usable": True,
+                "client_email": "agnes-chat@example.iam.gserviceaccount.com",
+            }
+            assert "PRIVATE KEY" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.get("/api/admin/google-chat", headers=h).json()["has_key"] is False
+            gone = c.delete("/api/admin/google-chat/bindings/no-such-user", headers=h)
+            assert gone.status_code == 404 and gone.json()["detail"] == {"kind": "user_not_found"}
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestTeamsBindSmoke:
     def test_link_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
