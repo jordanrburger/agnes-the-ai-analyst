@@ -912,6 +912,7 @@ class LiveDataService:
         results = {query.name: ran[query.name] for query in manifest.queries if query.name in ran}
         payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": results}
         key = self._viewer_cache_key(artifact, viewer)
+        finished = batch.finish() if batch is not None else {}
         # A slower run that started earlier must not replace a newer one that
         # finished first: keep whichever run STARTED later (ISO-8601 UTC
         # stamps compare correctly as strings). The comparison and the write
@@ -922,16 +923,7 @@ class LiveDataService:
         # by a timer, so a stalled holder cannot lose it mid-write.
         with self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
-            latest = self._viewer_cached(artifact, viewer) or {}
-            catalog_newer = str(latest.get("refreshed_at") or "") > attempt
-            if catalog_newer and batch is None:
-                return {
-                    "generation": 0,
-                    "results": self._entitled(manifest, viewer, latest.get("results") or {}),
-                    "refreshed_at": latest.get("refreshed_at"),
-                    "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
-                    "refreshed": False,
-                }
+            catalog_newer = self._viewer_catalog_refreshed_at(artifact, viewer) > attempt
             # Cached, never stored: a viewer-mode result belongs to one
             # reader, and an object in the bucket is one bug away from
             # belonging to all of them. Kept for two cadences, not one: the
@@ -939,16 +931,25 @@ class LiveDataService:
             # failure then would have no last-good rows to carry forward.
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
-            if catalog_newer:
-                results = {
-                    name: entry
-                    for name, entry in (latest.get("results") or {}).items()
-                    if not getattr(manifest.get(name), "over_fetches", False)
-                }
-            else:
+            if not catalog_newer:
                 self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
                 self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
-            fetched = batch.commit(conn) if batch is not None else {}
+            fetched = batch.commit(conn, finished) if batch is not None else {}
+        latest = self._viewer_cached(artifact, viewer) if catalog_newer else None
+        if latest is not None and batch is None:
+            return {
+                "generation": 0,
+                "results": self._entitled(manifest, viewer, latest.get("results") or {}),
+                "refreshed_at": latest.get("refreshed_at"),
+                "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
+                "refreshed": False,
+            }
+        if latest is not None:
+            results = {
+                name: entry
+                for name, entry in (latest.get("results") or {}).items()
+                if not getattr(manifest.get(name), "over_fetches", False)
+            }
         results = {
             query.name: fetched[query.name] if query.name in fetched else results[query.name]
             for query in manifest.queries
@@ -966,7 +967,7 @@ class LiveDataService:
             # Carried-forward rows pass the same serve-time check as cached
             # ones: a failed refresh is not a way around it.
             "results": self._entitled(manifest, viewer, results),
-            "refreshed_at": latest.get("refreshed_at") if catalog_newer else payload["refreshed_at"],
+            "refreshed_at": latest.get("refreshed_at") if latest is not None else payload["refreshed_at"],
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": not catalog_newer,
         }
@@ -2060,7 +2061,10 @@ class LiveDataService:
             "results": {**(base.get("results") or {}), **fetched["results"]},
         }
 
-    def _viewer_cached_catalog(self, artifact: dict, viewer: dict | None) -> dict | None:
+    def _viewer_catalog_refreshed_at(self, artifact: dict, viewer: dict) -> str:
+        return str((self._viewer_catalog_entry(artifact, viewer) or {}).get("refreshed_at") or "")
+
+    def _viewer_catalog_entry(self, artifact: dict, viewer: dict | None) -> dict | None:
         if not viewer:
             return None
         raw = self.cache.kv_get(self._viewer_cache_key(artifact, viewer))
@@ -2070,7 +2074,11 @@ class LiveDataService:
             cached = json.loads(raw)
         except ValueError:
             return None
-        if not isinstance(cached, dict):
+        return cached if isinstance(cached, dict) else None
+
+    def _viewer_cached_catalog(self, artifact: dict, viewer: dict | None) -> dict | None:
+        cached = self._viewer_catalog_entry(artifact, viewer)
+        if cached is None:
             return None
         if cached.get("enforcement_mode") != "passthrough":
             if self._enforcement_mode(artifact) == "passthrough":

@@ -215,6 +215,22 @@ class FakeDataRepo:
         return None
 
 
+class LockTrackingDataRepo:
+    def __init__(self) -> None:
+        self.held = False
+        self.engine = self
+
+    @contextlib.contextmanager
+    def begin(self):
+        try:
+            yield None
+        finally:
+            self.held = False
+
+    def lock_viewer_cache(self, conn, key: str) -> None:
+        self.held = True
+
+
 class FakeStore:
     def __init__(self, queries: list[dict]) -> None:
         self.queries = queries
@@ -292,10 +308,10 @@ ARTIFACT = {
 def world(registry):
     cache, runner, access, policies = FakeCache(), FakeRunner(), Access(), Policies()
 
-    def build(*, sql: str = PAYROLL_SQL, resolver=None) -> LiveDataService:
+    def build(*, sql: str = PAYROLL_SQL, resolver=None, data_repo=None) -> LiveDataService:
         return LiveDataService(
             repo=FakeRepo(),
-            data_repo=FakeDataRepo(),
+            data_repo=data_repo or FakeDataRepo(),
             store=FakeStore([{"name": "payroll", "sql": sql}]),
             runner=runner,
             cache=cache,
@@ -397,6 +413,37 @@ def test_an_entry_without_stored_dependencies_is_not_served(world):
     del payload["results"]["payroll"]["tables"]
     world["cache"].values[key] = json.dumps(payload)
     assert _rows(live) == []
+
+
+def test_no_lookup_needing_a_database_connection_runs_while_the_viewer_cache_lock_is_held(world, registry):
+    data_repo = LockTrackingDataRepo()
+    under_lock: list[str] = []
+
+    def tracked(name, fn):
+        def call(*args, **kwargs):
+            if data_repo.held:
+                under_lock.append(name)
+            return fn(*args, **kwargs)
+
+        return call
+
+    world["access"].can_read = tracked("table_access", world["access"].can_read)
+    world["policies"].fingerprint = tracked("policy_fingerprint", world["policies"].fingerprint)
+    registry.list_all = tracked("catalog", registry.list_all)
+    live = world["build"](data_repo=data_repo)
+
+    assert live.refresh_viewer(ARTIFACT, viewer=VIEWER)["refreshed"] is True
+    _age(world["cache"], 3700)
+    run = world["runner"].run
+
+    def a_newer_run_commits_meanwhile(*args, **kwargs):
+        _age(world["cache"], -3700 - 86400)
+        return run(*args, **kwargs)
+
+    world["runner"].run = a_newer_run_commits_meanwhile
+    out = live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    assert out["refreshed"] is False and out["results"]["payroll"]["rows"] == [[100000]]
+    assert under_lock == []
 
 
 # -- R3: policy failures, expiry and the policy revision ---------------------

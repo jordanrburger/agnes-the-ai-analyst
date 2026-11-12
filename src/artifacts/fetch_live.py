@@ -588,8 +588,7 @@ class Batch:
             return ctx.failed(_late())
         return self.entries
 
-    def commit(self, conn: Any) -> dict[str, dict]:
-        entries = self.finish()
+    def commit(self, conn: Any, entries: dict[str, dict]) -> dict[str, dict]:
         ctx = self.ctx
         if ctx is None or not self.store or self.lease is None:
             return entries
