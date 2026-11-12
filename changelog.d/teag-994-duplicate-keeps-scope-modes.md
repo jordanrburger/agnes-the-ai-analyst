@@ -6,6 +6,8 @@
   keeps each mode; `all` on the copy means everything the person who made the copy can access. A token
   limited to the stack surface (a stack personal token or the MCP connector) cannot copy an agent with an `all` mode;
   it gets `403 full_surface_credential_required` naming the modes, as when it sets those modes on create or edit.
-- **A duplicated agent keeps plugins picked through the agent's scope.** Plugins set with `agnes agent scope set`
-  or `PUT /api/v1/agents/{agent_id}/scope` were not copied and not counted in `dropped`; they are now copied where
-  you can use them and counted as `skill` otherwise.
+- **A duplicated agent copies the plugins its source uses now.** After `agnes agent scope set` or
+  `PUT /api/v1/agents/{agent_id}/scope` changed an agent's plugins, a duplicate copied the agent's earlier plugin
+  picks instead: it brought back plugins removed from the source and left out plugins added to it, without counting
+  them in `dropped`. The copy now takes the source's current plugins, copied where you can use them and counted as
+  `skill` otherwise.

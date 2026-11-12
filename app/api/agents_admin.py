@@ -2596,13 +2596,9 @@ async def duplicate_agent(
 
     is_owner = row["owner_user_id"] == user["id"]
     status = "draft" if is_owner and row.get("status") == "draft" else "ready"
-    plugins = _decode(row.get("plugins"), None)
-    if not plugins:
-        plugins = [r["item_id"] for r in scope if r["item_type"] == "plugin"] or plugins
-    kept_plugins: list[str] | None = None
-    if isinstance(plugins, list):
-        kept_plugins = [p for p in (str(x) for x in plugins) if admin or _plugin_visible(p, user, conn)]
-        _leave_out("skill", len(plugins) - len(kept_plugins))
+    plugins = list(dict.fromkeys(r["item_id"] for r in scope if r["item_type"] == "plugin"))
+    kept_plugins = [p for p in plugins if admin or _plugin_visible(p, user, conn)]
+    _leave_out("skill", len(plugins) - len(kept_plugins))
     dropped = sum(left_out.values())
     modes_all = [field for field in _SELECTED_MODE_FIELDS if row.get(field) == "all"]
     refuse_restricted_control_fields(user, set(modes_all))
