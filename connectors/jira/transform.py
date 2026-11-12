@@ -1132,7 +1132,7 @@ def write_parquet_atomic(table: pa.Table, dest: Path) -> Path:
     of any month, so the rest never come back without an operator re-running the
     batch transform.
 
-    The actual publish mechanism — per-process temp, ``chmod 0644``,
+    The actual publish mechanism — ``chmod 0644``,
     ``os.replace``, cleanup-on-failure-not-``finally`` — moved to
     `src.parquet_publish.atomic_publish` (#1359), shared by every other
     extract-layout writer; see that module's docstring for the full mechanism

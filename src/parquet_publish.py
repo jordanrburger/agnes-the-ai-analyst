@@ -158,6 +158,8 @@ def _release_owner_lock(tmp: Path, *, keep_lock_file: bool = False) -> None:
     try:
         if not keep_lock_file:
             _owner_lock_path(tmp).unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning("Could not remove the owner lock of %s, a later sweep removes it: %s", tmp, e)
     finally:
         os.close(fd)
 

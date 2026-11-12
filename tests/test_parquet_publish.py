@@ -1,5 +1,5 @@
 """`src.parquet_publish` — the shared atomic-publish protocol every extract-layout
-parquet writer routes through: per-process temp path -> chmod 0644 -> os.replace.
+parquet writer routes through: temp path -> chmod 0644 -> os.replace.
 
 Extracted out of `connectors/jira/transform.py::write_parquet_atomic` (#1354) so
 the ten other publish sites #1359 found (Keboola, BigQuery, MCP, `src/ingest`)
@@ -201,14 +201,14 @@ def test_a_failing_commit_leaves_no_temp_behind_explicit_pair(tmp_path, failing_
     """The shape the connectors' `materialize_query` functions use — they call
     `atomic_publish_finalize` directly and none of them wrap it."""
     dest = tmp_path / "t.parquet"
-    tmp = pub.atomic_publish_temp_path(dest)
-    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = pub.claim_publish_temp(dest)
     tmp.write_bytes(FOOTERLESS)
 
     with pytest.raises(OSError):
         pub.atomic_publish_finalize(tmp, dest)
 
     assert not tmp.exists(), "the temp must not outlive a failed commit"
+    assert list(tmp_path.glob("*.lock")) == []
     assert not dest.exists()
 
 
