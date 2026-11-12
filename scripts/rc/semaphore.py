@@ -485,6 +485,10 @@ READINESS = "s0/readiness.json"
 COMPARE = "s1/compare.json"
 UPGRADE_RECORD = "s2/upgrade.json"
 UPGRADE_NOT_ENABLED_NOTE = "The upgrade check is not enabled in this run: no upgrade verdict."
+BASELINE_UNFINISHED_NOTE = (
+    "Only the baseline left a shard unfinished: the candidate's failures were classified by the baseline re-runs, "
+    "a known issue was not checked against the baseline in that shard, so the run is at most AMBER."
+)
 PREV_NODES = "prev_release_nodes.txt"
 L2_CULPRITS = "l2-culprits.json"
 RERUN_DIR = "s4/rerun"
@@ -726,7 +730,12 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
         notes = [*notes, UPGRADE_NOT_ENABLED_NOTE]
     prev_nodes = _read_prev_nodes(stages_dir, unfinished)
     candidate_cases = _read_instance_shards(stages_dir, "candidate", expected_shards, unfinished)
-    baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, unfinished)
+    baseline_unfinished: list[tuple[str, str]] = []
+    baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, baseline_unfinished)
+    if unfinished:
+        unfinished += baseline_unfinished
+    elif baseline_unfinished:
+        notes = [*notes, BASELINE_UNFINISHED_NOTE]
     summary = summ.summarize(candidate_cases, known)
     counts = {
         "regression": 0,
@@ -782,12 +791,13 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_e
     classes = {finding.cls for finding in findings}
     if classes & {REGRESSION, UPGRADE}:
         colour = RED
-    elif classes & {PRE_EXISTING, NEW_COVERAGE, KNOWN_NOW_PASSING}:
+    elif classes & {PRE_EXISTING, NEW_COVERAGE, KNOWN_NOW_PASSING} or baseline_unfinished:
         colour = AMBER
     else:
         colour = GREEN
     return FinalVerdict(
         colour,
+        unfinished=[f"{stage}: {detail}" for stage, detail in baseline_unfinished],
         counts=counts,
         findings=findings,
         known_failing=known_failing,
