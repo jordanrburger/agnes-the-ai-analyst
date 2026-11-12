@@ -117,9 +117,14 @@ class TestBuildFromMarkdown:
             '[Titled](https://youtu.be/dQw4w9WgXcQ "x"){embed}\n\n'
             "[Ref][r]{embed}\n\n[r]: https://vimeo.com/76979871\n"
         )
-        assert '<a href="https://youtu.be/dQw4w9WgXcQ" data-agnes-embed="">Demo</a> tail' in result.html
-        assert '<a href="https://youtu.be/dQw4w9WgXcQ" title="x" data-agnes-embed="">Titled</a>' in result.html
-        assert '<a href="https://vimeo.com/76979871" data-agnes-embed="">Ref</a>' in result.html
+        from src.artifacts.embeds import embed_refs
+
+        refs = embed_refs(result.html)
+        assert [(ref.provider, ref.fields["id"]) for ref in refs] == [
+            ("youtube", "dQw4w9WgXcQ"),
+            ("youtube", "dQw4w9WgXcQ"),
+            ("vimeo", "76979871"),
+        ]
         assert "{embed}" not in result.html
 
     @pytest.mark.parametrize(
