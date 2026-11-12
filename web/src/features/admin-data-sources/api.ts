@@ -557,7 +557,7 @@ export function adminDataSourcesApi(api: ApiClient) {
       ),
     groups: (): Promise<Group[]> => unwrap(api.GET('/api/admin/groups')),
     createGroup: (name: string): Promise<Group> =>
-      unwrap(api.POST('/api/admin/groups', { body: { name, description: null } })),
+      unwrap(api.POST('/api/admin/groups', { body: { name, description: null, owned: false } })),
     grant: (pkg_id: string, group_id: string, requirement: Requirement) =>
       unwrap(
         api.POST('/api/admin/grants', {

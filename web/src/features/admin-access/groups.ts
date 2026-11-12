@@ -16,16 +16,17 @@ const SYNC_LABEL: Record<string, string> = {
   'system:google-sync': 'Synced from Google',
   'system:microsoft-sync': 'Synced from Microsoft',
   'system:okta-sync': 'Synced from Okta',
-  'system:powerbi-sync': 'Synced from Power BI',
   'system:sharepoint-acl-sync': 'Synced from SharePoint',
 }
+
+export const OWNED_TERM = 'Owned'
 
 const MEMBER_SOURCE: Record<string, string> = {
   admin: 'Added by an admin',
   google_sync: 'Synced from Google Workspace',
   microsoft_sync: 'Synced from Microsoft Entra ID',
   okta_sync: 'Synced from Okta',
-  powerbi_sync: 'Synced from Power BI',
+  owner: 'Added by the group owner',
   keboola_sync: 'Synced from Keboola',
   system_seed: 'System-managed',
   instance_yaml: 'Listed in instance.yaml',
@@ -39,8 +40,18 @@ export function syncLabel(group: OverviewGroup): string | null {
   return SYNC_LABEL[group.created_by ?? ''] ?? null
 }
 
+export function ownedLabel(group: OverviewGroup): string | null {
+  return group.owner_id ? `${OWNED_TERM} by ${group.owner || 'an admin'}` : null
+}
+
+export function listOriginLabel(group: OverviewGroup): string | null {
+  return (
+    syncLabel(group) ?? (group.owner_id ? OWNED_TERM : null) ?? (group.is_system ? 'System' : null)
+  )
+}
+
 export function originLabel(group: OverviewGroup): string | null {
-  return syncLabel(group) ?? (group.is_system ? 'System' : null)
+  return syncLabel(group) ?? ownedLabel(group) ?? (group.is_system ? 'System' : null)
 }
 
 export function isSynced(group: OverviewGroup): boolean {

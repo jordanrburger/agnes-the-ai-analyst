@@ -25,7 +25,7 @@ def owned_ensure(source: str, added_by: str) -> EnsureGroup:
 
     def ensure(group: ExternalGroup) -> dict[str, Any] | None:
         row = groups.ensure(group.key, description=group.label, created_by=added_by)
-        if row.get("created_by") != added_by:
+        if row is None or row.get("created_by") != added_by:
             logger.warning("%s: group %s exists but was not created by this source; skipped", source, group.key)
             return None
         return row

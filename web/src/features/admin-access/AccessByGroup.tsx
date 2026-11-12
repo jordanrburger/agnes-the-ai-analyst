@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { Badge } from '@keboola/design'
 import {
   AppLink,
   ConfirmAction,
@@ -18,7 +17,9 @@ import { BuildAppsSwitch, WhoBuildsApps, offersBuildApps } from './BuildApps'
 import { GroupDialog } from './GroupDialog'
 import { GrantPicker, GrantTable } from './GroupGrants'
 import { GroupList } from './GroupList'
+import { OriginBadge } from './OriginBadge'
 import { GroupMembers } from './GroupMembers'
+import { useConfirmOwned } from './ownedGroups'
 import { WaitingList, useWaitingShares } from './GroupWaiting'
 import {
   canRename,
@@ -43,6 +44,7 @@ export interface AccessByGroupProps {
   term: string
   dialog: 'new' | 'edit' | 'grant' | undefined
   buildApps: boolean
+  ownedGroups: boolean
   onSearch: (
     next: {
       open?: string
@@ -64,12 +66,14 @@ export function useAccessByGroup({
   term,
   dialog,
   buildApps,
+  ownedGroups,
   onSearch,
 }: AccessByGroupProps) {
   const client = useMemo(() => accessApi(api), [api])
   const queryClient = useQueryClient()
   const narrow = useNarrow(SPLIT_QUERY)
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
+  const confirmOwned = useConfirmOwned()
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY }),
@@ -145,7 +149,10 @@ export function useAccessByGroup({
     deletingNow.current = true
     setBusy(true)
     try {
-      await client.deleteGroup(selected.id)
+      const done = await confirmOwned.confirmable((confirm) =>
+        client.deleteGroup(selected.id, confirm),
+      )
+      if (!done) return
       await refresh()
       toast.success(`${groupName(selected)} deleted`)
       setDeleting(false)
@@ -171,9 +178,7 @@ export function useAccessByGroup({
           title: groupName(group),
           subtitle: group.description || undefined,
           back: narrow ? { href: '/admin/access', label: 'Access' } : undefined,
-          badges: originLabel(group) ? (
-            <Badge color="gray-inverse">{originLabel(group)}</Badge>
-          ) : undefined,
+          badges: originLabel(group) ? <OriginBadge group={group} full /> : undefined,
           facts: [
             { label: 'Members', value: membersText(group, accountTotal) },
             { label: 'Grants', value: String(grantCount(overview.data, group)) },
@@ -229,6 +234,7 @@ export function useAccessByGroup({
                       client={client}
                       accountTotal={accountTotal}
                       refresh={refresh}
+                      confirmable={confirmOwned.confirmable}
                     />
                   ),
                 },
@@ -328,10 +334,13 @@ export function useAccessByGroup({
           initial={{ name: selected.name, description: selected.description ?? '' }}
           nameLocked={!canRename(selected)}
           onSave={async (values) => {
-            await client.updateGroup(
-              selected.id,
-              canRename(selected) ? values : { description: values.description },
+            const body = canRename(selected)
+              ? { name: values.name, description: values.description }
+              : { description: values.description }
+            const done = await confirmOwned.confirmable((confirm) =>
+              client.updateGroup(selected.id, body, confirm),
             )
+            if (!done) return
             await refresh()
             toast.success(`${values.name || groupName(selected)} saved`)
           }}
@@ -361,8 +370,9 @@ export function useAccessByGroup({
           open={dialog === 'new'}
           mode="create"
           initial={{ name: '', description: '' }}
+          offerOwned={ownedGroups}
           onSave={async (values) => {
-            const created = await client.createGroup(values.name, values.description)
+            const created = await client.createGroup(values.name, values.description, values.owned)
             await refresh()
             toast.success(`${values.name} created`)
             onSearch({ open: created.id, dialog: undefined }, true)
@@ -379,6 +389,7 @@ export function useAccessByGroup({
             onClose={() => onSearch({ dialog: undefined })}
           />
         ) : null}
+        {confirmOwned.dialog}
         {waiting.review.dialogs}
         {waiting.review.panel}
       </>

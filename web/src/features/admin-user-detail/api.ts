@@ -22,17 +22,20 @@ export function adminUserDetailApi(api: ApiClient) {
       unwrap(api.PATCH('/api/users/{user_id}', { ...path(user_id), body: { name } })),
     memberships: (user_id: string): Promise<Membership[]> =>
       unwrap(api.GET('/api/admin/users/{user_id}/memberships', path(user_id))),
-    addMembership: (user_id: string, group_id: string): Promise<unknown> =>
+    addMembership: (user_id: string, group_id: string, confirmOwned = false): Promise<unknown> =>
       unwrap(
         api.POST('/api/admin/users/{user_id}/memberships', {
-          ...path(user_id),
+          params: { path: { user_id }, query: confirmOwned ? { confirm_owned: true } : undefined },
           body: { group_id },
         }),
       ),
-    removeMembership: (user_id: string, group_id: string): Promise<unknown> =>
+    removeMembership: (user_id: string, group_id: string, confirmOwned = false): Promise<unknown> =>
       unwrap(
         api.DELETE('/api/admin/users/{user_id}/memberships/{group_id}', {
-          params: { path: { user_id, group_id } },
+          params: {
+            path: { user_id, group_id },
+            query: confirmOwned ? { confirm_owned: true } : undefined,
+          },
         }),
       ),
     effectiveAccess: (user_id: string): Promise<EffectiveAccess> =>

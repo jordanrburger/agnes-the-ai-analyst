@@ -27881,6 +27881,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/own-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Own Groups
+         * @description The owned groups this service account owns, with member counts.
+         */
+        get: operations["list_own_groups_api_own_groups_get"];
+        put?: never;
+        /**
+         * Create Own Group
+         * @description Create an owned group this service account owns; 409 when a group of that name exists.
+         */
+        post: operations["create_own_group_api_own_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/own-groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Own Group
+         * @description Delete one of this account's groups with its members and grants. Rules that name it stay.
+         */
+        delete: operations["delete_own_group_api_own_groups__group_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/own-groups/{group_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Own Group Members
+         * @description The user ids in one of this account's groups.
+         */
+        get: operations["list_own_group_members_api_own_groups__group_id__members_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/own-groups/{group_id}/members/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Own Group Members
+         * @description Add people by user id; never removes. Ids of service accounts, deactivated or unknown accounts are skipped.
+         */
+        post: operations["add_own_group_members_api_own_groups__group_id__members_add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/own-groups/{group_id}/members/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Own Group Members
+         * @description Remove people by user id; never adds.
+         */
+        post: operations["remove_own_group_members_api_own_groups__group_id__members_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/page-data/artifacts": {
         parameters: {
             query?: never;
@@ -30077,86 +30181,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sync/groups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Sync Groups
-         * @description The groups this service account manages for the Power BI sync, with member counts.
-         */
-        get: operations["list_sync_groups_api_sync_groups_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sync/groups/add-members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Sync Group Members
-         * @description Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.
-         */
-        post: operations["add_sync_group_members_api_sync_groups_add_members_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sync/groups/delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Delete Sync Groups
-         * @description Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.
-         */
-        post: operations["delete_sync_groups_api_sync_groups_delete_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sync/groups/remove-members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Remove Sync Group Members
-         * @description Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.
-         */
-        post: operations["remove_sync_group_members_api_sync_groups_remove_members_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sync/manifest": {
         parameters: {
             query?: never;
@@ -30850,6 +30874,26 @@ export interface paths {
         put?: never;
         /** Create User */
         post: operations["create_user_api_users_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lookup Users
+         * @description Find active people by exact id, email or linked identity; returns their user ids only.
+         */
+        post: operations["lookup_users_api_users_lookup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -39958,6 +40002,10 @@ export interface components {
             name: string;
             /** Origin */
             origin?: unknown;
+            /** Owner */
+            owner?: string | null;
+            /** Owner Id */
+            owner_id?: string | null;
             /**
              * Super Admin Only
              * @default false
@@ -53027,6 +53075,12 @@ export interface components {
             description?: string | null;
             /** Name */
             name: string;
+            /**
+             * Owned
+             * @description You own the group: only you change it; other admins must confirm a change.
+             * @default false
+             */
+            owned: boolean;
         };
         /** CreateKnowledgeDigestRequest */
         CreateKnowledgeDigestRequest: {
@@ -53166,7 +53220,7 @@ export interface components {
             create_group?: boolean | null;
             /**
              * Job Scopes
-             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
+             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
              */
             job_scopes?: string[] | null;
             /** Name */
@@ -60689,6 +60743,10 @@ export interface components {
              * @default custom
              */
             origin: string;
+            /** Owner */
+            owner?: string | null;
+            /** Owner Id */
+            owner_id?: string | null;
             /**
              * Super Admin Only
              * @default false
@@ -70521,6 +70579,49 @@ export interface components {
             /** Word */
             word: string;
         };
+        /** OwnGroup */
+        OwnGroup: {
+            /** Description */
+            description: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Member Count
+             * @default 0
+             */
+            member_count: number;
+            /** Name */
+            name: string;
+        };
+        /** OwnGroupCreate */
+        OwnGroupCreate: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+        };
+        /** OwnGroupMemberList */
+        OwnGroupMemberList: {
+            /** User Ids */
+            user_ids?: string[];
+        };
+        /** OwnGroupMembers */
+        OwnGroupMembers: {
+            /** User Ids */
+            user_ids?: string[];
+        };
+        /** OwnGroupMembersResult */
+        OwnGroupMembersResult: {
+            /** Added */
+            added?: string[];
+            /** Removed */
+            removed?: string[];
+            /**
+             * Skipped
+             * @description Ids that are not an active person's account.
+             */
+            skipped?: string[];
+        };
         /** OwnPolicyBody */
         OwnPolicyBody: {
             /** Accept From */
@@ -78514,7 +78615,7 @@ export interface components {
             body?: string | null;
             /**
              * Key
-             * @description Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.
+             * @description Stable id of the problem within this job, e.g. run_failed or table_skipped:<table>.
              */
             key: string;
             /**
@@ -82840,86 +82941,6 @@ export interface components {
             /** Secrets */
             secrets: components["schemas"]["SupportSecretStatus"][];
         };
-        /** SyncGroupMembers */
-        SyncGroupMembers: {
-            /**
-             * Description
-             * @description Shown to admins; used only when the group is created.
-             */
-            description?: string | null;
-            /**
-             * Members
-             * @description Entra object IDs of the people who should be in the group.
-             */
-            members?: string[];
-            /**
-             * Name
-             * @description pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.
-             */
-            name: string;
-        };
-        /** SyncGroupOutcome */
-        SyncGroupOutcome: {
-            /** Added */
-            added: number;
-            /** Created */
-            created: boolean;
-            /** Deleted */
-            deleted: boolean;
-            /** Group Id */
-            group_id: string | null;
-            /** Name */
-            name: string;
-            /** Removed */
-            removed: number;
-            /** Unmatched */
-            unmatched: number;
-        };
-        /** SyncGroupSummary */
-        SyncGroupSummary: {
-            /** Description */
-            description: string | null;
-            /** Id */
-            id: string;
-            /** Member Count */
-            member_count: number;
-            /** Model Id */
-            model_id: string;
-            /** Name */
-            name: string;
-        };
-        /** SyncGroupsDelete */
-        SyncGroupsDelete: {
-            /** Names */
-            names: string[];
-            /**
-             * Read At
-             * Format: date-time
-             * @description When the sync read Power BI, with a time zone. Older than the last write: 409.
-             */
-            read_at: string;
-        };
-        /** SyncGroupsResult */
-        SyncGroupsResult: {
-            /** Groups */
-            groups: components["schemas"]["SyncGroupOutcome"][];
-        };
-        /** SyncGroupsWrite */
-        SyncGroupsWrite: {
-            /** Groups */
-            groups: components["schemas"]["SyncGroupMembers"][];
-            /**
-             * Identity
-             * @description The linked identity the members are matched by: entra_oidc:<tenant GUID>.
-             */
-            identity: string;
-            /**
-             * Read At
-             * Format: date-time
-             * @description When the sync read Power BI, with a time zone. Older than the last write: 409.
-             */
-            read_at: string;
-        };
         /** SyncSettingsUpdate */
         SyncSettingsUpdate: {
             /** Datasets */
@@ -85704,7 +85725,7 @@ export interface components {
             active?: boolean | null;
             /**
              * Job Scopes
-             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
+             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
              */
             job_scopes?: string[] | null;
             /** Owner Group Id */
@@ -86055,6 +86076,31 @@ export interface components {
             timestamp?: string | null;
             /** User Id */
             user_id?: string | null;
+        };
+        /** UserLookup */
+        UserLookup: {
+            /**
+             * By
+             * @enum {string}
+             */
+            by: "id" | "email" | "identity";
+            /**
+             * Identity
+             * @description With by=identity: the linked identity, e.g. entra_oidc:<tenant>.
+             */
+            identity?: string | null;
+            /** Values */
+            values: string[];
+        };
+        /** UserLookupResult */
+        UserLookupResult: {
+            /**
+             * Matches
+             * @description Each value that matched one active person, to that user's id.
+             */
+            matches: {
+                [key: string]: string;
+            };
         };
         /** UserMembershipRefreshJob */
         UserMembershipRefreshJob: {
@@ -97258,7 +97304,10 @@ export interface operations {
     };
     delete_group_api_admin_groups__group_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Confirm a change to a owned group another account owns; without it such a change is refused. */
+                confirm_owned?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -97303,7 +97352,10 @@ export interface operations {
     };
     update_group_api_admin_groups__group_id__patch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Confirm a change to a owned group another account owns; without it such a change is refused. */
+                confirm_owned?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -97401,7 +97453,10 @@ export interface operations {
     };
     add_member_api_admin_groups__group_id__members_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Confirm a change to a owned group another account owns; without it such a change is refused. */
+                confirm_owned?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -97452,7 +97507,10 @@ export interface operations {
     };
     remove_member_api_admin_groups__group_id__members__user_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Confirm a change to a owned group another account owns; without it such a change is refused. */
+                confirm_owned?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -116519,7 +116577,10 @@ export interface operations {
     };
     add_user_to_group_api_admin_users__user_id__memberships_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Confirm a change to a owned group another account owns; without it such a change is refused. */
+                confirm_owned?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -116570,7 +116631,10 @@ export interface operations {
     };
     remove_user_from_group_api_admin_users__user_id__memberships__group_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Confirm a change to a owned group another account owns; without it such a change is refused. */
+                confirm_owned?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -147998,6 +148062,294 @@ export interface operations {
             };
         };
     };
+    list_own_groups_api_own_groups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnGroup"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_own_group_api_own_groups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnGroupCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnGroup"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_own_group_api_own_groups__group_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_own_group_members_api_own_groups__group_id__members_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnGroupMemberList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_own_group_members_api_own_groups__group_id__members_add_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnGroupMembers"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnGroupMembersResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_own_group_members_api_own_groups__group_id__members_remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnGroupMembers"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnGroupMembersResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     artifacts_page_data_api_page_data_artifacts_get: {
         parameters: {
             query?: never;
@@ -152390,198 +152742,6 @@ export interface operations {
             };
         };
     };
-    list_sync_groups_api_sync_groups_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SyncGroupSummary"][];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    add_sync_group_members_api_sync_groups_add_members_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SyncGroupsWrite"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SyncGroupsResult"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_sync_groups_api_sync_groups_delete_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SyncGroupsDelete"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SyncGroupsResult"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_sync_group_members_api_sync_groups_remove_members_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SyncGroupsWrite"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SyncGroupsResult"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     sync_manifest_api_sync_manifest_get: {
         parameters: {
             query?: never;
@@ -153940,6 +154100,55 @@ export interface operations {
             };
         };
     };
+    lookup_users_api_users_lookup_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserLookup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserLookupResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     users_summary_api_users_summary_get: {
         parameters: {
             query?: never;
@@ -154036,8 +154245,8 @@ export interface operations {
         parameters: {
             query?: {
                 hard?: boolean;
-                /** @description Also delete the Power BI sync groups this service account owns, with their members and grants. */
-                delete_sync_groups?: boolean;
+                /** @description Also delete the owned groups this account owns, with their members and grants. */
+                delete_owned_groups?: boolean;
             };
             header?: {
                 authorization?: string | null;

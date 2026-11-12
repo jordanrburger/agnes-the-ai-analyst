@@ -240,7 +240,7 @@ def sign_in_refusal(answer: GroupAnswer | None) -> str | None:
     return "microsoft_not_in_allowed_group"
 
 
-def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool) -> Dict[str, Any]:
+def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool) -> Dict[str, Any] | None:
     """Get-or-create the ``entra:<id>``-keyed row for ``group``, migrating a
     legacy mail/displayName-keyed row in place the first time this group
     syncs since the identity-scheme unification (module docstring).
@@ -346,7 +346,7 @@ def _mapped_admin_group_id(
     if group is None:
         return None
     row = _ensure_entra_group(ug_repo, group, adopt_legacy)
-    if row.get("created_by") not in entra.ADOPTED_CREATORS:
+    if row is None or row.get("created_by") not in entra.ADOPTED_CREATORS:
         return None
     return mapped_admin_group_id([row["name"]], row["name"], user_id)
 
@@ -407,7 +407,8 @@ def mirror_user_groups(
         ug_repo = user_groups_repo()
         members_repo = user_group_members_repo()
 
-        group_ids = [_ensure_entra_group(ug_repo, g, adopt_legacy)["id"] for g in relevant_groups]
+        rows = [_ensure_entra_group(ug_repo, g, adopt_legacy) for g in relevant_groups]
+        group_ids = [row["id"] for row in rows if row is not None]
         admin_id = _mapped_admin_group_id(ug_repo, user_id, fetched_groups, adopt_legacy)
         if admin_id is not None and admin_id not in group_ids:
             group_ids.append(admin_id)

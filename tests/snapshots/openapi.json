@@ -959,6 +959,28 @@
           "origin": {
             "title": "Origin"
           },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
           "super_admin_only": {
             "default": false,
             "title": "Super Admin Only",
@@ -41185,6 +41207,12 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "owned": {
+            "default": false,
+            "description": "You own the group: only you change it; other admins must confirm a change.",
+            "title": "Owned",
+            "type": "boolean"
           }
         },
         "required": [
@@ -41721,7 +41749,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
             "title": "Job Scopes"
           },
           "name": {
@@ -64007,6 +64035,28 @@
             "default": "custom",
             "title": "Origin",
             "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
           },
           "super_admin_only": {
             "default": false,
@@ -91072,6 +91122,123 @@
         "title": "OverviewTableMode",
         "type": "object"
       },
+      "OwnGroup": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "default": 0,
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "title": "OwnGroup",
+        "type": "object"
+      },
+      "OwnGroupCreate": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "OwnGroupCreate",
+        "type": "object"
+      },
+      "OwnGroupMemberList": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "title": "OwnGroupMemberList",
+        "type": "object"
+      },
+      "OwnGroupMembers": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20000,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "title": "OwnGroupMembers",
+        "type": "object"
+      },
+      "OwnGroupMembersResult": {
+        "properties": {
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Ids that are not an active person's account.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "title": "OwnGroupMembersResult",
+        "type": "object"
+      },
       "OwnPolicyBody": {
         "properties": {
           "accept_from": {
@@ -114299,7 +114466,7 @@
             "title": "Body"
           },
           "key": {
-            "description": "Stable id of the problem within this account, e.g. run_failed or role_left_out:<role>.",
+            "description": "Stable id of the problem within this job, e.g. run_failed or table_skipped:<table>.",
             "maxLength": 100,
             "title": "Key",
             "type": "string"
@@ -127004,203 +127171,6 @@
         "title": "SupportSecretsStatus",
         "type": "object"
       },
-      "SyncGroupMembers": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Shown to admins; used only when the group is created.",
-            "title": "Description"
-          },
-          "members": {
-            "description": "Entra object IDs of the people who should be in the group.",
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 20000,
-            "title": "Members",
-            "type": "array"
-          },
-          "name": {
-            "description": "pbi:<model GUID>, pbi:<model GUID>::all or pbi:<model GUID>:<role>.",
-            "maxLength": 300,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "SyncGroupMembers",
-        "type": "object"
-      },
-      "SyncGroupOutcome": {
-        "properties": {
-          "added": {
-            "title": "Added",
-            "type": "integer"
-          },
-          "created": {
-            "title": "Created",
-            "type": "boolean"
-          },
-          "deleted": {
-            "title": "Deleted",
-            "type": "boolean"
-          },
-          "group_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Group Id"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "removed": {
-            "title": "Removed",
-            "type": "integer"
-          },
-          "unmatched": {
-            "title": "Unmatched",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "name",
-          "group_id",
-          "created",
-          "deleted",
-          "added",
-          "removed",
-          "unmatched"
-        ],
-        "title": "SyncGroupOutcome",
-        "type": "object"
-      },
-      "SyncGroupSummary": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "member_count": {
-            "title": "Member Count",
-            "type": "integer"
-          },
-          "model_id": {
-            "title": "Model Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "description",
-          "model_id",
-          "member_count"
-        ],
-        "title": "SyncGroupSummary",
-        "type": "object"
-      },
-      "SyncGroupsDelete": {
-        "properties": {
-          "names": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 2000,
-            "title": "Names",
-            "type": "array"
-          },
-          "read_at": {
-            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
-            "format": "date-time",
-            "title": "Read At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "read_at",
-          "names"
-        ],
-        "title": "SyncGroupsDelete",
-        "type": "object"
-      },
-      "SyncGroupsResult": {
-        "properties": {
-          "groups": {
-            "items": {
-              "$ref": "#/components/schemas/SyncGroupOutcome"
-            },
-            "title": "Groups",
-            "type": "array"
-          }
-        },
-        "required": [
-          "groups"
-        ],
-        "title": "SyncGroupsResult",
-        "type": "object"
-      },
-      "SyncGroupsWrite": {
-        "properties": {
-          "groups": {
-            "items": {
-              "$ref": "#/components/schemas/SyncGroupMembers"
-            },
-            "maxItems": 2000,
-            "title": "Groups",
-            "type": "array"
-          },
-          "identity": {
-            "description": "The linked identity the members are matched by: entra_oidc:<tenant GUID>.",
-            "title": "Identity",
-            "type": "string"
-          },
-          "read_at": {
-            "description": "When the sync read Power BI, with a time zone. Older than the last write: 409.",
-            "format": "date-time",
-            "title": "Read At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "read_at",
-          "identity",
-          "groups"
-        ],
-        "title": "SyncGroupsWrite",
-        "type": "object"
-      },
       "SyncSettingsUpdate": {
         "properties": {
           "datasets": {
@@ -136258,7 +136228,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:sync-groups` (manage its own groups) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
             "title": "Job Scopes"
           },
           "owner_group_id": {
@@ -137457,6 +137427,62 @@
           "action"
         ],
         "title": "UserActivityRow",
+        "type": "object"
+      },
+      "UserLookup": {
+        "properties": {
+          "by": {
+            "enum": [
+              "id",
+              "email",
+              "identity"
+            ],
+            "title": "By",
+            "type": "string"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With by=identity: the linked identity, e.g. entra_oidc:<tenant>.",
+            "title": "Identity"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "by",
+          "values"
+        ],
+        "title": "UserLookup",
+        "type": "object"
+      },
+      "UserLookupResult": {
+        "properties": {
+          "matches": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Each value that matched one active person, to that user's id.",
+            "title": "Matches",
+            "type": "object"
+          }
+        },
+        "required": [
+          "matches"
+        ],
+        "title": "UserLookupResult",
         "type": "object"
       },
       "UserMembershipRefreshJob": {
@@ -157557,6 +157583,18 @@
             }
           },
           {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -157672,6 +157710,18 @@
             "schema": {
               "title": "Group Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
             }
           },
           {
@@ -157815,6 +157865,18 @@
             }
           },
           {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -157895,6 +157957,18 @@
             "schema": {
               "title": "User Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
             }
           },
           {
@@ -186494,6 +186568,18 @@
             }
           },
           {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -186575,6 +186661,18 @@
             "schema": {
               "title": "Group Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+            "in": "query",
+            "name": "confirm_owned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Confirm a change to a owned group another account owns; without it such a change is refused.",
+              "title": "Confirm Owned",
+              "type": "boolean"
             }
           },
           {
@@ -233483,6 +233581,403 @@
         ]
       }
     },
+    "/api/own-groups": {
+      "get": {
+        "description": "The owned groups this service account owns, with member counts.",
+        "operationId": "list_own_groups_api_own_groups_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OwnGroup"
+                  },
+                  "title": "Response List Own Groups Api Own Groups Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Own Groups",
+        "tags": [
+          "own-groups"
+        ]
+      },
+      "post": {
+        "description": "Create an owned group this service account owns; 409 when a group of that name exists.",
+        "operationId": "create_own_group_api_own_groups_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnGroupCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnGroup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Own Group",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
+    "/api/own-groups/{group_id}": {
+      "delete": {
+        "description": "Delete one of this account's groups with its members and grants. Rules that name it stay.",
+        "operationId": "delete_own_group_api_own_groups__group_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Own Group",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
+    "/api/own-groups/{group_id}/members": {
+      "get": {
+        "description": "The user ids in one of this account's groups.",
+        "operationId": "list_own_group_members_api_own_groups__group_id__members_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnGroupMemberList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Own Group Members",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
+    "/api/own-groups/{group_id}/members/add": {
+      "post": {
+        "description": "Add people by user id; never removes. Ids of service accounts, deactivated or unknown accounts are skipped.",
+        "operationId": "add_own_group_members_api_own_groups__group_id__members_add_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnGroupMembers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnGroupMembersResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Own Group Members",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
+    "/api/own-groups/{group_id}/members/remove": {
+      "post": {
+        "description": "Remove people by user id; never adds.",
+        "operationId": "remove_own_group_members_api_own_groups__group_id__members_remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnGroupMembers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnGroupMembersResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Own Group Members",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
     "/api/page-data/artifacts": {
       "get": {
         "description": "The instance's Artifact settings the Artifact pages and the editor assistant read.",
@@ -239654,264 +240149,6 @@
         ]
       }
     },
-    "/api/sync/groups": {
-      "get": {
-        "description": "The groups this service account manages for the Power BI sync, with member counts.",
-        "operationId": "list_sync_groups_api_sync_groups_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SyncGroupSummary"
-                  },
-                  "title": "Response List Sync Groups Api Sync Groups Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Sync Groups",
-        "tags": [
-          "sync-groups"
-        ]
-      }
-    },
-    "/api/sync/groups/add-members": {
-      "post": {
-        "description": "Phase 3 of a sync run, after the rules: create missing groups and add missing members. Never removes.",
-        "operationId": "add_sync_group_members_api_sync_groups_add_members_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncGroupsWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncGroupsResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Add Sync Group Members",
-        "tags": [
-          "sync-groups"
-        ]
-      }
-    },
-    "/api/sync/groups/delete": {
-      "post": {
-        "description": "Last phase of a sync run: delete groups of roles or models that are gone, with their members and grants.",
-        "operationId": "delete_sync_groups_api_sync_groups_delete_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncGroupsDelete"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncGroupsResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delete Sync Groups",
-        "tags": [
-          "sync-groups"
-        ]
-      }
-    },
-    "/api/sync/groups/remove-members": {
-      "post": {
-        "description": "Phase 1 of a sync run: remove every current member not in `members`. Never adds. One transaction.",
-        "operationId": "remove_sync_group_members_api_sync_groups_remove_members_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncGroupsWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncGroupsResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove Sync Group Members",
-        "tags": [
-          "sync-groups"
-        ]
-      }
-    },
     "/api/sync/manifest": {
       "get": {
         "description": "Return hash-based manifest of all synced data, filtered per user.\n\nSide-effect: stamps ``users.last_pull_at`` so the /home status frame\ncan show when the analyst last pulled. This GET is the canonical\n\"I am about to sync\" signal \u2014 agnes pull hits it first, then\ndownloads parquets whose hash changed. UI bumps (manifest browsed in\na browser session) also count; cheap and accurate enough for a\nhomepage card.",
@@ -241728,6 +241965,72 @@
         ]
       }
     },
+    "/api/users/lookup": {
+      "post": {
+        "description": "Find active people by exact id, email or linked identity; returns their user ids only.",
+        "operationId": "lookup_users_api_users_lookup_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserLookupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lookup Users",
+        "tags": [
+          "own-groups"
+        ]
+      }
+    },
     "/api/users/summary": {
       "get": {
         "description": "Headline numbers for the /admin/users page: total accounts, the\nsign-in domains the instance allows, and how many groups the Google\nWorkspace sync owns.",
@@ -241808,14 +242111,14 @@
             }
           },
           {
-            "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
+            "description": "Also delete the owned groups this account owns, with their members and grants.",
             "in": "query",
-            "name": "delete_sync_groups",
+            "name": "delete_owned_groups",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Also delete the Power BI sync groups this service account owns, with their members and grants.",
-              "title": "Delete Sync Groups",
+              "description": "Also delete the owned groups this account owns, with their members and grants.",
+              "title": "Delete Owned Groups",
               "type": "boolean"
             }
           },
