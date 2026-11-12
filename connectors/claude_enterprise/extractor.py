@@ -181,7 +181,7 @@ def refresh_start(today: date, refresh_days: int) -> date:
 def _existing_max_date(parquet_path: Path) -> date | None:
     if not parquet_path.exists():
         return None
-    conn = duckdb.connect(":memory:")
+    conn = _open_duckdb(":memory:")
     try:
         value = conn.execute("SELECT max(date) FROM read_parquet(?)", [str(parquet_path)]).fetchone()[0]
     finally:
@@ -197,7 +197,7 @@ def _write_merged(
     order_by: str,
 ) -> tuple[int, int]:
     tmp_path = claim_publish_temp(parquet_path)
-    conn = duckdb.connect(":memory:")
+    conn = _open_duckdb(":memory:")
     try:
         columns = [name for name in schema.names]
         arrow_rows = pa.Table.from_pylist(new_rows, schema=schema) if new_rows else schema.empty_table()
