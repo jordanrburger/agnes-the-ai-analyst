@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.api.workflows import people_info, require_workflows_surface
 from app.artifacts.access import effective_level, human_id
-from app.auth.access import is_admin_session, require_admin
+from app.auth.access import is_admin_session, require_admin_all_surface
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import activation as activation_rules
@@ -687,7 +687,9 @@ class WorkflowJobGrantOut(BaseModel):
     granted_at: datetime
 
 
-@safety_router.put("/{artifact_id}/job-grant", response_model=WorkflowJobGrantOut, dependencies=[Depends(require_admin)])
+@safety_router.put(
+    "/{artifact_id}/job-grant", response_model=WorkflowJobGrantOut, dependencies=[Depends(require_admin_all_surface)]
+)
 def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(require_person_credential)) -> dict:
     """Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant."""
     admin = human_id(user)
@@ -707,7 +709,10 @@ def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(
 
 
 @safety_router.delete(
-    "/{artifact_id}/job-grant", status_code=204, response_class=Response, dependencies=[Depends(require_admin)]
+    "/{artifact_id}/job-grant",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_admin_all_surface)],
 )
 def revoke_job(artifact_id: str, user: Any = Depends(require_person_credential)) -> Response:
     """Revoke the instance workflow's job grant (admins). New runs can no longer start the job."""
