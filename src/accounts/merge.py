@@ -81,6 +81,8 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     "ORDER BY issue_id",
     ("spending_mandates", "funding_user_id"): "SELECT 'spending mandate ' || id || ' (funding)' "
     "FROM spending_mandates WHERE funding_user_id = :id ORDER BY id",
+    ("user_groups", "owner_id"): "SELECT 'owned group ' || name || ' (' || id || ')' FROM user_groups "
+    "WHERE owner_id = :id ORDER BY name, id",
 }
 EMAIL_GRANTS = (
     "chat_session_participants.user_email",
@@ -134,6 +136,7 @@ class MergeReport:
     unhandled_json: dict[str, int]
     access_kept: list[str]
     groups_brought: dict[str, dict[str, Any]]
+    owned_groups_brought: dict[str, str]
     oauth_tokens_revoked: int
     deactivated_credentials_revoked: dict[str, int]
     phone_numbers_released: int
@@ -325,6 +328,13 @@ def _new_groups(conn: Connection, merged_id: str, survivor_id: str) -> dict[str,
         str(row["id"]): {"name": group_display_name(dict(row)), "privileged": _privileged_group(dict(row))}
         for row in rows
     }
+
+
+def _owned_groups(conn: Connection, merged_id: str) -> dict[str, str]:
+    rows = conn.execute(
+        sa.text("SELECT id, name FROM user_groups WHERE owner_id = :merged ORDER BY name, id"), {"merged": merged_id}
+    ).all()
+    return {str(row.id): str(row.name) for row in rows}
 
 
 def _email_grants(conn: Connection, merged_id: str, address: str) -> list[str]:
@@ -623,6 +633,7 @@ def _merge_rows(
         {"email": final, "now": now, "id": survivor_id},
     )
     groups = _new_groups(conn, merged_id, survivor_id)
+    owned_groups = {} if inactive else _owned_groups(conn, merged_id)
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
     own_sessions = _own_sessions(conn, tombstone) if inactive else []
     own_workflows = _own_workflows(conn, merged_id) if inactive else []
@@ -685,6 +696,7 @@ def _merge_rows(
         unhandled_json=unhandled,
         access_kept=access_kept,
         groups_brought={} if inactive else groups,
+        owned_groups_brought=owned_groups,
         oauth_tokens_revoked=stale_tokens,
         deactivated_credentials_revoked=inactive_credentials,
         phone_numbers_released=phone_numbers_released,
@@ -803,6 +815,7 @@ def _replay(record: dict[str, Any], *, dry_run: bool, on_recorded: Callable[[Mer
         unhandled_json=stored["unhandled_json"],
         access_kept=stored.get("access_kept", []),
         groups_brought=_stored_groups(stored.get("groups_brought", {})),
+        owned_groups_brought=stored.get("owned_groups_brought", {}),
         oauth_tokens_revoked=stored.get("oauth_tokens_revoked", 0),
         deactivated_credentials_revoked=stored.get("deactivated_credentials_revoked", {}),
         phone_numbers_released=stored.get("phone_numbers_released", 0),

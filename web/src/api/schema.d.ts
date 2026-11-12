@@ -40439,7 +40439,7 @@ export interface components {
         AccountMergeResponse: {
             /**
              * Access Kept
-             * @description When the merged account was already deactivated before the merge: the access it held that stays with it instead of moving, by name (`group <name> (<id>)`, marked `(privileged)` for Admin, Super admin and any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, `data app <slug> (<role>)`, `chat channel <id> (<role>)`, `chat session <id> (<role>)`, `workflow approval <id>`, `workflow task <id>`, `issue <id>`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance <id>`, `metric owner <id>`, rights named by its address such as `agent exchange allow-list of <owner id>`, `workflow person binding <id>` or `source connection owner <id>`, then its own credentials to outside systems by type and id, never their values, such as `source connection credential <key>` or `MCP source secret <id>`). Add any of them to the surviving account deliberately.
+             * @description When the merged account was already deactivated before the merge: the access it held that stays with it instead of moving, by name (`group <name> (<id>)`, marked `(privileged)` for Admin, Super admin and any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, `data app <slug> (<role>)`, `chat channel <id> (<role>)`, `chat session <id> (<role>)`, `workflow approval <id>`, `workflow task <id>`, `issue <id>`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance <id>`, `metric owner <id>`, `owned group <name> (<id>)`, rights named by its address such as `agent exchange allow-list of <owner id>`, `workflow person binding <id>` or `source connection owner <id>`, then its own credentials to outside systems by type and id, never their values, such as `source connection credential <key>` or `MCP source secret <id>`). Add any of them to the surviving account deliberately.
              */
             access_kept: string[];
             /**
@@ -40511,6 +40511,13 @@ export interface components {
              * @description MCP OAuth access tokens of the merged account issued before its sessions were last revoked (sign-out, password reset, admin revoke), revoked so the merge does not bring them back.
              */
             oauth_tokens_revoked: number;
+            /**
+             * Owned Groups Brought
+             * @description When the merged account is active: its owned groups (groups whose members their owner manages), whose ownership moves to the surviving account, keyed by group id, with the group name. A merged account that was already deactivated keeps its owned groups; they are listed in `access_kept`.
+             */
+            owned_groups_brought: {
+                [key: string]: string;
+            };
             /**
              * Phone Numbers Released
              * @description Phone numbers of a merged account that was already deactivated before the merge, released instead of moving: the link from each number to that account is deleted, so a call from it is not recognised as the survivor and the person can enrol and verify it again on the survivor.

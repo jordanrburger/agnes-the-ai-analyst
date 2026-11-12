@@ -802,6 +802,13 @@ def _join_admin_group(user_id: str) -> str:
     return str(group["id"])
 
 
+def _own_group(env, owner_id: str, name: str) -> str:
+    from src.repositories import owned_groups_repo
+
+    with env.engine.begin() as conn:
+        return str(owned_groups_repo().create(conn, name, None, owner_id, DUPLICATE)["id"])
+
+
 def _binding(email: str) -> str:
     return json.dumps({"bindings": {"approver": {"person": email}}})
 
@@ -817,6 +824,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
     env.client.app.state.chat_repo = ChatRepository(None)
     _switch_on(env)
     admin_group = _join_admin_group("dup1")
+    owned_group = _own_group(env, "dup1", "Team of the duplicate")
     _agent("admin1")
     other = chat_session_repo().create_session(user_email="someone@example.com", surface=Surface.WEB)
     own = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB)
@@ -943,6 +951,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
         "workflow person binding wf-foreign",
         "source connection owner sc1",
         "artifact ownership offer offer2 (cancelled)",
+        f"owned group Team of the duplicate ({owned_group})",
     }
     access_kept = set(merged.json()["access_kept"])
     assert kept <= access_kept
@@ -955,6 +964,8 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
         & access_kept
     )
     assert merged.json()["groups_brought"] == {}
+    assert merged.json()["owned_groups_brought"] == {}
+    assert _scalar(env, "SELECT owner_id FROM user_groups WHERE id = :g", g=owned_group) == "dup1"
     assert not is_user_admin("analyst1")
     assert _scalar(env, "SELECT count(*) FROM artifact_user_grants WHERE user_id = 'analyst1'") == 0
     assert _scalar(env, "SELECT target_id FROM artifact_access_ends WHERE artifact_id = 'a2'") == "dup1"
@@ -1085,15 +1096,19 @@ def test_merge_moves_notices_about_the_duplicate_without_duplicating_open_ones(e
     assert _scalar(env, notice, id="n-closed-own") == "analyst1|analyst1|closed:analyst1|false"
 
 
-def test_merge_dry_run_flags_a_privileged_group_the_duplicate_brings(env):
+def test_merge_flags_the_groups_the_duplicate_brings_and_hands_over_the_ones_it_owns(env):
     _switch_on(env)
     admin_group = _join_admin_group("dup1")
+    owned_group = _own_group(env, "dup1", "Team of the duplicate")
 
     preview = _api_merge(env, dry_run=True)
 
     assert preview.status_code == 200, preview.text
     assert preview.json()["groups_brought"] == {admin_group: {"name": "Admin", "privileged": True}}
+    assert preview.json()["owned_groups_brought"] == {owned_group: "Team of the duplicate"}
     assert preview.json()["access_kept"] == []
+    assert _api_merge(env).json()["owned_groups_brought"] == {owned_group: "Team of the duplicate"}
+    assert _scalar(env, "SELECT owner_id FROM user_groups WHERE id = :g", g=owned_group) == "analyst1"
 
 
 def test_merge_whose_files_step_fails_after_the_commit_is_still_audited(env):

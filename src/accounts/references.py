@@ -141,7 +141,7 @@ _ACCOUNT_REFS: tuple[Ref, ...] = (
 )
 
 _ACCESS_REFS: tuple[Ref, ...] = (
-    *_moves("user_groups", "created_by"),
+    *_moves("user_groups", "created_by", "owner_id"),
     *_moves("user_group_members", "user_id", "added_by"),
     *_moves("resource_grants", "assigned_by"),
     *_moves("access_credentials", "payer_user_id", "spent_by_user_id"),

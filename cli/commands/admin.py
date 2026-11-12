@@ -2048,6 +2048,10 @@ def _echo_merge_report(body: dict) -> None:
             f"  group the duplicate {'would bring' if preview else 'brought'}{origin}: {group['name']} ({group_id})"
             f"{' (privileged)' if group['privileged'] else ''}"
         )
+    for group_id, name in sorted((body.get("owned_groups_brought") or {}).items(), key=lambda item: item[1]):
+        typer.echo(
+            f"  owned group the original {'would take over' if preview else 'took over'}{origin}: {name} ({group_id})"
+        )
     for access in body.get("access_kept") or []:
         typer.echo(
             f"  access of the already deactivated duplicate, {'would stay' if preview else 'kept'} on it{origin}: "

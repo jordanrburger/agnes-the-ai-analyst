@@ -324,7 +324,8 @@ What to know before you run them:
     the original, the original takes its place); workflow approvals and tasks
     assigned to it; workflow deputy roles; the issues it takes part in;
     spending mandates it may spend under or funds; wallet allowances; metric
-    ownership; and the places that name its address (other owners' agent
+    ownership; the owned groups it owns, which stay owned by the deactivated
+    account; and the places that name its address (other owners' agent
     exchange allow-lists, person bindings in other owners' workflows, source
     connections it owns by address), which keep its placeholder address
     instead of the original's; bindings in its own workflows, which move to
@@ -357,7 +358,9 @@ What to know before you run them:
   its group memberships move to the original. The dry run and the report
   list the groups the original gains (`groups_brought`) and mark the
   privileged ones (Admin, Super admin, and groups that grant transcript or
-  audit log access); check them before you merge.
+  audit log access); check them before you merge. Owned groups the
+  duplicate owns pass to the original, which then manages their members;
+  the dry run and the report list them (`owned_groups_brought`).
 - **Links to outside identities move to the original, by design**, also
   when the duplicate was deactivated. Its single sign-on identity and its
   Telegram and Teams links move; when both accounts have one, the more

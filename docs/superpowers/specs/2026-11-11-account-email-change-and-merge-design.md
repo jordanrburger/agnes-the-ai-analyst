@@ -535,7 +535,9 @@ Where the build deviated from this design:
   `workflow_approvals` and `workflow_human_tasks` assignees,
   `workflow_deputies`,
   `issue_participants`, user-principal `spending_mandate_spenders`,
-  `spending_mandates.funding_user_id`, `wallet_allowances`, `metric_owners`),
+  `spending_mandates.funding_user_id`, `wallet_allowances`, `metric_owners`,
+  ownership of owned groups, `user_groups.owner_id`, listed as
+  `owned group <name> (<id>)`),
   the rights named by its address (other owners' `agent_exchange_policies`
   allow-lists, person bindings and consents in workflows it does not own,
   source connection owners: the address step stops at the tombstone instead
@@ -551,7 +553,12 @@ Where the build deviated from this design:
   added back by the survivor's next sign-in. For an active duplicate they
   move as before, and `groups_brought`, keyed by group id, lists the groups
   the survivor gains with their name, marking Admin, Super admin and groups
-  that grant transcript or audit log access. Its
+  that grant transcript or audit log access; `owned_groups_brought`
+  (group id to name) lists the owned groups whose ownership moves to the
+  survivor. `user_groups.owner_id` is registered as a move;
+  `user_groups.created_by` holds the creator's address (or, for an owned
+  group created by an actor without one, the owner's id), so only an id
+  value moves and an address stays as a label. Its
   workflows move paused with reason `ownership_transfer`, as a hand-over
   pauses them (`workflows_paused`). Hosted data-app jobs have no pause, so
   they are not paused. With an active duplicate all of these, its phone

@@ -1177,7 +1177,8 @@ class AccountMergeResponse(BaseModel):
         "any group that grants transcript or audit log access, then per-user grants such as `artifact <id> (<level>)`, "
         "`data app <slug> (<role>)`, `chat channel <id> (<role>)`, `chat session <id> (<role>)`, `workflow approval "
         "<id>`, `workflow task <id>`, `issue <id>`, `workflow deputy <id>`, `spending mandate <id>`, `wallet allowance "
-        "<id>`, `metric owner <id>`, rights named by its address such as `agent exchange allow-list of <owner id>`, "
+        "<id>`, `metric owner <id>`, `owned group <name> (<id>)`, rights named by its address such as `agent exchange "
+        "allow-list of <owner id>`, "
         "`workflow person binding <id>` or `source connection owner <id>`, then its own credentials to outside "
         "systems by type and id, "
         "never their values, such as `source connection credential <key>` or `MCP source secret <id>`). Add any of "
@@ -1187,6 +1188,11 @@ class AccountMergeResponse(BaseModel):
         description="When the merged account is active: the groups its memberships bring to the surviving account "
         "(groups the survivor was not in), keyed by group id, each with its display `name` and `privileged: true` "
         "for Admin, Super admin, or a group that grants transcript or audit log access."
+    )
+    owned_groups_brought: dict[str, str] = Field(
+        description="When the merged account is active: its owned groups (groups whose members their owner manages), "
+        "whose ownership moves to the surviving account, keyed by group id, with the group name. "
+        "A merged account that was already deactivated keeps its owned groups; they are listed in `access_kept`."
     )
     oauth_tokens_revoked: int = Field(
         description="MCP OAuth access tokens of the merged account issued before its sessions were last revoked "
@@ -1302,6 +1308,7 @@ async def merge_user_accounts(
                     "workflow_versions_rebound": workflow_versions_rebound(recorded),
                     "access_kept": len(recorded.access_kept),
                     "groups_brought": len(recorded.groups_brought),
+                    "owned_groups_brought": len(recorded.owned_groups_brought),
                     "privileged_groups_brought": sum(
                         1 for group in recorded.groups_brought.values() if group["privileged"]
                     ),
