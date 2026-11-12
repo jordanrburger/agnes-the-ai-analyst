@@ -212,15 +212,24 @@ def _hinted_fetch(per_page: int, start: int = 1, max_pages: int = 10):
 def test_total_path_fetches_later_pages_in_parallel_and_keeps_page_order():
     active = {"now": 0, "peak": 0}
     pages = []
+    gates: dict = {}
+
+    def gate(name):
+        return gates.setdefault(name, asyncio.Event())
 
     async def upstream(tool_id, arguments, ctx, before_dispatch=None):
         page = arguments["page"]
         pages.append(page)
         active["now"] += 1
         active["peak"] = max(active["peak"], active["now"])
-        for _ in range(5 - page):
-            await asyncio.sleep(0)
+        if page > 1:
+            if active["now"] == 3:
+                gate("all_in").set()
+            await asyncio.wait_for(gate("all_in").wait(), timeout=10)
+            if page < 4:
+                await asyncio.wait_for(gate(page + 1).wait(), timeout=10)
         active["now"] -= 1
+        gate(page).set()
         size = 2 if page < 4 else 1
         return _ok({"total": 7, "items": [{"id": page * 10 + n} for n in range(size)]})
 
