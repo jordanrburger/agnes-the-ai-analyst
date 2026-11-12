@@ -98,9 +98,12 @@ def test_suggestions_pick_the_role_that_closes_splits():
         sku = f"AB-{5126001 + i}"
         nodes[f"product:{name}"] = {"sku": sku, "category": "gear"}
         nodes[f"product:{sku.lower()}"] = {"sku": sku, "category": "gear"}
+    nodes["product:alpine-harness"]["category"] = "climbing"
     for given, last in [("asha", "abara"), ("bruno", "costa"), ("chen", "dalby"), ("dara", "evans"), ("emil", "frost")]:
         nodes[f"person:{given}-{last}"] = {"name": f"{given.title()} {last.title()}"}
         nodes[f"person:{last}-{given}"] = {"name": f"{last.title()}, {given.title()}"}
+    nodes["person:emil-frost"]["employee_id"] = "E-1"
+    nodes["person:frost-emil"]["employee_id"] = "E-2"
     for old, new in [
         ("northgate", "hallam"),
         ("orwell", "ibbet"),
@@ -116,11 +119,16 @@ def test_suggestions_pick_the_role_that_closes_splits():
         {f: [nk] for f, nk in facts.items()},
         {f: nodes[nk] for f, nk in facts.items()},
         {f: nk.split(":")[0] for f, nk in facts.items()},
-        {},
+        identity_from_mapping({"person": {"employee_id": True}}),
     )
 
     assert [(s["type"], s["attr"], s["role"], s["joins"]) for s in found] == [
         ("product", "sku", "identifier", 6),
         ("person", "name", "person_name", 5),
         ("supplier", "former_name", "alias", 5),
+    ]
+    assert found[0]["examples"][0] == ["product:ab-5126001", "product:alpine-harness"]
+    assert [s["conflicts"] for s in found] == [0, 1, 0]
+    assert found[1]["conflict_examples"] == [
+        {"attr": "employee_id", "pair": ["person:emil-frost", "person:frost-emil"]}
     ]

@@ -242,6 +242,17 @@ def redact_plan(plan: dict[str, Any], hide) -> dict[str, Any]:
         if "anchor" in redacted:
             redacted["anchor"] = hide(redacted["anchor"])
         out["merges"].append(redacted)
+    if "identity_suggestions" in plan:
+        out["identity_suggestions"] = [
+            {
+                **s,
+                "examples": [[hide(n) for n in pair] for pair in s.get("examples", [])],
+                "conflict_examples": [
+                    {**c, "pair": [hide(n) for n in c["pair"]]} for c in s.get("conflict_examples", [])
+                ],
+            }
+            for s in plan["identity_suggestions"]
+        ]
     return out
 
 
@@ -276,6 +287,7 @@ _SUGGESTION_MIN_UNIQUE_SHARE = 0.95
 _PERSON_SHAPE_SHARE = 0.9
 _PERSON_MAX_TOKENS = 4
 _ROLE_ORDER = (IDENTIFIER, ALIAS, PERSON_NAME)
+_SUGGESTION_EXAMPLES = 3
 
 
 def _fact_attrs(conn) -> dict[str, dict[str, Any]]:
@@ -451,6 +463,52 @@ def _candidates(
     return out
 
 
+def _joined_groups(before: _Clusters, after: _Clusters) -> list[list[str]]:
+    groups: dict[str, set[str]] = defaultdict(set)
+    for fact_id, root in after.roots.items():
+        groups[root].add(before.roots[fact_id])
+    return sorted(sorted(members) for members in groups.values() if len(members) > 1)
+
+
+def _describe(
+    groups: list[list[str]],
+    before: _Clusters,
+    aliases: Mapping[str, Sequence[str]],
+    attrs: Mapping[str, Mapping[str, Any]],
+    identifiers: Iterable[str],
+) -> dict[str, Any]:
+    names: dict[str, list[str]] = defaultdict(list)
+    values: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for fact_id, root in before.roots.items():
+        names[root].extend(aliases[fact_id])
+        for attr in identifiers:
+            values[root][attr].update(_scalar_values(attrs[fact_id].get(attr)))
+    label = {root: min(found) for root, found in names.items()}
+    examples: list[list[str]] = []
+    conflicts: list[dict[str, Any]] = []
+    for members in groups:
+        ordered = sorted(members, key=label.__getitem__)
+        examples.append([label[ordered[0]], label[ordered[1]]])
+        clash = next(
+            (
+                (attr, a, b)
+                for attr in sorted(identifiers)
+                for i, a in enumerate(ordered)
+                for b in ordered[i + 1 :]
+                if values[a][attr] and values[b][attr] and not values[a][attr] & values[b][attr]
+            ),
+            None,
+        )
+        if clash:
+            attr, a, b = clash
+            conflicts.append({"attr": attr, "pair": [label[a], label[b]]})
+    return {
+        "examples": sorted(examples)[:_SUGGESTION_EXAMPLES],
+        "conflicts": len(conflicts),
+        "conflict_examples": sorted(conflicts, key=lambda c: c["pair"])[:_SUGGESTION_EXAMPLES],
+    }
+
+
 def identity_suggestions(
     aliases_by_fact: Mapping[str, Sequence[str]],
     attrs_by_fact: Mapping[str, Mapping[str, Any]],
@@ -470,19 +528,20 @@ def identity_suggestions(
         attrs = {f: attrs_by_fact.get(f) or {} for f in facts}
         current = identity.get(type_) or TypeIdentity()
         flagged = current.identifiers | current.aliases | current.person_names
-        base = _clusters(aliases, types, attrs, {type_: current})
-        candidates = _candidates(facts, aliases, attrs, base, flagged)
-        count = base.count
+        state = _clusters(aliases, types, attrs, {type_: current})
+        candidates = _candidates(facts, aliases, attrs, state, flagged)
+        accepted: list[tuple[dict[str, Any], list[list[str]], _Clusters]] = []
         while candidates:
-            best: tuple[tuple[int, int, str], str, str, dict[str, int]] | None = None
+            best: tuple[tuple[int, int, str], str, str, dict[str, int], _Clusters] | None = None
             for attr, candidate in sorted(candidates.items()):
-                by_role = {
-                    role: count - _clusters(aliases, types, attrs, {type_: _with_role(current, role, attr)}).count
+                tried = {
+                    role: _clusters(aliases, types, attrs, {type_: _with_role(current, role, attr)})
                     for role in candidate["roles"]
                 }
+                by_role = {role: state.count - clusters.count for role, clusters in tried.items()}
                 if attr == "name":
                     role = PERSON_NAME
-                    eligible = by_role[PERSON_NAME] - by_role[ALIAS] >= _SUGGESTION_MIN_NODES
+                    eligible = by_role[PERSON_NAME] > by_role[ALIAS]
                 else:
                     role = ALIAS if by_role[ALIAS] > by_role[IDENTIFIER] else IDENTIFIER
                     eligible = by_role[role] > 0
@@ -490,17 +549,31 @@ def identity_suggestions(
                 if not eligible:
                     del candidates[attr]
                 elif best is None or rank < best[0]:
-                    best = (rank, attr, role, by_role)
+                    best = (rank, attr, role, by_role, tried[role])
             if best is None:
                 break
-            _, attr, role, by_role = best
+            _, attr, role, by_role, after = best
             candidate = candidates.pop(attr)
-            current = _with_role(current, role, attr)
-            count -= by_role[role]
             entry = {k: v for k, v in candidate.items() if k != "roles"}
-            out.append(
-                {"type": type_, "attr": attr, "role": role, **entry, "joins": by_role[role], "joins_by_role": by_role}
+            accepted.append(
+                (
+                    {
+                        "type": type_,
+                        "attr": attr,
+                        "role": role,
+                        **entry,
+                        "joins": by_role[role],
+                        "joins_by_role": by_role,
+                    },
+                    _joined_groups(state, after),
+                    state,
+                )
             )
+            current = _with_role(current, role, attr)
+            state = after
+        for suggestion, groups, before in accepted:
+            others = current.identifiers - {suggestion["attr"]}
+            out.append({**suggestion, **_describe(groups, before, aliases, attrs, others)})
     out.sort(key=lambda s: (-s["joins"], s["type"], s["attr"]))
     return out
 

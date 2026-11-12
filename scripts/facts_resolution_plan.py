@@ -13,10 +13,12 @@ would join on this graph beyond the rules already on. An identifier or alias is 
 on many Nodes of a type whose values are almost never repeated across name clusters (a Node
 named by the value itself, such as a SKU-only Node, does not count as a repeat); it is
 proposed as an alias when its values join more Nodes through their names than as exact
-values. A type's `name` is proposed as a person name when its names look like people's and
-the person rules join at least five Nodes more than the names alone. Each suggestion is
-counted on top of the ones before it, so an attribute that joins nothing new is left out.
-They are not used: try one with `--identity`, then mark it in the ontology.
+values. A type's `name` is proposed as a person name when nine in ten of its names are two
+to four words of letters and the person rules join more Nodes than the names alone. Each
+suggestion is counted on top of the ones before it, so an attribute that joins nothing new
+is left out. Each lists a few pairs it would join, and how many of its joins put together
+Nodes holding different values of another identifier, the sign of a wrong one. They are not
+used: try one with `--identity`, then mark it in the ontology.
 
 `--write-keys` stores every name's keys, with the documents that name each one, so turning
 `graph_write_time_resolution` on later finds existing names. A key lasts only while one of
@@ -169,9 +171,11 @@ def main(argv: list[str] | None = None) -> int:
         target = f"{suggestion['type']}.{suggestion['attr']}"
         flag = "true" if suggestion["role"] == IDENTIFIER else suggestion["role"]
         print(
-            f"suggest identity: {target} as {suggestion['role']}, joins {suggestion['joins']} node(s) "
-            f"(--identity {target}={flag})"
+            f"suggest identity: {target} as {suggestion['role']}, joins {suggestion['joins']} node(s), "
+            f"{suggestion['conflicts']} with a conflicting identifier (--identity {target}={flag})"
         )
+        for left, right in suggestion["examples"]:
+            print(f"  e.g. {left} + {right}")
     if args.write_keys:
         try:
             print(f"{_write_keys(args.dsn, keys)} key(s) written")

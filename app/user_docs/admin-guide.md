@@ -1134,7 +1134,11 @@ entities it would join on this graph: an identifier such as a SKU, even when
 some entities are named only by it; an alias, such as a former name, when its
 values match other entities' names; and a person name, when a type's names look
 like people's and are written in more than one order or with initials. It lists
-only attributes that join something the ones above them do not. Try a
+only attributes that join something the ones above them do not. Each comes with
+a few example pairs it would join and how many of its joins would put together
+entities with different values of another identifier, such as two SKUs: a
+suggestion with any of those is probably wrong. Read the examples before you
+mark one. Try a
 suggestion with the `--identity type.attribute=role` it prints, and mark it in
 the ontology once the plan looks right. Apply the plan as above, with
 `agnes admin graph merge --plan`. Add `--write-keys` once to record the names
