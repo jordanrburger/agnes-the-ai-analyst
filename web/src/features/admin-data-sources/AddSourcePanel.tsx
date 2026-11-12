@@ -113,7 +113,15 @@ import {
 import type { DataSource, RegisterTableBody, RegisteredTable, RegistryRow } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
-type Family = 'keboola' | 'bigquery' | 'snowflake' | 'databricks' | 'sharepoint' | 'csv' | 'jira'
+type Family =
+  | 'keboola'
+  | 'bigquery'
+  | 'snowflake'
+  | 'databricks'
+  | 'sharepoint'
+  | 'claude_enterprise'
+  | 'csv'
+  | 'jira'
 type Choice = Family | `project:${string}`
 
 const FAMILIES: readonly Family[] = [
@@ -122,6 +130,7 @@ const FAMILIES: readonly Family[] = [
   'snowflake',
   'databricks',
   'sharepoint',
+  'claude_enterprise',
   'csv',
   'jira',
 ]
@@ -172,6 +181,7 @@ export interface AddSourcePanelProps {
   uploadsShared: boolean
   fromPackageBuilder: boolean
   onSharePoint: () => void
+  onClaudeEnterprise: () => void
 }
 
 interface RegisterItem {
@@ -366,6 +376,7 @@ export function AddSourcePanel({
   uploadsShared,
   fromPackageBuilder,
   onSharePoint,
+  onClaudeEnterprise,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -1114,6 +1125,18 @@ export function AddSourcePanel({
       ),
     },
     {
+      value: 'claude_enterprise' as Choice,
+      title: 'Claude Enterprise',
+      description: 'Token usage and activity per person',
+      leading: <LogoOrMonogram name="Claude Enterprise" seed="claude_enterprise" size={24} />,
+      detail: (
+        <p>
+          Reads usage from the Claude Enterprise Analytics API, never prompt content. Continue to
+          connect the key and create a data package where each person sees only their own rows.
+        </p>
+      ),
+    },
+    {
       value: 'csv' as Choice,
       title: 'CSV / files',
       description: 'Upload a file, nothing to connect',
@@ -1162,7 +1185,9 @@ export function AddSourcePanel({
       </>
     ),
     ...(choice === 'csv' ? { submitLabel: 'Upload a file' } : {}),
-    ...(choice === 'sharepoint' ? { submitLabel: 'Continue' } : {}),
+    ...(choice === 'sharepoint' || choice === 'claude_enterprise'
+      ? { submitLabel: 'Continue' }
+      : {}),
   }
 
   const connectStep: PanelStep = {
@@ -1497,7 +1522,7 @@ export function AddSourcePanel({
         : 'Finish'
     : choice === 'csv'
       ? 'Upload a file'
-      : choice === 'sharepoint'
+      : choice === 'sharepoint' || choice === 'claude_enterprise'
         ? 'Continue'
         : 'Close'
 
@@ -1510,6 +1535,7 @@ export function AddSourcePanel({
     if (tableFlow) return share()
     if (choice === 'csv') window.location.assign('/library?upload=1')
     if (choice === 'sharepoint') onSharePoint()
+    if (choice === 'claude_enterprise') onClaudeEnterprise()
     return null
   }
 

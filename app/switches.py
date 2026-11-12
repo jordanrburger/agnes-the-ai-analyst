@@ -5574,6 +5574,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Read on every request."
         ),
     ),
+    Switch(
+        name="claude_enterprise_analytics",
+        purpose="rollout",
+        issue=7288,
+        introduced="2026-11-12",
+        config_keys=("features", "claude_enterprise_analytics"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Claude Enterprise usage in Agnes: the scheduled sync of tables registered with source type "
+            "`claude_enterprise` pulls per-user token usage and engagement from the Claude Enterprise Analytics "
+            "API, using the key stored on a `claude_enterprise` source connection. Off: such tables are skipped "
+            "by every sync pass and keep whatever they already hold; connections and registrations can still "
+            "be created. Read on every sync pass."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

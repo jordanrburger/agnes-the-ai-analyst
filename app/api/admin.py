@@ -13605,7 +13605,15 @@ def update_server_config(
 # Source types accepted by /api/admin/register-table. Anything else is
 # rejected with 422 — keeps a typo'd source_type from silently landing in
 # table_registry (where it would later confuse the orchestrator scan).
-_VALID_SOURCE_TYPES: tuple[str, ...] = ("keboola", "bigquery", "jira", "local", "databricks", "snowflake")
+_VALID_SOURCE_TYPES: tuple[str, ...] = (
+    "keboola",
+    "bigquery",
+    "jira",
+    "local",
+    "databricks",
+    "snowflake",
+    "claude_enterprise",
+)
 _VALID_QUERY_MODES: tuple[str, ...] = ("local", "remote", "materialized")
 
 # Explicit allowlist of audit-payload keys whose values must be masked
@@ -13913,6 +13921,17 @@ class RegisterTableRequest(BaseModel):
                 "parquet) or 'remote' (per-query execution on the SQL warehouse); "
                 f"got '{self.query_mode}'"
             )
+        if self.source_type == "claude_enterprise":
+            from connectors.claude_enterprise.extractor import SOURCE_TABLES
+
+            if self.query_mode != "materialized":
+                raise ValueError("source_type='claude_enterprise' supports only query_mode='materialized'")
+            if not (self.sync_schedule or "").strip():
+                self.sync_schedule = "daily 05:00"
+            if self.source_table not in SOURCE_TABLES:
+                raise ValueError(
+                    f"source_type='claude_enterprise' needs source_table to be one of {list(SOURCE_TABLES)}"
+                )
         # BigQuery materialized auto-generates a full-table-dump SQL from
         # `bucket`+`source_table` when source_query is omitted (see
         # `register_table` BQ branch). Keboola materialized: a NULL
@@ -13924,7 +13943,7 @@ class RegisterTableRequest(BaseModel):
         if (
             self.query_mode == "materialized"
             and not sq
-            and self.source_type not in ("bigquery", "keboola", "databricks", "snowflake")
+            and self.source_type not in ("bigquery", "keboola", "databricks", "snowflake", "claude_enterprise")
         ):
             raise ValueError(
                 f"query_mode='materialized' for source_type='{self.source_type}' requires a non-empty source_query"
@@ -18245,7 +18264,7 @@ def update_table(
                     # BQ, Keboola and Snowflake all allow null/empty source_query —
                     # the server generates it from bucket+source_table. All other
                     # source types require an explicit source_query; raise 422.
-                    if merged.get("source_type") not in ("bigquery", "keboola", "snowflake"):
+                    if merged.get("source_type") not in ("bigquery", "keboola", "snowflake", "claude_enterprise"):
                         raise HTTPException(
                             status_code=422,
                             detail=(

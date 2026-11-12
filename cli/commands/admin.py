@@ -520,7 +520,8 @@ def _checked_enforcement_mode(value: str) -> str:
 def register_table(
     name: str = typer.Argument(..., help="Table display name (DuckDB view name for BQ)"),
     source_type: str = typer.Option(
-        "keboola", help="Source type: keboola | bigquery | jira | local | databricks | snowflake"
+        "keboola",
+        help="Source type: keboola | bigquery | jira | local | databricks | snowflake | claude_enterprise",
     ),
     bucket: str = typer.Option(
         "",

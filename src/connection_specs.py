@@ -161,6 +161,25 @@ def _validate_sharepoint(config: Dict[str, Any]) -> Dict[str, Any]:
     return {**config, "tenant_id": tenant_id, "client_id": client_id, "auth_method": auth_method}
 
 
+def _validate_claude_enterprise(config: Dict[str, Any]) -> Dict[str, Any]:
+    base_url = str(config.get("base_url") or "https://api.anthropic.com").strip().rstrip("/")
+    if not base_url.startswith("https://"):
+        raise ValueError(f"base_url must be https://, got: {base_url!r}")
+    try:
+        backfill_days = int(config.get("backfill_days") or 30)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("backfill_days must be an integer between 1 and 365") from exc
+    if not 1 <= backfill_days <= 365:
+        raise ValueError("backfill_days must be an integer between 1 and 365")
+    try:
+        refresh_days = int(config.get("refresh_days") or 2)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("refresh_days must be an integer between 1 and 31") from exc
+    if not 1 <= refresh_days <= 31:
+        raise ValueError("refresh_days must be an integer between 1 and 31")
+    return {**config, "base_url": base_url, "backfill_days": backfill_days, "refresh_days": refresh_days}
+
+
 _SPECS: Dict[str, ConnectionSpec] = {
     "keboola": ConnectionSpec(
         "keboola",
@@ -214,6 +233,19 @@ _SPECS: Dict[str, ConnectionSpec] = {
         secret_help="agnes admin connection secret <id> --from-file cert.pem  "
         "(the certificate AND its private key in one PEM), or the Entra client secret "
         "for auth_method=client_secret",
+    ),
+    "claude_enterprise": ConnectionSpec(
+        "claude_enterprise",
+        _validate_claude_enterprise,
+        optional=("base_url", "backfill_days", "refresh_days"),
+        hints={
+            "base_url": "defaults to https://api.anthropic.com",
+            "backfill_days": "how many days back the first run pulls, 1-365, defaults to 30",
+            "refresh_days": "trailing days re-pulled on every run because figures are revised, 1-31, defaults to 2",
+        },
+        secret_help="agnes admin connection secret <id>  (the Analytics API key with scope read:analytics, "
+        "created by the Claude Enterprise primary owner)",
+        resolver_uses_default_only=True,
     ),
 }
 

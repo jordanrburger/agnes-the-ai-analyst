@@ -2796,6 +2796,43 @@ async def _test_snowflake_connection(connection_id: str, row: dict[str, Any]) ->
     return {"ok": True, "project_name": f"{probe['account']}/{probe['database']}"}
 
 
+_CLAUDE_ENTERPRISE_PROBE_TIMEOUT_S = 30.0
+
+
+async def _test_claude_enterprise_connection(row: dict[str, Any]) -> dict[str, Any]:
+    """Connectivity check for a ``source_type='claude_enterprise'`` row: one minimal usage request
+    with the stored key. A refused key and a missing key get their own sentence; the upstream text
+    goes to the log only."""
+    from connectors.claude_enterprise.client import AnalyticsApiError, AnalyticsClient
+    from connectors.claude_enterprise.settings import DEFAULT_BASE_URL
+    from src.connection_resolver import resolve_token
+
+    api_key = await run_in_threadpool(resolve_token, row)
+    if not api_key:
+        return {"ok": False, "error": "No API key is stored for this connection yet."}
+    config = row.get("config") if isinstance(row.get("config"), dict) else {}
+    client = AnalyticsClient(api_key, str(config.get("base_url") or DEFAULT_BASE_URL))
+    try:
+        await asyncio.wait_for(
+            run_in_threadpool(client.probe),
+            timeout=_CLAUDE_ENTERPRISE_PROBE_TIMEOUT_S,
+        )
+    except TimeoutError:
+        return {"ok": False, "error": "The Claude Analytics API did not answer in time. Try again."}
+    except AnalyticsApiError as exc:
+        logger.warning("claude_enterprise connection probe failed: %s", exc)
+        if exc.status in (401, 403):
+            return {
+                "ok": False,
+                "error": "The key was refused. It must be an Analytics API key with the read:analytics scope, "
+                "created by the Claude Enterprise primary owner.",
+            }
+        return {"ok": False, "error": f"The Claude Analytics API answered with an error (HTTP {exc.status})."}
+    finally:
+        client.close()
+    return {"ok": True}
+
+
 async def _test_databricks_connection(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """Connectivity check for a ``source_type='databricks'`` row.
 
@@ -2960,6 +2997,8 @@ async def test_connection(
         return await _test_snowflake_connection(connection_id, row)
     if source_type == "databricks":
         return await _test_databricks_connection(connection_id, row)
+    if source_type == "claude_enterprise":
+        return await _test_claude_enterprise_connection(row)
     if source_type != "keboola":
         named = source_type or "unknown"
         logger.info("connection test for %s: unsupported source_type %s", connection_id, named)
