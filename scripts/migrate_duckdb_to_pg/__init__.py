@@ -354,6 +354,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
     "artifact_follows": ["user_id", "artifact_id"],
+    "artifact_recent_opens": ["user_id", "artifact_id"],
     "personal_agent_settings": ["user_id"],
     "chat_channel_context_blocks": ["channel_id", "kind", "ref_id"],
     "chat_channel_context_policy": ["channel_id"],

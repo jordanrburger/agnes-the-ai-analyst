@@ -868,6 +868,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How long to keep time and scroll per public-link load before the daily "
         "cleanup deletes them. 0 keeps them forever.",
     },
+    "retention.artifact_recent_opens_days": {
+        "label": "Keep Recently opened history for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long each person's own history of opened artifacts is kept, 1 to 3650 days. A person "
+        "can choose a shorter time for their own history.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -5566,6 +5575,15 @@ FIELDS: dict[str, _Field] = {
         "and selecting other text no longer replaces the passage of a comment you have started (on a computer, not a "
         "phone). Cmd/Ctrl+Enter sends a comment and Esc closes an empty comment box. The reader menu of every "
         "document shows the Open comments count.",
+        "control": "toggle",
+    },
+    "features.artifact_recently_opened": {
+        "label": "Recently opened artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Each person gets their own history of the artifacts they opened in the browser. Only they "
+        "can see it, shorten how long it is kept or clear it.",
         "control": "toggle",
     },
     "features.artifact_live_cursors": {
