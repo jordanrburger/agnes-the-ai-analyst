@@ -1,6 +1,6 @@
 import { ButtonInline, Card } from '@keboola/design'
 import { useState } from 'react'
-import { AppLink, Note, formatTimestamp } from '../../patterns'
+import { AppLink, Note, formatExact } from '../../patterns'
 import { ArtifactCallError, type ArtifactsApi } from './artifactsApi'
 import {
   endChanged,
@@ -14,7 +14,7 @@ import {
 type Failure = 'changed' | 'failed' | null
 
 const endLabel = (value: string | null): string =>
-  value === null ? 'No end date' : `Ends ${formatTimestamp(value, { mode: 'absolute' })}`
+  value === null ? 'No end date' : `Ends ${formatExact(value)}`
 
 const roleTransition = (entry: ShareEntry): string =>
   entry.before === null
