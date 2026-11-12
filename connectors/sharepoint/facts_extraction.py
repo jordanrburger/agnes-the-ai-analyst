@@ -3044,8 +3044,7 @@ class _Report:
         #: corrected before shipping, never that anything was lost.
         self.facts_evidence_doc_id_rewritten = 0
         self.parse_errors = 0
-        self.nodes_emitted = 0
-        self.edges_emitted = 0
+        self.nodes_emitted = self.edges_emitted = 0
         self.claims_written = 0
         self.claims_rejected = 0
         #: Edges the ingest chokepoint skipped because their src/dst fact
@@ -3452,6 +3451,7 @@ class _BatchShipper:
         give up with a terminal ``"failed"`` entry rather than retry
         forever.
         """
+        coverage.discard(self._report, file_id, entry)
         retries = int(entry.get("retry_count") or 0) + 1
         if retries >= MAX_LEDGER_RETRY_ATTEMPTS:
             self._docs_state[file_id] = {

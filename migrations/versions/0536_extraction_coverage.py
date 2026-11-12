@@ -1,10 +1,3 @@
-"""extraction_coverage: one coverage manifest per extracted document, offsets and counts only.
-
-Revision ID: 0536_extraction_coverage
-Revises: 0535_artifact_recent_opens
-Create Date: 2026-11-12
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

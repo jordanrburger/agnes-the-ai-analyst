@@ -332,12 +332,12 @@ class CoverageCounters:
     failures: int = 0
     flags_by_kind: Counter[str] = field(default_factory=Counter)
 
-    def add(self, manifest: Mapping[str, Any]) -> None:
-        self.docs += 1
-        self.docs_flagged += int(bool(manifest["flags"]))
-        self.rows_untied += int(manifest["rows_untied"])
-        self.parts_untied += untied_parts(manifest)
-        self.flags_by_kind.update(manifest["flag_counts"])
+    def add(self, summary: Mapping[str, Any], sign: int = 1) -> None:
+        self.docs += sign
+        self.docs_flagged += sign * int(summary["flagged_units"] > 0)
+        self.rows_untied += sign * int(summary["rows_untied"])
+        self.parts_untied += sign * int(summary["parts_untied"])
+        self.flags_by_kind.update({kind: sign * n for kind, n in summary["flag_counts"].items()})
 
     def render(self) -> dict[str, Any]:
         if not self.enabled:
@@ -418,14 +418,32 @@ def note_coverage(
         counters(report).failures += 1
         logger.warning("facts extraction: document %s — coverage manifest not computed", work.file_id, exc_info=True)
         return None
-    counters(report).add(manifest)
-    coverage_id = _store(report, work, manifest)
-    entry["coverage"] = {
-        "id": coverage_id,
+    summary = {
+        "id": _store(report, work, manifest),
         "flagged_units": manifest["flagged_units"],
         "rows_untied": manifest["rows_untied"],
+        "parts_untied": untied_parts(manifest),
+        "flag_counts": dict(manifest["flag_counts"]),
     }
+    counters(report).add(summary)
+    entry["coverage"] = summary
     return manifest
+
+
+def discard(report: _Report, file_id: str, entry: Mapping[str, Any]) -> None:
+    from src.repositories import extraction_coverage_repo
+
+    summary = entry.get("coverage")
+    if not isinstance(summary, Mapping):
+        return
+    counters(report).add(summary, sign=-1)
+    if not summary.get("id"):
+        return
+    try:
+        extraction_coverage_repo().delete(str(summary["id"]))
+    except Exception:
+        counters(report).failures += 1
+        logger.warning("facts extraction: document %s — refused coverage manifest not removed", file_id, exc_info=True)
 
 
 def note_done(report: _Report, work: _Work, result: _DocResult, entry: dict[str, Any]) -> None:
