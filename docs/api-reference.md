@@ -6639,8 +6639,12 @@ otherwise — existence itself is not secret here, unlike an artifact).
 `GET /api/design-systems` takes `q` (a case-insensitive match on name or slug) and returns at most `limit` rows (default 200, at most 1000), newest update first. To read every design system, pass `order=id` and follow the cursor: each next request sends `after=<id of the last row>` until a page returns fewer than `limit` rows. The id order does not move when a design system is edited, so a full read neither skips nor repeats rows; sort the result yourself if you need newest first. `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
-/api/design-systems` registers the metadata row only (`{slug, name,
-description?}`); a `name` is trimmed, and one with no visible character
+/api/design-systems` accepts `{slug, name, description?, bundle?}`. Without
+`bundle` it registers an empty metadata row; with it, validation precedes
+insertion and the first version is written with conditional rollback on failure.
+The response includes `version` (with `warnings`) only when a bundle was sent.
+A successful bundled creation records both `design_system.create` and
+`design_system.version`. A `name` is trimmed, and one with no visible character
 answers `422` here, on `PUT /api/design-systems/{ref}` and on fork. `POST .../versions` validates and stores a bundle
 (`src.artifacts.designs.validate_bundle`) — a component's `html`/`css`
 containing `<script>`, an `on*=` handler, `javascript:`, `<iframe>`,
@@ -6651,8 +6655,10 @@ invalid_bundle` with a `findings` array of JSON Pointers. `POST
 design system (`forked_from: {slug, version}` recorded, immutable); a
 fork whose bundle cannot be stored is removed again, so its slug stays free.
 `agnes design-system register` and the MCP `design_system_create` with a
-`bundle` likewise delete the design system they just created when its first
-version is refused.
+`bundle` use this single call, with no client-side deletion. The CLI falls back
+to a separate version upload when an older server returns no `version`; a
+failed fallback leaves the row for inspection rather than risking deletion of
+another request's version. Upgrade the server for atomic registration.
 Limits (`artifacts.design_systems.*` in `instance.yaml`) cap bytes,
 versions, tokens and font hosts per spec §17; exceeding `max_per_owner` or
 `max_versions` answers `429 quota_exceeded` / `409 retention_full`.
