@@ -1599,17 +1599,29 @@ def _missing_resource_type(exc: Exception) -> str | None:
     return _RESOURCE_FOREIGN_KEYS.get(getattr(getattr(orig, "diag", None), "constraint_name", None) or "")
 
 
+_RESOURCE_NOT_FOUND_MESSAGES = {
+    "marketplace_plugin": (
+        "No marketplace has the id {marketplace!r}. resource_id takes '<marketplace>/<plugin>'. "
+        "The marketplace must be registered; the plugin may arrive with its next sync."
+    ),
+    "data_app": "No data app has the slug {resource_id!r}.",
+    "slack_channel": (
+        "{resource_id!r} is not a Slack channel id. "
+        "resource_id takes the channel id (it starts with C or G), not the channel's name."
+    ),
+}
+
+
 def _resource_not_found(resource_type: str, resource_id: str) -> HTTPException:
-    return HTTPException(
-        status_code=404,
-        detail={
-            "error": "resource_not_found",
-            "message": (
-                f"No {resource_type} has the id {resource_id!r}. "
-                f"resource_id takes the {resource_type}'s id, not its slug or name."
-            ),
-        },
-    )
+    template = _RESOURCE_NOT_FOUND_MESSAGES.get(resource_type)
+    if template is not None:
+        message = template.format(resource_id=resource_id, marketplace=resource_id.partition("/")[0])
+    else:
+        message = (
+            f"No {resource_type} has the id {resource_id!r}. "
+            f"resource_id takes the {resource_type}'s id, not its slug or name."
+        )
+    return HTTPException(status_code=404, detail={"error": "resource_not_found", "message": message})
 
 
 def _live_agent(resource_id: str) -> dict | None:
@@ -1624,7 +1636,31 @@ def _grantable_corpus_file(resource_id: str) -> dict | None:
     return None if row is None or is_anchor_collection(str(row.get("corpus_id"))) else row
 
 
+def _registered_marketplace(resource_id: str) -> dict | None:
+    from src.repositories import marketplace_registry_repo
+
+    marketplace, _, plugin = resource_id.partition("/")
+    if not marketplace or not plugin:
+        return None
+    return marketplace_registry_repo().get(marketplace)
+
+
+def _data_app_by_slug(resource_id: str) -> dict | None:
+    from src.repositories import data_apps_repo
+
+    return data_apps_repo().get_by_slug(resource_id, include_trashed=True)
+
+
+def _slack_channel_id(resource_id: str) -> str | None:
+    from src.data_apps.alerts import SLACK_CHANNEL_ID
+
+    return resource_id if SLACK_CHANNEL_ID.fullmatch(resource_id) else None
+
+
 _RESOURCE_LOOKUPS: dict[ResourceType, Callable[[str], Any]] = {
+    ResourceType.MARKETPLACE_PLUGIN: _registered_marketplace,
+    ResourceType.DATA_APP: _data_app_by_slug,
+    ResourceType.SLACK_CHANNEL: _slack_channel_id,
     ResourceType.AGENT: _live_agent,
     ResourceType.COLLECTION: lambda resource_id: file_corpora_repo().get(resource_id),
     ResourceType.CORPUS_FILE: _grantable_corpus_file,
