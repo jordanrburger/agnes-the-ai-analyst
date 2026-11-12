@@ -448,7 +448,9 @@ def stop_run(run_id: str) -> bool:
         runner.job_stop(run["app_slug"], run_id)
         status = runner.job_status(run["app_slug"], run_id)
         if status.get("container") == "absent":
-            return _finish(repo, run, grammar.TIMED_OUT, None, "", "stopped when its workflow run ended")
+            finished = _finish(repo, run, grammar.TIMED_OUT, None, "", "stopped when its workflow run ended")
+            _remove(runner, run)
+            return finished
         return _collect(runner, repo, run, grammar.TIMED_OUT, status.get("exit_code"))
     except (RunnerUnavailable, RunnerError):
         logger.warning("job run %s: the runner did not confirm the stop", run_id)
