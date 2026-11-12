@@ -159,7 +159,9 @@ def kai_state():
             "--format",
             '{{.Label "' + SANDBOX_SCOPE_LABEL + '"}}',
         ]
-    ).split()
+    ).splitlines()
+    if any(not scope.strip() for scope in scopes):
+        raise Refused("A Kai sandbox has no gateway scope label")
     if len(set(scopes)) > 1:
         raise Refused("Kai sandboxes of more than one Kai sandbox gateway share this Docker daemon")
     names = run(["docker", "ps", "-a", "--filter", "label=" + SANDBOX_LABEL + "=1", "--format", "{{.Names}}"]).split()
