@@ -5660,6 +5660,16 @@ FIELDS: dict[str, _Field] = {
         "and remains editable. An optional webhook notifies downstream processes when it becomes Final.",
         "control": "toggle",
     },
+    "features.artifact_reader_version": {
+        "label": "Keep readers on the last approved version",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "With per-reader data, readers keep seeing the newest version that passed its security check, "
+        "with its live data, until the current version passes. Editors see the current version and which "
+        "version readers see. Off: readers see the current version, its data held until the check passes.",
+        "control": "toggle",
+    },
     "features.artifact_space_reader": {
         "label": "Published Spaces",
         "area": "integrations",
