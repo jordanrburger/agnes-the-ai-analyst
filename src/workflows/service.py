@@ -84,7 +84,10 @@ def _agent_profile_resolver(owner_user_id: str | None):
 
 
 def build_context(
-    owner_user_id: str | None, artifact_id: str | None, actor: dict[str, Any] | None = None
+    owner_user_id: str | None,
+    artifact_id: str | None,
+    actor: dict[str, Any] | None = None,
+    instance: bool | None = None,
 ) -> ValidationContext:
     from app.agent_execution_policy import get_execution_policy
     from src.workflows import exposure
@@ -95,14 +98,19 @@ def build_context(
         resolve_agent_profile=_agent_profile_resolver(owner_user_id),
         owner_user_id=owner_user_id,
         artifact_id=artifact_id,
-        instance_only=exposure.is_instance_owner(owner_user_id),
+        instance_only=exposure.is_instance_owner(owner_user_id) if instance is None else instance,
     )
 
 
 def validate(
-    raw: Any, *, owner_user_id: str | None, artifact_id: str | None = None, actor: dict[str, Any] | None = None
+    raw: Any,
+    *,
+    owner_user_id: str | None,
+    artifact_id: str | None = None,
+    actor: dict[str, Any] | None = None,
+    instance: bool | None = None,
 ) -> ValidationResult:
-    return validate_definition(raw, build_context(owner_user_id, artifact_id, actor))
+    return validate_definition(raw, build_context(owner_user_id, artifact_id, actor, instance))
 
 
 def _kind_label(body: dict[str, Any]) -> str:

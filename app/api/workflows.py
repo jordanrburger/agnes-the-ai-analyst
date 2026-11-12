@@ -31,6 +31,16 @@ def require_workflows_surface(request: Request, user: Any = Depends(get_current_
 
         if not exposure.can_see(user, workflows_repo().get(artifact_id)):
             raise _feature_disabled()
+    if artifact_id is not None:
+        hide_instance_workflow_unless_admin(user, artifact_id)
+
+
+def hide_instance_workflow_unless_admin(user: Any, artifact_id: str) -> None:
+    from src.repositories import workflows_repo
+
+    workflow = workflows_repo().get(artifact_id)
+    if exposure.is_instance_workflow(workflow) and not exposure.is_instance_admin(user, stopping=True):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
 
 def require_workflows_authoring(user: Any = Depends(get_current_user)) -> None:
@@ -278,11 +288,7 @@ def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user
     except workflows.BadInput as exc:
         raise _bad_input(exc) from exc
     owner = exposure.instance_owner_id() if body.instance else human_id(user)
-    if body.instance and owner is None:
-        from app.auth.system_users import ensure_agnes_instance_user
-
-        owner = str(ensure_agnes_instance_user()["id"])
-    return workflows.validate(raw, owner_user_id=owner, actor=_actor(user)).public()
+    return workflows.validate(raw, owner_user_id=owner, actor=_actor(user), instance=body.instance).public()
 
 
 @router.get("", response_model=WorkflowListResponse)

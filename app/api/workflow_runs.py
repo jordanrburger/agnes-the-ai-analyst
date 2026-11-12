@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
 
 from app.api.workflow_approvals import FieldOriginOut
-from app.api.workflows import require_workflows_surface
+from app.api.workflows import hide_instance_workflow_unless_admin, require_workflows_surface
 from app.api.workflows_authority import WorkflowCheckOut, _viewer
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
@@ -365,7 +365,8 @@ def list_runs(
     """The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off."""
     from app.instance_config import get_agent_workflows_works
 
-    _user, pub, _level = ctx
+    user, pub, _level = ctx
+    hide_instance_workflow_unless_admin(user, pub["id"])
     since, until = flt.resolve(default_window=False)
     versioned = get_agent_workflows_works()
     rows = engine_runs.list_runs(

@@ -494,6 +494,8 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     body = {"yaml": _INSTANCE_YAML, "instance": True}
 
     assert c.post("/api/workflows", json=body, headers=user).status_code == 404
+    assert c.post("/api/workflows/validate", json=body, headers=admin).status_code == 200
+    assert users_repo().get_by_email("agnes@system.local") is None
     refused = c.post("/api/workflows", json={"yaml": _yaml(), "instance": True}, headers=admin)
     assert refused.status_code == 422, refused.text
     assert {e["code"] for e in refused.json()["detail"]["errors"]} >= {"instance_definition_refused"}
@@ -541,6 +543,13 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert check_job_start(wf, app_id, "sync") == "job_not_granted"
 
     switch["on"] = True
+    from src.db_pg import get_engine
+    from src.repositories import artifacts_repo
+
+    with get_engine().begin() as conn:
+        artifacts_repo().upsert_user_grant_in(conn, wf, "analyst1", "manage", actor_id="admin1")
+    assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
+    assert c.get(f"/api/workflows/{wf}/runs", headers=user).status_code == 404
     personal = c.post("/api/workflows", json={"yaml": _yaml()}, headers=user).json()["artifact_id"]
     assert c.post(f"/api/workflows/{personal}/pause", headers=admin).status_code in (403, 404)
     agnes_id = users_repo().get_by_email("agnes@system.local")["id"]
